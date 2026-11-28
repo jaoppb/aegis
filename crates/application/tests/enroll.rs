@@ -89,6 +89,16 @@ fn a_node_with_state_gets_the_tailnet_and_no_key() {
 }
 
 #[test]
+fn a_node_with_state_mints_nothing_even_when_its_tags_changed() {
+    let (names, minter) = (Names::default(), Minter::default());
+    let enroller = Enroller::new(&names, &minter, tags(&["tag:app", "tag:web"]));
+    let changed = request(StateVolume::Populated, &["tag:web"]);
+    let grant = block_on(enroller.enroll(&changed)).unwrap();
+    assert_eq!(grant.enrolled(), &Enrolled::AlreadyEnrolled);
+    assert_eq!(minter.mints.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn the_tailnet_is_discovered_once() {
     let (names, minter) = (Names::default(), Minter::default());
     let enroller = Enroller::new(&names, &minter, tags(&["tag:app"]));

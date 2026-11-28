@@ -58,6 +58,7 @@ struct RawPolicy {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawNode {
+    tags: Option<Vec<String>>,
     routes: Option<Vec<RawRoute>>,
     join: Option<Vec<String>>,
 }
@@ -172,10 +173,7 @@ fn under_node(error: ParseError, hostname: &str) -> ParseError {
 }
 
 fn policy(raw: RawPolicy) -> Result<StackPolicy, ValueError> {
-    let tags = raw.tags.unwrap_or_default().into_iter();
-    let tags = tags
-        .map(TailnetTag::new)
-        .collect::<Result<TailnetTags, _>>()?;
+    let tags = tag_list(raw.tags.unwrap_or_default())?;
     let state = raw.lifecycle.and_then(|lifecycle| lifecycle.state);
     let update = raw.updates.and_then(|updates| updates.policy);
     let nodes = raw.nodes.unwrap_or_default().into_iter();
@@ -186,6 +184,10 @@ fn policy(raw: RawPolicy) -> Result<StackPolicy, ValueError> {
     Ok(policy.with_update(update.map_or(UpdatePolicy::Manual, self::update)))
 }
 
+fn tag_list(names: Vec<String>) -> Result<TailnetTags, ValueError> {
+    names.into_iter().map(TailnetTag::new).collect()
+}
+
 fn tailnet_node(hostname: &str, raw: RawNode) -> Result<TailnetNode, ValueError> {
     let routes = raw.routes.unwrap_or_default().into_iter();
     let routes = routes.map(route).collect::<Result<Routes, _>>()?;
@@ -194,7 +196,11 @@ fn tailnet_node(hostname: &str, raw: RawNode) -> Result<TailnetNode, ValueError>
         .map(ServiceName::new)
         .collect::<Result<ServiceNames, _>>()?;
     let node = TailnetNode::new(NodeLabel::new(hostname)?);
-    Ok(node.with_routes(routes).with_join(join))
+    let node = node.with_routes(routes).with_join(join);
+    match raw.tags {
+        Some(names) => Ok(node.with_tags(tag_list(names)?)),
+        None => Ok(node),
+    }
 }
 
 fn route(raw: RawRoute) -> Result<Route, ValueError> {

@@ -271,6 +271,16 @@ fn the_exposure_of_a_policy_lists_every_node_with_the_stack_tags() {
 }
 
 #[test]
+fn a_node_with_its_own_tags_carries_them_instead_of_the_stack_tags() {
+    let admin: TailnetTags = std::iter::once(TailnetTag::new("tag:admin").unwrap()).collect();
+    let nodes = TailnetNodes::new(vec![web("alpha").with_tags(admin.clone()), web("beta")]);
+    let policy = StackPolicy::new(nodes, tags(), StackState::Active);
+    let each = Exposure::of(&policy).unwrap().each();
+    assert_eq!(each[0].tags(), &admin);
+    assert_eq!(each[1].tags(), &tags());
+}
+
+#[test]
 fn a_policy_without_nodes_has_no_exposure() {
     assert_eq!(Exposure::of(&StackPolicy::default()), None);
 }

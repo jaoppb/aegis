@@ -17,7 +17,7 @@ use crate::outcome::Outcome;
 pub enum Misplaced {
     /// The stack is not an active stack of the host that declares a node with that hostname.
     NotPlaced,
-    /// The tags asked for are not exactly the tags of the stack.
+    /// The tags asked for are not exactly the tags of the node.
     WrongTags,
 }
 
@@ -26,7 +26,7 @@ impl fmt::Display for Misplaced {
         match self {
             Self::NotPlaced => formatter
                 .write_str("the desired state does not place a node of that name on this host"),
-            Self::WrongTags => formatter.write_str("the tags are not the tags of the stack"),
+            Self::WrongTags => formatter.write_str("the tags are not the tags of the node"),
         }
     }
 }
@@ -41,9 +41,11 @@ fn same_tags(asked: &TailnetTags, declared: &TailnetTags) -> bool {
     within(asked, declared) && within(declared, asked)
 }
 
-fn exposes(policy: &StackPolicy, node: &NodeLabel) -> bool {
-    let mut hostnames = policy.nodes().iter().map(TailnetNode::hostname);
-    hostnames.any(|hostname| hostname == node)
+fn declared<'policy>(
+    policy: &'policy StackPolicy,
+    node: &NodeLabel,
+) -> Option<&'policy TailnetNode> {
+    policy.nodes().iter().find(|found| found.hostname() == node)
 }
 
 /// The stack of `host` named `stack`, when the desired state has one.
@@ -74,7 +76,7 @@ pub fn knows_stack(state: &DesiredState, host: &HostName, stack: &StackName) -> 
 /// Check `request` of the agent of `host` against the desired state.
 ///
 /// The stack must exist under `host`, be active, declare a node named like the hostname and carry
-/// exactly the tags asked for.
+/// exactly the tags asked for, the node's own or else the stack's.
 ///
 /// # Errors
 ///
@@ -88,10 +90,10 @@ pub fn check_enrollment(
     let found = stack_of(state, host, request.stack()).ok_or(Misplaced::NotPlaced)?;
     let policy = found.policy();
     let active = policy.state() == StackState::Active;
-    (active && exposes(policy, request.node()))
-        .then_some(())
+    let node = declared(policy, request.node())
+        .filter(|_| active)
         .ok_or(Misplaced::NotPlaced)?;
-    same_tags(request.tags(), policy.tags())
+    same_tags(request.tags(), policy.effective_tags(node))
         .then_some(())
         .ok_or(Misplaced::WrongTags)
 }

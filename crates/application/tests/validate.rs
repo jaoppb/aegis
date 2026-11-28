@@ -607,7 +607,10 @@ fn one_node() -> Vec<TailnetNode> {
 
 #[test]
 fn a_stack_with_nodes_and_no_tags_is_a_violation() {
-    assert_eq!(tagged("", one_node()), vec![Problem::MissingTailnetTags]);
+    assert_eq!(
+        tagged("", one_node()),
+        vec![Problem::MissingTailnetTags { node: label("web") }]
+    );
 }
 
 #[test]
@@ -621,18 +624,18 @@ fn a_stack_without_a_node_needs_no_tags() {
 }
 
 #[test]
-fn a_reserved_role_tag_is_a_violation_once_for_every_stack_whatever_its_node_count() {
+fn a_reserved_role_tag_is_a_violation_once_for_every_node_that_carries_it() {
     let nodes = vec![routed("one", &[("/", "web")]), joined("two", &["web"])];
     let found = tagged("tag:app,tag:aegis-agent", nodes);
     assert!(found
         .iter()
-        .any(|problem| matches!(problem, Problem::ReservedTailnetTag { tag } if tag.as_str() == "tag:aegis-agent")));
+        .any(|problem| matches!(problem, Problem::ReservedTailnetTag { tag, .. } if tag.as_str() == "tag:aegis-agent")));
     assert_eq!(
         found
             .iter()
             .filter(|problem| matches!(problem, Problem::ReservedTailnetTag { .. }))
             .count(),
-        1
+        2
     );
 }
 
@@ -670,4 +673,55 @@ fn a_service_routed_and_joined_on_the_same_node_is_a_violation() {
         found.as_slice(),
         [Problem::RoutedServiceJoinsNode { .. }]
     ));
+}
+
+#[cfg(test)]
+fn node_tagged(node: TailnetNode, tags: &str) -> TailnetNode {
+    node.with_tags(TailnetTags::parse_list(tags).unwrap())
+}
+
+#[test]
+fn a_node_with_its_own_tags_needs_no_stack_tags() {
+    let nodes = vec![node_tagged(routed("web", &[("/", "web")]), "tag:web")];
+    assert!(tagged("", nodes).is_empty());
+}
+
+#[test]
+fn a_node_with_empty_tags_is_a_violation_even_when_the_stack_has_tags() {
+    let nodes = vec![node_tagged(routed("web", &[("/", "web")]), "")];
+    assert_eq!(
+        tagged("tag:app", nodes),
+        vec![Problem::EmptyNodeTags { node: label("web") }]
+    );
+}
+
+#[test]
+fn only_the_node_without_an_effective_tag_is_reported() {
+    let nodes = vec![
+        node_tagged(routed("one", &[("/", "web")]), "tag:web"),
+        routed("two", &[("/", "web")]),
+    ];
+    assert_eq!(
+        tagged("", nodes),
+        vec![Problem::MissingTailnetTags { node: label("two") }]
+    );
+}
+
+#[test]
+fn a_reserved_tag_on_a_node_is_reported_for_that_node_alone() {
+    let nodes = vec![
+        node_tagged(routed("one", &[("/", "web")]), "tag:aegis-controller"),
+        routed("two", &[("/", "web")]),
+    ];
+    let found = tagged("tag:app", nodes);
+    assert!(matches!(
+        found.as_slice(),
+        [Problem::ReservedTailnetTag { node, .. }] if node.as_str() == "one"
+    ));
+}
+
+#[test]
+fn a_reserved_stack_tag_a_node_replaces_is_not_reported() {
+    let nodes = vec![node_tagged(routed("web", &[("/", "web")]), "tag:web")];
+    assert!(tagged("tag:aegis-agent", nodes).is_empty());
 }
