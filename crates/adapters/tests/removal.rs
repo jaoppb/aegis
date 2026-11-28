@@ -457,6 +457,23 @@ fn only_the_nodes_no_other_live_stack_declares_are_removed() {
 }
 
 #[test]
+fn a_failing_node_deletion_stops_the_purge_before_the_next_node_and_the_volumes() {
+    runtime().block_on(async {
+        let files = tombstoned("firstfails", OLD_COMPOSE, PURGED_TWO_NODES).await;
+        let fake = Fake {
+            failing: Some("node"),
+            ..Fake::default()
+        };
+        let report = reconcile(&files, &fake, &FakeCompose::default()).await;
+        assert_eq!(fake.events(), ["down aegis-old", "node app"]);
+        assert!(matches!(
+            deployment(&report, "hosts/host/old"),
+            Deployment::Failed(_)
+        ));
+    });
+}
+
+#[test]
 fn a_tombstone_of_a_stack_that_exposes_nothing_removes_no_node() {
     runtime().block_on(async {
         let files = tombstoned("nonode", OLD_COMPOSE, PURGED).await;

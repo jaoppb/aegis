@@ -120,7 +120,7 @@ impl Exposure {
         &self.nodes
     }
 
-    /// Each node with the tags it carries, in the order `aegis.toml` lists them.
+    /// Each node with the tags it carries, sorted by hostname.
     #[must_use]
     pub fn each(&self) -> Vec<TaggedNode> {
         let nodes = self.nodes.iter();

@@ -9,7 +9,7 @@ use aegis_application::{
 use aegis_domain::{
     Access, Build, ComposeSource, ComposeSummary, ContainerPath, DeclaredPath, DesiredState,
     EnvFile, EnvFiles, Host, HostName, HostPath, Hosts, Mount, Mounts, NodeLabel, Port, Presence,
-    Problem, Rejection, Rejections, RepoPath, Route, RoutePath, Service, ServiceName,
+    Problem, Rejection, Rejections, RepoPath, Route, RoutePath, Service, ServiceName, ServiceNames,
     ServiceSource, Services, Stack, StackDefinition, StackIdentity, StackKind, StackName,
     StackPolicy, StackState, Stacks, TailnetNode, TailnetNodes, TailnetTags, Violations,
     VolumeName, Volumes,
@@ -645,4 +645,23 @@ fn reserved_role_tags_are_ignored_on_a_stack_without_a_tailnet_node() {
 fn every_reserved_role_tag_is_reported() {
     let found = tagged("tag:aegis-agent,tag:aegis-controller", one_node());
     assert_eq!(found.len(), 2);
+}
+
+#[test]
+fn a_service_routed_on_two_nodes_is_not_a_violation() {
+    let policy = with_nodes(vec![
+        routed("one", &[("/", "web")]),
+        routed("two", &[("/", "web")]),
+    ]);
+    assert!(problems_of(policy, plain(&["web"]), &[]).is_empty());
+}
+
+#[test]
+fn a_service_routed_and_joined_on_the_same_node_is_a_violation() {
+    let node = routed("web", &[("/", "app")]).with_services(ServiceNames::new(vec![name("app")]));
+    let found = problems_of(with_nodes(vec![node]), plain(&["app"]), &[]);
+    assert!(matches!(
+        found.as_slice(),
+        [Problem::RoutedServiceJoinsNode { .. }]
+    ));
 }

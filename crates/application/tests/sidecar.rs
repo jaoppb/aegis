@@ -274,3 +274,22 @@ fn the_exposure_of_a_policy_lists_every_node_with_the_stack_tags() {
 fn a_policy_without_nodes_has_no_exposure() {
     assert_eq!(Exposure::of(&StackPolicy::default()), None);
 }
+
+#[test]
+fn stripping_the_prefix_of_the_root_route_changes_nothing() {
+    let root = route("/", "ui", 80).with_handling(PathHandling::Strip);
+    let node = TailnetNode::new(label("app")).with_routes(Routes::new(vec![root]));
+    let kept = TailnetNode::new(label("app")).with_routes(Routes::new(vec![route("/", "ui", 80)]));
+    assert_eq!(spec(&node).caddyfile(), spec(&kept).caddyfile());
+}
+
+#[test]
+fn routes_with_paths_of_the_same_length_keep_the_order_they_were_listed_in() {
+    let routes = vec![route("/bb", "second", 2), route("/aa", "first", 1)];
+    let node = TailnetNode::new(label("app")).with_routes(Routes::new(routes));
+    let text = spec(&node).caddyfile().unwrap();
+    let text = text.as_str();
+    let second = text.find("second:2").unwrap();
+    let first = text.find("first:1").unwrap();
+    assert!(second < first, "{text}");
+}

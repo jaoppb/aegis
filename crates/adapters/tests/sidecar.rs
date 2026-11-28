@@ -374,6 +374,8 @@ fn a_node_that_has_joined_gets_no_key_while_a_new_one_of_the_same_stack_does() {
                 .contains("TS_AUTHKEY: \"${AEGIS_TS_AUTHKEY_BETA}\"")
         );
         assert!(!seen[0].override_text.contains("AEGIS_TS_AUTHKEY_ALPHA"));
+        let names: Vec<&str> = seen[0].keys.keys().map(String::as_str).collect();
+        assert_eq!(names, ["AEGIS_TS_AUTHKEY_BETA"]);
     });
 }
 

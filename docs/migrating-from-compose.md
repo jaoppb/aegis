@@ -110,7 +110,7 @@ Until you delete it, the old directory is the way back. To return a stack to han
 
 ## Removing a stack for good
 
-Deleting the directory only stops the stack. To wipe it, set `state = "purged"` in its `aegis.toml`, commit, and delete the directory in a later commit once the agent reports it purged. Purging deletes the stack's named volumes, its read-write absolute host paths and its tailnet node. Its path guard has limits: it crosses a filesystem mounted under a purged path and cannot see `driver_opts` bind devices or a volume another stack uses as `external`, so keep mount points and shared data out of a purged stack's volumes and paths ([agent.md](agent.md), "Known limits"). Check the paths before you commit: this is the one operation that deletes data. For a stack with `expose` or `node` Aegis calls `DELETE /v1/nodes/{hostname}` on the controller, whose OAuth client needs the `devices:core` scope.
+Deleting the directory only stops the stack. To wipe it, set `state = "purged"` in its `aegis.toml`, commit, and delete the directory in a later commit once the agent reports it purged. Purging deletes the stack's named volumes, its read-write absolute host paths and its tailnet nodes. Its path guard has limits: it crosses a filesystem mounted under a purged path and cannot see `driver_opts` bind devices or a volume another stack uses as `external`, so keep mount points and shared data out of a purged stack's volumes and paths ([agent.md](agent.md), "Known limits"). Check the paths before you commit: this is the one operation that deletes data. For each node of a stack (every key of `[nodes]`) Aegis calls `DELETE /v1/nodes/{hostname}` on the controller, whose OAuth client needs the `devices:core` scope.
 
 ## Controller routes
 

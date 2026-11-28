@@ -133,7 +133,7 @@ impl TailnetNode {
 }
 
 collection!(
-    /// The tailnet nodes of a stack, in the order `aegis.toml` lists them.
+    /// The tailnet nodes of a stack, sorted by hostname.
     TailnetNodes,
     TailnetNode
 );

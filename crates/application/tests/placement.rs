@@ -287,4 +287,30 @@ mod cases {
         let unknown = StackName::new("nothing").unwrap();
         assert_eq!(node_count(&several(), &name("h"), &unknown).get(), 1);
     }
+
+    fn two_node_stack(state: StackState) -> Stack {
+        let nodes = TailnetNodes::new(vec![web_node("a", "app"), web_node("b", "app")]);
+        stack("vault", StackPolicy::new(nodes, tags(&["tag:app"]), state))
+    }
+
+    #[test]
+    fn every_node_of_a_purged_stack_may_be_deleted() {
+        let gone = outcome(
+            vec![host("h", vec![two_node_stack(StackState::Purged)])],
+            vec![],
+        );
+        let may = |label: &str| purges_node(&gone, &name("h"), &NodeLabel::new(label).unwrap());
+        assert!(may("a") && may("b") && !may("c"));
+    }
+
+    #[test]
+    fn only_the_nodes_another_live_stack_declares_are_held() {
+        let other = stack("other", policy(Some("b"), &["tag:app"], StackState::Active));
+        let state = outcome(
+            vec![host("h", vec![two_node_stack(StackState::Purged), other])],
+            vec![],
+        );
+        let may = |label: &str| purges_node(&state, &name("h"), &NodeLabel::new(label).unwrap());
+        assert!(may("a") && !may("b"));
+    }
 }

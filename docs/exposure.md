@@ -43,7 +43,7 @@ routes = [
 ]
 ```
 
-A `path` is a literal prefix that starts with `/`: `/grafana` serves `/grafana` and everything below it, but not `/grafanax`. It has no wildcard or regular expression, no trailing `/` (but `/` itself is allowed), no `//`, `.` or `..` segment and only letters, digits and `-_.~/`. Two routes of a node may not have the same path. The most specific prefix wins, so `/api/v2` is tried before `/api`. A route for `/` is the catch-all for every path no other route took; without one, those paths get `404`. By default the service sees the whole path (Grafana with `serve_from_sub_path` wants `/grafana/...`); with `strip_prefix = true` it sees the path without the prefix (Prometheus with `--web.route-prefix=/`).
+A `path` is a literal prefix that starts with `/`: `/grafana` serves `/grafana` and everything below it, but not `/grafanax`. It has no wildcard or regular expression, no trailing `/` (but `/` itself is allowed), no `//`, `.` or `..` segment and only letters, digits and `-_.~/`. Two routes of a node may not have the same path. The most specific prefix wins, so `/api/v2` is tried before `/api`. A route for `/` is the catch-all for every path no other route took; without one, those paths get `404`. By default the service sees the whole path (Grafana with `serve_from_sub_path` wants `/grafana/...`); with `strip_prefix = true` it sees the path without the prefix (Prometheus with `--web.route-prefix=/`). On the `/` route `strip_prefix` changes nothing.
 
 ### Several hostnames in one stack
 
@@ -79,7 +79,12 @@ The `expose` and `node` keys are gone; `aegis validate` reports them as unknown 
 | `expose = { service = "vaultwarden", port = 80 }` | `[nodes.vaultwarden]` with `routes = [{ service = "vaultwarden", port = 80 }]` |
 | `node = { service = "sharefile" }` | `[nodes.sharefile]` with `services = ["sharefile"]` |
 
-The hostname used to be the service's name; it is now the key, so write the old service name to keep the hostname and the node. The names of what Aegis injects changed too: they carry the hostname, so a stack that runs under the old names will find an empty state volume and mint a new node on its next deploy; delete the old node (and the old `tailscale-state` volume once you no longer need it) as for any migration ([migrating-from-compose.md](migrating-from-compose.md)).
+The hostname used to be the service's name; it is now the key, so write the old service name as the key to keep the hostname. The names of what Aegis injects changed too: they carry the hostname, so a stack that runs under the old names finds an empty state volume and mints a new node on its next deploy, and the agent does not remove the old `tailscale` and `caddy` containers, which keep the old node online (the new one would join as `<hostname>-1`). Migrate in this order:
+
+1. Stop and remove the old containers of the stack, for example `docker compose -p aegis-<stack> rm -sf tailscale caddy`.
+2. Delete the old node in the Tailscale admin console and check the name is free.
+3. Merge the change and let Aegis deploy; it mints the new node.
+4. Remove the old volume `aegis-<stack>_tailscale-state` once you no longer need it.
 
 ## What the agent adds
 
@@ -111,7 +116,7 @@ For each node the agent adds a compose override (merged after the stack's own `c
 
 ## Rules
 
-A stack with at least one node must list at least one entry in `tailnet_tags`, because Tailscale OAuth clients mint only tagged keys, and may not list `tag:aegis-controller` or `tag:aegis-agent`, which are reserved for Aegis itself. A stack with no node has none of this, and its `tailnet_tags` are ignored. Otherwise the stack is rejected as invalid, by `aegis validate` and by the controller's load, instead of failing at enrollment. Validation also rejects:
+A stack with at least one node must list at least one entry in `tailnet_tags`, because Tailscale OAuth clients mint only tagged keys, and may not list `tag:aegis-controller` or `tag:aegis-agent`, which are reserved for Aegis itself. A stack that breaks this is rejected as invalid, by `aegis validate` and by the controller's load, instead of failing at enrollment. A stack with no node has none of this, and its `tailnet_tags` are ignored. Validation also rejects:
 
 - a service named in `routes` or `services` that `compose.yaml` does not define;
 - a node with neither `routes` nor `services`, and two routes of a node with the same path;
@@ -135,7 +140,7 @@ For each node of each stack, one after the other, the agent looks into the node'
 
 The controller mints only for a stack the desired state places on the calling host: the stack must exist under `hosts/<host>/`, not be `purged` and declare a node whose key is the hostname, and the tags must be exactly the stack's `tailnet_tags` (an extra or a missing tag is refused). `AEGIS_ENROLL_TAGS` stays a ceiling on top. Until a commit has loaded, the controller answers `503`: it cannot tell yet, and that is not a refusal.
 
-Keys are limited: 3 per node of a stack of a host (the stack's limit is `AEGIS_MINT_PER_STACK` times the number of nodes it declares, so every node of a first deploy can mint and keeps its own retries), 20 per host and 50 in total over one hour, counted once a request that would mint (`"state":"empty"`) passes the desired-state check, even if the tag ceiling or Tailscale then refuses it. Change them with `AEGIS_MINT_PER_STACK`, `AEGIS_MINT_PER_HOST`, `AEGIS_MINT_TOTAL` and `AEGIS_MINT_WINDOW_SECS` ([controller.md](controller.md)). The counts live in memory and start again when the controller restarts. A refusal for the desired state or for the key limit shows in `GET /v1/fleet` as `refusals`.
+Keys are limited: 3 times the number of nodes the stack declares per stack of a host (`AEGIS_MINT_PER_STACK` times the node count, shared by its nodes, so a first deploy can mint every node), 20 per host and 50 in total over one hour, counted once a request that would mint (`"state":"empty"`) passes the desired-state check, even if the tag ceiling or Tailscale then refuses it. Change them with `AEGIS_MINT_PER_STACK`, `AEGIS_MINT_PER_HOST`, `AEGIS_MINT_TOTAL` and `AEGIS_MINT_WINDOW_SECS` ([controller.md](controller.md)). The counts live in memory and start again when the controller restarts. A refusal for the desired state or for the key limit shows in `GET /v1/fleet` as `refusals`.
 
 | Status | Meaning |
 |--------|---------|
