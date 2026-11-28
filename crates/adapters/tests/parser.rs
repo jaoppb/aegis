@@ -128,7 +128,11 @@ fn the_state_is_read() {
 }
 
 fn rejected_at(text: &str, needle: &str) -> bool {
-    matches!(policy::parse(text), Err(ParseError::InvalidAt { reason, .. }) if reason.contains(needle))
+    matches!(
+        policy::parse(text),
+        Err(ParseError::InvalidAt { reason, .. } | ParseError::InvalidValue { reason, .. })
+            if reason.contains(needle)
+    )
 }
 
 fn is_hint(text: &str, old: &str, new: &str) -> bool {
@@ -481,7 +485,9 @@ fn an_invalid_value_is_an_error_without_a_hint() {
         assert!(
             matches!(
                 policy::parse(text),
-                Err(ParseError::Invalid(_) | ParseError::InvalidAt { .. })
+                Err(ParseError::Invalid(_)
+                    | ParseError::InvalidAt { .. }
+                    | ParseError::InvalidValue { .. })
             ),
             "{text}"
         );

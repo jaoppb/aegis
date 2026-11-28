@@ -25,6 +25,15 @@ pub enum ParseError {
         /// Where the `version` key is, when known.
         line: Option<Line>,
     },
+    /// A value is rejected, with the key path it sits at and its line when known.
+    InvalidValue {
+        /// The key path from the top of the file, such as `nodes.sharefile.join[0]`.
+        path: String,
+        /// What was wrong.
+        reason: String,
+        /// Where the value is, when known.
+        line: Option<Line>,
+    },
     /// The file is malformed or holds an invalid value.
     Invalid(String),
     /// The file is malformed at a known line.
@@ -46,6 +55,7 @@ impl fmt::Display for ParseError {
                 formatter,
                 "unsupported version {found}: supported versions are {supported}"
             ),
+            Self::InvalidValue { path, reason, .. } => write!(formatter, "{path}: {reason}"),
             Self::Invalid(reason) | Self::InvalidAt { reason, .. } => formatter.write_str(reason),
         }
     }
