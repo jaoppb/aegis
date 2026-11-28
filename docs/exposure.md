@@ -52,7 +52,7 @@ state = "purged"   # "active" (the default) or "purged", the tombstone
 policy = "manual"  # the only value in v0.1.0, and the default
 ```
 
-A file may start with `version = 1`, the version of this format. The key is optional and a missing one means `1`; any other value (`0`, `2`, `"1"`) is an error that names the supported versions, so a later breaking change fails loudly on an older binary instead of being misread:
+A file may start with `version = 1`, the version of this format (only at the top level: inside a table it is an unknown key). The key is optional and a missing one means `1`; any other value (`0`, `2`, `"1"`) is an error that names the supported versions, so a later breaking change fails loudly on an older binary instead of being misread:
 
 ```toml
 version = 1        # optional, absent means 1

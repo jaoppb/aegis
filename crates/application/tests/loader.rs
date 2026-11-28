@@ -7,8 +7,8 @@ use aegis_application::{
     StackParser, load_desired_state,
 };
 use aegis_domain::{
-    ComposeSummary, DesiredState, Problem, RepoPath, StackKind, StackPolicy, StackState, Stacks,
-    TailnetNodes, TailnetTags, UpdatePolicy, ValueError,
+    ComposeSummary, DesiredState, Line, Problem, RepoPath, StackKind, StackPolicy, StackState,
+    Stacks, TailnetNodes, TailnetTags, UpdatePolicy, ValueError,
 };
 
 struct MemoryRepo {
@@ -69,6 +69,11 @@ fn fake_policy(text: &str) -> Result<StackPolicy, ParseError> {
             old: "tailnet_tags".to_owned(),
             new: "`tags`".to_owned(),
             line: None,
+        }),
+        "version" => Err(ParseError::UnsupportedVersion {
+            found: "2".to_owned(),
+            supported: "1".to_owned(),
+            line: Line::new(3),
         }),
         "garbage" => Err(ParseError::Invalid("bad toml".to_owned())),
         "purged" => Ok(StackPolicy::new(
@@ -239,6 +244,20 @@ fn the_violation_names_the_policy_file() {
     assert_eq!(
         violation.location().path().as_str(),
         "hosts/host/stack/aegis.toml"
+    );
+}
+
+#[test]
+fn an_unsupported_version_is_reported_at_the_line_of_its_key() {
+    let files = [
+        ("hosts/host/stack/compose.yaml", ""),
+        ("hosts/host/stack/aegis.toml", "version"),
+    ];
+    let outcome = load(&files);
+    let violation = &outcome.rejected().as_slice()[0].violations().as_slice()[0];
+    assert_eq!(
+        violation.location().to_string(),
+        "hosts/host/stack/aegis.toml:3"
     );
 }
 
