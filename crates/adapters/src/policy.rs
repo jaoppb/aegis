@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use aegis_application::ParseError;
 use aegis_domain::{
-    Line, NodeLabel, PathHandling, Port, Route, RoutePath, Routes, ServiceName, ServiceNames,
-    StackPolicy, StackState, TailnetNode, TailnetNodes, TailnetTag, TailnetTags, UpdatePolicy,
-    ValueError,
+    KeyPath, Line, NodeLabel, PathHandling, Place, Port, Route, RoutePath, Routes, ServiceName,
+    ServiceNames, StackPolicy, StackState, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
+    UpdatePolicy, ValueError,
 };
 use serde::Deserialize;
 use serde_path_to_error::Segment;
@@ -64,7 +64,7 @@ struct RawPolicy {
 #[serde(deny_unknown_fields)]
 struct RawNode {
     tags: Option<Vec<Spanned<String>>>,
-    routes: Option<Vec<RawRoute>>,
+    routes: Option<Vec<Spanned<RawRoute>>>,
     join: Option<Vec<Spanned<String>>>,
 }
 
@@ -163,8 +163,8 @@ fn shaped(text: &str, error: &serde_path_to_error::Error<toml::de::Error>) -> Pa
     }
     let line = inner.span().and_then(|span| line_at(text, span.start));
     match (steps.pop(), line) {
-        (Some(path), _) if !path.0.is_empty() => ParseError::InvalidValue {
-            path: path.0,
+        (Some(path), _) if path != KeyPath::root() => ParseError::InvalidValue {
+            path: path.to_string(),
             reason,
             line,
         },
@@ -258,30 +258,6 @@ impl Site {
     }
 }
 
-/// The dotted path of a key from the top of the file, such as `nodes.sharefile.join[0]`.
-#[derive(Clone)]
-struct KeyPath(String);
-
-impl KeyPath {
-    const fn root() -> Self {
-        Self(String::new())
-    }
-
-    fn key(&self, name: &str) -> Self {
-        let parts = [self.0.as_str(), name].into_iter();
-        Self(
-            parts
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join("."),
-        )
-    }
-
-    fn index(&self, position: usize) -> Self {
-        Self(format!("{}[{position}]", self.0))
-    }
-}
-
 /// Turns the raw structs into a policy, blaming a rejected value on its place in the text.
 struct Reader<'text> {
     text: &'text str,
@@ -289,9 +265,9 @@ struct Reader<'text> {
 }
 
 impl Reader<'_> {
-    fn check<T>(&self, site: Site, result: Result<T, ValueError>) -> Result<T, ParseError> {
+    fn check<T>(&self, site: &Site, result: Result<T, ValueError>) -> Result<T, ParseError> {
         result.map_err(|error| ParseError::InvalidValue {
-            path: site.path.0,
+            path: site.path.to_string(),
             reason: error.to_string(),
             line: line_at(self.text, site.start),
         })
@@ -318,7 +294,7 @@ impl Reader<'_> {
 
     fn tag(&self, path: KeyPath, name: Spanned<String>) -> Result<TailnetTag, ParseError> {
         let site = Site::of(path, &name);
-        self.check(site, TailnetTag::new(name.into_inner()))
+        self.check(&site, TailnetTag::new(name.into_inner()))
     }
 
     fn services(
@@ -334,50 +310,59 @@ impl Reader<'_> {
 
     fn service(&self, path: KeyPath, name: Spanned<String>) -> Result<ServiceName, ParseError> {
         let site = Site::of(path, &name);
-        self.check(site, ServiceName::new(name.into_inner()))
+        self.check(&site, ServiceName::new(name.into_inner()))
     }
 
     fn node(&self, hostname: &str, raw: RawNode) -> Result<TailnetNode, ParseError> {
         let path = KeyPath::root().key("nodes").key(hostname);
+        let start = self.starts.get(hostname).copied().unwrap_or_default();
         let site = Site {
             path: path.clone(),
-            start: self.starts.get(hostname).copied().unwrap_or_default(),
+            start,
         };
-        let label = self.check(site, NodeLabel::new(hostname))?;
+        let label = self.check(&site, NodeLabel::new(hostname))?;
         let routes = self.routes(&path.key("routes"), raw.routes.unwrap_or_default())?;
         let join = self.services(&path.key("join"), raw.join.unwrap_or_default())?;
-        let node = TailnetNode::new(label).with_routes(routes).with_join(join);
+        let place = Place::new(line_at(self.text, start));
+        let node = TailnetNode::new(label)
+            .with_routes(routes)
+            .with_join(join)
+            .at(place);
         match raw.tags {
             Some(names) => Ok(node.with_tags(self.tags(&path.key("tags"), names)?)),
             None => Ok(node),
         }
     }
 
-    fn routes(&self, path: &KeyPath, raw: Vec<RawRoute>) -> Result<Routes, ParseError> {
+    fn routes(&self, path: &KeyPath, raw: Vec<Spanned<RawRoute>>) -> Result<Routes, ParseError> {
         let routes = raw.into_iter().enumerate();
         routes
             .map(|(position, route)| self.route(&path.index(position), route))
             .collect()
     }
 
-    fn route(&self, path: &KeyPath, raw: RawRoute) -> Result<Route, ParseError> {
+    fn route(&self, path: &KeyPath, written: Spanned<RawRoute>) -> Result<Route, ParseError> {
+        let place = Place::new(line_at(self.text, written.span().start));
+        let raw = written.into_inner();
         let route_path = match raw.path {
             Some(written) => self.route_path(path.key("path"), written)?,
             None => self.default_path(path)?,
         };
         let service = self.service(path.key("service"), raw.service)?;
         let port = Site::of(path.key("port"), &raw.port);
-        let port = self.check(port, Port::new(raw.port.into_inner()))?;
+        let port = self.check(&port, Port::new(raw.port.into_inner()))?;
         let handling = match raw.strip_prefix {
             Some(true) => PathHandling::Strip,
             Some(false) | None => PathHandling::Keep,
         };
-        Ok(Route::new(route_path, service, port).with_handling(handling))
+        Ok(Route::new(route_path, service, port)
+            .with_handling(handling)
+            .at(place))
     }
 
     fn route_path(&self, path: KeyPath, written: Spanned<String>) -> Result<RoutePath, ParseError> {
         let site = Site::of(path, &written);
-        self.check(site, RoutePath::new(written.into_inner()))
+        self.check(&site, RoutePath::new(written.into_inner()))
     }
 
     fn default_path(&self, path: &KeyPath) -> Result<RoutePath, ParseError> {
@@ -385,7 +370,7 @@ impl Reader<'_> {
             path: path.clone(),
             start: 0,
         };
-        self.check(site, RoutePath::new("/".to_owned()))
+        self.check(&site, RoutePath::new("/".to_owned()))
     }
 }
 

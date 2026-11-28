@@ -2,8 +2,8 @@
 
 use aegis_domain::{
     Access, AegisRole, Build, DeclaredPath, DesiredState, EnvFile, FileReference, FileRole, Host,
-    Hosts, Line, Location, Mount, Networking, Presence, Problem, ReferenceKind, Rejection,
-    Rejections, RepoPath, Route, RoutePath, Service, ServiceName, Stack, Stacks, TailnetNode,
+    Hosts, KeyPath, Line, Location, Mount, Networking, Place, Presence, Problem, ReferenceKind,
+    Rejection, Rejections, RepoPath, Route, Service, ServiceName, Stack, Stacks, TailnetNode,
     TailnetTag, ValueError, Violation, Violations, VolumeName,
 };
 
@@ -137,7 +137,7 @@ fn node_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
         let problem = Problem::EmptyNode {
             node: node.hostname().clone(),
         };
-        found.push(context.policy_violation(problem));
+        found.push(context.policy_violation_at(problem, node.place()));
     }
     found.extend(tag_violations(context, node));
     found.extend(duplicate_paths(context, node));
@@ -148,33 +148,76 @@ fn node_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
 
 /// Two routes of a node that serve the same path.
 fn duplicate_paths(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
-    let paths: Vec<&RoutePath> = node.routes().iter().map(Route::path).collect();
-    let repeated = |(position, path): &(usize, &&RoutePath)| {
-        paths.iter().take(*position).any(|earlier| earlier == *path)
+    let routes: Vec<&Route> = node.routes().iter().collect();
+    let repeated = |(position, route): &(usize, &&Route)| {
+        let earlier = routes.iter().take(*position);
+        earlier
+            .into_iter()
+            .any(|before| before.path() == route.path())
     };
-    let problem = |path: &RoutePath| Problem::DuplicateRoutePath {
-        node: node.hostname().clone(),
-        path: path.clone(),
+    let violation = |(position, route): (usize, &&Route)| {
+        let key = node_key(node).key("routes").index(position).key("path");
+        let problem = Problem::DuplicateRoutePath {
+            node: node.hostname().clone(),
+            path: route.path().clone(),
+            key,
+        };
+        context.policy_violation_at(problem, route.place())
     };
-    let later = paths.iter().enumerate().filter(repeated);
-    later
-        .map(|(_, path)| context.policy_violation(problem(path)))
-        .collect()
+    let later = routes.iter().enumerate().filter(repeated);
+    later.map(violation).collect()
+}
+
+/// The key path of a node's table.
+fn node_key(node: &TailnetNode) -> KeyPath {
+    KeyPath::root().key("nodes").key(node.hostname().as_str())
+}
+
+/// A service a node names, where it names it and the line to blame.
+struct Named<'node> {
+    service: &'node ServiceName,
+    key: KeyPath,
+    place: Place,
+}
+
+/// The services a node routes to, then the ones that join it.
+fn named_services(node: &TailnetNode) -> Vec<Named<'_>> {
+    let base = node_key(node);
+    let routed = node
+        .routes()
+        .iter()
+        .enumerate()
+        .map(|(position, route)| Named {
+            service: route.service(),
+            key: base.key("routes").index(position).key("service"),
+            place: route.place(),
+        });
+    let joined = node
+        .join()
+        .iter()
+        .enumerate()
+        .map(|(position, service)| Named {
+            service,
+            key: base.key("join").index(position),
+            place: node.place(),
+        });
+    routed.chain(joined).collect()
 }
 
 /// Every service a node routes to or joins must be in the compose file.
 fn unknown_services(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
     let known = context.stack.compose().services();
-    let routed = node.routes().iter().map(Route::service);
-    let named = routed.chain(node.join());
-    let missing = named.filter(|name| known.iter().all(|service| service.name() != *name));
-    let problem = |service: &ServiceName| Problem::UnknownNodeService {
-        node: node.hostname().clone(),
-        service: service.clone(),
+    let named = named_services(node).into_iter();
+    let missing = named.filter(|name| known.iter().all(|service| service.name() != name.service));
+    let violation = |name: Named<'_>| {
+        let problem = Problem::UnknownNodeService {
+            node: node.hostname().clone(),
+            service: name.service.clone(),
+            key: name.key,
+        };
+        context.policy_violation_at(problem, name.place)
     };
-    missing
-        .map(|service| context.policy_violation(problem(service)))
-        .collect()
+    missing.map(violation).collect()
 }
 
 /// A service that joins a node's namespace and sets a network of its own.
@@ -236,7 +279,7 @@ fn tag_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
             Some(_) => Problem::EmptyNodeTags { node: hostname },
             None => Problem::MissingTailnetTags { node: hostname },
         };
-        return vec![context.policy_violation(problem)];
+        return vec![context.policy_violation_at(problem, node.place())];
     }
     let reserved = tags.iter().filter(|tag| AegisRole::is_role_tag(tag));
     let problem = |tag: &TailnetTag| Problem::ReservedTailnetTag {
@@ -244,7 +287,7 @@ fn tag_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
         tag: tag.clone(),
     };
     reserved
-        .map(|tag| context.policy_violation(problem(tag)))
+        .map(|tag| context.policy_violation_at(problem(tag), node.place()))
         .collect()
 }
 
@@ -276,8 +319,12 @@ fn reserved_volumes(context: &Context<'_>) -> Vec<Violation> {
 
 impl Context<'_> {
     fn policy_violation(&self, problem: Problem) -> Violation {
+        self.policy_violation_at(problem, Place::new(None))
+    }
+
+    fn policy_violation_at(&self, problem: Problem, place: Place) -> Violation {
         let file = self.dir.listed(POLICY_FILE);
-        Violation::new(Location::file(file), problem)
+        Violation::new(Location::file(file).at(place.line()), problem)
     }
 
     fn violation(&self, needle: &str, problem: Problem) -> Violation {

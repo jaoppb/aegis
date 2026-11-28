@@ -525,6 +525,69 @@ impl fmt::Display for Line {
     }
 }
 
+/// Where a value was written in a file, when that is known. It is never part of equality, so a
+/// value read from a file equals the same value built in code.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Place(Option<Line>);
+
+impl Place {
+    /// A value written at `line`, or nowhere known when `line` is `None`.
+    #[must_use]
+    pub const fn new(line: Option<Line>) -> Self {
+        Self(line)
+    }
+
+    /// The line, when it is known.
+    #[must_use]
+    pub const fn line(self) -> Option<Line> {
+        self.0
+    }
+}
+
+impl PartialEq for Place {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Place {}
+
+/// The dotted path of a key from the top of a file, such as `nodes.sharefile.join[0]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyPath(String);
+
+impl KeyPath {
+    /// The top of the file.
+    #[must_use]
+    pub const fn root() -> Self {
+        Self(String::new())
+    }
+
+    /// The key `name` of the table or inline table at this path.
+    #[must_use]
+    pub fn key(&self, name: &str) -> Self {
+        let parts = [self.0.as_str(), name].into_iter();
+        Self(
+            parts
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("."),
+        )
+    }
+
+    /// The element at `position`, counting from 0, of the array at this path.
+    #[must_use]
+    pub fn index(&self, position: usize) -> Self {
+        Self(format!("{}[{position}]", self.0))
+    }
+}
+
+impl fmt::Display for KeyPath {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
 /// A non-zero TCP port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Port(NonZeroU16);
@@ -696,6 +759,20 @@ mod tests {
         assert_eq!(Line::of(shared, "postgres"), Line::new(4));
         assert_eq!(Line::of("a", "z"), None);
         assert_eq!(Line::new(0), None);
+    }
+
+    #[test]
+    fn a_place_never_changes_equality() {
+        assert_eq!(Place::new(Line::new(3)), Place::new(None));
+        assert_eq!(Place::new(Line::new(3)).line(), Line::new(3));
+    }
+
+    #[test]
+    fn a_key_path_names_keys_and_elements_from_the_top() {
+        let path = KeyPath::root().key("nodes").key("web").key("join").index(1);
+        assert_eq!(path.to_string(), "nodes.web.join[1]");
+        assert_eq!(KeyPath::root().key("tags").to_string(), "tags");
+        assert_eq!(KeyPath::root().to_string(), "");
     }
 
     #[test]

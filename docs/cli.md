@@ -48,6 +48,27 @@ invalid hosts/jao-server/broken
 
 A clean checkout prints `ok: <n> stacks`.
 
+Every error of an `aegis.toml` is printed as `<file>:<line>: <key path>: <reason>`. The line and the key path are left out when none is known, as with a file that cannot be read:
+
+```text
+invalid hosts/jao-server/sharefile
+  hosts/jao-server/sharefile/aegis.toml:6: nodes.sharefile.join[0]: service `nfs` is not defined in compose.yaml
+invalid hosts/jao-server/monitoring
+  hosts/jao-server/monitoring/aegis.toml:4: invalid aegis.toml: `tailnet_tags` is renamed to `tags`
+  hosts/jao-server/monitoring/aegis.toml:9: invalid aegis.toml: nodes.monitoring.routes[1].port: port must not be zero
+```
+
+| Error | Line | Key path |
+|-------|------|----------|
+| TOML syntax | the line of the syntax error | none |
+| Unknown field or wrong type | the line of the field or value | the table that holds the field, or the path of the value, such as `nodes.monitoring.routes[0].port` |
+| Renamed key | the old key | the old and the new key, in the text |
+| Invalid value (a hostname, tag, service, path or port) | the line of the value | its path, such as `tags[1]` |
+| A service missing from `compose.yaml` | the node's table for `join`, the route's line for `routes` | `nodes.<hostname>.join[<n>]` or `nodes.<hostname>.routes[<n>].service` |
+| Two routes for one path | the later route | `nodes.<hostname>.routes[<n>].path` |
+
+Array elements count from 0. `aegis status`, the controller's load and the agent's report carry the same text for a rejected stack.
+
 ## `aegis status`
 
 ```text

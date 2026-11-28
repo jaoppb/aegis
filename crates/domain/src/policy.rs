@@ -1,6 +1,8 @@
 //! The per-stack policy declared in an optional `aegis.toml`.
 
-use crate::value::{NodeLabel, Port, RoutePath, ServiceName, TailnetTag, ValueError, collection};
+use crate::value::{
+    NodeLabel, Place, Port, RoutePath, ServiceName, TailnetTag, ValueError, collection,
+};
 
 /// Whether a route removes its path prefix before it proxies the request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,13 +13,20 @@ pub enum PathHandling {
     Strip,
 }
 
+/// The service and port a route proxies to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Target {
+    service: ServiceName,
+    port: Port,
+}
+
 /// One HTTPS path of a node, proxied to a service and port by Caddy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
     path: RoutePath,
-    service: ServiceName,
-    port: Port,
+    target: Target,
     handling: PathHandling,
+    place: Place,
 }
 
 impl Route {
@@ -26,10 +35,22 @@ impl Route {
     pub const fn new(path: RoutePath, service: ServiceName, port: Port) -> Self {
         Self {
             path,
-            service,
-            port,
+            target: Target { service, port },
             handling: PathHandling::Keep,
+            place: Place::new(None),
         }
+    }
+
+    /// The same route written at `place`.
+    #[must_use]
+    pub fn at(self, place: Place) -> Self {
+        Self { place, ..self }
+    }
+
+    /// Where the route is written, when known.
+    #[must_use]
+    pub const fn place(&self) -> Place {
+        self.place
     }
 
     /// The same route with `handling` for the prefix.
@@ -47,13 +68,13 @@ impl Route {
     /// The compose service the route proxies to.
     #[must_use]
     pub const fn service(&self) -> &ServiceName {
-        &self.service
+        &self.target.service
     }
 
     /// The port the service listens on.
     #[must_use]
     pub const fn port(&self) -> Port {
-        self.port
+        self.target.port
     }
 
     /// Whether the prefix is removed before proxying.
@@ -80,9 +101,16 @@ collection!(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TailnetNode {
     hostname: NodeLabel,
+    serves: Serves,
+    tags: Option<TailnetTags>,
+    place: Place,
+}
+
+/// What a node serves: HTTPS routes and joined services.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Serves {
     routes: Routes,
     join: ServiceNames,
-    tags: Option<TailnetTags>,
 }
 
 impl TailnetNode {
@@ -91,10 +119,25 @@ impl TailnetNode {
     pub fn new(hostname: NodeLabel) -> Self {
         Self {
             hostname,
-            routes: Routes::default(),
-            join: ServiceNames::default(),
+            serves: Serves {
+                routes: Routes::default(),
+                join: ServiceNames::default(),
+            },
             tags: None,
+            place: Place::new(None),
         }
+    }
+
+    /// The same node written at `place`.
+    #[must_use]
+    pub fn at(self, place: Place) -> Self {
+        Self { place, ..self }
+    }
+
+    /// Where the node's table is written, when known.
+    #[must_use]
+    pub const fn place(&self) -> Place {
+        self.place
     }
 
     /// The same node with its own `tags`, which replace the stack's instead of adding to them.
@@ -109,13 +152,21 @@ impl TailnetNode {
     /// The same node that serves `routes` over HTTPS.
     #[must_use]
     pub fn with_routes(self, routes: Routes) -> Self {
-        Self { routes, ..self }
+        let serves = Serves {
+            routes,
+            ..self.serves
+        };
+        Self { serves, ..self }
     }
 
     /// The same node that `services` join, to serve raw TCP and UDP.
     #[must_use]
     pub fn with_join(self, join: ServiceNames) -> Self {
-        Self { join, ..self }
+        let serves = Serves {
+            join,
+            ..self.serves
+        };
+        Self { serves, ..self }
     }
 
     /// The hostname of the node, a DNS label.
@@ -127,13 +178,13 @@ impl TailnetNode {
     /// The HTTPS routes.
     #[must_use]
     pub const fn routes(&self) -> &Routes {
-        &self.routes
+        &self.serves.routes
     }
 
     /// The services that join the node's network namespace.
     #[must_use]
     pub const fn join(&self) -> &ServiceNames {
-        &self.join
+        &self.serves.join
     }
 
     /// The tags the node sets itself, `None` when it inherits the stack's.
@@ -157,7 +208,7 @@ impl TailnetNode {
     /// Whether the node has neither a route nor a service.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.routes.is_empty() && self.join.is_empty()
+        self.serves.routes.is_empty() && self.serves.join.is_empty()
     }
 }
 

@@ -428,8 +428,9 @@ fn a_route_to_a_service_the_compose_file_lacks_is_a_violation() {
     let found = problems_of(policy, plain(&["web"]), &[]);
     assert!(matches!(
         found.as_slice(),
-        [Problem::UnknownNodeService { node, service }]
+        [Problem::UnknownNodeService { node, service, key }]
             if node.as_str() == "web" && service.as_str() == "api"
+                && key.to_string() == "nodes.web.routes[0].service"
     ));
 }
 

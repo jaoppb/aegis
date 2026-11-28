@@ -75,6 +75,11 @@ fn fake_policy(text: &str) -> Result<StackPolicy, ParseError> {
             supported: "1".to_owned(),
             line: Line::new(3),
         }),
+        "value" => Err(ParseError::InvalidValue {
+            path: "nodes.web.join[0]".to_owned(),
+            reason: "bad".to_owned(),
+            line: Line::new(4),
+        }),
         "garbage" => Err(ParseError::Invalid("bad toml".to_owned())),
         "purged" => Ok(StackPolicy::new(
             TailnetNodes::default(),
@@ -258,6 +263,20 @@ fn an_unsupported_version_is_reported_at_the_line_of_its_key() {
     assert_eq!(
         violation.location().to_string(),
         "hosts/host/stack/aegis.toml:3"
+    );
+}
+
+#[test]
+fn a_rejected_value_is_reported_with_its_line_and_key_path() {
+    let files = [
+        ("hosts/host/stack/compose.yaml", ""),
+        ("hosts/host/stack/aegis.toml", "value"),
+    ];
+    let outcome = load(&files);
+    let violation = &outcome.rejected().as_slice()[0].violations().as_slice()[0];
+    assert_eq!(
+        violation.to_string(),
+        "hosts/host/stack/aegis.toml:4: invalid aegis.toml: nodes.web.join[0]: bad"
     );
 }
 
