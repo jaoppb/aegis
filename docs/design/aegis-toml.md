@@ -53,7 +53,7 @@ A node has `routes`, `join` or both, and at least one of them (unchanged from #9
 
 ### Errors
 
-Every parse and validation error names the stack's file and, when one is known, the line and the key path (the table below says which error carries what):
+Every parse and validation error names the stack's file and, when one is known, the line and, for most errors, the key path (the table below says which error carries what):
 
 ```text
 hosts/jao-server/sharefile/aegis.toml:4: nodes.sharefile.join[0]: service `nfs` is not defined in compose.yaml
@@ -66,19 +66,22 @@ hosts/jao-server/monitoring/aegis.toml:5: invalid aegis.toml: nodes.Monitoring: 
 Mechanism, in one parse and two steps, so the raw structs stay within the four-field limit of `AGENTS.md` (`struct-fields` counts adapter wire structs, and `#[serde(flatten)]` cannot be combined with `deny_unknown_fields`):
 
 1. The text is parsed once into a span-carrying `toml::de::DeTable` (public in `toml` 1.2.3; its `Deserializer` accepts a `Spanned<DeTable>`). The adapter looks up the legacy keys (`tailnet_tags`, top-level `state` and `update`, node-level `services`, and the long-gone `expose` and `node`) and reads `version`, then removes them from the table. A legacy key becomes `ParseError::Renamed { old, new, line }`, whose message names the new key; for `expose` and `node` it names `[nodes.<hostname>]` and points at the ordered steps in [exposure.md](../exposure.md#moving-from-expose-and-node), because a naive edit of those mints a duplicate node. Follow-up 1 keeps that heading (and so its anchor) and changes the table row there to `join`.
-2. What is left is deserialized through that table into strict structs with `deny_unknown_fields`: `RawPolicy` has four fields (`tags`, `nodes`, `lifecycle`, `updates`), `RawNode` and `RawRoute` at most four. Every validated field is a `toml::Spanned<_>`, and a node's map key is a `Spanned<String>`, so a `ValueError` raised afterwards (`NodeLabel`, `RoutePath`, `ServiceName`, `TailnetTag`) still has a line. For a value inside an array (a bad tag in `tags = [...]`) the line is the element's. A serde error such as an unknown field may carry no line when raised through a `DeTable` `Deserializer` (it keeps no source text), so issue 3 obtains that line separately (from the `Spanned` key), and until then it reports the file and serde's text only.
+2. What is left is deserialized through that table into strict structs with `deny_unknown_fields`: `RawPolicy` has four fields (`tags`, `nodes`, `lifecycle`, `updates`), `RawNode` and `RawRoute` at most four. Every validated field is a `toml::Spanned<_>`, and the reader keeps the start of each node's key, so a `ValueError` raised afterwards (`NodeLabel`, `RoutePath`, `ServiceName`, `TailnetTag`) still has a line. For a value inside an array (a bad tag in `tags = [...]`) the line is the element's. A serde error such as an unknown field carries its line in its span, and `serde_path_to_error` gives it the key path of the value (of the holding table for an unknown field).
 
 What each error carries:
 
 | Error | File | Line | Key path |
 |-------|------|------|----------|
 | TOML syntax | yes | yes | no |
-| Unknown field or wrong type (serde) | yes | yes | serde's own field text, no path |
-| Renamed key | yes | yes | old and new key |
-| Invalid value (`ValueError`) | yes | yes | yes, built from the structure (`nodes.sharefile.join`) |
-| Cross-file (a service missing from `compose.yaml`) | yes | the node's or route's line, kept as a domain `Line` newtype (the domain cannot depend on `toml::Spanned`) | yes |
+| Unknown field | yes | yes | the table that holds it |
+| Wrong type (serde) | yes | yes | the path of the value |
+| Renamed key | yes | yes | no: the message names the old and the new key |
+| Invalid value (`ValueError`) | yes | yes | yes, built from the structure (`nodes.sharefile.join[0]`) |
+| Cross-file (a service missing from `compose.yaml`, a duplicate route path) | yes | the route's line (`routes`) or the node's table (`join`), kept as a domain `Place` (the domain cannot depend on `toml::Spanned`) | yes |
 
-Spans are kept on `TailnetNode` (three fields, so four with a `Line`) and `Route` only (a collection struct cannot hold a sibling field). `Route` already has four fields, so its service and port group into a `Target` value object and `Route` becomes path, target, handling and line. A `Line` is excluded from equality by a hand-written `PartialEq` and `Eq` (derive cannot skip a field), so tests need not build matching lines. `Line::of`'s first-match guess is retired for the policy file. No new crate is needed (`toml` offers `Spanned`); adopting `serde_path_to_error` to add a key path to serde errors is a later option that needs its own "why this crate" line. The hints live until v0.2.0, so a stack written against an unreleased build gets one fix message in v0.1.0; v0.2.0 drops them.
+A parse error prints after `invalid aegis.toml:`; a cross-file error does not.
+
+Places are kept on `TailnetNode` and `Route` only (a collection struct cannot hold a sibling field). Both already had four fields, so a route's service and port group into a `Target` value object and a node's routes and join into `Serves`. A `Place` is excluded from equality by a hand-written `PartialEq` and `Eq` (derive cannot skip a field), so tests need not build matching lines. `Line::of`'s first-match guess is retired for the policy file. `serde_path_to_error` adds the key path to serde errors (already in the lock through `axum`). The hints live until v0.2.0, so a stack written against an unreleased build gets one fix message in v0.1.0; v0.2.0 drops them.
 
 ## Differences from today
 

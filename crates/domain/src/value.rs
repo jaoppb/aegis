@@ -552,8 +552,8 @@ impl PartialEq for Place {
 
 impl Eq for Place {}
 
-/// A key as TOML writes it: bare when it can be, else quoted and escaped, so a key with a
-/// newline or an escape sequence cannot reshape the message that names it.
+/// A key for a message: bare when it can be, else quoted with Rust's debug escapes, so a key
+/// with a newline or an escape sequence cannot reshape the key path that names it.
 fn written_key(name: &str) -> String {
     let bare = |character: char| character.is_ascii_alphanumeric() || "_-".contains(character);
     if name.chars().all(bare) {
