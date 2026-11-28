@@ -1,3 +1,5 @@
+tailnet_tags = ["tag:app"]
+
 [expose]
 service = "clip-cascade"
 port = 8443

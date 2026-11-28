@@ -345,6 +345,11 @@ fn an_escaping_context_and_dockerfile_report_one_violation() {
 }
 
 #[cfg(test)]
+fn app_tags() -> TailnetTags {
+    TailnetTags::parse_list("tag:app").unwrap()
+}
+
+#[cfg(test)]
 fn exposing(service_names: &[&str], exposed: &str) -> Vec<Problem> {
     exposing_with(service_names, exposed, &[])
 }
@@ -360,7 +365,7 @@ fn exposing_with(service_names: &[&str], exposed: &str, volumes: &[&str]) -> Vec
         Volumes::new(declared.collect()),
     );
     let expose = Expose::new(ServiceName::new(exposed).unwrap(), Port::new(80).unwrap());
-    let policy = StackPolicy::new(Some(expose), TailnetTags::default(), StackState::Active);
+    let policy = StackPolicy::new(Some(expose), app_tags(), StackState::Active);
     let definition = StackDefinition::new(policy, ComposeSource::new("a\nb\n"), compose);
     let identity = StackIdentity::new(StackName::new("stack").unwrap(), StackKind::Host);
     let stack = Stack::new(identity, definition);
@@ -376,7 +381,7 @@ fn exposing_with(service_names: &[&str], exposed: &str, volumes: &[&str]) -> Vec
 fn joining(services: Vec<Service>, joined: &str) -> Vec<Problem> {
     let compose = ComposeSummary::new(Services::new(services), Volumes::default());
     let node = aegis_domain::Node::new(ServiceName::new(joined).unwrap());
-    let policy = StackPolicy::default().with_node(node);
+    let policy = StackPolicy::new(None, app_tags(), StackState::Active).with_node(node);
     let definition = StackDefinition::new(policy, ComposeSource::new("a\nb\n"), compose);
     let identity = StackIdentity::new(StackName::new("stack").unwrap(), StackKind::Host);
     let host = Host::new(
@@ -449,7 +454,7 @@ fn an_exposed_service_with_its_own_network_is_not_a_violation() {
     let own = service_with("web", aegis_domain::Networking::Own);
     let compose = ComposeSummary::new(Services::new(vec![own]), Volumes::default());
     let expose = Expose::new(ServiceName::new("web").unwrap(), Port::new(80).unwrap());
-    let policy = StackPolicy::new(Some(expose), TailnetTags::default(), StackState::Active);
+    let policy = StackPolicy::new(Some(expose), app_tags(), StackState::Active);
     let definition = StackDefinition::new(policy, ComposeSource::new("a\nb\n"), compose);
     let identity = StackIdentity::new(StackName::new("stack").unwrap(), StackKind::Host);
     let host = Host::new(
@@ -511,4 +516,81 @@ fn a_stack_that_exposes_a_service_may_not_declare_the_sidecar_volumes() {
             .iter()
             .all(|problem| matches!(problem, Problem::ReservedSidecarVolume { .. }))
     );
+}
+
+#[cfg(test)]
+fn tagged_problems(policy: StackPolicy, service_name: &str) -> Vec<Problem> {
+    let service = Service::new(
+        ServiceName::new(service_name).unwrap(),
+        ServiceSource::default(),
+    );
+    let compose = ComposeSummary::new(Services::new(vec![service]), Volumes::default());
+    let definition = StackDefinition::new(policy, ComposeSource::new("a\nb\n"), compose);
+    let identity = StackIdentity::new(StackName::new("stack").unwrap(), StackKind::Host);
+    let host = Host::new(
+        HostName::new("host").unwrap(),
+        Stacks::new(vec![Stack::new(identity, definition)]),
+    );
+    let state = DesiredState::new(Hosts::new(vec![host]), Stacks::default());
+    let outcome = Outcome::new(state, Rejections::default());
+    let validated = validate_desired_state(&outcome, &Memory::with(&[]), &Prefix);
+    let found = validated.rejected().iter().flat_map(Rejection::violations);
+    found.map(|violation| violation.problem().clone()).collect()
+}
+
+#[cfg(test)]
+fn exposed_with(tags: &str) -> StackPolicy {
+    let expose = Expose::new(ServiceName::new("web").unwrap(), Port::new(80).unwrap());
+    let tags = TailnetTags::parse_list(tags).unwrap();
+    StackPolicy::new(Some(expose), tags, StackState::Active)
+}
+
+#[cfg(test)]
+fn noded_with(tags: &str) -> StackPolicy {
+    let node = aegis_domain::Node::new(ServiceName::new("web").unwrap());
+    let tags = TailnetTags::parse_list(tags).unwrap();
+    StackPolicy::new(None, tags, StackState::Active).with_node(node)
+}
+
+#[test]
+fn an_exposed_stack_without_tailnet_tags_is_a_violation() {
+    let found = tagged_problems(exposed_with(""), "web");
+    assert_eq!(found, vec![Problem::MissingTailnetTags]);
+}
+
+#[test]
+fn a_node_stack_without_tailnet_tags_is_a_violation() {
+    let found = tagged_problems(noded_with(""), "web");
+    assert_eq!(found, vec![Problem::MissingTailnetTags]);
+}
+
+#[test]
+fn an_exposed_stack_with_a_tailnet_tag_passes() {
+    assert!(tagged_problems(exposed_with("tag:app"), "web").is_empty());
+}
+
+#[test]
+fn a_stack_without_a_tailnet_node_needs_no_tailnet_tags() {
+    let policy = StackPolicy::new(None, TailnetTags::default(), StackState::Active);
+    assert!(tagged_problems(policy, "web").is_empty());
+}
+
+#[test]
+fn a_reserved_role_tag_is_a_violation_for_exposed_and_node_stacks() {
+    for policy in [
+        exposed_with("tag:app,tag:aegis-agent"),
+        noded_with("tag:aegis-controller,tag:app"),
+    ] {
+        let found = tagged_problems(policy, "web");
+        assert!(matches!(
+            found.as_slice(),
+            [Problem::ReservedTailnetTag { .. }]
+        ));
+    }
+}
+
+#[test]
+fn every_reserved_role_tag_is_reported() {
+    let found = tagged_problems(exposed_with("tag:aegis-agent,tag:aegis-controller"), "web");
+    assert_eq!(found.len(), 2);
 }

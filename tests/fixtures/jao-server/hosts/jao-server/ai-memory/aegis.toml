@@ -1,3 +1,5 @@
+tailnet_tags = ["tag:app"]
+
 [expose]
 service = "ai-memory"
 port = 8765

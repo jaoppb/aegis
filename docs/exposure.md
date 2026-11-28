@@ -7,7 +7,7 @@ The agent adds a compose override (merged after the stack's own `compose.yaml`) 
 - a `tailscale` service: hostname and `TS_HOSTNAME` are the exposed service's name (a DNS label, so `vaultwarden` is served at `vaultwarden.<tailnet>.ts.net`), the node identity lives in the named volume `tailscale-state` (`aegis-<stack>_tailscale-state`), and the socket volume `tailscale-socket` is shared with Caddy. It needs `/dev/net/tun` and `NET_ADMIN`; #70 revisits both.
 - a `caddy` service with `network_mode: service:tailscale`, the socket mounted read-only and a generated Caddyfile (an inline compose `config`, which needs Docker Compose 2.24.4 or later, as for the rest of the generated overrides): `<hostname>.<tailnet>.ts.net { reverse_proxy <service>:<port> }`. Caddy fetches the ts.net certificate through the socket.
 
-A stack with `expose` or `node` may not define services called `tailscale` or `caddy`, and the exposed (or `node`) service must exist in its compose file; otherwise the stack is rejected as invalid.
+A stack with `expose` or `node` must list at least one entry in `tailnet_tags`, because Tailscale OAuth clients mint only tagged keys, and may not list `tag:aegis-controller` or `tag:aegis-agent`, which are reserved for Aegis itself. It may not define services called `tailscale` or `caddy`, and the exposed (or `node`) service must exist in its compose file. Otherwise the stack is rejected as invalid, by `aegis validate` and by the controller's load, instead of failing at enrollment. A stack with neither `expose` nor `node` has no tailnet node, and its `tailnet_tags` are ignored.
 
 ## A node for raw TCP and UDP
 

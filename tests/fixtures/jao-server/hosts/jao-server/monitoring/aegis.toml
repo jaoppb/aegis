@@ -1,4 +1,5 @@
 update = "manual"
+tailnet_tags = ["tag:app"]
 
 [expose]
 service = "grafana"
