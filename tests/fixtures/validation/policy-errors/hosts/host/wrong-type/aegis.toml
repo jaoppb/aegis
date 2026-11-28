@@ -1,0 +1,4 @@
+tags = ["tag:a"]
+
+[nodes.web]
+routes = [{ service = "web", port = "80" }]

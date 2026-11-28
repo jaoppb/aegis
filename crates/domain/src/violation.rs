@@ -3,8 +3,8 @@
 use std::fmt;
 
 use crate::value::{
-    DeclaredPath, Line, NodeLabel, RepoPath, RoutePath, ServiceName, TailnetTag, ValueError,
-    VolumeName, collection,
+    DeclaredPath, KeyPath, Line, NodeLabel, RepoPath, RoutePath, ServiceName, TailnetTag,
+    ValueError, VolumeName, collection,
 };
 
 /// A file, and the line in it when it is known.
@@ -154,6 +154,8 @@ pub enum Problem {
         node: NodeLabel,
         /// The service.
         service: ServiceName,
+        /// Where the node names it.
+        key: KeyPath,
     },
     /// A stack with tailnet nodes defines a service Aegis injects for one of them.
     ReservedSidecarService {
@@ -177,6 +179,8 @@ pub enum Problem {
         node: NodeLabel,
         /// The path two routes share.
         path: RoutePath,
+        /// Where the later route names it.
+        key: KeyPath,
     },
     /// A service joins more than one node, or the same node twice; it has one network namespace.
     ServiceInTwoNodes {
@@ -269,9 +273,9 @@ fn describe_file(problem: &Problem) -> String {
 
 fn describe_exposure(problem: &Problem) -> String {
     match problem {
-        Problem::UnknownNodeService { node, service } => format!(
-            "node `{node}` of aegis.toml uses service `{service}`, which compose.yaml does not define"
-        ),
+        Problem::UnknownNodeService { service, key, .. } => {
+            format!("{key}: service `{service}` is not defined in compose.yaml")
+        }
         Problem::ReservedSidecarService { service } => format!(
             "service `{service}` is injected by Aegis for a tailnet node: rename it or remove the node"
         ),
@@ -287,8 +291,8 @@ fn describe_node(problem: &Problem) -> String {
         Problem::EmptyNode { node } => format!(
             "node `{node}` of aegis.toml has no `routes` and no `services`: give it something to serve or remove it"
         ),
-        Problem::DuplicateRoutePath { node, path } => {
-            format!("node `{node}` of aegis.toml has two routes for the path `{path}`")
+        Problem::DuplicateRoutePath { path, key, .. } => {
+            format!("{key}: another route of the node already serves the path `{path}`")
         }
         Problem::ServiceInTwoNodes { service } => format!(
             "service `{service}` is listed in `services` of more than one node: a service has one network namespace"
@@ -441,24 +445,39 @@ mod tests {
 
     fn exposure_problems() -> Vec<Problem> {
         let service = || ServiceName::new("s").unwrap();
-        vec![
-            Problem::UnknownNodeService {
-                node: NodeLabel::new("web").unwrap(),
-                service: service(),
-            },
+        let mut problems = keyed_problems();
+        problems.extend([
             Problem::ReservedSidecarService { service: service() },
             Problem::OwnNetworkOnNodeService { service: service() },
             Problem::EmptyNode {
                 node: NodeLabel::new("web").unwrap(),
             },
-            Problem::DuplicateRoutePath {
-                node: NodeLabel::new("web").unwrap(),
-                path: RoutePath::new("/a").unwrap(),
-            },
             Problem::ServiceInTwoNodes { service: service() },
             Problem::RoutedServiceJoinsNode { service: service() },
             Problem::ReservedSidecarVolume {
                 volume: VolumeName::new("v").unwrap(),
+            },
+        ]);
+        problems
+    }
+
+    fn keyed_problems() -> Vec<Problem> {
+        let node = || NodeLabel::new("web").unwrap();
+        let key = KeyPath::root()
+            .key("nodes")
+            .key("web")
+            .key("routes")
+            .index(1);
+        vec![
+            Problem::UnknownNodeService {
+                node: node(),
+                service: ServiceName::new("s").unwrap(),
+                key: key.key("service"),
+            },
+            Problem::DuplicateRoutePath {
+                node: node(),
+                path: RoutePath::new("/a").unwrap(),
+                key: key.key("path"),
             },
         ]
     }

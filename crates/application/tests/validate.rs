@@ -8,11 +8,11 @@ use aegis_application::{
 };
 use aegis_domain::{
     Access, Build, ComposeSource, ComposeSummary, ContainerPath, DeclaredPath, DesiredState,
-    EnvFile, EnvFiles, Host, HostName, HostPath, Hosts, Mount, Mounts, NodeLabel, Port, Presence,
-    Problem, Rejection, Rejections, RepoPath, Route, RoutePath, Service, ServiceName, ServiceNames,
-    ServiceSource, Services, Stack, StackDefinition, StackIdentity, StackKind, StackName,
-    StackPolicy, StackState, Stacks, TailnetNode, TailnetNodes, TailnetTags, Violations,
-    VolumeName, Volumes,
+    EnvFile, EnvFiles, Host, HostName, HostPath, Hosts, Line, Mount, Mounts, NodeLabel, Place,
+    Port, Presence, Problem, Rejection, Rejections, RepoPath, Route, RoutePath, Service,
+    ServiceName, ServiceNames, ServiceSource, Services, Stack, StackDefinition, StackIdentity,
+    StackKind, StackName, StackPolicy, StackState, Stacks, TailnetNode, TailnetNodes, TailnetTags,
+    Violations, VolumeName, Volumes,
 };
 
 /// A repository of files; a file is "encrypted" when its text starts with `ENC`.
@@ -380,6 +380,19 @@ fn joined(hostname: &str, services: &[&str]) -> TailnetNode {
     TailnetNode::new(label(hostname)).with_join(services.collect())
 }
 
+#[test]
+fn a_node_and_a_route_equal_the_same_value_written_elsewhere() {
+    let line = Place::new(Line::new(7));
+    let route = Route::new(
+        RoutePath::new("/").unwrap(),
+        name("web"),
+        Port::new(80).unwrap(),
+    );
+    assert_eq!(route.clone().at(line), route);
+    let node = TailnetNode::new(label("web"));
+    assert_eq!(node.clone().at(line), node);
+}
+
 #[cfg(test)]
 fn plain(service_names: &[&str]) -> Vec<Service> {
     let names = service_names.iter();
@@ -428,8 +441,9 @@ fn a_route_to_a_service_the_compose_file_lacks_is_a_violation() {
     let found = problems_of(policy, plain(&["web"]), &[]);
     assert!(matches!(
         found.as_slice(),
-        [Problem::UnknownNodeService { node, service }]
+        [Problem::UnknownNodeService { node, service, key }]
             if node.as_str() == "web" && service.as_str() == "api"
+                && key.to_string() == "nodes.web.routes[0].service"
     ));
 }
 
@@ -508,7 +522,8 @@ fn two_routes_of_a_node_for_the_same_path_are_a_violation() {
     let found = problems_of(policy, plain(&["web"]), &[]);
     assert!(matches!(
         found.as_slice(),
-        [Problem::DuplicateRoutePath { path, .. }] if path.as_str() == "/a"
+        [Problem::DuplicateRoutePath { path, key, .. }]
+            if path.as_str() == "/a" && key.to_string() == "nodes.web.routes[1].path"
     ));
 }
 

@@ -201,3 +201,76 @@ fn included_and_extended_files_are_not_accepted_unvalidated() {
         "{found:?}"
     );
 }
+
+/// The stack of `validation/policy-errors` and what its one violation says after the file.
+const GOLDEN: [(&str, &str); 8] = [
+    (
+        "syntax",
+        "1: invalid aegis.toml: unclosed array, expected `]`",
+    ),
+    (
+        "unknown-field",
+        "5: invalid aegis.toml: nodes.web: unknown field `servics`, expected one of `tags`, `routes`, `join`",
+    ),
+    (
+        "wrong-type",
+        "4: invalid aegis.toml: nodes.web.routes[0].port: invalid type: string \"80\", expected u16",
+    ),
+    (
+        "renamed",
+        "1: invalid aegis.toml: `tailnet_tags` is renamed to `tags`",
+    ),
+    (
+        "bad-hostname",
+        "3: invalid aegis.toml: nodes.Web: name must be lower-case DNS labels",
+    ),
+    (
+        "bad-value",
+        "6: invalid aegis.toml: nodes.web.routes[1].port: port must not be zero",
+    ),
+    (
+        "duplicate-default-path",
+        "6: nodes.web.routes[1].path: another route of the node already serves the path `/`",
+    ),
+    (
+        "duplicate-path",
+        "6: nodes.web.routes[1].path: another route of the node already serves the path `/a`",
+    ),
+];
+
+#[test]
+fn every_aegis_toml_error_names_its_file_line_and_key_path() {
+    let outcome = validate("validation/policy-errors");
+    for (stack, message) in GOLDEN {
+        let expected = format!("hosts/host/{stack}/aegis.toml:{message}");
+        assert_eq!(violations_of(&outcome, stack), [expected], "{stack}");
+    }
+}
+
+#[test]
+fn a_service_missing_from_compose_is_blamed_on_the_route_or_the_node() {
+    let outcome = validate("validation/policy-errors");
+    let found = violations_of(&outcome, "missing-service");
+    let file = "hosts/host/missing-service/aegis.toml";
+    assert_eq!(
+        found,
+        [
+            format!(
+                "{file}:6: nodes.web.routes[1].service: service `api` is not defined in compose.yaml"
+            ),
+            format!("{file}:3: nodes.web.join[0]: service `nfs` is not defined in compose.yaml"),
+        ]
+    );
+}
+
+#[test]
+fn a_node_with_no_tags_is_blamed_on_the_line_of_its_table() {
+    let outcome = validate("validation/policy-errors");
+    let found = violations_of(&outcome, "no-tags");
+    assert_eq!(
+        found,
+        [
+            "hosts/host/no-tags/aegis.toml:1: node `web` of aegis.toml has no tag: Tailscale mints only tagged keys, so give the node `tags` or list `tags` for the stack, with at least one tag the controller allows"
+        ]
+    );
+}

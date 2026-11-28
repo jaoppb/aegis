@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use aegis_domain::{ComposeSummary, Line, StackPolicy};
+use aegis_domain::{ComposeSummary, KeyPath, Line, StackPolicy};
 
 /// A file's contents could not be turned into domain types.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,15 @@ pub enum ParseError {
         /// The versions this build reads, as text.
         supported: String,
         /// Where the `version` key is, when known.
+        line: Option<Line>,
+    },
+    /// A value is rejected, with the key path it sits at and its line when known.
+    InvalidValue {
+        /// The key path from the top of the file, such as `nodes.sharefile.join[0]`.
+        path: KeyPath,
+        /// What was wrong.
+        reason: String,
+        /// Where the value is, when known.
         line: Option<Line>,
     },
     /// The file is malformed or holds an invalid value.
@@ -46,6 +55,7 @@ impl fmt::Display for ParseError {
                 formatter,
                 "unsupported version {found}: supported versions are {supported}"
             ),
+            Self::InvalidValue { path, reason, .. } => write!(formatter, "{path}: {reason}"),
             Self::Invalid(reason) | Self::InvalidAt { reason, .. } => formatter.write_str(reason),
         }
     }
