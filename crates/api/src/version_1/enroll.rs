@@ -48,7 +48,7 @@ impl EnrollRequest {
 
     /// The same request, made for the stack named `stack`: the controller mints only for a stack
     /// that the desired state places on the calling host and that exposes a service named
-    /// `hostname`, with exactly the tags of the stack.
+    /// `hostname`, with exactly the node's effective tags.
     #[must_use]
     pub fn for_stack<Name: Into<String>>(self, stack: Name) -> Self {
         Self {

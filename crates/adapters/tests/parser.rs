@@ -297,6 +297,33 @@ fn the_new_keys_parse() {
 }
 
 #[test]
+fn a_node_may_set_its_own_tags_and_another_inherits() {
+    let text = "tags = [\"tag:app\"]\n[nodes.a]\ntags = [\"tag:web\"]\njoin = [\"nfs\"]\n[nodes.b]\njoin = [\"smb\"]\n";
+    let found = policy::parse(text).unwrap();
+    let nodes = found.nodes().as_slice();
+    assert_eq!(
+        nodes[0].own_tags().unwrap().as_slice()[0].as_str(),
+        "tag:web"
+    );
+    assert_eq!(nodes[1].own_tags(), None);
+    assert_eq!(found.effective_tags(&nodes[1]), found.tags());
+}
+
+#[test]
+fn an_empty_tags_list_on_a_node_stays_empty_instead_of_inheriting() {
+    let found =
+        policy::parse("tags = [\"tag:app\"]\n[nodes.a]\ntags = []\njoin = [\"nfs\"]\n").unwrap();
+    let node = &found.nodes().as_slice()[0];
+    assert!(found.effective_tags(node).is_empty());
+}
+
+#[test]
+fn a_node_tag_that_is_not_a_tag_is_rejected() {
+    let text = "[nodes.a]\ntags = [\"web\"]\njoin = [\"nfs\"]\n";
+    assert!(policy::parse(text).is_err());
+}
+
+#[test]
 fn an_empty_file_means_no_nodes_active_and_manual() {
     for text in ["", "\n# nothing\n", "[lifecycle]\n[updates]\n"] {
         let found = policy::parse(text).unwrap();

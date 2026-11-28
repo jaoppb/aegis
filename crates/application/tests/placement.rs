@@ -123,6 +123,67 @@ mod cases {
         assert!(!purges_node(&kept, &name("h"), &node));
     }
 
+    fn overriding(own: &[&str], stack: &[&str]) -> DesiredState {
+        let node = web_node("vault", "vault").with_tags(tags(own));
+        let policy = StackPolicy::new(
+            TailnetNodes::new(vec![node]),
+            tags(stack),
+            StackState::Active,
+        );
+        desired(vec![host("h", vec![stack_of_policy(policy)])])
+    }
+
+    fn stack_of_policy(policy: StackPolicy) -> Stack {
+        stack("vault", policy)
+    }
+
+    #[test]
+    fn a_node_is_placed_with_its_own_tags_not_the_stack_tags() {
+        let state = overriding(&["tag:web"], &["tag:app"]);
+        let own = request("vault", &["tag:web"]);
+        assert_eq!(check_enrollment(&state, &name("h"), &own), Ok(()));
+        let stack = request("vault", &["tag:app"]);
+        assert_eq!(
+            check_enrollment(&state, &name("h"), &stack),
+            Err(Misplaced::WrongTags)
+        );
+    }
+
+    #[test]
+    fn a_node_with_empty_own_tags_does_not_fall_back_to_the_stack_tags() {
+        let state = overriding(&[], &["tag:app"]);
+        let asked = request("vault", &["tag:app"]);
+        assert_eq!(
+            check_enrollment(&state, &name("h"), &asked),
+            Err(Misplaced::WrongTags)
+        );
+    }
+
+    #[test]
+    fn a_node_that_inherits_keeps_the_stack_tags_beside_one_that_overrides() {
+        let own = web_node("one", "one").with_tags(tags(&["tag:web"]));
+        let nodes = TailnetNodes::new(vec![own, web_node("two", "two")]);
+        let policy = StackPolicy::new(nodes, tags(&["tag:app"]), StackState::Active);
+        let state = desired(vec![host("h", vec![stack("vault", policy)])]);
+        let inherits = request("two", &["tag:app"]);
+        assert_eq!(check_enrollment(&state, &name("h"), &inherits), Ok(()));
+        let overrides = request("one", &["tag:app"]);
+        assert_eq!(
+            check_enrollment(&state, &name("h"), &overrides),
+            Err(Misplaced::WrongTags)
+        );
+    }
+
+    #[test]
+    fn the_tags_of_a_node_are_not_merged_with_the_stack_tags() {
+        let state = overriding(&["tag:web"], &["tag:app"]);
+        let merged = request("vault", &["tag:web", "tag:app"]);
+        assert_eq!(
+            check_enrollment(&state, &name("h"), &merged),
+            Err(Misplaced::WrongTags)
+        );
+    }
+
     #[test]
     fn the_order_of_the_tags_does_not_matter() {
         let state = vault(Some("vaultwarden"), &["tag:a", "tag:b"], StackState::Active);

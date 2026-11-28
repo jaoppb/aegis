@@ -185,7 +185,7 @@ fn check_tags(tags: &TailnetTags) -> Result<(), TagError> {
 /// Enrolment did not complete.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnrollError {
-    /// The stack's tags are not acceptable, so nothing was read or minted.
+    /// The node's tags are not acceptable, so nothing was read or minted.
     Tags(TagError),
     /// Minting the key failed.
     Mint(TailnetError),

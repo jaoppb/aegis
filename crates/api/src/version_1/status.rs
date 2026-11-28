@@ -159,7 +159,8 @@ pub enum RefusalReason {
     /// The desired state does not place the stack on the host, or the stack does not expose a
     /// service with that hostname.
     NotPlaced,
-    /// The tags asked for are not exactly the tags of the stack.
+    /// The tags asked for are not exactly the tags of the node: its own `tags`,
+    /// else the stack's.
     WrongTags,
     /// The agent asked to delete a node the desired state does not allow to delete: no purged
     /// stack of the host exposes the name, or another stack or a rejected stack may still use it.

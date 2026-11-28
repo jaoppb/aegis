@@ -62,7 +62,7 @@ fn refusal_line(refused: &Refused) -> String {
     let reason = match refused.reason() {
         RefusalReason::RateLimited => "too many keys",
         RefusalReason::NotPlaced => "not placed on the host by the desired state",
-        RefusalReason::WrongTags => "tags are not the stack's",
+        RefusalReason::WrongTags => "tags are not the node's effective tags",
         RefusalReason::NotPurged => "node delete not allowed by the desired state",
     };
     let stack = refused.stack().unwrap_or("-");

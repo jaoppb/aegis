@@ -82,6 +82,7 @@ pub struct TailnetNode {
     hostname: NodeLabel,
     routes: Routes,
     join: ServiceNames,
+    tags: Option<TailnetTags>,
 }
 
 impl TailnetNode {
@@ -92,6 +93,16 @@ impl TailnetNode {
             hostname,
             routes: Routes::default(),
             join: ServiceNames::default(),
+            tags: None,
+        }
+    }
+
+    /// The same node with its own `tags`, which replace the stack's instead of adding to them.
+    #[must_use]
+    pub fn with_tags(self, tags: TailnetTags) -> Self {
+        Self {
+            tags: Some(tags),
+            ..self
         }
     }
 
@@ -123,6 +134,24 @@ impl TailnetNode {
     #[must_use]
     pub const fn join(&self) -> &ServiceNames {
         &self.join
+    }
+
+    /// The tags the node sets itself, `None` when it inherits the stack's.
+    #[must_use]
+    pub const fn own_tags(&self) -> Option<&TailnetTags> {
+        self.tags.as_ref()
+    }
+
+    /// The tags the node carries: its own when it sets any, else `stack`'s.
+    #[must_use]
+    pub const fn effective_tags<'tags>(
+        &'tags self,
+        stack: &'tags TailnetTags,
+    ) -> &'tags TailnetTags {
+        match &self.tags {
+            Some(own) => own,
+            None => stack,
+        }
     }
 
     /// Whether the node has neither a route nor a service.
@@ -201,10 +230,19 @@ impl StackPolicy {
         self.update
     }
 
-    /// ACL tags for the tailnet node.
+    /// The default ACL tags of the stack's nodes, which a node's own `tags` replace.
     #[must_use]
     pub const fn tags(&self) -> &TailnetTags {
         &self.tags
+    }
+
+    /// The ACL tags `node` carries: its own, else the stack's.
+    #[must_use]
+    pub const fn effective_tags<'tags>(
+        &'tags self,
+        node: &'tags TailnetNode,
+    ) -> &'tags TailnetTags {
+        node.effective_tags(&self.tags)
     }
 
     /// The lifecycle state.

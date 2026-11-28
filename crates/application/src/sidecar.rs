@@ -100,7 +100,7 @@ pub struct Exposure {
 }
 
 impl Exposure {
-    /// The `nodes` a stack runs, tagged `tags`.
+    /// The `nodes` a stack runs, tagged `tags` unless a node sets its own.
     #[must_use]
     pub const fn new(nodes: TailnetNodes, tags: TailnetTags) -> Self {
         Self { nodes, tags }
@@ -124,12 +124,15 @@ impl Exposure {
     #[must_use]
     pub fn each(&self) -> Vec<TaggedNode> {
         let nodes = self.nodes.iter();
-        nodes
-            .map(|node| TaggedNode::new(node.clone(), self.tags.clone()))
-            .collect()
+        nodes.map(|node| self.tagged(node)).collect()
     }
 
-    /// The ACL tags of every node.
+    fn tagged(&self, node: &TailnetNode) -> TaggedNode {
+        let tags = node.effective_tags(&self.tags);
+        TaggedNode::new(node.clone(), tags.clone())
+    }
+
+    /// The default ACL tags, which a node that sets its own `tags` does not carry.
     #[must_use]
     pub const fn tags(&self) -> &TailnetTags {
         &self.tags

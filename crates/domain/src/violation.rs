@@ -189,12 +189,23 @@ pub enum Problem {
         /// The service.
         service: ServiceName,
     },
-    /// A stack with a tailnet node lists no `tags`, and Tailscale mints only tagged keys.
-    MissingTailnetTags,
+    /// A tailnet node has no tag of its own and the stack lists no `tags`, and Tailscale mints
+    /// only tagged keys.
+    MissingTailnetTags {
+        /// The node.
+        node: NodeLabel,
+    },
+    /// A tailnet node sets `tags = []`, which is a mistake, not a request to inherit.
+    EmptyNodeTags {
+        /// The node.
+        node: NodeLabel,
+    },
     /// A stack lists `tags` but declares no node to apply them to.
     TagsWithoutNode,
-    /// A stack with a tailnet node asks for one of Aegis's own role tags.
+    /// A tailnet node asks for one of Aegis's own role tags.
     ReservedTailnetTag {
+        /// The node.
+        node: NodeLabel,
         /// The tag, which the API authorizer trusts.
         tag: TailnetTag,
     },
@@ -285,13 +296,24 @@ fn describe_node(problem: &Problem) -> String {
         Problem::RoutedServiceJoinsNode { service } => format!(
             "service `{service}` is both a route's upstream and joined to a node's network: Caddy reaches an upstream by its compose name, which a joined service does not have"
         ),
-        Problem::TagsWithoutNode => "aegis.toml lists `tags` but declares no `[nodes.<hostname>]` to apply them to: remove `tags` or add a node".to_owned(),
-        Problem::MissingTailnetTags => "aegis.toml declares `nodes` but no `tags`: Tailscale mints only tagged keys, so list at least one tag the controller allows".to_owned(),
-        Problem::ReservedTailnetTag { tag } => format!(
-            "tags lists `{tag}`, which is reserved for Aegis itself: use a tag of your own"
-        ),
         Problem::ReservedSidecarVolume { volume } => format!(
             "volume `{volume}` is injected by Aegis for a tailnet node: rename it or remove the node"
+        ),
+        other => describe_tags(other),
+    }
+}
+
+fn describe_tags(problem: &Problem) -> String {
+    match problem {
+        Problem::TagsWithoutNode => "aegis.toml lists `tags` but declares no `[nodes.<hostname>]` to apply them to: remove `tags` or add a node".to_owned(),
+        Problem::MissingTailnetTags { node } => format!(
+            "node `{node}` of aegis.toml has no tag: Tailscale mints only tagged keys, so give the node `tags` or list `tags` for the stack, with at least one tag the controller allows"
+        ),
+        Problem::EmptyNodeTags { node } => format!(
+            "node `{node}` of aegis.toml sets `tags = []`, which replaces the stack's tags with none: list at least one tag or remove the node's `tags` to use the stack's"
+        ),
+        Problem::ReservedTailnetTag { node, tag } => format!(
+            "node `{node}` of aegis.toml carries `{tag}`, which is reserved for Aegis itself: use a tag of your own"
         ),
         other => format!("{other:?}"),
     }

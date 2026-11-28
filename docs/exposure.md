@@ -29,7 +29,20 @@ A route has these keys:
 | `path` | `"/"` | The URL path prefix the route serves. |
 | `strip_prefix` | `false` | Remove the prefix before proxying. |
 
-`tags` is a top-level key shared by every node of the stack (per-node tags are #98). Two optional tables hold the rest of the file:
+`tags` at the top level is the default for every node of the stack. A node may set its own `tags`, which **replace** the stack's for that node and are never merged with them, so a stack can give a public web node and an internal admin node different ACL treatment:
+
+```toml
+tags = ["tag:app"]               # the default, used by `admin`
+
+[nodes.web]
+tags = ["tag:web"]               # replaces the default: `web` carries only tag:web
+routes = [{ service = "web", port = 8080 }]
+
+[nodes.admin]                    # no `tags`: carries tag:app
+routes = [{ service = "admin", port = 9000 }]
+```
+
+An empty `tags = []` on a node is an error, not "inherit": remove the key to inherit. Two optional tables hold the rest of the file:
 
 ```toml
 [lifecycle]
@@ -135,7 +148,7 @@ For each node the agent adds a compose override (merged after the stack's own `c
 
 ## Rules
 
-A stack with at least one node must list at least one entry in `tags`, because Tailscale OAuth clients mint only tagged keys, and may not list `tag:aegis-controller` or `tag:aegis-agent`, which are reserved for Aegis itself. A stack that breaks this is rejected as invalid, by `aegis validate` and by the controller's load, instead of failing at enrollment. A stack with no node needs no tags, and `tags` without a node is rejected too: configuration that does nothing is a typo waiting to happen (this holds for a tombstone as well). Validation also rejects:
+Every node needs at least one effective tag, its own `tags` or else the stack's, because Tailscale OAuth clients mint only tagged keys, and none of them may be `tag:aegis-controller` or `tag:aegis-agent`, which are reserved for Aegis itself. The rules apply to each node's effective tags (a reserved tag in a stack default that every node replaces is not reported), and a node that sets `tags = []` is rejected. A stack that breaks this is rejected as invalid, by `aegis validate` and by the controller's load, instead of failing at enrollment, and every message names the node. A stack with no node needs no tags, and `tags` without a node is rejected too: configuration that does nothing is a typo waiting to happen (this holds for a tombstone as well). Validation also rejects:
 
 - a service named in `routes` or `join` that `compose.yaml` does not define;
 - a node with neither `routes` nor `join`, and two routes of a node with the same path;
@@ -146,7 +159,7 @@ A stack with at least one node must list at least one entry in `tags`, because T
 
 ## How a node is enrolled
 
-For each node of each stack, one after the other, the agent looks into the node's state volume with `docker run` (a throw-away container of the sidecar image, no network, volume read-only) and calls the controller's `POST /v1/enrollments` with the stack, the node's hostname, the stack's tags and whether the volume is `empty` or `populated`. The controller answers with the tailnet's MagicDNS name (discovered through the Tailscale API, never configured) and, only when the volume is empty, a freshly minted single-use key. The agent hands each key to Compose in an environment variable of its own, `AEGIS_TS_AUTHKEY_<HOSTNAME>` (the hostname upper-cased, `-` as `_`, such as `AEGIS_TS_AUTHKEY_SHAREFILE`), and never writes it to a file, so a redeploy keeps the same nodes and hostnames and mints nothing. A stack with several nodes asks once per node, and a node that already has state mints nothing while a new one of the same stack does. The override is written to the tmpfs workspace and removed after `docker compose up`. If the state check, the controller or the render fails for any node, only that stack fails.
+For each node of each stack, one after the other, the agent looks into the node's state volume with `docker run` (a throw-away container of the sidecar image, no network, volume read-only) and calls the controller's `POST /v1/enrollments` with the stack, the node's hostname, the node's effective tags and whether the volume is `empty` or `populated`. The controller answers with the tailnet's MagicDNS name (discovered through the Tailscale API, never configured) and, only when the volume is empty, a freshly minted single-use key. The agent hands each key to Compose in an environment variable of its own, `AEGIS_TS_AUTHKEY_<HOSTNAME>` (the hostname upper-cased, `-` as `_`, such as `AEGIS_TS_AUTHKEY_SHAREFILE`), and never writes it to a file, so a redeploy keeps the same nodes and hostnames and mints nothing. A stack with several nodes asks once per node, and a node that already has state mints nothing while a new one of the same stack does. The override is written to the tmpfs workspace and removed after `docker compose up`. If the state check, the controller or the render fails for any node, only that stack fails.
 
 ## Controller settings
 
@@ -157,7 +170,9 @@ For each node of each stack, one after the other, the agent looks into the node'
 
 `POST /v1/enrollments` takes `{"stack":"vault","hostname":"vaultwarden","tags":["tag:app"],"state":"empty"}` and answers `{"tailnet":"taildfab0.ts.net","key":"tskey-..."}` (`key` is `null` when none was minted). It is served to `tag:aegis-agent` peers only, and only to the agent of a host of `AEGIS_AGENTS` ([controller.md](controller.md)). It answers `200` (nothing is stored, so there is no `201`), `400` for a malformed request, `403` for a caller that is no agent of the host or a request the desired state or the tag ceiling refuses, `429` with `Retry-After` over a key limit, `502` when Tailscale cannot be reached or refuses, and `503` before a commit has loaded.
 
-The controller mints only for a stack the desired state places on the calling host: the stack must exist under `hosts/<host>/`, not be `purged` and declare a node whose key is the hostname, and the tags must be exactly the stack's `tags` (an extra or a missing tag is refused). `AEGIS_ENROLL_TAGS` stays a ceiling on top. Until a commit has loaded, the controller answers `503`: it cannot tell yet, and that is not a refusal.
+The controller mints only for a stack the desired state places on the calling host: the stack must exist under `hosts/<host>/`, not be `purged` and declare a node whose key is the hostname, and the tags must be exactly that node's effective tags: its own `tags`, else the stack's (an extra or a missing tag is refused, and the two lists are never merged). `AEGIS_ENROLL_TAGS` stays a ceiling on top. Until a commit has loaded, the controller answers `503`: it cannot tell yet, and that is not a refusal.
+
+Changing the effective tags of a node that already has state mints nothing and does not retag the device in Tailscale: retag it by hand, or delete the node so it is created again. Nothing reports the drift, and if `AEGIS_ENROLL_TAGS` later drops the device's old tag, a purge's node delete fails (the controller deletes only a device whose tags are all allowed).
 
 Keys are limited: per stack of a host, `AEGIS_MINT_PER_STACK` (3) times the number of nodes it declares, shared by those nodes, so a first deploy can mint every node, 20 per host and 50 in total over one hour, counted once a request that would mint (`"state":"empty"`) passes the desired-state check, even if the tag ceiling or Tailscale then refuses it. Change them with `AEGIS_MINT_PER_STACK`, `AEGIS_MINT_PER_HOST`, `AEGIS_MINT_TOTAL` and `AEGIS_MINT_WINDOW_SECS` ([controller.md](controller.md)). The counts live in memory and start again when the controller restarts. A refusal for the desired state or for the key limit shows in `GET /v1/fleet` as `refusals`.
 
@@ -165,7 +180,7 @@ Keys are limited: per stack of a host, `AEGIS_MINT_PER_STACK` (3) times the numb
 |--------|---------|
 | `200` | The answer above. |
 | `400` | An invalid stack, hostname or tag. |
-| `403` | Another peer, a caller that is no agent of a host, a stack or hostname the desired state does not give the host, tags that are not the stack's, or a tag that is not allowed. |
+| `403` | Another peer, a caller that is no agent of a host, a stack or hostname the desired state does not give the host, tags that are not the node's (`wrong_tags`), or a tag that is not allowed. |
 | `429` | The key limit is reached; `Retry-After` says how many seconds until the oldest counted key leaves the window. |
 | `502` | Tailscale fails. |
 | `503` | The whois lookup failed, or no commit has loaded yet. |

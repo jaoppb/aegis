@@ -126,7 +126,6 @@ fn exposure_violations(context: &Context<'_>) -> Vec<Violation> {
         .flat_map(|node| node_violations(context, node))
         .collect();
     found.extend(namespace_violations(context));
-    found.extend(tag_violations(context));
     found.extend(reserved_services(context));
     found.extend(reserved_volumes(context));
     found
@@ -140,6 +139,7 @@ fn node_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
         };
         found.push(context.policy_violation(problem));
     }
+    found.extend(tag_violations(context, node));
     found.extend(duplicate_paths(context, node));
     found.extend(unknown_services(context, node));
     found.extend(joined_networks(context, node));
@@ -227,14 +227,22 @@ fn dead_tags(context: &Context<'_>) -> Vec<Violation> {
     vec![context.policy_violation(Problem::TagsWithoutNode)]
 }
 
-/// A tailnet node needs at least one tag, and none of them may be an Aegis role tag.
-fn tag_violations(context: &Context<'_>) -> Vec<Violation> {
-    let tags = context.stack.policy().tags();
+/// A tailnet node needs at least one effective tag, and none of them may be an Aegis role tag.
+fn tag_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
+    let hostname = node.hostname().clone();
+    let tags = context.stack.policy().effective_tags(node);
     if tags.is_empty() {
-        return vec![context.policy_violation(Problem::MissingTailnetTags)];
+        let problem = match node.own_tags() {
+            Some(_) => Problem::EmptyNodeTags { node: hostname },
+            None => Problem::MissingTailnetTags { node: hostname },
+        };
+        return vec![context.policy_violation(problem)];
     }
     let reserved = tags.iter().filter(|tag| AegisRole::is_role_tag(tag));
-    let problem = |tag: &TailnetTag| Problem::ReservedTailnetTag { tag: tag.clone() };
+    let problem = |tag: &TailnetTag| Problem::ReservedTailnetTag {
+        node: hostname.clone(),
+        tag: tag.clone(),
+    };
     reserved
         .map(|tag| context.policy_violation(problem(tag)))
         .collect()
