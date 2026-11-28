@@ -61,7 +61,7 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
 2. Clones the repository read-only into `--checkout`, or fetches it when it is already there. Bootstrap
    never pushes.
 3. Renders `aegis/agent/compose.yaml` (and `aegis/controller/` with `--with-controller`) below
-   `--stacks`: a Tailscale sidecar with the `tailscale-state` volume the agent probes for a stack's node, and the Aegis container sharing its network.
+   `--stacks`: a Tailscale sidecar with the `tailscale-state` volume bootstrap probes (the stacks of `hosts/` use `tailscale-state-<hostname>` per node), and the Aegis container sharing its network.
 4. Mints a single-use, pre-authorized, tagged key for each sidecar whose state volume is empty, and runs
    `docker compose up -d` for each stack. The controller starts first so the agent can report to it.
 5. Sets `AEGIS_RESERVED` on the agent to the stacks it installed, so the agent keeps deploying them from

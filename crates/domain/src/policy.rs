@@ -133,7 +133,7 @@ impl TailnetNode {
 }
 
 collection!(
-    /// The tailnet nodes of a stack, sorted by hostname.
+    /// The tailnet nodes of a stack, in the order given; the policy loader sorts them by hostname.
     TailnetNodes,
     TailnetNode
 );

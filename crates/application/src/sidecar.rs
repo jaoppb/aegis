@@ -120,7 +120,7 @@ impl Exposure {
         &self.nodes
     }
 
-    /// Each node with the tags it carries, sorted by hostname.
+    /// Each node with the tags it carries, in the order of the policy (sorted by hostname).
     #[must_use]
     pub fn each(&self) -> Vec<TaggedNode> {
         let nodes = self.nodes.iter();

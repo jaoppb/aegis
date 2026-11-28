@@ -83,7 +83,7 @@ The hostname used to be the service's name; it is now the key, so write the old 
 
 1. Stop and remove the old containers of the stack, for example `docker compose -p aegis-<stack> rm -sf tailscale caddy`.
 2. Delete the old node in the Tailscale admin console and check the name is free.
-3. Merge the change and let Aegis deploy; it mints the new node.
+3. Merge the change right after steps 1 and 2 and let Aegis deploy; it mints the new node. Check that no old `tailscale` or `caddy` container came back (a reconcile between the steps would start them), and repeat step 1 if one did.
 4. Remove the old volume `aegis-<stack>_tailscale-state` once you no longer need it.
 
 ## What the agent adds
@@ -140,7 +140,7 @@ For each node of each stack, one after the other, the agent looks into the node'
 
 The controller mints only for a stack the desired state places on the calling host: the stack must exist under `hosts/<host>/`, not be `purged` and declare a node whose key is the hostname, and the tags must be exactly the stack's `tailnet_tags` (an extra or a missing tag is refused). `AEGIS_ENROLL_TAGS` stays a ceiling on top. Until a commit has loaded, the controller answers `503`: it cannot tell yet, and that is not a refusal.
 
-Keys are limited: 3 times the number of nodes the stack declares per stack of a host (`AEGIS_MINT_PER_STACK` times the node count, shared by its nodes, so a first deploy can mint every node), 20 per host and 50 in total over one hour, counted once a request that would mint (`"state":"empty"`) passes the desired-state check, even if the tag ceiling or Tailscale then refuses it. Change them with `AEGIS_MINT_PER_STACK`, `AEGIS_MINT_PER_HOST`, `AEGIS_MINT_TOTAL` and `AEGIS_MINT_WINDOW_SECS` ([controller.md](controller.md)). The counts live in memory and start again when the controller restarts. A refusal for the desired state or for the key limit shows in `GET /v1/fleet` as `refusals`.
+Keys are limited: per stack of a host, `AEGIS_MINT_PER_STACK` (3) times the number of nodes it declares, shared by those nodes, so a first deploy can mint every node, 20 per host and 50 in total over one hour, counted once a request that would mint (`"state":"empty"`) passes the desired-state check, even if the tag ceiling or Tailscale then refuses it. Change them with `AEGIS_MINT_PER_STACK`, `AEGIS_MINT_PER_HOST`, `AEGIS_MINT_TOTAL` and `AEGIS_MINT_WINDOW_SECS` ([controller.md](controller.md)). The counts live in memory and start again when the controller restarts. A refusal for the desired state or for the key limit shows in `GET /v1/fleet` as `refusals`.
 
 | Status | Meaning |
 |--------|---------|
