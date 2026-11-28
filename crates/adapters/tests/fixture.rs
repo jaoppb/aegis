@@ -152,11 +152,13 @@ fn env_file_lists_and_mappings_are_understood() {
 }
 
 #[test]
-fn expose_and_tags_come_from_the_policy_file() {
+fn nodes_and_tags_come_from_the_policy_file() {
     let policy = stack("vaultwarden").unwrap().policy().clone();
-    let expose = policy.expose().unwrap();
+    let node = &policy.nodes().as_slice()[0];
+    let route = &node.routes().as_slice()[0];
+    assert_eq!(node.hostname().as_str(), "vaultwarden");
     assert_eq!(
-        (expose.service().as_str(), expose.port().get()),
+        (route.service().as_str(), route.port().get()),
         ("vaultwarden", 80)
     );
     assert_eq!(
@@ -166,9 +168,23 @@ fn expose_and_tags_come_from_the_policy_file() {
 }
 
 #[test]
+fn monitoring_serves_grafana_and_prometheus_on_one_hostname() {
+    let policy = stack("monitoring").unwrap().policy().clone();
+    assert_eq!(policy.nodes().len(), 1);
+    let node = &policy.nodes().as_slice()[0];
+    let paths: Vec<&str> = node
+        .routes()
+        .iter()
+        .map(|route| route.path().as_str())
+        .collect();
+    assert_eq!(node.hostname().as_str(), "monitoring");
+    assert_eq!(paths, ["/grafana", "/prometheus"]);
+}
+
+#[test]
 fn a_stack_without_a_policy_file_has_the_defaults() {
     let policy = stack("ferrous").unwrap().policy().clone();
-    assert_eq!(policy.expose(), None);
+    assert!(policy.nodes().is_empty());
     assert_eq!(policy.update(), UpdatePolicy::Manual);
     assert_eq!(policy.state(), StackState::Active);
 }

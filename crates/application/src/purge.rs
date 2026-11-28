@@ -175,11 +175,11 @@ async fn remove_node<Nodes: NodeDeleter + Sync>(
     nodes: &Nodes,
     tombstone: &Tombstone,
 ) -> Result<(), Detail> {
-    let Some(node) = tombstone.node() else {
-        return Ok(());
-    };
-    let removed = nodes.delete_node(&node).await;
-    removed.map_err(|reason| failed("removing the tailnet node", &reason))
+    for node in tombstone.nodes() {
+        let removed = nodes.delete_node(node).await;
+        removed.map_err(|reason| failed("removing the tailnet node", &reason))?;
+    }
+    Ok(())
 }
 
 async fn remove_all<Wipe: Purger + Sync>(

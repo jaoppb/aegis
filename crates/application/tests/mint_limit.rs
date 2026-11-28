@@ -41,6 +41,42 @@ mod cases {
     }
 
     #[test]
+    fn a_stack_of_several_nodes_may_mint_its_allowance_for_each_node() {
+        let limits = MintLimits::new(allowance(2), allowance(20), allowance(20));
+        let mut limiter = MintLimiter::new(limits.over(Duration::from_secs(100)));
+        let now = Instant::now();
+        let three_nodes = || minting("a", "x").across(NonZeroU32::new(3).unwrap());
+        let minted: Vec<_> = (0..6)
+            .map(|_| limiter.reserve(three_nodes(), now))
+            .collect();
+        assert!(minted.iter().all(Result::is_ok));
+        let refused = limiter.reserve(three_nodes(), now).unwrap_err();
+        assert_eq!(refused.scope(), Scope::Stack);
+    }
+
+    #[test]
+    fn the_scaled_stack_allowance_is_still_capped_by_the_host_allowance() {
+        let mut limiter = limiter();
+        let now = Instant::now();
+        let many = || minting("a", "x").across(NonZeroU32::new(10).unwrap());
+        let minted: Vec<_> = (0..3).map(|_| limiter.reserve(many(), now)).collect();
+        assert!(minted.iter().all(Result::is_ok));
+        let refused = limiter.reserve(many(), now).unwrap_err();
+        assert_eq!(refused.scope(), Scope::Host);
+    }
+
+    #[test]
+    fn a_stack_of_one_node_keeps_the_plain_allowance() {
+        let mut limiter = limiter();
+        let now = Instant::now();
+        let one = || minting("a", "x").across(NonZeroU32::MIN);
+        limiter.reserve(one(), now).unwrap();
+        limiter.reserve(one(), now).unwrap();
+        let refused = limiter.reserve(one(), now).unwrap_err();
+        assert_eq!(refused.scope(), Scope::Stack);
+    }
+
+    #[test]
     fn a_host_over_its_allowance_is_refused_for_every_stack() {
         let mut limiter = limiter();
         let now = Instant::now();

@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use aegis_api::version_1::{
     ControllerStatus, HostStatus, StackState as Reported, StackStatus, StatusReport, TargetStatus,
 };
-use aegis_application::{Exposure, KeyUse, Outcome, SidecarSpec};
-use aegis_domain::{Host, Stack, StackState, TailnetName, ValueError};
+use aegis_application::{KeyUse, Outcome, SidecarSpec};
+use aegis_domain::{Host, Stack, StackState, TailnetName, TailnetNode, ValueError};
 
 use super::page::{Page, Rendered};
 use super::stacks::{is_problem, word};
@@ -214,21 +214,26 @@ fn overrides(page: &mut Page, outcome: &Outcome) {
 }
 
 fn override_of(page: &mut Page, directory: &str, stack: &Stack) {
-    let Some(exposure) = Exposure::of(stack.policy()) else {
-        return;
-    };
-    match rendered(&exposure) {
+    for node in stack.policy().nodes() {
+        node_override(page, directory, node);
+    }
+}
+
+fn node_override(page: &mut Page, directory: &str, node: &TailnetNode) {
+    let hostname = node.hostname();
+    match rendered(node) {
         Ok(text) => {
-            let heading = format!("override of {directory} (the tailnet name is a placeholder):");
-            page.line(heading);
+            page.line(format!(
+                "override of {directory}, node {hostname} (the tailnet name is a placeholder):"
+            ));
             page.indented("  ", text.lines());
         }
         Err(error) => page.finding(format!("{directory}: cannot render the override: {error}")),
     }
 }
 
-fn rendered(exposure: &Exposure) -> Result<String, ValueError> {
+fn rendered(node: &TailnetNode) -> Result<String, ValueError> {
     let tailnet = TailnetName::new(PLACEHOLDER_TAILNET)?;
-    let spec = SidecarSpec::new(exposure, tailnet)?;
+    let spec = SidecarSpec::new(node, tailnet);
     Ok(spec.render(KeyUse::Fresh).compose().as_str().to_owned())
 }

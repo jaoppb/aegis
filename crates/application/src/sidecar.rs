@@ -1,16 +1,17 @@
-//! The tailscale sidecar and Caddy that Aegis adds to a stack that exposes a service.
+//! The tailscale sidecar and Caddy that Aegis adds for each tailnet node of a stack.
 //!
 //! The rendering is pure text with no secret in it: the auth key travels in an environment
 //! variable.
 
 use std::fmt;
 
-use aegis_domain::ValueError;
 use aegis_domain::{
-    Expose, Node, NodeLabel, Port, ProjectName, Reach, StackPolicy, TailnetName, TailnetTags,
+    NodeLabel, PathHandling, Route, RoutePath, Routes, ServiceName, StackPolicy, TailnetName,
+    TailnetNode, TailnetNodes, TailnetTags, ValueError, VolumeName,
 };
 
-/// The name of the environment variable that carries the minted auth key to Compose.
+/// The name of the environment variable that carries a minted auth key to Compose. The key of a
+/// stack's node travels in [`key_variable_of`] that node.
 pub const KEY_VARIABLE: &str = "AEGIS_TS_AUTHKEY";
 
 /// The image of the tailscale sidecar. The agent also runs it to look into the state volume.
@@ -35,88 +36,138 @@ pub const STATE_FILE: &str = "tailscaled.state";
 /// The directory of the state volume inside the sidecar.
 pub const STATE_DIRECTORY: &str = "/var/lib/tailscale";
 
-/// Whether `name` is a compose service Aegis injects for an exposed stack.
+/// The environment variable that carries the auth key minted for `node`, such as
+/// `AEGIS_TS_AUTHKEY_SHAREFILE`: a stack's nodes each have a key of their own.
 #[must_use]
-pub fn is_sidecar_service(name: &str) -> bool {
-    name == TAILSCALE_SERVICE || name == CADDY_SERVICE
+pub fn key_variable_of(node: &NodeLabel) -> String {
+    let suffix = node.as_str().replace('-', "_").to_ascii_uppercase();
+    format!("{KEY_VARIABLE}_{suffix}")
 }
 
-/// Whether `name` is a compose volume Aegis injects for an exposed stack.
+/// The compose service that runs tailscale for `node`.
 #[must_use]
-pub fn is_sidecar_volume(name: &str) -> bool {
-    name == STATE_VOLUME || name == SOCKET_VOLUME
+pub fn tailscale_service_of(node: &NodeLabel) -> String {
+    format!("{TAILSCALE_SERVICE}-{node}")
 }
 
-/// The Compose volume of `project` that keeps the identity of its tailnet node.
+/// The compose service that runs Caddy for `node`.
 #[must_use]
-pub fn state_volume_of(project: &ProjectName) -> String {
-    format!("{project}_{STATE_VOLUME}")
+pub fn caddy_service_of(node: &NodeLabel) -> String {
+    format!("{CADDY_SERVICE}-{node}")
 }
 
-/// What a stack's `aegis.toml` asks of the tailnet: how to serve a service and the ACL tags of its
-/// node.
+/// The compose name of the volume that keeps the identity of `node`.
+#[must_use]
+pub fn state_volume_name(node: &NodeLabel) -> String {
+    format!("{STATE_VOLUME}-{node}")
+}
+
+/// The compose name of the volume that shares the tailscale socket of `node` with its Caddy.
+#[must_use]
+pub fn socket_volume_name(node: &NodeLabel) -> String {
+    format!("{SOCKET_VOLUME}-{node}")
+}
+
+/// Whether `name` is a compose service Aegis injects for one of `nodes`.
+#[must_use]
+pub fn is_sidecar_service(name: &str, nodes: &TailnetNodes) -> bool {
+    let mut hostnames = nodes.iter().map(TailnetNode::hostname);
+    hostnames.any(|node| name == tailscale_service_of(node) || name == caddy_service_of(node))
+}
+
+/// Whether `name` is a compose volume Aegis injects for one of `nodes`.
+#[must_use]
+pub fn is_sidecar_volume(name: &str, nodes: &TailnetNodes) -> bool {
+    let mut hostnames = nodes.iter().map(TailnetNode::hostname);
+    hostnames.any(|node| name == state_volume_name(node) || name == socket_volume_name(node))
+}
+
+/// The compose volume that keeps the identity of the tailnet node `node`.
+///
+/// # Errors
+///
+/// Returns a [`ValueError`] when the name is not a valid volume name, which a node label never
+/// makes it.
+pub fn state_volume_of(node: &NodeLabel) -> Result<VolumeName, ValueError> {
+    VolumeName::new(state_volume_name(node))
+}
+
+/// What a stack's `aegis.toml` asks of the tailnet: its nodes and their ACL tags.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exposure {
-    reach: Reach,
+    nodes: TailnetNodes,
     tags: TailnetTags,
 }
 
 impl Exposure {
-    /// Expose `expose` over HTTPS, with its node tagged `tags`.
+    /// The `nodes` a stack runs, tagged `tags`.
     #[must_use]
-    pub const fn new(expose: Expose, tags: TailnetTags) -> Self {
-        Self {
-            reach: Reach::Https(expose),
-            tags,
-        }
+    pub const fn new(nodes: TailnetNodes, tags: TailnetTags) -> Self {
+        Self { nodes, tags }
     }
 
-    /// Serve raw TCP and UDP of `node`'s service, with its node tagged `tags`.
-    #[must_use]
-    pub const fn raw(node: Node, tags: TailnetTags) -> Self {
-        Self {
-            reach: Reach::Raw(node),
-            tags,
-        }
-    }
-
-    /// The exposure `policy` asks for, if it asks for one.
+    /// The exposure `policy` asks for, if it declares a node.
     #[must_use]
     pub fn of(policy: &StackPolicy) -> Option<Self> {
-        let reach = policy.reach()?.clone();
-        Some(Self {
-            reach,
-            tags: policy.tailnet_tags().clone(),
-        })
+        let nodes = policy.nodes();
+        let asked = Self::new(nodes.clone(), policy.tailnet_tags().clone());
+        (!nodes.is_empty()).then_some(asked)
     }
 
-    /// How the node serves its service.
+    /// The nodes, each with its own hostname, key and sidecar.
     #[must_use]
-    pub const fn reach(&self) -> &Reach {
-        &self.reach
+    pub const fn nodes(&self) -> &TailnetNodes {
+        &self.nodes
     }
 
-    /// The ACL tags of the node.
+    /// Each node with the tags it carries, in the order `aegis.toml` lists them.
+    #[must_use]
+    pub fn each(&self) -> Vec<TaggedNode> {
+        let nodes = self.nodes.iter();
+        nodes
+            .map(|node| TaggedNode::new(node.clone(), self.tags.clone()))
+            .collect()
+    }
+
+    /// The ACL tags of every node.
     #[must_use]
     pub const fn tags(&self) -> &TailnetTags {
         &self.tags
     }
+}
 
-    /// The hostname of the node: the served service's name.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`ValueError`] when the service name is not a valid DNS label, for example
-    /// because it holds an underscore or an upper-case letter.
-    pub fn node(&self) -> Result<NodeLabel, ValueError> {
-        NodeLabel::new(self.reach.service().as_str())
+/// One tailnet node and the ACL tags it carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaggedNode {
+    node: TailnetNode,
+    tags: TailnetTags,
+}
+
+impl TaggedNode {
+    /// The `node`, tagged `tags`.
+    #[must_use]
+    pub const fn new(node: TailnetNode, tags: TailnetTags) -> Self {
+        Self { node, tags }
+    }
+
+    /// The node.
+    #[must_use]
+    pub const fn node(&self) -> &TailnetNode {
+        &self.node
+    }
+
+    /// The tags of the node.
+    #[must_use]
+    pub const fn tags(&self) -> &TailnetTags {
+        &self.tags
     }
 }
 
 /// Whether the sidecar needs an auth key to join the tailnet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyUse {
-    /// The node has never joined: the sidecar reads a freshly minted key from [`KEY_VARIABLE`].
+    /// The node has never joined: the sidecar reads a freshly minted key from the node's
+    /// [`key_variable_of`].
     Fresh,
     /// The node keeps its identity in the state volume, so no key is given.
     Reused,
@@ -152,7 +203,7 @@ impl Caddyfile {
     }
 }
 
-/// What Aegis adds to a stack that exposes a service.
+/// What Aegis adds to a stack for one tailnet node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedSidecar {
     compose: OverrideYaml,
@@ -160,59 +211,49 @@ pub struct RenderedSidecar {
 }
 
 impl RenderedSidecar {
-    /// The compose override. For an HTTPS exposure it holds the Caddyfile as an inline compose
+    /// The compose override. When the node has routes it holds the Caddyfile as an inline compose
     /// `config`.
     #[must_use]
     pub const fn compose(&self) -> &OverrideYaml {
         &self.compose
     }
 
-    /// The Caddyfile, as it appears inside the override; a raw node runs no Caddy and has none.
+    /// The Caddyfile, as it appears inside the override; a node with no routes runs no Caddy and
+    /// has none.
     #[must_use]
     pub const fn caddyfile(&self) -> Option<&Caddyfile> {
         self.caddyfile.as_ref()
     }
 }
 
-/// Everything needed to render the sidecar of one exposed service.
+/// Everything needed to render the sidecar of one tailnet node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SidecarSpec {
-    node: NodeLabel,
-    reach: Reach,
+    node: TailnetNode,
     tailnet: TailnetName,
 }
 
 impl SidecarSpec {
-    /// The sidecar that serves `exposure` as a node of `tailnet`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`ValueError`] when the exposed service's name is not a valid hostname.
-    pub fn new(exposure: &Exposure, tailnet: TailnetName) -> Result<Self, ValueError> {
-        Ok(Self {
-            node: exposure.node()?,
-            reach: exposure.reach().clone(),
+    /// The sidecar that serves `node` as a node of `tailnet`.
+    #[must_use]
+    pub fn new(node: &TailnetNode, tailnet: TailnetName) -> Self {
+        Self {
+            node: node.clone(),
             tailnet,
-        })
+        }
     }
 
-    /// The address the service is served at, such as `vaultwarden.taildfab0.ts.net`.
+    /// The address the node is served at, such as `vaultwarden.taildfab0.ts.net`.
     #[must_use]
     pub fn address(&self) -> String {
-        format!("{}.{}", self.node, self.tailnet)
+        format!("{}.{}", self.node.hostname(), self.tailnet)
     }
 
-    /// The Caddyfile: terminate TLS for the node's address and proxy to the service. A raw node
-    /// has none.
+    /// The Caddyfile: terminate TLS for the node's address and proxy each route. A node with no
+    /// route has none.
     #[must_use]
     pub fn caddyfile(&self) -> Option<Caddyfile> {
-        let upstream = https_upstream(&self.reach)?;
-        let service = upstream.service();
-        let port: Port = upstream.port();
-        Some(Caddyfile(format!(
-            "{} {{\n  reverse_proxy {service}:{port}\n}}\n",
-            self.address()
-        )))
+        caddyfile_of(&self.address(), self.node.routes())
     }
 
     /// The override and Caddyfile for a node that `key` says whether to enrol. A deployment that
@@ -220,46 +261,55 @@ impl SidecarSpec {
     #[must_use]
     pub fn render(&self, key: KeyUse) -> RenderedSidecar {
         let caddyfile = self.caddyfile();
-        let raw = || self.raw_text(key);
-        let text = caddyfile
+        let socket = caddyfile
             .as_ref()
-            .map_or_else(raw, |found| self.https_text(key, found));
+            .map_or(Socket::Absent, |_| Socket::Shared);
+        let text = format!(
+            "services:\n{}{}{}{}",
+            self.tailscale_service(key, socket),
+            self.caddy_service(caddyfile.as_ref()),
+            self.joined_services(),
+            self.tail(caddyfile.as_ref()),
+        );
         RenderedSidecar {
             compose: OverrideYaml(text),
             caddyfile,
         }
     }
 
-    fn https_text(&self, key: KeyUse, caddyfile: &Caddyfile) -> String {
-        let tailscale = self.tailscale_service(key, Socket::Shared);
-        let services = [tailscale, caddy_service()].concat();
-        format!(
-            "services:\n{services}{}volumes:\n  {STATE_VOLUME}:\n  {SOCKET_VOLUME}:\n",
-            config(caddyfile)
-        )
+    fn caddy_service(&self, caddyfile: Option<&Caddyfile>) -> String {
+        caddyfile.map_or_else(String::new, |_| caddy_service(self.node.hostname()))
     }
 
-    /// The override of a raw node: the sidecar, and the service joined to its network namespace.
-    fn raw_text(&self, key: KeyUse) -> String {
-        let tailscale = self.tailscale_service(key, Socket::Absent);
-        let service = self.reach.service();
-        format!(
-            "services:\n{tailscale}  {service}:
-    network_mode: service:{TAILSCALE_SERVICE}
-    depends_on:
-      - {TAILSCALE_SERVICE}
-volumes:\n  {STATE_VOLUME}:\n"
-        )
+    /// The services that join the node's network namespace.
+    fn joined_services(&self) -> String {
+        let sidecar = tailscale_service_of(self.node.hostname());
+        let services = self.node.services().iter();
+        services
+            .map(|service| joined_service(service, &sidecar))
+            .collect()
+    }
+
+    /// The top-level `volumes` and, for a node with routes, `configs`.
+    fn tail(&self, caddyfile: Option<&Caddyfile>) -> String {
+        let node = self.node.hostname();
+        let state = state_volume_name(node);
+        let socket = caddyfile.map(|_| socket_volume_name(node));
+        let socket = socket.map_or_else(String::new, |name| format!("  {name}:\n"));
+        let configs = caddyfile.map_or_else(String::new, |found| config(node, found));
+        format!("volumes:\n  {state}:\n{socket}{configs}")
     }
 
     fn tailscale_service(&self, key: KeyUse, socket: Socket) -> String {
-        let node = &self.node;
+        let node = self.node.hostname();
+        let service = tailscale_service_of(node);
+        let state = state_volume_name(node);
         let key_line = match key {
-            KeyUse::Fresh => format!("      TS_AUTHKEY: \"${{{KEY_VARIABLE}}}\"\n"),
+            KeyUse::Fresh => format!("      TS_AUTHKEY: \"${{{}}}\"\n", key_variable_of(node)),
             KeyUse::Reused => String::new(),
         };
         format!(
-            "  {TAILSCALE_SERVICE}:
+            "  {service}:
     image: {TAILSCALE_IMAGE}
     hostname: {node}
     restart: unless-stopped
@@ -267,26 +317,84 @@ volumes:\n  {STATE_VOLUME}:\n"
       TS_HOSTNAME: {node}
       TS_STATE_DIR: {STATE_DIRECTORY}
 {}{key_line}    volumes:
-      - {STATE_VOLUME}:{STATE_DIRECTORY}
+      - {state}:{STATE_DIRECTORY}
 {}{TUN_ACCESS}",
             socket.environment(),
-            socket.volume(),
+            socket.volume(node),
         )
     }
 }
 
-/// The service Caddy proxies to, when the node serves HTTPS.
-const fn https_upstream(reach: &Reach) -> Option<&Expose> {
-    match reach {
-        Reach::Https(expose) => Some(expose),
-        Reach::Raw(_) => None,
+fn caddyfile_of(address: &str, routes: &Routes) -> Option<Caddyfile> {
+    if routes.is_empty() {
+        return None;
     }
+    let mut ordered: Vec<&Route> = routes.iter().collect();
+    ordered.sort_by_key(|route| std::cmp::Reverse(route.path().as_str().len()));
+    let blocks: String = ordered
+        .iter()
+        .enumerate()
+        .map(|(position, route)| route_block(position, route))
+        .collect();
+    let fallback = fallback_block(&ordered);
+    Some(Caddyfile(format!("{address} {{\n{blocks}{fallback}}}\n")))
+}
+
+/// A service that joins the network namespace of the sidecar `sidecar`.
+fn joined_service(service: &ServiceName, sidecar: &str) -> String {
+    format!(
+        "  {service}:
+    network_mode: service:{sidecar}
+    depends_on:
+      - {sidecar}
+"
+    )
+}
+
+/// One `handle` of the Caddyfile: the requests under the route's path go to its service. The
+/// root path is the fallback and gets no block of its own.
+fn route_block(position: usize, route: &Route) -> String {
+    let path = route.path();
+    if is_root(path) {
+        return String::new();
+    }
+    let strip = match route.handling() {
+        PathHandling::Keep => String::new(),
+        PathHandling::Strip => format!("    uri strip_prefix {path}\n"),
+    };
+    format!(
+        "  @route{position} path {path} {path}/*
+  handle @route{position} {{
+{strip}    reverse_proxy {}:{}
+  }}
+",
+        route.service(),
+        route.port()
+    )
+}
+
+fn is_root(path: &RoutePath) -> bool {
+    path.as_str() == "/"
+}
+
+/// The `handle` that catches every path no route took: the route for `/`, or a 404.
+fn fallback_block(routes: &[&Route]) -> String {
+    let root = routes.iter().find(|route| is_root(route.path()));
+    let proxy = |route: &&Route| {
+        format!(
+            "  handle {{\n    reverse_proxy {}:{}\n  }}\n",
+            route.service(),
+            route.port()
+        )
+    };
+    root.map_or_else(|| "  handle {\n    respond 404\n  }\n".to_owned(), proxy)
 }
 
 /// The directory of the tailscale socket, shared with Caddy.
 const SOCKET_DIRECTORY: &str = "/var/run/tailscale";
 
-/// The compose name of the volume that holds the tailscale socket, shared with Caddy.
+/// The compose name of the volume that holds the tailscale socket, shared with Caddy. A node's
+/// volume is [`socket_volume_name`].
 pub const SOCKET_VOLUME: &str = "tailscale-socket";
 
 /// Whether the sidecar shares its socket with Caddy.
@@ -306,9 +414,9 @@ impl Socket {
         }
     }
 
-    fn volume(self) -> String {
+    fn volume(self, node: &NodeLabel) -> String {
         match self {
-            Self::Shared => format!("      - {SOCKET_VOLUME}:{SOCKET_DIRECTORY}\n"),
+            Self::Shared => format!("      - {}:{SOCKET_DIRECTORY}\n", socket_volume_name(node)),
             Self::Absent => String::new(),
         }
     }
@@ -323,25 +431,28 @@ const TUN_ACCESS: &str = "    devices:
       - net_admin
 ";
 
-fn caddy_service() -> String {
+fn caddy_service(node: &NodeLabel) -> String {
+    let service = caddy_service_of(node);
+    let sidecar = tailscale_service_of(node);
     format!(
-        "  {CADDY_SERVICE}:
+        "  {service}:
     image: {CADDY_IMAGE}
     restart: unless-stopped
-    network_mode: service:{TAILSCALE_SERVICE}
+    network_mode: service:{sidecar}
     depends_on:
-      - {TAILSCALE_SERVICE}
+      - {sidecar}
     volumes:
-      - {SOCKET_VOLUME}:{SOCKET_DIRECTORY}:ro
+      - {}:{SOCKET_DIRECTORY}:ro
     configs:
-      - source: aegis-caddyfile
+      - source: aegis-caddyfile-{node}
         target: /etc/caddy/Caddyfile
-"
+",
+        socket_volume_name(node)
     )
 }
 
 /// The Caddyfile as an inline compose config, so it needs no file of its own.
-fn config(caddyfile: &Caddyfile) -> String {
+fn config(node: &NodeLabel, caddyfile: &Caddyfile) -> String {
     let lines = caddyfile.as_str().lines();
     let content = lines.fold(String::new(), |mut text, line| {
         text.push_str("      ");
@@ -349,5 +460,5 @@ fn config(caddyfile: &Caddyfile) -> String {
         text.push('\n');
         text
     });
-    format!("configs:\n  aegis-caddyfile:\n    content: |\n{content}")
+    format!("configs:\n  aegis-caddyfile-{node}:\n    content: |\n{content}")
 }

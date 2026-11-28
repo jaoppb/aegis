@@ -1,5 +1,4 @@
 tailnet_tags = ["tag:app"]
 
-[expose]
-service = "ai-memory"
-port = 8765
+[nodes.ai-memory]
+routes = [{ service = "ai-memory", port = 8765 }]

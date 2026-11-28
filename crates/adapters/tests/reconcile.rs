@@ -6,12 +6,11 @@ use std::sync::{Arc, Mutex};
 
 use aegis_adapters::{FsRepo, SerdeStackParser, SopsCheck};
 use aegis_application::{
-    Checkout, ComposeError, ComposeRunner, DeployRequest, GitError, Reason, Reconcile,
+    Checkout, ComposeError, ComposeRunner, DeployRequest, Exposure, GitError, Reason, Reconcile,
     ReconcileError, ReconcilePorts, Reconciler, Repository,
 };
 use aegis_domain::{
-    CommitSha, Deployment, HostName, Reach, Report, ReservedStacks, ServiceName, StackName,
-    StackReport,
+    CommitSha, Deployment, HostName, Report, ReservedStacks, ServiceName, StackName, StackReport,
 };
 
 #[cfg(test)]
@@ -332,38 +331,50 @@ fn deploy_host3(compose: &FakeCompose) {
     runtime().block_on(reconciler.reconcile(commit())).unwrap();
 }
 
+#[cfg(test)]
+fn exposure_of(compose: &FakeCompose, project: &str) -> Exposure {
+    let requests = compose.requests();
+    let found = requests
+        .iter()
+        .find(|request| request.target().project().as_str() == project)
+        .unwrap();
+    found.target().exposure().unwrap().clone()
+}
+
 #[test]
-fn a_stack_that_exposes_a_service_is_deployed_with_its_exposure() {
+fn a_stack_with_a_route_is_deployed_with_its_exposure() {
     let compose = FakeCompose::default();
     deploy_host3(&compose);
-    let requests = compose.requests();
-    let exposed = requests
-        .iter()
-        .find(|request| request.target().project().as_str() == "aegis-exposed")
-        .unwrap();
-    let exposure = exposed.target().exposure().unwrap();
-    let Reach::Https(expose) = exposure.reach() else {
-        panic!("expected an HTTPS exposure");
-    };
-    assert_eq!(expose.service().as_str(), "vault");
-    assert_eq!(expose.port().get(), 80);
+    let exposure = exposure_of(&compose, "aegis-exposed");
+    let node = &exposure.nodes().as_slice()[0];
+    let route = &node.routes().as_slice()[0];
+    assert_eq!(node.hostname().as_str(), "vault");
+    assert_eq!(
+        (route.service().as_str(), route.port().get()),
+        ("vault", 80)
+    );
     assert_eq!(exposure.tags().as_slice()[0].as_str(), "tag:app");
 }
 
 #[test]
-fn a_stack_with_a_node_is_deployed_with_a_raw_exposure() {
+fn a_stack_with_several_nodes_is_deployed_with_every_one_of_them() {
     let compose = FakeCompose::default();
     deploy_host3(&compose);
-    let requests = compose.requests();
-    let shared = requests
+    let exposure = exposure_of(&compose, "aegis-shared");
+    let names: Vec<&str> = exposure
+        .nodes()
         .iter()
-        .find(|request| request.target().project().as_str() == "aegis-shared")
-        .unwrap();
-    let exposure = shared.target().exposure().unwrap();
-    let Reach::Raw(node) = exposure.reach() else {
-        panic!("expected a raw node");
-    };
-    assert_eq!(node.service().as_str(), "files");
+        .map(|node| node.hostname().as_str())
+        .collect();
+    assert_eq!(names, ["sharefile", "site"]);
+    let sharefile = &exposure.nodes().as_slice()[0];
+    let joined: Vec<&str> = sharefile
+        .services()
+        .iter()
+        .map(ServiceName::as_str)
+        .collect();
+    assert_eq!(joined, ["files", "timemachine"]);
+    assert_eq!(exposure.nodes().as_slice()[1].routes().len(), 2);
     assert_eq!(exposure.tags().as_slice()[0].as_str(), "tag:app");
 }
 

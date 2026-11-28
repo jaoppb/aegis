@@ -186,7 +186,7 @@ fn a_stack_that_exposes_a_service_shows_its_override_without_a_key() {
         WEB,
         (
             "hosts/h/web/aegis.toml",
-            "tailnet_tags = [\"tag:app\"]\n[expose]\nservice = \"web\"\nport = 80\n",
+            "tailnet_tags = [\"tag:app\"]\n[nodes.web]\nroutes = [{ service = \"web\", port = 80 }]\n",
         ),
     ];
     let root = checkout("override", &files);
@@ -194,8 +194,22 @@ fn a_stack_that_exposes_a_service_shows_its_override_without_a_key() {
     let done = diff(&load_checkout(&root).unwrap(), &status);
     assert_eq!(done.finding(), Finding::Clean);
     assert!(done.text().contains("override of hosts/h/web"));
-    assert!(done.text().contains("TS_AUTHKEY: \"${AEGIS_TS_AUTHKEY}\""));
+    assert!(
+        done.text()
+            .contains("TS_AUTHKEY: \"${AEGIS_TS_AUTHKEY_WEB}\"")
+    );
     assert!(done.text().contains("hostname: web"));
+}
+
+#[test]
+fn a_stack_with_several_nodes_shows_one_override_for_each() {
+    let toml = "tailnet_tags = [\"tag:app\"]\n[nodes.web]\nroutes = [{ service = \"web\", port = 80 }]\n[nodes.files]\nroutes = [{ path = \"/f\", service = \"web\", port = 81 }]\n";
+    let files = [WEB, ("hosts/h/web/aegis.toml", toml)];
+    let root = checkout("several", &files);
+    let status = status_with("abc1234", vec![stack("hosts/h/web", StackState::Running)]);
+    let done = diff(&load_checkout(&root).unwrap(), &status);
+    assert!(done.text().contains("override of hosts/h/web, node web"));
+    assert!(done.text().contains("override of hosts/h/web, node files"));
 }
 
 #[test]

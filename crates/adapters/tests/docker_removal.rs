@@ -8,8 +8,8 @@ use aegis_adapters::{DockerCompose, DockerProjects, DockerPurger};
 use aegis_application::{Projects, Purger, SafePath, Teardown};
 use aegis_domain::{
     ComposeSource, ComposeSummary, HostPath, HostPaths, ProjectName, RepoPath, Stack,
-    StackDefinition, StackIdentity, StackKind, StackName, StackPolicy, StackState, TailnetTags,
-    Tombstone,
+    StackDefinition, StackIdentity, StackKind, StackName, StackPolicy, StackState, TailnetNodes,
+    TailnetTags, Tombstone,
 };
 
 /// A scratch directory holding a fake `docker`. It answers `ps` and `volume ls` from fixed text.
@@ -60,7 +60,11 @@ fn runtime() -> tokio::runtime::Runtime {
 
 #[cfg(test)]
 fn tombstone() -> Tombstone {
-    let policy = StackPolicy::new(None, TailnetTags::default(), StackState::Purged);
+    let policy = StackPolicy::new(
+        TailnetNodes::default(),
+        TailnetTags::default(),
+        StackState::Purged,
+    );
     let identity = StackIdentity::new(StackName::new("old").unwrap(), StackKind::Host);
     let source = ComposeSource::new("services: {}\n");
     let definition = StackDefinition::new(policy, source, ComposeSummary::default());

@@ -29,7 +29,7 @@ const OLD: [(&str, &str); 2] = [
     ),
     (
         "hosts/h/old/aegis.toml",
-        "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[expose]\nservice = \"vault\"\nport = 80\n",
+        "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[nodes.vault]\nroutes = [{ service = \"vault\", port = 80 }]\n",
     ),
 ];
 

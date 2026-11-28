@@ -4,13 +4,14 @@
 mod cases {
     use aegis_application::{
         EnrollmentRequest, Misplaced, Outcome, SidecarIdentity, StateVolume, check_enrollment,
-        knows_stack, purges_node,
+        knows_stack, node_count, purges_node,
     };
     use aegis_domain::{
-        ComposeSource, ComposeSummary, DesiredState, Expose, Host, HostName, Hosts, NodeLabel,
-        Port, Rejection, Rejections, RepoPath, ServiceName, Services, Stack, StackDefinition,
-        StackIdentity, StackKind, StackName, StackPolicy, StackState, Stacks, TailnetTag,
-        TailnetTags, Violations, Volumes,
+        ComposeSource, ComposeSummary, DesiredState, Host, HostName, Hosts, NodeLabel, Port,
+        Rejection, Rejections, RepoPath, Route, RoutePath, Routes, ServiceName, ServiceNames,
+        Services, Stack, StackDefinition, StackIdentity, StackKind, StackName, StackPolicy,
+        StackState, Stacks, TailnetNode, TailnetNodes, TailnetTag, TailnetTags, Violations,
+        Volumes,
     };
 
     fn tags(names: &[&str]) -> TailnetTags {
@@ -18,11 +19,24 @@ mod cases {
         tags.collect()
     }
 
-    /// A policy that exposes `service` with the tags `declared`.
+    /// A node named `hostname` that serves `service` over HTTPS.
+    fn web_node(hostname: &str, service: &str) -> TailnetNode {
+        let path = RoutePath::new("/").unwrap();
+        let route = Route::new(
+            path,
+            ServiceName::new(service).unwrap(),
+            Port::new(8080).unwrap(),
+        );
+        TailnetNode::new(NodeLabel::new(hostname).unwrap()).with_routes(Routes::new(vec![route]))
+    }
+
+    /// A policy with a node named like `service`, with the tags `declared`.
     fn policy(service: Option<&str>, declared: &[&str], state: StackState) -> StackPolicy {
-        let expose = service
-            .map(|text| Expose::new(ServiceName::new(text).unwrap(), Port::new(8080).unwrap()));
-        StackPolicy::new(expose, tags(declared), state)
+        let nodes = service
+            .map(|text| web_node(text, text))
+            .into_iter()
+            .collect();
+        StackPolicy::new(nodes, tags(declared), state)
     }
 
     fn stack(name: &str, policy: StackPolicy) -> Stack {
@@ -67,8 +81,9 @@ mod cases {
     }
 
     fn raw(service: &str, state: StackState) -> StackPolicy {
-        let node = aegis_domain::Node::new(ServiceName::new(service).unwrap());
-        StackPolicy::new(None, tags(&["tag:app"]), state).with_node(node)
+        let joined = ServiceNames::new(vec![ServiceName::new(service).unwrap()]);
+        let node = TailnetNode::new(NodeLabel::new(service).unwrap()).with_services(joined);
+        StackPolicy::new(TailnetNodes::new(vec![node]), tags(&["tag:app"]), state)
     }
 
     #[test]
@@ -230,5 +245,46 @@ mod cases {
         let node = NodeLabel::new("vault").unwrap();
         let mine = host("h", vec![old("vault", StackState::Purged)]);
         assert!(!purges_node(&rejecting(vec![mine]), &name("h"), &node));
+    }
+
+    fn several() -> DesiredState {
+        let nodes = TailnetNodes::new(vec![
+            web_node("alpha", "app"),
+            web_node("beta", "other"),
+            web_node("gamma", "third"),
+        ]);
+        let policy = StackPolicy::new(nodes, tags(&["tag:app"]), StackState::Active);
+        desired(vec![host("h", vec![stack("vault", policy)])])
+    }
+
+    fn is_placed(hostname: &str) -> bool {
+        let asked = request(hostname, &["tag:app"]);
+        check_enrollment(&several(), &name("h"), &asked) == Ok(())
+    }
+
+    #[test]
+    fn every_declared_hostname_of_a_stack_is_placed_whatever_its_service() {
+        let placed = |hostname: &&str| is_placed(hostname);
+        assert!(["alpha", "beta", "gamma"].iter().all(placed));
+    }
+
+    #[test]
+    fn a_hostname_the_stack_does_not_declare_is_not_placed_even_when_a_service_has_the_name() {
+        let asked = request("app", &["tag:app"]);
+        let state = several();
+        assert_eq!(
+            check_enrollment(&state, &name("h"), &asked),
+            Err(Misplaced::NotPlaced)
+        );
+    }
+
+    #[test]
+    fn the_node_count_of_a_stack_is_the_number_of_its_nodes_and_at_least_one() {
+        let stack_name = StackName::new("vault").unwrap();
+        assert_eq!(node_count(&several(), &name("h"), &stack_name).get(), 3);
+        let none = vault(None, &["tag:app"], StackState::Active);
+        assert_eq!(node_count(&none, &name("h"), &stack_name).get(), 1);
+        let unknown = StackName::new("nothing").unwrap();
+        assert_eq!(node_count(&several(), &name("h"), &unknown).get(), 1);
     }
 }

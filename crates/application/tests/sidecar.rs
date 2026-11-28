@@ -1,139 +1,276 @@
-//! The sidecar override and Caddyfile rendered for a stack that exposes a service.
+//! The sidecar override and Caddyfile rendered for each tailnet node of a stack.
 
-use aegis_application::{Exposure, KeyUse, SidecarSpec, state_volume_of};
+use aegis_application::{
+    Exposure, KeyUse, SidecarSpec, is_sidecar_service, is_sidecar_volume, key_variable_of,
+    state_volume_of,
+};
 use aegis_domain::{
-    Expose, Node, Port, ProjectName, ServiceName, StackName, TailnetName, TailnetTag, TailnetTags,
+    NodeLabel, PathHandling, Port, Route, RoutePath, Routes, ServiceName, ServiceNames,
+    StackPolicy, StackState, TailnetName, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
 };
 
 #[cfg(test)]
-fn exposure(service: &str) -> Exposure {
-    let expose = Expose::new(ServiceName::new(service).unwrap(), Port::new(80).unwrap());
-    let tags: TailnetTags = std::iter::once(TailnetTag::new("tag:app").unwrap()).collect();
-    Exposure::new(expose, tags)
+fn label(text: &str) -> NodeLabel {
+    NodeLabel::new(text).unwrap()
 }
 
 #[cfg(test)]
-fn spec() -> SidecarSpec {
-    let tailnet = TailnetName::new("taildfab0.ts.net").unwrap();
-    SidecarSpec::new(&exposure("vaultwarden"), tailnet).unwrap()
+fn service(text: &str) -> ServiceName {
+    ServiceName::new(text).unwrap()
+}
+
+#[cfg(test)]
+fn route(path: &str, target: &str, port: u16) -> Route {
+    let path = RoutePath::new(path).unwrap();
+    Route::new(path, service(target), Port::new(port).unwrap())
+}
+
+#[cfg(test)]
+fn tags() -> TailnetTags {
+    std::iter::once(TailnetTag::new("tag:app").unwrap()).collect()
+}
+
+#[cfg(test)]
+fn tailnet() -> TailnetName {
+    TailnetName::new("taildfab0.ts.net").unwrap()
+}
+
+/// A node that serves `app` over HTTPS at `/`, named after it.
+#[cfg(test)]
+fn web(name: &str) -> TailnetNode {
+    let routes = Routes::new(vec![route("/", name, 80)]);
+    TailnetNode::new(label(name)).with_routes(routes)
+}
+
+/// A node that `services` join, with no HTTPS.
+#[cfg(test)]
+fn raw(name: &str, services: &[&str]) -> TailnetNode {
+    let joined = services.iter().map(|text| service(text)).collect();
+    TailnetNode::new(label(name)).with_services(joined)
+}
+
+#[cfg(test)]
+fn spec(node: &TailnetNode) -> SidecarSpec {
+    SidecarSpec::new(node, tailnet())
+}
+
+#[cfg(test)]
+fn monitoring() -> TailnetNode {
+    let grafana = route("/grafana", "grafana", 3000);
+    let prometheus = route("/prometheus", "prometheus", 9090).with_handling(PathHandling::Strip);
+    TailnetNode::new(label("monitoring")).with_routes(Routes::new(vec![grafana, prometheus]))
 }
 
 #[test]
-fn the_caddyfile_proxies_the_node_address_to_the_service() {
-    let caddyfile = spec().caddyfile().unwrap();
+fn the_caddyfile_of_a_root_route_proxies_everything_to_the_service() {
+    let caddyfile = spec(&web("vaultwarden")).caddyfile().unwrap();
     assert_eq!(
         caddyfile.as_str(),
-        "vaultwarden.taildfab0.ts.net {\n  reverse_proxy vaultwarden:80\n}\n"
+        "vaultwarden.taildfab0.ts.net {\n  handle {\n    reverse_proxy vaultwarden:80\n  }\n}\n"
     );
 }
 
 #[test]
-fn the_override_names_the_node_after_the_service_and_keeps_its_state_in_a_volume() {
-    let text = spec().render(KeyUse::Fresh);
+fn the_caddyfile_sends_each_path_prefix_to_its_service_and_strips_only_when_asked() {
+    let caddyfile = spec(&monitoring()).caddyfile().unwrap();
+    let expected = "monitoring.taildfab0.ts.net {
+  @route0 path /prometheus /prometheus/*
+  handle @route0 {
+    uri strip_prefix /prometheus
+    reverse_proxy prometheus:9090
+  }
+  @route1 path /grafana /grafana/*
+  handle @route1 {
+    reverse_proxy grafana:3000
+  }
+  handle {
+    respond 404
+  }
+}
+";
+    assert_eq!(caddyfile.as_str(), expected);
+}
+
+#[test]
+fn the_longest_prefix_comes_first_and_the_root_route_is_the_fallback() {
+    let routes = vec![
+        route("/", "ui", 80),
+        route("/api", "api", 8080),
+        route("/api/v2", "next", 9000),
+    ];
+    let node = TailnetNode::new(label("app")).with_routes(Routes::new(routes));
+    let text = spec(&node).caddyfile().unwrap();
+    let text = text.as_str();
+    let position = |needle: &str| text.find(needle).unwrap();
+    let order = [
+        position("/api/v2 /api/v2/*"),
+        position("path /api /api/*"),
+        position("reverse_proxy ui:80"),
+    ];
+    assert!(order.is_sorted(), "{text}");
+    assert!(!text.contains("respond 404"), "{text}");
+}
+
+#[test]
+fn the_override_names_the_node_by_its_hostname_and_keeps_its_state_in_a_volume() {
+    let text = spec(&web("vaultwarden")).render(KeyUse::Fresh);
     let yaml = text.compose().as_str();
+    assert!(yaml.contains("  tailscale-vaultwarden:\n"), "{yaml}");
     assert!(yaml.contains("TS_HOSTNAME: vaultwarden\n"), "{yaml}");
-    assert!(yaml.contains("- tailscale-state:/var/lib/tailscale\n"));
-    assert!(yaml.contains("network_mode: service:tailscale\n"));
-    assert!(yaml.contains("- tailscale-socket:/var/run/tailscale:ro\n"));
+    assert!(yaml.contains("- tailscale-state-vaultwarden:/var/lib/tailscale\n"));
+}
+
+#[test]
+fn the_caddy_of_a_node_shares_its_sidecar_namespace_socket_and_caddyfile() {
+    let text = spec(&web("vaultwarden")).render(KeyUse::Fresh);
+    let yaml = text.compose().as_str();
+    assert!(yaml.contains("  caddy-vaultwarden:\n"), "{yaml}");
+    assert!(yaml.contains("network_mode: service:tailscale-vaultwarden\n"));
+    assert!(yaml.contains("- tailscale-socket-vaultwarden:/var/run/tailscale:ro\n"));
+    assert!(
+        yaml.contains("source: aegis-caddyfile-vaultwarden\n"),
+        "{yaml}"
+    );
     assert!(yaml.contains("vaultwarden.taildfab0.ts.net {"));
 }
 
 #[test]
-fn a_fresh_node_reads_its_key_from_the_environment_and_a_known_node_gets_none() {
-    let fresh = spec().render(KeyUse::Fresh);
-    let reused = spec().render(KeyUse::Reused);
-    assert!(
-        fresh
-            .compose()
-            .as_str()
-            .contains("TS_AUTHKEY: \"${AEGIS_TS_AUTHKEY}\"")
-    );
+fn a_fresh_node_reads_its_own_key_variable_and_a_known_node_gets_none() {
+    let node = web("vaultwarden");
+    let fresh = spec(&node).render(KeyUse::Fresh);
+    let reused = spec(&node).render(KeyUse::Reused);
+    let line = "TS_AUTHKEY: \"${AEGIS_TS_AUTHKEY_VAULTWARDEN}\"";
+    assert!(fresh.compose().as_str().contains(line));
     assert!(!reused.compose().as_str().contains("TS_AUTHKEY"));
 }
 
 #[test]
-fn the_override_is_plain_yaml_without_tags_or_anchors() {
-    let rendered = spec().render(KeyUse::Fresh);
-    let yaml = rendered.compose().as_str();
-    assert!(
-        !yaml.contains('!') && !yaml.contains('&') && !yaml.contains('*'),
-        "{yaml}"
+fn the_key_variable_of_a_hostname_with_dashes_is_a_valid_variable_name() {
+    assert_eq!(
+        key_variable_of(&label("time-machine")),
+        "AEGIS_TS_AUTHKEY_TIME_MACHINE"
     );
+}
+
+#[test]
+fn the_override_is_plain_yaml_without_tags_or_anchors() {
+    let rendered = spec(&monitoring()).render(KeyUse::Fresh);
+    let yaml = rendered.compose().as_str();
+    assert!(!yaml.contains('!') && !yaml.contains('&'), "{yaml}");
 }
 
 #[test]
 fn rendering_twice_gives_the_same_text() {
-    assert_eq!(spec().render(KeyUse::Reused), spec().render(KeyUse::Reused));
-}
-
-#[test]
-fn a_service_name_that_is_not_a_hostname_cannot_be_exposed() {
-    let tailnet = TailnetName::new("t.ts.net").unwrap();
-    assert!(SidecarSpec::new(&exposure("Web_App"), tailnet).is_err());
-}
-
-#[test]
-fn the_state_volume_belongs_to_the_compose_project() {
-    let project = ProjectName::of(&StackName::new("vaultwarden").unwrap()).unwrap();
+    let node = monitoring();
     assert_eq!(
-        state_volume_of(&project),
-        "aegis-vaultwarden_tailscale-state"
+        spec(&node).render(KeyUse::Reused),
+        spec(&node).render(KeyUse::Reused)
     );
 }
 
-#[cfg(test)]
-fn raw_spec() -> SidecarSpec {
-    let tags: TailnetTags = std::iter::once(TailnetTag::new("tag:app").unwrap()).collect();
-    let node = Node::new(ServiceName::new("sharefile").unwrap());
-    let tailnet = TailnetName::new("taildfab0.ts.net").unwrap();
-    SidecarSpec::new(&Exposure::raw(node, tags), tailnet).unwrap()
+#[test]
+fn the_state_volume_of_a_node_is_named_after_its_hostname() {
+    assert_eq!(
+        state_volume_of(&label("sharefile")).unwrap().as_str(),
+        "tailscale-state-sharefile"
+    );
 }
 
 #[test]
-fn a_raw_node_runs_no_caddy_and_has_no_caddyfile() {
-    let rendered = raw_spec().render(KeyUse::Fresh);
+fn a_node_with_only_services_runs_no_caddy_and_has_no_caddyfile() {
+    let node = raw("sharefile", &["nfs", "timemachine"]);
+    let rendered = spec(&node).render(KeyUse::Fresh);
     let yaml = rendered.compose().as_str();
     assert_eq!(rendered.caddyfile(), None);
-    assert_eq!(raw_spec().caddyfile(), None);
     assert!(!yaml.contains("caddy"), "{yaml}");
     assert!(!yaml.contains("tailscale-socket"), "{yaml}");
     assert!(!yaml.contains("configs"), "{yaml}");
 }
 
 #[test]
-fn a_raw_node_keeps_the_hostname_of_its_service_and_its_state_in_a_volume() {
-    let yaml = raw_spec().render(KeyUse::Reused);
+fn a_raw_node_keeps_its_hostname_and_its_state_in_a_volume() {
+    let yaml = spec(&raw("sharefile", &["nfs"])).render(KeyUse::Reused);
     let yaml = yaml.compose().as_str();
     assert!(yaml.contains("TS_HOSTNAME: sharefile\n"), "{yaml}");
     assert!(yaml.contains("hostname: sharefile\n"), "{yaml}");
-    assert!(yaml.contains("- tailscale-state:/var/lib/tailscale\n"));
+    assert!(yaml.contains("- tailscale-state-sharefile:/var/lib/tailscale\n"));
     assert!(yaml.contains("/dev/net/tun:/dev/net/tun"));
     assert!(!yaml.contains("TS_AUTHKEY"));
 }
 
 #[test]
-fn a_raw_node_puts_its_service_in_the_network_namespace_of_the_sidecar() {
-    let yaml = raw_spec().render(KeyUse::Fresh);
+fn every_service_of_a_node_joins_the_network_namespace_of_its_sidecar() {
+    let node = raw("sharefile", &["nfs", "timemachine"]);
+    let yaml = spec(&node).render(KeyUse::Fresh);
     let yaml = yaml.compose().as_str();
-    let joined =
-        "  sharefile:\n    network_mode: service:tailscale\n    depends_on:\n      - tailscale\n";
-    assert!(yaml.contains(joined), "{yaml}");
-    assert!(yaml.contains("TS_AUTHKEY: \"${AEGIS_TS_AUTHKEY}\""));
+    let joins = |name: &&str| {
+        let joined = format!(
+            "  {name}:\n    network_mode: service:tailscale-sharefile\n    depends_on:\n      - tailscale-sharefile\n"
+        );
+        yaml.contains(&joined)
+    };
+    assert!(["nfs", "timemachine"].iter().all(joins), "{yaml}");
+    assert!(yaml.contains("TS_AUTHKEY: \"${AEGIS_TS_AUTHKEY_SHAREFILE}\""));
 }
 
 #[test]
-fn the_raw_override_is_plain_yaml_with_only_the_state_volume() {
-    let yaml = raw_spec().render(KeyUse::Fresh);
+fn the_override_of_a_node_with_only_services_has_only_the_state_volume() {
+    let yaml = spec(&raw("sharefile", &["nfs"])).render(KeyUse::Fresh);
     let yaml = yaml.compose().as_str();
-    assert!(yaml.ends_with("volumes:\n  tailscale-state:\n"), "{yaml}");
-    assert!(!yaml.contains('!') && !yaml.contains('&') && !yaml.contains('*'));
+    assert!(
+        yaml.ends_with("volumes:\n  tailscale-state-sharefile:\n"),
+        "{yaml}"
+    );
 }
 
 #[test]
-fn the_exposure_of_a_policy_with_a_node_is_raw() {
-    let node = Node::new(ServiceName::new("sharefile").unwrap());
-    let policy = aegis_domain::StackPolicy::default().with_node(node.clone());
+fn a_node_may_serve_routes_and_have_services_join_it() {
+    let routes = Routes::new(vec![route("/", "admin", 80)]);
+    let services = ServiceNames::new(vec![service("nfs")]);
+    let node = TailnetNode::new(label("both"))
+        .with_routes(routes)
+        .with_services(services);
+    let yaml = spec(&node).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(yaml.contains("  caddy-both:\n"), "{yaml}");
+    assert!(yaml.contains("  nfs:\n    network_mode: service:tailscale-both\n"));
+}
+
+#[test]
+fn two_nodes_of_a_stack_render_without_sharing_a_name() {
+    let first = spec(&web("alpha")).render(KeyUse::Fresh);
+    let second = spec(&raw("beta", &["nfs"])).render(KeyUse::Fresh);
+    let second = second.compose().as_str();
+    let names = ["tailscale-alpha", "caddy-alpha", "tailscale-state-alpha"];
+    assert!(names.iter().all(|name| !second.contains(name)));
+    assert!(first.compose().as_str().contains("tailscale-alpha"));
+}
+
+#[test]
+fn the_names_aegis_injects_for_a_node_are_reserved_only_for_declared_nodes() {
+    let nodes = TailnetNodes::new(vec![web("alpha"), raw("beta", &["nfs"])]);
+    assert!(is_sidecar_service("tailscale-alpha", &nodes));
+    assert!(is_sidecar_service("caddy-beta", &nodes));
+    assert!(is_sidecar_volume("tailscale-state-beta", &nodes));
+    assert!(is_sidecar_volume("tailscale-socket-alpha", &nodes));
+    assert!(!is_sidecar_service("tailscale-gamma", &nodes));
+    assert!(!is_sidecar_service("tailscale", &nodes));
+    assert!(!is_sidecar_volume("tailscale-state", &nodes));
+}
+
+#[test]
+fn the_exposure_of_a_policy_lists_every_node_with_the_stack_tags() {
+    let nodes = TailnetNodes::new(vec![web("alpha"), raw("beta", &["nfs"])]);
+    let policy = StackPolicy::new(nodes, tags(), StackState::Active);
     let exposure = Exposure::of(&policy).unwrap();
-    assert_eq!(exposure.reach(), &aegis_domain::Reach::Raw(node));
-    assert_eq!(exposure.node().unwrap().as_str(), "sharefile");
+    let each = exposure.each();
+    assert_eq!(each.len(), 2);
+    assert_eq!(each[0].node().hostname().as_str(), "alpha");
+    assert_eq!(each[1].node().hostname().as_str(), "beta");
+    assert!(each.iter().all(|asked| asked.tags() == &tags()));
+}
+
+#[test]
+fn a_policy_without_nodes_has_no_exposure() {
+    assert_eq!(Exposure::of(&StackPolicy::default()), None);
 }

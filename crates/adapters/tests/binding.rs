@@ -53,7 +53,7 @@ const MOVED: [(&str, &str); 6] = [
     ),
     (
         "hosts/g/gone/aegis.toml",
-        "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[expose]\nservice = \"gnode\"\nport = 80\n",
+        "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[nodes.gnode]\nroutes = [{ service = \"gnode\", port = 80 }]\n",
     ),
     (
         "hosts/h/moved/compose.yaml",
@@ -61,7 +61,7 @@ const MOVED: [(&str, &str); 6] = [
     ),
     (
         "hosts/h/moved/aegis.toml",
-        "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[expose]\nservice = \"moved\"\nport = 80\n",
+        "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[nodes.moved]\nroutes = [{ service = \"moved\", port = 80 }]\n",
     ),
     (
         "hosts/g/moved/compose.yaml",
@@ -69,7 +69,7 @@ const MOVED: [(&str, &str); 6] = [
     ),
     (
         "hosts/g/moved/aegis.toml",
-        "tailnet_tags = [\"tag:app\"]\n\n[expose]\nservice = \"moved\"\nport = 80\n",
+        "tailnet_tags = [\"tag:app\"]\n\n[nodes.moved]\nroutes = [{ service = \"moved\", port = 80 }]\n",
     ),
 ];
 
@@ -81,7 +81,20 @@ const VAULT: [(&str, &str); 2] = [
     ),
     (
         "hosts/h/vault/aegis.toml",
-        "tailnet_tags = [\"tag:app\"]\n\n[expose]\nservice = \"vaultwarden\"\nport = 80\n",
+        "tailnet_tags = [\"tag:app\"]\n\n[nodes.vaultwarden]\nroutes = [{ service = \"vaultwarden\", port = 80 }]\n",
+    ),
+];
+
+/// A stack of `h` with three nodes: two named for no service and one that services join.
+#[cfg(test)]
+const SITE: [(&str, &str); 2] = [
+    (
+        "hosts/h/site/compose.yaml",
+        "services:\n  app:\n    image: nginx:1.27\n  files:\n    image: nginx:1.27\n",
+    ),
+    (
+        "hosts/h/site/aegis.toml",
+        "tailnet_tags = [\"tag:app\"]\n\n[nodes.alpha]\nroutes = [{ service = \"app\", port = 80 }]\n\n[nodes.beta]\nroutes = [{ path = \"/b\", service = \"app\", port = 81 }]\n\n[nodes.gamma]\nservices = [\"files\"]\n",
     ),
 ];
 
@@ -93,7 +106,7 @@ const OLD: [(&str, &str); 2] = [
     ),
     (
         "hosts/h/old/aegis.toml",
-        "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[expose]\nservice = \"vault\"\nport = 80\n",
+        "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[nodes.vault]\nroutes = [{ service = \"vault\", port = 80 }]\n",
     ),
 ];
 
@@ -157,7 +170,12 @@ fn allowance(count: u32) -> Allowance {
 
 #[cfg(test)]
 async fn world_within(name: &str, limits: MintLimits) -> World {
-    let parts = [VAULT.to_vec(), OLD.to_vec(), OTHER_HOST.to_vec()];
+    let parts = [
+        VAULT.to_vec(),
+        OLD.to_vec(),
+        OTHER_HOST.to_vec(),
+        SITE.to_vec(),
+    ];
     let files = [parts.concat(), BROKEN.to_vec(), MOVED.to_vec()].concat();
     world_over(world::loaded_hub(name, &files, limits).await).await
 }
@@ -362,6 +380,38 @@ fn a_key_is_minted_for_a_stack_the_desired_state_places_on_the_callers_host() {
         let answer = enroll_at(&world.agent, &vaultwarden()).await;
         assert_eq!(answer.status(), StatusCode::OK);
         assert_eq!(world.minted.load(Ordering::SeqCst), 1);
+    });
+}
+
+#[test]
+fn every_hostname_a_stack_declares_gets_a_key_and_no_other_does() {
+    runtime().block_on(async {
+        let world = world("several").await;
+        let declared = ["alpha", "beta", "gamma"].map(|name| wish("site", name, &["tag:app"]));
+        let answers = enroll_each(&world.agent, &declared).await;
+        assert_eq!(answers, [StatusCode::OK; 3]);
+        assert_eq!(world.minted.load(Ordering::SeqCst), 3);
+        let service_name = wish("site", "files", &["tag:app"]);
+        let other_stack = wish("vault", "alpha", &["tag:app"]);
+        let refused = enroll_each(&world.agent, &[service_name, other_stack]).await;
+        assert_eq!(refused, [StatusCode::FORBIDDEN; 2]);
+        assert_eq!(world.minted.load(Ordering::SeqCst), 3);
+    });
+}
+
+#[test]
+fn the_stack_limit_is_multiplied_by_the_number_of_nodes_the_stack_declares() {
+    runtime().block_on(async {
+        let limits = MintLimits::new(allowance(1), allowance(10), allowance(10));
+        let world = world_within("scaled", limits).await;
+        let site = |name: &str| wish("site", name, &["tag:app"]);
+        let first = [site("alpha"), site("beta"), site("gamma")];
+        assert_eq!(enroll_each(&world.agent, &first).await, [StatusCode::OK; 3]);
+        let over = enroll_at(&world.agent, &site("alpha")).await;
+        assert_eq!(over.status(), StatusCode::TOO_MANY_REQUESTS);
+        let single = [vaultwarden(), vaultwarden()];
+        let answers = enroll_each(&world.agent, &single).await;
+        assert_eq!(answers, [StatusCode::OK, StatusCode::TOO_MANY_REQUESTS]);
     });
 }
 

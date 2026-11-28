@@ -1,17 +1,17 @@
-//! A [`ComposeRunner`] that adds the tailscale sidecar and Caddy to a stack that exposes a
-//! service.
+//! A [`ComposeRunner`] that adds a tailscale sidecar, and Caddy for HTTPS routes, for each tailnet
+//! node of a stack.
 //!
-//! It looks into the sidecar's state volume, asks the controller to enrol the node (a key is minted
-//! only while the volume is empty), renders the override onto the volatile [`SecretStore`] and
-//! merges it as one more compose file. The key reaches Compose in an environment variable, never
+//! For each node it looks into the sidecar's state volume, asks the controller to enrol the node (a
+//! key is minted only while the volume is empty), renders the override onto the volatile
+//! [`SecretStore`] and merges it as one more compose file. The key reaches Compose in an environment variable, never
 //! in a file or an argument, and the workspace is removed once Compose returns.
 
 use aegis_application::{
     ComposeError, ComposeRunner, DeployRequest, Enrolled, EnrollmentRequest, Exposure, ExtraFiles,
-    Grant, KEY_VARIABLE, KeyUse, Reason, SecretStore, SidecarEnroller, SidecarIdentity,
-    SidecarSpec, Slot, StateProbe,
+    Grant, KeyUse, Reason, SecretStore, SidecarEnroller, SidecarIdentity, SidecarSpec, Slot,
+    StateProbe, TaggedNode, key_variable_of, state_volume_of,
 };
-use aegis_domain::{HostPath, ProjectName, Secret, SlotName, StackName};
+use aegis_domain::{HostPath, ProjectName, Secret, SlotName, StackName, TailnetNode};
 
 /// The ports a sidecar deploy works through.
 #[derive(Debug)]
@@ -66,58 +66,85 @@ where
     async fn grant(
         &self,
         request: &DeployRequest,
-        exposure: &Exposure,
+        asked: &TaggedNode,
     ) -> Result<Grant, ComposeError> {
         let project = request.target().project();
-        let state = self.probe.probe(project).await;
+        let hostname = asked.node().hostname();
+        let volume = state_volume_of(hostname)
+            .map_err(|error| failure("cannot name the state volume", &error))?;
+        let state = self.probe.probe(project, &volume).await;
         let state = state.map_err(|error| failure("cannot check the sidecar state", &error))?;
-        let node = exposure
-            .node()
-            .map_err(|error| failure("cannot name the sidecar node", &error))?;
-        let stack = StackName::new(request.target().project().stack_name())
+        let stack = StackName::new(project.stack_name())
             .map_err(|error| failure("cannot name the stack", &error))?;
-        let identity = SidecarIdentity::new(stack, node);
-        let asked = EnrollmentRequest::new(identity, exposure.tags().clone(), state);
+        let identity = SidecarIdentity::new(stack, hostname.clone());
+        let asked = EnrollmentRequest::new(identity, asked.tags().clone(), state);
         let granted = self.desk.enroll(&asked).await;
         granted.map_err(|error| failure("cannot enrol the sidecar", &error))
     }
 
-    async fn place(&self, project: &ProjectName, text: &str) -> Result<HostPath, ComposeError> {
-        let name = SlotName::new("sidecar.yaml").map_err(|error| failure("slot", &error))?;
-        let slot = Slot::new(project.clone(), name);
-        let placed = self.store.place(&slot, &Secret::new(text)).await;
+    async fn place(&self, slot: &Slot, text: &str) -> Result<HostPath, ComposeError> {
+        let placed = self.store.place(slot, &Secret::new(text)).await;
         placed.map_err(|error| failure("cannot keep the sidecar override", &error))
     }
 
-    /// `request` with the sidecar override merged in, and the key in its environment.
-    async fn prepare(
+    /// `request` with the override of `asked` merged in, and its key in the environment.
+    async fn add_node(
         &self,
         request: &DeployRequest,
-        exposure: &Exposure,
+        asked: &TaggedNode,
     ) -> Result<DeployRequest, ComposeError> {
-        let grant = self.grant(request, exposure).await?;
-        let spec = SidecarSpec::new(exposure, grant.tailnet().clone())
-            .map_err(|error| failure("cannot render the sidecar", &error))?;
+        let grant = self.grant(request, asked).await?;
+        let spec = SidecarSpec::new(asked.node(), grant.tailnet().clone());
         let rendered = spec.render(key_use(&grant));
-        let project = request.target().project();
-        let path = self.place(project, rendered.compose().as_str()).await?;
-        Ok(with_sidecar(request, path, &grant))
+        let slot = slot_of(request.target().project(), asked.node())?;
+        let path = self.place(&slot, rendered.compose().as_str()).await?;
+        let merged = with_file(request, path);
+        Ok(with_minted_key(&merged, asked.node(), &grant))
     }
 }
 
-fn with_sidecar(request: &DeployRequest, path: HostPath, grant: &Grant) -> DeployRequest {
+/// The slot that keeps the override of `node`.
+fn slot_of(project: &ProjectName, node: &TailnetNode) -> Result<Slot, ComposeError> {
+    let name = SlotName::new(format!("sidecar-{}.yaml", node.hostname()))
+        .map_err(|error| failure("slot", &error))?;
+    Ok(Slot::new(project.clone(), name))
+}
+
+/// `request` with the sidecar override of every node of `exposure` merged in.
+async fn prepare<Probe, Desk, Store>(
+    ports: &SidecarPorts<Probe, Desk, Store>,
+    request: &DeployRequest,
+    exposure: &Exposure,
+) -> Result<DeployRequest, ComposeError>
+where
+    Probe: StateProbe + Sync,
+    Desk: SidecarEnroller + Sync,
+    Store: SecretStore + Sync,
+{
+    let mut ready = request.clone();
+    for asked in exposure.each() {
+        ready = ports.add_node(&ready, &asked).await?;
+    }
+    Ok(ready)
+}
+
+fn with_file(request: &DeployRequest, path: HostPath) -> DeployRequest {
     let extras = request.extras();
     let mut files = extras.files().as_slice().to_vec();
     files.push(path);
+    let merged = extras.clone().with_files(ExtraFiles::new(files));
+    request.clone().with_extras(merged)
+}
+
+fn with_minted_key(request: &DeployRequest, node: &TailnetNode, grant: &Grant) -> DeployRequest {
+    let extras = request.extras();
     let environment = extras.environment().clone();
+    let variable = key_variable_of(node.hostname());
     let environment = match grant.enrolled() {
-        Enrolled::Minted(key) => environment.with_variable(KEY_VARIABLE, key.expose()),
+        Enrolled::Minted(key) => environment.with_variable(&variable, key.expose()),
         Enrolled::AlreadyEnrolled => environment,
     };
-    let merged = extras
-        .clone()
-        .with_files(ExtraFiles::new(files))
-        .with_environment(environment);
+    let merged = extras.clone().with_environment(environment);
     request.clone().with_extras(merged)
 }
 
@@ -133,7 +160,7 @@ where
         request: &DeployRequest,
         exposure: &Exposure,
     ) -> Result<(), ComposeError> {
-        let prepared = self.ports.prepare(request, exposure).await;
+        let prepared = prepare(&self.ports, request, exposure).await;
         let outcome = match &prepared {
             Ok(ready) => self.runner.converge(ready).await,
             Err(error) => Err(error.clone()),

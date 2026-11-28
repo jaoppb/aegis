@@ -21,6 +21,11 @@ impl Allowance {
         Self(count)
     }
 
+    /// The allowance `times` over: a stack of several nodes may mint several nodes' worth.
+    const fn scaled(self, times: NonZeroU32) -> Self {
+        Self(self.0.saturating_mul(times))
+    }
+
     fn reached_by(self, minted: usize) -> bool {
         let count = u32::try_from(minted).unwrap_or(u32::MAX);
         count >= self.0.get()
@@ -92,9 +97,10 @@ impl MintLimits {
         self.window
     }
 
-    const fn allowance(&self, scope: Scope) -> Allowance {
+    /// The allowance of `scope` for `minting`: the stack allowance counts per node of the stack.
+    const fn allowance(&self, scope: Scope, minting: &Minting) -> Allowance {
         match scope {
-            Scope::Stack => self.per_stack,
+            Scope::Stack => self.per_stack.scaled(minting.nodes),
             Scope::Host => self.per_host,
             Scope::Total => self.total,
         }
@@ -122,23 +128,35 @@ impl fmt::Display for Scope {
     }
 }
 
-/// Who a key is minted for: a stack of a host.
+/// Who a key is minted for: a stack of a host, and how many nodes the stack declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Minting {
     host: HostName,
     stack: StackName,
+    nodes: NonZeroU32,
 }
 
 impl Minting {
-    /// A key for the stack `stack` of `host`.
+    /// A key for the stack `stack` of `host`, which declares one node.
     #[must_use]
     pub const fn new(host: HostName, stack: StackName) -> Self {
-        Self { host, stack }
+        Self {
+            host,
+            stack,
+            nodes: NonZeroU32::MIN,
+        }
+    }
+
+    /// The same key for a stack that declares `nodes` nodes: its per-stack allowance is that many
+    /// times larger, so every node of a first deploy can be minted and keeps its own retries.
+    #[must_use]
+    pub fn across(self, nodes: NonZeroU32) -> Self {
+        Self { nodes, ..self }
     }
 
     fn within(&self, scope: Scope, other: &Self) -> bool {
         match scope {
-            Scope::Stack => self == other,
+            Scope::Stack => self.host == other.host && self.stack == other.stack,
             Scope::Host => self.host == other.host,
             Scope::Total => true,
         }
@@ -248,7 +266,7 @@ impl MintLimiter {
 
     fn is_full(&self, scope: Scope, minting: &Minting) -> bool {
         let minted = self.log.within(scope, minting).count();
-        self.limits.allowance(scope).reached_by(minted)
+        self.limits.allowance(scope, minting).reached_by(minted)
     }
 }
 

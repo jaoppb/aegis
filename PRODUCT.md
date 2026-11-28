@@ -29,7 +29,7 @@ Success for v0.1.0: every stack on `jao-server` runs from the repo through Aegis
 
 Komodo, Portainer GitOps, doco-cd and Dockge each cover a slice. Aegis treats **Tailscale as the network and identity plane**:
 
-- Every exposed service gets its own tailnet node, with a key Aegis mints from an OAuth client.
+- Every tailnet node a stack declares gets its own hostname and its own key, which Aegis mints from an OAuth client.
 - HTTPS comes from ts.net certificates.
 - The controller and agents trust each other through tailnet identity.
 - Secrets are SOPS files that only the target host can decrypt.
@@ -52,7 +52,7 @@ The tailscale sidecar and Caddy boilerplate that each stack used to hand-write i
 - **Secrets:** SOPS in the repo. **Each agent decrypts** with its own age key; `.sops.yaml` creation rules scope recipients per host. The controller never sees plaintext. Decrypted values go to tmpfs or env and are never written to disk in plaintext.
 - **Image updates:** the controller detects new tags or digests and **commits the bump back to git**, either as a PR or with auto-merge depending on per-stack policy. The normal sync deploys it, so rollback is `git revert`. Services built from the repo are skipped.
 - **Tailscale:** an OAuth client mints **single-use, pre-authorized, tagged, non-ephemeral** keys, only when a sidecar has no state yet. Node state lives in a named volume, so hostnames stay stable. Purge deletes the node through the API. Agents enroll the same way.
-- **Sidecars:** **Aegis injects them.** `compose.yaml` describes only the app. `expose = { service, port }` in `aegis.toml` makes Aegis render a compose override with the tailscale sidecar and Caddy (generated Caddyfile, ts.net certificate through the socket). The rendered override can be viewed with `aegis diff`. A stack that serves raw TCP or UDP rather than HTTP (NFS, SMB, DNS) sets `node = { service }` instead: Aegis injects the tailscale sidecar without Caddy and the service shares its network namespace, so such stacks get a tailnet node of their own too.
+- **Sidecars:** **Aegis injects them.** `compose.yaml` describes only the app. `[nodes.<hostname>]` in `aegis.toml` makes Aegis render, per node, a compose override with the tailscale sidecar and, for HTTPS `routes` (one or several paths of the hostname, each to a service and port), Caddy (generated Caddyfile, ts.net certificate through the socket). The rendered overrides can be viewed with `aegis diff`. A node that serves raw TCP or UDP rather than HTTP (NFS, SMB, DNS) lists the `services` that join its network namespace instead, with no Caddy, and one node may have both. A stack may declare several nodes, each with its own hostname, key and state; every node of a stack shares the stack's `tailnet_tags`.
 - **Certificates:** v0.1.0 uses ts.net HTTPS only. Public domains with ACME DNS-01 come later.
 - **Mounts:** persistent data uses **named volumes or absolute host paths only**. A relative bind mount is valid only if the path exists in the repo and is mounted `:ro` (config files). Anything else fails validation at sync time.
 - **Builds:** compose `build:` is supported. The agent builds from the checked-out repo and tags the image with the commit SHA.

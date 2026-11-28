@@ -10,8 +10,9 @@ Nothing here changes a host by itself: you edit files in a checkout, and the onl
 |--------|-------|
 | `~/containers/<stack>/docker-compose.yml` | `hosts/<host>/<stack>/compose.yaml` in git |
 | Project name from the directory | Project `aegis-<stack>` ([agent.md](agent.md)) |
-| A `tailscale` and a `caddy` service in every stack | `[expose]` in `aegis.toml`; Aegis injects both ([exposure.md](exposure.md)) |
-| A hand-written `tailscale` sidecar for a stack that serves raw TCP or UDP (NFS, SMB, DNS) | `[node]` in `aegis.toml`; Aegis injects the sidecar and the service shares its network namespace ([exposure.md](exposure.md#a-node-for-raw-tcp-and-udp)) |
+| A `tailscale` and a `caddy` service in every stack | `[nodes.<hostname>]` with `routes` in `aegis.toml`; Aegis injects both ([exposure.md](exposure.md)) |
+| A hand-written `tailscale` sidecar for a stack that serves raw TCP or UDP (NFS, SMB, DNS) | `[nodes.<hostname>]` with `services` in `aegis.toml`; Aegis injects the sidecar and the services share its network namespace ([exposure.md](exposure.md#raw-tcp-and-udp-several-services-on-one-node)) |
+| A hand-written Caddy that serves several paths (`/grafana`, `/prometheus`) of one hostname | several `routes` of one node, each with a `path` ([exposure.md](exposure.md#several-paths-on-one-hostname)) |
 | Plaintext `.env` on the host | `.env` encrypted with SOPS, decrypted onto tmpfs per deploy ([sops.md](sops.md)) |
 | `TS_AUTHKEY` pasted by hand | Single-use key minted by the controller, only when the node's state volume is empty |
 | `docker compose up -d` over SSH | A commit; the agent converges the host |
@@ -32,21 +33,20 @@ Create `hosts/<host>/<stack>/` and copy `compose.yaml` in. The stack name become
 
 Aegis checks each stack before it deploys it, and rejects what it cannot vouch for. Run `aegis validate` often; the usual rejections are keys outside the allowlist (`devices`, `volumes_from` and `label_file`, among others) and mounts, covered below.
 
-### 2. Replace the hand-written sidecars with `expose`
+### 2. Replace the hand-written sidecars with `nodes`
 
-Delete the `tailscale` and `caddy` services, their `tailscale-state` and `tailscale-socket` volumes, the `/dev/net/tun` device and the Caddyfile, and any `TS_AUTHKEY` variable. A stack that exposes a service may not define services called `tailscale` or `caddy`, nor those volumes. Then add `aegis.toml` next to `compose.yaml`:
+Delete the `tailscale` and `caddy` services, their `tailscale-state` and `tailscale-socket` volumes, the `/dev/net/tun` device and the Caddyfile, and any `TS_AUTHKEY` variable. A stack with a node may not define the services `tailscale-<hostname>` or `caddy-<hostname>` Aegis injects for it, nor the volumes `tailscale-state-<hostname>` and `tailscale-socket-<hostname>`. Then add `aegis.toml` next to `compose.yaml`:
 
 ```toml
 tailnet_tags = ["tag:app"]
 
-[expose]
-service = "vaultwarden"
-port = 80
+[nodes.vaultwarden]
+routes = [{ service = "vaultwarden", port = 80 }]
 ```
 
-`service` is the compose service that serves HTTP, and its name is the tailnet hostname: `vaultwarden` is served at `https://vaultwarden.<tailnet>.ts.net`. If the old node was called something else, rename the service (or pick the name you want) so the hostname stays what your bookmarks use. `tailnet_tags` must be tags the controller allows (`AEGIS_ENROLL_TAGS`) and are exactly the tags of the node. An app that listens on HTTPS itself or that needs raw certificate files is not covered: v0.1.0 serves ts.net HTTPS through the injected Caddy only (`PRODUCT.md`). The app must speak plain HTTP to Caddy, so turn off its own TLS.
+The key of `nodes` is the tailnet hostname: `vaultwarden` is served at `https://vaultwarden.<tailnet>.ts.net`, proxied to the compose service `service` on `port`. Name the key after the old node so the hostname stays what your bookmarks use; it does not have to be a service name. `tailnet_tags` must be tags the controller allows (`AEGIS_ENROLL_TAGS`) and are exactly the tags of the node. An app that listens on HTTPS itself or that needs raw certificate files is not covered: v0.1.0 serves ts.net HTTPS through the injected Caddy only (`PRODUCT.md`). The app must speak plain HTTP to Caddy, so turn off its own TLS.
 
-A stack that serves raw TCP or UDP on its own tailnet node (NFS, SMB, DNS) takes `[node] service = "<name>"` instead of `[expose]`; the service's name is the node's hostname, and it may not set `network_mode`, `networks`, `ports` or `hostname` ([exposure.md](exposure.md#a-node-for-raw-tcp-and-udp)). Stacks that need no tailnet node (an internal service, a database) need no `aegis.toml`.
+A stack that serves raw TCP or UDP on its own tailnet node (NFS, SMB, DNS) lists the services in `services = ["nfs", "timemachine"]` of the node instead of `routes`; they may not set `network_mode`, `networks`, `ports` or `hostname` ([exposure.md](exposure.md#raw-tcp-and-udp-several-services-on-one-node)). Several paths of one hostname (a hand-written Caddy that serves `/grafana` and `/prometheus`) are several `routes` of one node, and a stack may declare several nodes ([exposure.md](exposure.md)). A stack written for the earlier `expose` and `node` keys moves to `nodes` as [exposure.md](exposure.md#moving-from-expose-and-node) shows. Stacks that need no tailnet node (an internal service, a database) need no `aegis.toml`.
 
 ### 3. Put data in named volumes or absolute paths
 
@@ -82,11 +82,11 @@ Copy secrets between machines over a channel you trust, and never paste them int
 
 This is the step that breaks hostnames when it is skipped. Tailscale keeps node names unique, so if the old node `vaultwarden` still exists when Aegis enrols a new one, the new node becomes `vaultwarden-1`, and the certificate, the bookmarks and every ACL rule that names the host break.
 
-For a stack with `expose` or `node`, in this order:
+For a stack with nodes, in this order (once for each node):
 
 1. Stop the old stack so it does not reconnect and so its ports are free: `docker compose down` in the old directory, **without `-v`**, which would delete its volumes.
 2. Delete the old node in the Tailscale admin console (Machines, the node, Delete). Check that the name is free before you go on.
-3. Only then commit and let Aegis deploy. Its first reconcile finds an empty `tailscale-state` volume, asks the controller for a single-use key and joins as the clean hostname.
+3. Only then commit and let Aegis deploy. Its first reconcile finds an empty `tailscale-state-<hostname>` volume, asks the controller for a single-use key and joins as the clean hostname.
 
 The old node is the only thing you delete by hand. Aegis never needs the old state volume, and later removal of the stack is `state = "purged"` (below), which deletes the new node through the API.
 
@@ -98,11 +98,11 @@ Commit the stack with its encrypted files, one stack per commit and pull request
 
 ```sh
 aegis validate                 # offline; every stack valid
-aegis diff                     # the stack is "same", and the override of a stack with `expose` or `node` looks right
+aegis diff                     # the stack is "same", and the override of each node of a stack looks right
 aegis status                   # the host confirmed the target commit and the stack is running
 ```
 
-Then check what a user sees: the service answers at its previous `https://<hostname>.<tailnet>.ts.net` (a `node` stack, at `<hostname>.<tailnet>.ts.net` on its own ports), the hostname has no `-1` suffix in the admin console, the data is there, and `docker compose ls` shows `aegis-<stack>`. A stack that is `failed` reports the file and the reason (never a secret); fix it in git and push. A stack with `expose` or `node` and a node that is `<name>-1` means step 5 was skipped: delete the old node, delete the `-1` node, remove the volume `aegis-<stack>_tailscale-state` (the sidecar's state only, never a data volume), and let the next reconcile mint again.
+Then check what a user sees: the service answers at its previous `https://<hostname>.<tailnet>.ts.net` (a node with `services`, at `<hostname>.<tailnet>.ts.net` on its own ports), the hostname has no `-1` suffix in the admin console, the data is there, and `docker compose ls` shows `aegis-<stack>`. A stack that is `failed` reports the file and the reason (never a secret); fix it in git and push. A stack with nodes and a node that is `<name>-1` means step 5 was skipped: delete the old node, delete the `-1` node, remove the volume `aegis-<stack>_tailscale-state-<hostname>` (the sidecar's state only, never a data volume), and let the next reconcile mint again.
 
 ## Rolling back
 

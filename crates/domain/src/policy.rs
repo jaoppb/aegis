@@ -1,22 +1,50 @@
 //! The per-stack policy declared in an optional `aegis.toml`.
 
-use crate::value::{Port, ServiceName, TailnetTag, ValueError, collection};
+use crate::value::{NodeLabel, Port, RoutePath, ServiceName, TailnetTag, ValueError, collection};
 
-/// The service and port Aegis exposes on the tailnet.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Expose {
-    service: ServiceName,
-    port: Port,
+/// Whether a route removes its path prefix before it proxies the request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathHandling {
+    /// The service sees the whole path, such as `/grafana/api`.
+    Keep,
+    /// The service sees the path without the route's prefix, such as `/api`.
+    Strip,
 }
 
-impl Expose {
-    /// Expose `service` on `port`.
+/// One HTTPS path of a node, proxied to a service and port by Caddy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    path: RoutePath,
+    service: ServiceName,
+    port: Port,
+    handling: PathHandling,
+}
+
+impl Route {
+    /// A route that sends the prefix `path` to `service` on `port`, keeping the prefix.
     #[must_use]
-    pub const fn new(service: ServiceName, port: Port) -> Self {
-        Self { service, port }
+    pub const fn new(path: RoutePath, service: ServiceName, port: Port) -> Self {
+        Self {
+            path,
+            service,
+            port,
+            handling: PathHandling::Keep,
+        }
     }
 
-    /// The compose service to expose.
+    /// The same route with `handling` for the prefix.
+    #[must_use]
+    pub fn with_handling(self, handling: PathHandling) -> Self {
+        Self { handling, ..self }
+    }
+
+    /// The path prefix the route serves.
+    #[must_use]
+    pub const fn path(&self) -> &RoutePath {
+        &self.path
+    }
+
+    /// The compose service the route proxies to.
     #[must_use]
     pub const fn service(&self) -> &ServiceName {
         &self.service
@@ -27,48 +55,88 @@ impl Expose {
     pub const fn port(&self) -> Port {
         self.port
     }
-}
 
-/// The service that joins the stack's own tailnet node for raw TCP and UDP, with no Caddy in front.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Node {
-    service: ServiceName,
-}
-
-impl Node {
-    /// A node that `service` joins.
+    /// Whether the prefix is removed before proxying.
     #[must_use]
-    pub const fn new(service: ServiceName) -> Self {
-        Self { service }
-    }
-
-    /// The compose service that shares the node's network namespace.
-    #[must_use]
-    pub const fn service(&self) -> &ServiceName {
-        &self.service
+    pub const fn handling(&self) -> PathHandling {
+        self.handling
     }
 }
 
-/// How a stack's tailnet node serves a service. A stack has at most one node, so the two ways
-/// exclude each other.
+collection!(
+    /// The HTTPS routes of a node.
+    Routes,
+    Route
+);
+
+collection!(
+    /// Compose services, by name.
+    ServiceNames,
+    ServiceName
+);
+
+/// One tailnet node of a stack: a hostname, the HTTPS routes Caddy serves on it and the services
+/// that join its network namespace to serve raw TCP and UDP.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reach {
-    /// HTTPS through Caddy.
-    Https(Expose),
-    /// Raw TCP and UDP.
-    Raw(Node),
+pub struct TailnetNode {
+    hostname: NodeLabel,
+    routes: Routes,
+    services: ServiceNames,
 }
 
-impl Reach {
-    /// The compose service the node serves; its name is the node's hostname.
+impl TailnetNode {
+    /// A node named `hostname` that serves nothing yet.
     #[must_use]
-    pub const fn service(&self) -> &ServiceName {
-        match self {
-            Self::Https(expose) => expose.service(),
-            Self::Raw(node) => node.service(),
+    pub fn new(hostname: NodeLabel) -> Self {
+        Self {
+            hostname,
+            routes: Routes::default(),
+            services: ServiceNames::default(),
         }
     }
+
+    /// The same node that serves `routes` over HTTPS.
+    #[must_use]
+    pub fn with_routes(self, routes: Routes) -> Self {
+        Self { routes, ..self }
+    }
+
+    /// The same node that `services` join, to serve raw TCP and UDP.
+    #[must_use]
+    pub fn with_services(self, services: ServiceNames) -> Self {
+        Self { services, ..self }
+    }
+
+    /// The hostname of the node, a DNS label.
+    #[must_use]
+    pub const fn hostname(&self) -> &NodeLabel {
+        &self.hostname
+    }
+
+    /// The HTTPS routes.
+    #[must_use]
+    pub const fn routes(&self) -> &Routes {
+        &self.routes
+    }
+
+    /// The services that join the node's network namespace.
+    #[must_use]
+    pub const fn services(&self) -> &ServiceNames {
+        &self.services
+    }
+
+    /// Whether the node has neither a route nor a service.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.routes.is_empty() && self.services.is_empty()
+    }
 }
+
+collection!(
+    /// The tailnet nodes of a stack, in the order `aegis.toml` lists them.
+    TailnetNodes,
+    TailnetNode
+);
 
 /// How image updates are applied. A placeholder until the update policy is designed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -97,7 +165,7 @@ collection!(
 /// Everything `aegis.toml` can say about a stack. A missing file means all defaults.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackPolicy {
-    reach: Option<Reach>,
+    nodes: TailnetNodes,
     update: UpdatePolicy,
     tailnet_tags: TailnetTags,
     state: StackState,
@@ -106,21 +174,12 @@ pub struct StackPolicy {
 impl StackPolicy {
     /// A policy with the default update policy.
     #[must_use]
-    pub fn new(expose: Option<Expose>, tailnet_tags: TailnetTags, state: StackState) -> Self {
+    pub const fn new(nodes: TailnetNodes, tailnet_tags: TailnetTags, state: StackState) -> Self {
         Self {
-            reach: expose.map(Reach::Https),
-            update: UpdatePolicy::default(),
+            nodes,
+            update: UpdatePolicy::Manual,
             tailnet_tags,
             state,
-        }
-    }
-
-    /// The same policy whose tailnet node `node` serves raw TCP and UDP, instead of any exposure.
-    #[must_use]
-    pub fn with_node(self, node: Node) -> Self {
-        Self {
-            reach: Some(Reach::Raw(node)),
-            ..self
         }
     }
 
@@ -130,26 +189,10 @@ impl StackPolicy {
         Self { update, ..self }
     }
 
-    /// What to expose on the tailnet over HTTPS, if anything.
+    /// The tailnet nodes the stack runs, each with its own hostname.
     #[must_use]
-    pub const fn expose(&self) -> Option<&Expose> {
-        match &self.reach {
-            Some(Reach::Https(expose)) => Some(expose),
-            Some(Reach::Raw(_)) | None => None,
-        }
-    }
-
-    /// How the stack's tailnet node serves a service, if the stack has a node.
-    #[must_use]
-    pub const fn reach(&self) -> Option<&Reach> {
-        self.reach.as_ref()
-    }
-
-    /// The service whose name is the tailnet hostname, whichever way the stack reaches the
-    /// tailnet.
-    #[must_use]
-    pub fn tailnet_service(&self) -> Option<&ServiceName> {
-        self.reach.as_ref().map(Reach::service)
+    pub const fn nodes(&self) -> &TailnetNodes {
+        &self.nodes
     }
 
     /// How image updates are applied.

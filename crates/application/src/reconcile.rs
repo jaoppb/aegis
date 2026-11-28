@@ -5,9 +5,9 @@ use std::fmt;
 use std::future::Future;
 
 use aegis_domain::{
-    CommitSha, Deployment, Detail, Host, HostName, HostPaths, Origin, ProjectName, ProjectNames,
-    Rejection, RepoPath, Report, ReservedStacks, Stack, StackName, StackReport, StackReports,
-    StackState, Tombstone, TombstoneError, ValueError, mounted_paths,
+    CommitSha, Deployment, Detail, Host, HostName, HostPaths, NodeLabel, Origin, ProjectName,
+    ProjectNames, Rejection, RepoPath, Report, ReservedStacks, Stack, StackName, StackReport,
+    StackReports, StackState, Tombstone, TombstoneError, ValueError, mounted_paths,
 };
 
 use crate::deploy::{
@@ -268,11 +268,7 @@ async fn carry_out<Removing: Removal + Sync>(
         return StackReport::new(directory, Deployment::Failed(Detail::new(reason)));
     }
     let taken = taken_by_others(pass.outcome, &tombstone);
-    let tombstone = if node_must_stay(pass.outcome, &tombstone) {
-        tombstone.keeping_node()
-    } else {
-        tombstone
-    };
+    let tombstone = keeping_held_nodes(pass.outcome, tombstone);
     let deployment = pass.removal.purge(&tombstone, &taken).await;
     StackReport::new(directory, deployment)
 }
@@ -301,9 +297,15 @@ fn paths_unverifiable(outcome: &Outcome, tombstone: &Tombstone, scope: &Scope<'_
     !tombstone.paths().is_empty() && outcome.rejected().iter().any(unknown)
 }
 
-/// Whether the node of the tombstone must stay (see [`node_is_held`]).
-fn node_must_stay(outcome: &Outcome, tombstone: &Tombstone) -> bool {
-    node_is_held(outcome, tombstone.node().as_ref())
+/// The tombstone without the nodes that must stay (see [`node_is_held`]).
+fn keeping_held_nodes(outcome: &Outcome, tombstone: Tombstone) -> Tombstone {
+    let held: Vec<NodeLabel> = tombstone
+        .nodes()
+        .iter()
+        .filter(|node| node_is_held(outcome, node))
+        .cloned()
+        .collect();
+    held.iter().fold(tombstone, Tombstone::keeping_node)
 }
 
 /// A purged stack that cannot be purged, and the directory it lives in.

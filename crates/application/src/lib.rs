@@ -41,7 +41,7 @@ pub use loader::load_desired_state;
 pub use mint_limit::{Allowance, Exceeded, MintLimiter, MintLimits, Minting, Scope};
 pub use outcome::Outcome;
 pub use parse::{ParseError, StackParser};
-pub use placement::{Misplaced, check_enrollment, knows_stack, purges_node};
+pub use placement::{Misplaced, check_enrollment, knows_stack, node_count, purges_node};
 pub use poll::Poller;
 pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};
 pub use reconcile::{Reconcile, ReconcileError, ReconcilePorts, Reconciler, Repository};
@@ -49,8 +49,8 @@ pub use removal::{NodeDeleter, Projects, Purger, Refusal, SafePath, Teardown};
 pub use secrets::{DecryptError, SecretDecryptor, SecretStore, Slot, StoreError};
 pub use sidecar::{
     Caddyfile, Exposure, KEY_VARIABLE, KeyUse, OverrideYaml, RenderedSidecar, STATE_DIRECTORY,
-    STATE_FILE, STATE_VOLUME, SidecarSpec, TAILSCALE_IMAGE, is_sidecar_service, is_sidecar_volume,
-    state_volume_of,
+    STATE_FILE, STATE_VOLUME, SidecarSpec, TAILSCALE_IMAGE, TaggedNode, is_sidecar_service,
+    is_sidecar_volume, key_variable_of, state_volume_of,
 };
 pub use source::{DirEntry, EntryKind, EntryName, Reason, RepoSource, SourceError};
 pub use tailnet::{

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use aegis_adapters::DockerStateProbe;
 use aegis_application::{StateProbe, StateVolume};
-use aegis_domain::{ProjectName, StackName};
+use aegis_domain::{ProjectName, StackName, VolumeName};
 
 #[cfg(test)]
 async fn fake(name: &str, exit_code: i32) -> (PathBuf, PathBuf) {
@@ -31,15 +31,23 @@ fn project() -> ProjectName {
     ProjectName::of(&StackName::new("vaultwarden").unwrap()).unwrap()
 }
 
+#[cfg(test)]
+fn volume() -> VolumeName {
+    VolumeName::new("tailscale-state-vaultwarden").unwrap()
+}
+
 #[test]
 fn a_state_file_in_the_volume_means_the_node_has_joined() {
     runtime().block_on(async {
         let (program, log) = fake("populated", 0).await;
         let probe = DockerStateProbe::with_program(program.display().to_string());
-        assert_eq!(probe.probe(&project()).await, Ok(StateVolume::Populated));
+        assert_eq!(
+            probe.probe(&project(), &volume()).await,
+            Ok(StateVolume::Populated)
+        );
         let ran = tokio::fs::read_to_string(log).await.unwrap();
         assert!(
-            ran.contains("-v aegis-vaultwarden_tailscale-state:/var/lib/tailscale:ro"),
+            ran.contains("-v aegis-vaultwarden_tailscale-state-vaultwarden:/var/lib/tailscale:ro"),
             "{ran}"
         );
         assert!(
@@ -54,7 +62,10 @@ fn no_state_file_means_the_node_has_never_joined() {
     runtime().block_on(async {
         let (program, _) = fake("empty", 1).await;
         let probe = DockerStateProbe::with_program(program.display().to_string());
-        assert_eq!(probe.probe(&project()).await, Ok(StateVolume::Empty));
+        assert_eq!(
+            probe.probe(&project(), &volume()).await,
+            Ok(StateVolume::Empty)
+        );
     });
 }
 
@@ -63,7 +74,7 @@ fn a_docker_failure_is_an_error_and_never_an_empty_volume() {
     runtime().block_on(async {
         let (program, _) = fake("broken", 125).await;
         let probe = DockerStateProbe::with_program(program.display().to_string());
-        let error = probe.probe(&project()).await.unwrap_err();
+        let error = probe.probe(&project(), &volume()).await.unwrap_err();
         assert!(error.to_string().contains("125"), "{error}");
     });
 }
@@ -72,7 +83,7 @@ fn a_docker_failure_is_an_error_and_never_an_empty_volume() {
 fn a_missing_docker_is_an_error() {
     runtime().block_on(async {
         let probe = DockerStateProbe::with_program("/nonexistent/aegis-docker");
-        assert!(probe.probe(&project()).await.is_err());
+        assert!(probe.probe(&project(), &volume()).await.is_err());
     });
 }
 

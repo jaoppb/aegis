@@ -35,7 +35,7 @@ const VAULT: [(&str, &str); 2] = [
     ),
     (
         "hosts/h/vault/aegis.toml",
-        "tailnet_tags = [\"tag:app\"]\n\n[expose]\nservice = \"vaultwarden\"\nport = 80\n",
+        "tailnet_tags = [\"tag:app\"]\n\n[nodes.vaultwarden]\nroutes = [{ service = \"vaultwarden\", port = 80 }]\n",
     ),
 ];
 

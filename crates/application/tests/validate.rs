@@ -8,10 +8,11 @@ use aegis_application::{
 };
 use aegis_domain::{
     Access, Build, ComposeSource, ComposeSummary, ContainerPath, DeclaredPath, DesiredState,
-    EnvFile, EnvFiles, Expose, Host, HostName, HostPath, Hosts, Mount, Mounts, Port, Presence,
-    Problem, Rejection, Rejections, RepoPath, Service, ServiceName, ServiceSource, Services, Stack,
-    StackDefinition, StackIdentity, StackKind, StackName, StackPolicy, StackState, Stacks,
-    TailnetTags, Violations, VolumeName, Volumes,
+    EnvFile, EnvFiles, Host, HostName, HostPath, Hosts, Mount, Mounts, NodeLabel, Port, Presence,
+    Problem, Rejection, Rejections, RepoPath, Route, RoutePath, Service, ServiceName,
+    ServiceSource, Services, Stack, StackDefinition, StackIdentity, StackKind, StackName,
+    StackPolicy, StackState, Stacks, TailnetNode, TailnetNodes, TailnetTags, Violations,
+    VolumeName, Volumes,
 };
 
 /// A repository of files; a file is "encrypted" when its text starts with `ENC`.
@@ -350,38 +351,47 @@ fn app_tags() -> TailnetTags {
 }
 
 #[cfg(test)]
-fn exposing(service_names: &[&str], exposed: &str) -> Vec<Problem> {
-    exposing_with(service_names, exposed, &[])
+fn label(text: &str) -> NodeLabel {
+    NodeLabel::new(text).unwrap()
 }
 
 #[cfg(test)]
-fn exposing_with(service_names: &[&str], exposed: &str, volumes: &[&str]) -> Vec<Problem> {
-    let names = service_names
-        .iter()
-        .map(|name| Service::new(ServiceName::new(*name).unwrap(), ServiceSource::default()));
-    let declared = volumes.iter().map(|name| VolumeName::new(*name).unwrap());
-    let compose = ComposeSummary::new(
-        Services::new(names.collect()),
-        Volumes::new(declared.collect()),
-    );
-    let expose = Expose::new(ServiceName::new(exposed).unwrap(), Port::new(80).unwrap());
-    let policy = StackPolicy::new(Some(expose), app_tags(), StackState::Active);
-    let definition = StackDefinition::new(policy, ComposeSource::new("a\nb\n"), compose);
-    let identity = StackIdentity::new(StackName::new("stack").unwrap(), StackKind::Host);
-    let stack = Stack::new(identity, definition);
-    let host = Host::new(HostName::new("host").unwrap(), Stacks::new(vec![stack]));
-    let state = DesiredState::new(Hosts::new(vec![host]), Stacks::default());
-    let outcome = Outcome::new(state, Rejections::default());
-    let validated = validate_desired_state(&outcome, &Memory::with(&[]), &Prefix);
-    let found = validated.rejected().iter().flat_map(Rejection::violations);
-    found.map(|violation| violation.problem().clone()).collect()
+fn name(text: &str) -> ServiceName {
+    ServiceName::new(text).unwrap()
+}
+
+/// A node named `hostname` that serves each `(path, service)` over HTTPS.
+#[cfg(test)]
+fn routed(hostname: &str, routes: &[(&str, &str)]) -> TailnetNode {
+    let routes = routes.iter().map(|(path, service)| {
+        Route::new(
+            RoutePath::new(*path).unwrap(),
+            name(service),
+            Port::new(80).unwrap(),
+        )
+    });
+    TailnetNode::new(label(hostname)).with_routes(routes.collect())
+}
+
+/// A node named `hostname` that `services` join.
+#[cfg(test)]
+fn joined(hostname: &str, services: &[&str]) -> TailnetNode {
+    let services = services.iter().map(|service| name(service));
+    TailnetNode::new(label(hostname)).with_services(services.collect())
 }
 
 #[cfg(test)]
-fn joining(services: Vec<Service>, joined: &str) -> Vec<Problem> {
-    let compose = ComposeSummary::new(Services::new(services), Volumes::default());
-    let node = aegis_domain::Node::new(ServiceName::new(joined).unwrap());
-    let policy = StackPolicy::new(None, app_tags(), StackState::Active).with_node(node);
+fn plain(service_names: &[&str]) -> Vec<Service> {
+    let names = service_names.iter();
+    names
+        .map(|text| service_with(text, aegis_domain::Networking::Default))
+        .collect()
+}
+
+#[cfg(test)]
+fn problems_of(policy: StackPolicy, services: Vec<Service>, volumes: &[&str]) -> Vec<Problem> {
+    let declared = volumes.iter().map(|text| VolumeName::new(*text).unwrap());
+    let compose = ComposeSummary::new(Services::new(services), Volumes::new(declared.collect()));
     let definition = StackDefinition::new(policy, ComposeSource::new("a\nb\n"), compose);
     let identity = StackIdentity::new(StackName::new("stack").unwrap(), StackKind::Host);
     let host = Host::new(
@@ -393,6 +403,11 @@ fn joining(services: Vec<Service>, joined: &str) -> Vec<Problem> {
     let validated = validate_desired_state(&outcome, &Memory::with(&[]), &Prefix);
     let found = validated.rejected().iter().flat_map(Rejection::violations);
     found.map(|violation| violation.problem().clone()).collect()
+}
+
+#[cfg(test)]
+fn with_nodes(nodes: Vec<TailnetNode>) -> StackPolicy {
+    StackPolicy::new(TailnetNodes::new(nodes), app_tags(), StackState::Active)
 }
 
 #[cfg(test)]
@@ -402,25 +417,37 @@ fn service_with(name: &str, networking: aegis_domain::Networking) -> Service {
 }
 
 #[test]
-fn a_node_service_without_a_network_of_its_own_passes() {
-    let services = vec![service_with("nfs", aegis_domain::Networking::Default)];
-    assert!(joining(services, "nfs").is_empty());
+fn a_route_to_a_service_the_compose_file_defines_passes() {
+    let policy = with_nodes(vec![routed("web", &[("/", "web")])]);
+    assert!(problems_of(policy, plain(&["web"]), &[]).is_empty());
 }
 
 #[test]
-fn a_node_service_the_compose_file_lacks_is_a_violation() {
-    let services = vec![service_with("web", aegis_domain::Networking::Default)];
-    let found = joining(services, "nfs");
+fn a_route_to_a_service_the_compose_file_lacks_is_a_violation() {
+    let policy = with_nodes(vec![routed("web", &[("/", "api")])]);
+    let found = problems_of(policy, plain(&["web"]), &[]);
     assert!(matches!(
         found.as_slice(),
-        [Problem::UnknownExposedService { .. }]
+        [Problem::UnknownNodeService { node, service }]
+            if node.as_str() == "web" && service.as_str() == "api"
     ));
 }
 
 #[test]
-fn a_node_service_with_its_own_network_is_a_violation() {
+fn a_joined_service_the_compose_file_lacks_is_a_violation() {
+    let policy = with_nodes(vec![joined("sharefile", &["nfs"])]);
+    let found = problems_of(policy, plain(&["web"]), &[]);
+    assert!(matches!(
+        found.as_slice(),
+        [Problem::UnknownNodeService { .. }]
+    ));
+}
+
+#[test]
+fn a_joined_service_with_its_own_network_is_a_violation() {
+    let policy = with_nodes(vec![joined("sharefile", &["nfs"])]);
     let services = vec![service_with("nfs", aegis_domain::Networking::Own)];
-    let found = joining(services, "nfs");
+    let found = problems_of(policy, services, &[]);
     assert!(matches!(
         found.as_slice(),
         [Problem::OwnNetworkOnNodeService { .. }]
@@ -428,62 +455,100 @@ fn a_node_service_with_its_own_network_is_a_violation() {
 }
 
 #[test]
-fn a_service_beside_the_node_service_may_set_its_own_network() {
+fn every_joined_service_of_a_node_is_checked_for_its_own_network() {
+    let policy = with_nodes(vec![joined("sharefile", &["nfs", "timemachine"])]);
+    let services = vec![
+        service_with("nfs", aegis_domain::Networking::Own),
+        service_with("timemachine", aegis_domain::Networking::Own),
+    ];
+    assert_eq!(problems_of(policy, services, &[]).len(), 2);
+}
+
+#[test]
+fn a_service_beside_the_joined_ones_may_set_its_own_network() {
+    let policy = with_nodes(vec![joined("sharefile", &["nfs"])]);
     let services = vec![
         service_with("nfs", aegis_domain::Networking::Default),
         service_with("other", aegis_domain::Networking::Own),
     ];
-    assert!(joining(services, "nfs").is_empty());
+    assert!(problems_of(policy, services, &[]).is_empty());
 }
 
 #[test]
-fn a_node_stack_may_not_define_tailscale_or_caddy() {
-    let services = vec![
-        service_with("nfs", aegis_domain::Networking::Default),
-        service_with("tailscale", aegis_domain::Networking::Default),
-    ];
-    let found = joining(services, "nfs");
+fn a_routed_service_with_its_own_network_is_not_a_violation() {
+    let policy = with_nodes(vec![routed("web", &[("/", "web")])]);
+    let services = vec![service_with("web", aegis_domain::Networking::Own)];
+    assert!(problems_of(policy, services, &[]).is_empty());
+}
+
+#[test]
+fn several_nodes_with_several_routes_and_services_pass() {
+    let policy = with_nodes(vec![
+        routed(
+            "monitoring",
+            &[("/grafana", "grafana"), ("/prometheus", "prometheus")],
+        ),
+        joined("sharefile", &["nfs", "timemachine"]),
+        routed("admin", &[("/", "admin")]),
+    ]);
+    let services = plain(&["grafana", "prometheus", "nfs", "timemachine", "admin"]);
+    assert!(problems_of(policy, services, &[]).is_empty());
+}
+
+#[test]
+fn a_node_with_neither_routes_nor_services_is_a_violation() {
+    let policy = with_nodes(vec![TailnetNode::new(label("empty"))]);
+    let found = problems_of(policy, plain(&["web"]), &[]);
+    assert!(matches!(found.as_slice(), [Problem::EmptyNode { node }] if node.as_str() == "empty"));
+}
+
+#[test]
+fn two_routes_of_a_node_for_the_same_path_are_a_violation() {
+    let policy = with_nodes(vec![routed("web", &[("/a", "web"), ("/a", "web")])]);
+    let found = problems_of(policy, plain(&["web"]), &[]);
     assert!(matches!(
         found.as_slice(),
-        [Problem::ReservedSidecarService { .. }]
+        [Problem::DuplicateRoutePath { path, .. }] if path.as_str() == "/a"
     ));
 }
 
 #[test]
-fn an_exposed_service_with_its_own_network_is_not_a_violation() {
-    let own = service_with("web", aegis_domain::Networking::Own);
-    let compose = ComposeSummary::new(Services::new(vec![own]), Volumes::default());
-    let expose = Expose::new(ServiceName::new("web").unwrap(), Port::new(80).unwrap());
-    let policy = StackPolicy::new(Some(expose), app_tags(), StackState::Active);
-    let definition = StackDefinition::new(policy, ComposeSource::new("a\nb\n"), compose);
-    let identity = StackIdentity::new(StackName::new("stack").unwrap(), StackKind::Host);
-    let host = Host::new(
-        HostName::new("host").unwrap(),
-        Stacks::new(vec![Stack::new(identity, definition)]),
-    );
-    let state = DesiredState::new(Hosts::new(vec![host]), Stacks::default());
-    let outcome = Outcome::new(state, Rejections::default());
-    let validated = validate_desired_state(&outcome, &Memory::with(&[]), &Prefix);
-    assert!(validated.rejected().is_empty());
+fn the_same_path_on_two_nodes_is_not_a_duplicate() {
+    let policy = with_nodes(vec![
+        routed("one", &[("/a", "web")]),
+        routed("two", &[("/a", "web")]),
+    ]);
+    assert!(problems_of(policy, plain(&["web"]), &[]).is_empty());
 }
 
 #[test]
-fn an_exposed_service_the_compose_file_defines_passes() {
-    assert!(exposing(&["web"], "web").is_empty());
-}
-
-#[test]
-fn an_exposed_service_the_compose_file_lacks_is_a_violation() {
-    let found = exposing(&["web"], "api");
+fn a_service_joined_to_two_nodes_is_a_violation() {
+    let policy = with_nodes(vec![joined("one", &["nfs"]), joined("two", &["nfs"])]);
+    let found = problems_of(policy, plain(&["nfs"]), &[]);
     assert!(matches!(
         found.as_slice(),
-        [Problem::UnknownExposedService { .. }]
+        [Problem::ServiceInTwoNodes { service }] if service.as_str() == "nfs"
     ));
 }
 
 #[test]
-fn a_stack_that_exposes_a_service_may_not_define_tailscale_or_caddy() {
-    let found = exposing(&["web", "tailscale", "caddy"], "web");
+fn a_service_that_is_routed_to_and_joined_to_a_node_is_a_violation() {
+    let policy = with_nodes(vec![
+        routed("web", &[("/", "app")]),
+        joined("raw", &["app"]),
+    ]);
+    let found = problems_of(policy, plain(&["app"]), &[]);
+    assert!(matches!(
+        found.as_slice(),
+        [Problem::RoutedServiceJoinsNode { service }] if service.as_str() == "app"
+    ));
+}
+
+#[test]
+fn a_stack_with_nodes_may_not_define_the_services_aegis_injects_for_them() {
+    let policy = with_nodes(vec![routed("web", &[("/", "web")])]);
+    let services = plain(&["web", "tailscale-web", "caddy-web"]);
+    let found = problems_of(policy, services, &[]);
     assert_eq!(found.len(), 2);
     assert!(
         found
@@ -493,7 +558,14 @@ fn a_stack_that_exposes_a_service_may_not_define_tailscale_or_caddy() {
 }
 
 #[test]
-fn a_stack_without_exposure_may_define_a_service_called_caddy() {
+fn a_service_named_tailscale_is_free_when_no_node_owns_the_name() {
+    let policy = with_nodes(vec![routed("web", &[("/", "web")])]);
+    let services = plain(&["web", "tailscale", "caddy", "tailscale-other"]);
+    assert!(problems_of(policy, services, &[]).is_empty());
+}
+
+#[test]
+fn a_stack_without_nodes_may_define_a_service_called_caddy() {
     let outcome = outcome_of(Service::new(
         ServiceName::new("caddy").unwrap(),
         ServiceSource::default(),
@@ -504,12 +576,15 @@ fn a_stack_without_exposure_may_define_a_service_called_caddy() {
 }
 
 #[test]
-fn a_stack_that_exposes_a_service_may_not_declare_the_sidecar_volumes() {
-    let found = exposing_with(
-        &["web"],
-        "web",
-        &["tailscale-state", "tailscale-socket", "data"],
-    );
+fn a_stack_with_nodes_may_not_declare_the_sidecar_volumes_of_its_nodes() {
+    let policy = with_nodes(vec![routed("web", &[("/", "web")])]);
+    let volumes = [
+        "tailscale-state-web",
+        "tailscale-socket-web",
+        "tailscale-state",
+        "data",
+    ];
+    let found = problems_of(policy, plain(&["web"]), &volumes);
     assert_eq!(found.len(), 2);
     assert!(
         found
@@ -519,85 +594,55 @@ fn a_stack_that_exposes_a_service_may_not_declare_the_sidecar_volumes() {
 }
 
 #[cfg(test)]
-fn tagged_problems(policy: StackPolicy, service_name: &str) -> Vec<Problem> {
-    let service = Service::new(
-        ServiceName::new(service_name).unwrap(),
-        ServiceSource::default(),
-    );
-    let compose = ComposeSummary::new(Services::new(vec![service]), Volumes::default());
-    let definition = StackDefinition::new(policy, ComposeSource::new("a\nb\n"), compose);
-    let identity = StackIdentity::new(StackName::new("stack").unwrap(), StackKind::Host);
-    let host = Host::new(
-        HostName::new("host").unwrap(),
-        Stacks::new(vec![Stack::new(identity, definition)]),
-    );
-    let state = DesiredState::new(Hosts::new(vec![host]), Stacks::default());
-    let outcome = Outcome::new(state, Rejections::default());
-    let validated = validate_desired_state(&outcome, &Memory::with(&[]), &Prefix);
-    let found = validated.rejected().iter().flat_map(Rejection::violations);
-    found.map(|violation| violation.problem().clone()).collect()
+fn tagged(tags: &str, nodes: Vec<TailnetNode>) -> Vec<Problem> {
+    let tags = TailnetTags::parse_list(tags).unwrap();
+    let policy = StackPolicy::new(TailnetNodes::new(nodes), tags, StackState::Active);
+    problems_of(policy, plain(&["web"]), &[])
 }
 
 #[cfg(test)]
-fn exposed_with(tags: &str) -> StackPolicy {
-    let expose = Expose::new(ServiceName::new("web").unwrap(), Port::new(80).unwrap());
-    let tags = TailnetTags::parse_list(tags).unwrap();
-    StackPolicy::new(Some(expose), tags, StackState::Active)
-}
-
-#[cfg(test)]
-fn noded_with(tags: &str) -> StackPolicy {
-    let node = aegis_domain::Node::new(ServiceName::new("web").unwrap());
-    let tags = TailnetTags::parse_list(tags).unwrap();
-    StackPolicy::new(None, tags, StackState::Active).with_node(node)
+fn one_node() -> Vec<TailnetNode> {
+    vec![routed("web", &[("/", "web")])]
 }
 
 #[test]
-fn an_exposed_stack_without_tailnet_tags_is_a_violation() {
-    let found = tagged_problems(exposed_with(""), "web");
-    assert_eq!(found, vec![Problem::MissingTailnetTags]);
+fn a_stack_with_nodes_and_no_tailnet_tags_is_a_violation() {
+    assert_eq!(tagged("", one_node()), vec![Problem::MissingTailnetTags]);
 }
 
 #[test]
-fn a_node_stack_without_tailnet_tags_is_a_violation() {
-    let found = tagged_problems(noded_with(""), "web");
-    assert_eq!(found, vec![Problem::MissingTailnetTags]);
-}
-
-#[test]
-fn an_exposed_stack_with_a_tailnet_tag_passes() {
-    assert!(tagged_problems(exposed_with("tag:app"), "web").is_empty());
+fn a_stack_with_nodes_and_a_tailnet_tag_passes() {
+    assert!(tagged("tag:app", one_node()).is_empty());
 }
 
 #[test]
 fn a_stack_without_a_tailnet_node_needs_no_tailnet_tags() {
-    let policy = StackPolicy::new(None, TailnetTags::default(), StackState::Active);
-    assert!(tagged_problems(policy, "web").is_empty());
+    assert!(tagged("", Vec::new()).is_empty());
 }
 
 #[test]
-fn a_reserved_role_tag_is_a_violation_for_exposed_and_node_stacks() {
-    for policy in [
-        exposed_with("tag:app,tag:aegis-agent"),
-        noded_with("tag:aegis-controller,tag:app"),
-    ] {
-        let found = tagged_problems(policy, "web");
-        assert!(matches!(
-            found.as_slice(),
-            [Problem::ReservedTailnetTag { tag }] if tag.as_str().starts_with("tag:aegis-")
-        ));
-    }
+fn a_reserved_role_tag_is_a_violation_once_for_every_stack_whatever_its_node_count() {
+    let nodes = vec![routed("one", &[("/", "web")]), joined("two", &["web"])];
+    let found = tagged("tag:app,tag:aegis-agent", nodes);
+    assert!(found
+        .iter()
+        .any(|problem| matches!(problem, Problem::ReservedTailnetTag { tag } if tag.as_str() == "tag:aegis-agent")));
+    assert_eq!(
+        found
+            .iter()
+            .filter(|problem| matches!(problem, Problem::ReservedTailnetTag { .. }))
+            .count(),
+        1
+    );
 }
 
 #[test]
 fn reserved_role_tags_are_ignored_on_a_stack_without_a_tailnet_node() {
-    let tags = TailnetTags::parse_list("tag:aegis-agent").unwrap();
-    let policy = StackPolicy::new(None, tags, StackState::Active);
-    assert!(tagged_problems(policy, "web").is_empty());
+    assert!(tagged("tag:aegis-agent", Vec::new()).is_empty());
 }
 
 #[test]
 fn every_reserved_role_tag_is_reported() {
-    let found = tagged_problems(exposed_with("tag:aegis-agent,tag:aegis-controller"), "web");
+    let found = tagged("tag:aegis-agent,tag:aegis-controller", one_node());
     assert_eq!(found.len(), 2);
 }

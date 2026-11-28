@@ -12,6 +12,7 @@ use aegis_application::{
 };
 use aegis_domain::{
     AegisRole, HostName, HostPath, ProjectName, Secret, StackName, TailnetTag, TailnetTags,
+    VolumeName,
 };
 
 #[cfg(test)]
@@ -508,6 +509,7 @@ impl StateProbe for Volume {
     fn probe(
         &self,
         _project: &ProjectName,
+        _volume: &VolumeName,
     ) -> impl Future<Output = Result<StateVolume, Reason>> + Send {
         ready(Ok(self.0))
     }
@@ -521,6 +523,7 @@ impl StateProbe for Broken {
     fn probe(
         &self,
         _project: &ProjectName,
+        _volume: &VolumeName,
     ) -> impl Future<Output = Result<StateVolume, Reason>> + Send {
         ready(self.0.clone())
     }

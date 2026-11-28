@@ -254,8 +254,7 @@ const OLD_COMPOSE: &str = "services:\n  app:\n    image: nginx:1\n    volumes:\n
 const PURGED: &str = "state = \"purged\"\n";
 
 #[cfg(test)]
-const PURGED_EXPOSED: &str =
-    "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[expose]\nservice = \"app\"\nport = 80\n";
+const PURGED_EXPOSED: &str = "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[nodes.app]\nroutes = [{ service = \"app\", port = 80 }]\n";
 
 #[test]
 fn a_stack_deleted_from_git_is_taken_down_and_its_data_is_kept() {
@@ -414,6 +413,49 @@ fn a_tombstone_takes_the_stack_down_then_removes_node_volumes_and_paths_in_order
     });
 }
 
+#[cfg(test)]
+const PURGED_TWO_NODES: &str = "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[nodes.app]\nroutes = [{ service = \"app\", port = 80 }]\n\n[nodes.files]\nroutes = [{ path = \"/f\", service = \"app\", port = 81 }]\n";
+
+#[test]
+fn a_tombstone_of_a_stack_with_several_nodes_removes_every_node() {
+    runtime().block_on(async {
+        let files = tombstoned("twonodes", OLD_COMPOSE, PURGED_TWO_NODES).await;
+        let fake = Fake::default();
+        let report = reconcile(&files, &fake, &FakeCompose::default()).await;
+        let expected = [
+            "down aegis-old",
+            "node app",
+            "node files",
+            "volumes aegis-old",
+            "path /srv/data/old",
+        ];
+        assert_eq!(fake.events(), expected);
+        assert_eq!(deployment(&report, "hosts/host/old"), &Deployment::Purged);
+    });
+}
+
+#[test]
+fn only_the_nodes_no_other_live_stack_declares_are_removed() {
+    runtime().block_on(async {
+        let files = checkout(
+            "halfclaimed",
+            &[
+                WEB,
+                ("hosts/host2/app/compose.yaml", APP),
+                ("hosts/host2/app/aegis.toml", EXPOSING),
+                ("hosts/host/old/aegis.toml", PURGED_TWO_NODES),
+                ("hosts/host/old/compose.yaml", OLD_COMPOSE),
+            ],
+        )
+        .await;
+        let fake = Fake::default();
+        reconcile(&files, &fake, &FakeCompose::default()).await;
+        let events = fake.events();
+        assert!(events.contains(&"node files".to_owned()), "{events:?}");
+        assert!(!events.contains(&"node app".to_owned()), "{events:?}");
+    });
+}
+
 #[test]
 fn a_tombstone_of_a_stack_that_exposes_nothing_removes_no_node() {
     runtime().block_on(async {
@@ -564,7 +606,8 @@ fn a_purged_stack_that_still_has_containers_is_purged_once_and_not_also_an_orpha
 }
 
 #[cfg(test)]
-const EXPOSING: &str = "tailnet_tags = [\"tag:app\"]\n\n[expose]\nservice = \"app\"\nport = 80\n";
+const EXPOSING: &str =
+    "tailnet_tags = [\"tag:app\"]\n\n[nodes.app]\nroutes = [{ service = \"app\", port = 80 }]\n";
 
 #[cfg(test)]
 const APP: &str = "services:\n  app:\n    image: nginx:1\n";

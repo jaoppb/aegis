@@ -8,11 +8,12 @@ use std::future::Future;
 
 use aegis_domain::{
     AegisRole, HostName, HostPath, ProjectName, RepoPath, Secret, StackName, TailnetTags,
-    ValueError,
+    ValueError, VolumeName,
 };
 
 use crate::enroll::StateProbe;
 use crate::render::{self, Content, PlannedFile, RenderedStack, Stacks};
+use crate::sidecar::STATE_VOLUME;
 use crate::source::Reason;
 use crate::tailnet::{AuthKey, Enrolled, Enrollment, KeyMinter, TailnetError};
 
@@ -661,7 +662,8 @@ impl<Probe: StateProbe + Sync, Minter: KeyMinter + Sync> NodeKeys for AegisNodes
         project: &ProjectName,
         role: AegisRole,
     ) -> Result<Option<AuthKey>, BootstrapError> {
-        let state = self.probe.probe(project).await;
+        let volume = VolumeName::new(STATE_VOLUME)?;
+        let state = self.probe.probe(project, &volume).await;
         let state = state.map_err(BootstrapError::State)?;
         let tags = TailnetTags::new(vec![role.tag()?]);
         let enrolled = self.enrollment.enroll_tagged(&tags, state).await;

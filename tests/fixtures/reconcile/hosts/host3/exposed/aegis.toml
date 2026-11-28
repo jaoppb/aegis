@@ -1,5 +1,4 @@
 tailnet_tags = ["tag:app"]
 
-[expose]
-service = "vault"
-port = 80
+[nodes.vault]
+routes = [{ service = "vault", port = 80 }]

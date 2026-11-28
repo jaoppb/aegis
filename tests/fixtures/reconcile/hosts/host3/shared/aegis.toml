@@ -1,4 +1,10 @@
 tailnet_tags = ["tag:app"]
 
-[node]
-service = "files"
+[nodes.sharefile]
+services = ["files", "timemachine"]
+
+[nodes.site]
+routes = [
+  { path = "/api", service = "api", port = 8080, strip_prefix = true },
+  { service = "web", port = 80 },
+]
