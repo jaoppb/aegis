@@ -43,12 +43,12 @@ An empty or missing file means no nodes, `state = "active"` and `policy = "manua
 
 | Before | Now |
 |--------|-----|
-| `tailnet_tags = [...]` | `tags = [...]` |
+| `tailnet_tags = [...]` | `tags = [...]`; a stack with no node deletes it instead (see below) |
 | `[nodes.<hostname>] services = [...]` | `[nodes.<hostname>] join = [...]` |
-| `state = "purged"` | `[lifecycle]` with `state = "purged"` |
+| `state = "..."` | `[lifecycle]` with the same `state` (`"active"` is the default, so it can be dropped) |
 | `update = "manual"` | `[updates]` with `policy = "manual"` |
 
-The hints go away in v0.2.0. Old binaries reject the new keys and new binaries reject the old ones, so roll out the controller, then the agents, then rename the keys of every `aegis.toml` (tombstones too: an old-format file is an invalid stack, and an invalid stack blocks every purge's node delete).
+A stack that lists `tailnet_tags` but no node, such as one that only holds a tombstone or a placeholder, deletes the key instead of renaming it: `tags` without a node is rejected. The hints go away in v0.2.0. Old binaries reject the new keys and new binaries reject the old ones, so roll out the controller, then the agents, then rename the keys of every `aegis.toml` (tombstones too: an old-format file is an invalid stack, and an invalid stack blocks every purge's node delete).
 
 ### Several paths on one hostname
 
