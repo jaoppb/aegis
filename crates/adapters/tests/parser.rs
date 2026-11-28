@@ -3,8 +3,8 @@
 use aegis_adapters::{compose, policy};
 use aegis_application::ParseError;
 use aegis_domain::{
-    Access, Mount, Networking, PathHandling, ServiceName, StackState, TailnetNode, UpdatePolicy,
-    ValueError,
+    Access, Line, Mount, Networking, PathHandling, ServiceName, StackState, TailnetNode,
+    UpdatePolicy, ValueError,
 };
 
 fn first_mount(mount: &str) -> Result<Mount, ParseError> {
@@ -144,9 +144,100 @@ fn an_unknown_top_level_key_is_rejected_with_its_line() {
     assert!(rejected_at("colour = 1", "unknown field `colour`"));
 }
 
+fn unsupported(text: &str) -> Option<(String, String, Option<Line>)> {
+    match policy::parse(text) {
+        Err(ParseError::UnsupportedVersion {
+            found,
+            supported,
+            line,
+        }) => Some((found, supported, line)),
+        _ => None,
+    }
+}
+
 #[test]
-fn version_is_still_an_unknown_key() {
-    assert!(rejected_at("version = 1", "unknown field `version`"));
+fn version_one_parses_like_a_missing_version() {
+    let body = "tags = [\"tag:app\"]\n[nodes.web]\nroutes = [{ service = \"web\", port = 80 }]\n";
+    let with = policy::parse(&format!("version = 1\n{body}")).unwrap();
+    assert_eq!(with, policy::parse(body).unwrap());
+}
+
+#[test]
+fn a_file_with_only_a_version_is_an_empty_policy() {
+    assert_eq!(
+        policy::parse("version = 1").unwrap(),
+        policy::parse("").unwrap()
+    );
+}
+
+#[test]
+fn a_version_other_than_one_names_the_supported_versions() {
+    for text in [
+        "version = 0",
+        "version = 2",
+        "version = -1",
+        "version = 4294967297",
+        "version = 0x2",
+        "version = 0b10",
+    ] {
+        let (found, supported, _) = unsupported(text).unwrap();
+        assert_eq!(found, text.trim_start_matches("version = "));
+        assert_eq!(supported, "1");
+    }
+}
+
+#[test]
+fn a_version_written_in_another_radix_is_read_by_its_value() {
+    for text in ["version = 0x1", "version = 0o1", "version = 0b1"] {
+        assert_eq!(policy::parse(text).unwrap(), policy::parse("").unwrap());
+    }
+}
+
+#[test]
+fn a_version_that_is_not_an_integer_is_unsupported() {
+    for (text, written) in [
+        ("version = \"1\"", "\"1\""),
+        ("version = 1.0", "1.0"),
+        ("version = true", "true"),
+    ] {
+        let (found, supported, _) = unsupported(text).unwrap();
+        assert_eq!((found.as_str(), supported.as_str()), (written, "1"));
+    }
+}
+
+#[test]
+fn the_unsupported_version_names_the_line_of_its_key() {
+    let (_, _, line) = unsupported("\n\nversion = 2\n").unwrap();
+    assert_eq!(line, Line::new(3));
+}
+
+#[test]
+fn an_unsupported_version_wins_over_an_unknown_key() {
+    assert!(unsupported("version = 2\ncolour = 1\n").is_some());
+}
+
+#[test]
+fn a_supported_version_keeps_the_line_of_a_later_unknown_key() {
+    assert!(rejected_at(
+        "version = 1\ncolour = 1\n",
+        "unknown field `colour`"
+    ));
+    let found = policy::parse("version = 1\ncolour = 1\n");
+    assert!(matches!(found, Err(ParseError::InvalidAt { line, .. }) if Some(line) == Line::new(2)));
+}
+
+#[test]
+fn the_unsupported_version_message_names_the_supported_versions() {
+    let message = policy::parse("version = 2").unwrap_err().to_string();
+    assert_eq!(message, "unsupported version 2: supported versions are 1");
+}
+
+#[test]
+fn a_misplaced_version_is_an_unknown_key_of_its_table() {
+    assert!(rejected_at(
+        "[nodes.a]\nversion = 1\n",
+        "unknown field `version`"
+    ));
 }
 
 #[cfg(test)]

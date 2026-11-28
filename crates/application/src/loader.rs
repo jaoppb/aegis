@@ -273,7 +273,9 @@ fn parse_location(located: &Located, error: &ParseError) -> Location {
     let location = Location::file(located.file.clone());
     match error {
         ParseError::InvalidAt { line, .. } => location.at(Some(*line)),
-        ParseError::Renamed { line, .. } => location.at(*line),
+        ParseError::Renamed { line, .. } | ParseError::UnsupportedVersion { line, .. } => {
+            location.at(*line)
+        }
         ParseError::Invalid(_) => location,
     }
 }
