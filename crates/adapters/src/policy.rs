@@ -126,7 +126,7 @@ fn check_version(text: &str, top: &mut DeTable<'_>) -> Result<(), ParseError> {
         return Ok(());
     };
     let number = value.get_ref().as_integer();
-    let found = number.and_then(|digits| digits.as_str().parse::<u32>().ok());
+    let found = number.and_then(|digits| u32::from_str_radix(digits.as_str(), digits.radix()).ok());
     if found.is_some_and(|version| SUPPORTED_VERSIONS.contains(&version)) {
         return Ok(());
     }
