@@ -1,4 +1,4 @@
-tailnet_tags = ["tag:app"]
+tags = ["tag:app"]
 
 [nodes.vault]
 routes = [{ service = "vault", port = 80 }]

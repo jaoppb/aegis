@@ -161,10 +161,7 @@ fn nodes_and_tags_come_from_the_policy_file() {
         (route.service().as_str(), route.port().get()),
         ("vaultwarden", 80)
     );
-    assert_eq!(
-        policy.tailnet_tags().as_slice()[0].as_str(),
-        "tag:aegis-service"
-    );
+    assert_eq!(policy.tags().as_slice()[0].as_str(), "tag:aegis-service");
 }
 
 #[test]
@@ -205,11 +202,11 @@ fn every_problem_in_a_broken_repository_is_reported() {
         .flat_map(Rejection::violations)
         .map(Violation::problem)
         .collect();
-    let unknown = Problem::UnknownKey {
-        key: "colour".to_owned(),
-    };
+    let unknown = found.iter().any(|problem| {
+        matches!(problem, Problem::InvalidPolicy { reason } if reason.contains("unknown field `colour`"))
+    });
     assert_eq!(found.len(), 3);
-    assert!(found.contains(&&unknown));
+    assert!(unknown);
     assert!(found.contains(&&Problem::MissingCompose));
     assert!(
         found

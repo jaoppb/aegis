@@ -1,4 +1,4 @@
-tailnet_tags = ["tag:aegis-service"]
+tags = ["tag:aegis-service"]
 
 [nodes.vaultwarden]
 routes = [{ service = "vaultwarden", port = 80 }]

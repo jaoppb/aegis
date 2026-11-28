@@ -1,7 +1,7 @@
 //! Turns a repository checkout into the typed desired state.
 
 use aegis_domain::{
-    ComposeSource, ComposeSummary, DesiredState, Host, HostName, Hosts, Line, Location, Problem,
+    ComposeSource, ComposeSummary, DesiredState, Host, HostName, Hosts, Location, Problem,
     Rejection, Rejections, RepoPath, Stack, StackDefinition, StackIdentity, StackKind, StackName,
     StackPolicy, Stacks, ValueError, Violation, Violations,
 };
@@ -265,7 +265,7 @@ fn read_policy(ports: Ports<'_>, dir: &RepoPath) -> Result<StackPolicy, Vec<Viol
         Some(located) => ports
             .parser
             .parse_policy(located.text.as_str())
-            .map_err(|error| vec![policy_violation(&located, error)]),
+            .map_err(|error| vec![policy_violation(&located, &error)]),
     }
 }
 
@@ -273,10 +273,7 @@ fn parse_location(located: &Located, error: &ParseError) -> Location {
     let location = Location::file(located.file.clone());
     match error {
         ParseError::InvalidAt { line, .. } => location.at(Some(*line)),
-        ParseError::UnknownKey(key) => {
-            let last = key.rsplit('.').next().unwrap_or(key);
-            location.at(Line::of(located.text.as_str(), last))
-        }
+        ParseError::Renamed { line, .. } => location.at(*line),
         ParseError::Invalid(_) => location,
     }
 }
@@ -288,13 +285,10 @@ fn compose_violation(located: &Located, error: &ParseError) -> Violation {
     Violation::new(parse_location(located, error), problem)
 }
 
-fn policy_violation(located: &Located, error: ParseError) -> Violation {
-    let location = parse_location(located, &error);
-    let problem = match error {
-        ParseError::UnknownKey(key) => Problem::UnknownKey { key },
-        ParseError::Invalid(reason) | ParseError::InvalidAt { reason, .. } => {
-            Problem::InvalidPolicy { reason }
-        }
+fn policy_violation(located: &Located, error: &ParseError) -> Violation {
+    let location = parse_location(located, error);
+    let problem = Problem::InvalidPolicy {
+        reason: error.to_string(),
     };
     Violation::new(location, problem)
 }

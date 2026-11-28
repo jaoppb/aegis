@@ -7,8 +7,15 @@ use aegis_domain::{ComposeSummary, Line, StackPolicy};
 /// A file's contents could not be turned into domain types.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
-    /// The file has a key the schema does not know.
-    UnknownKey(String),
+    /// The file uses a key the format has renamed or dropped.
+    Renamed {
+        /// The old key as written.
+        old: String,
+        /// What to write instead.
+        new: String,
+        /// Where the old key is, when known.
+        line: Option<Line>,
+    },
     /// The file is malformed or holds an invalid value.
     Invalid(String),
     /// The file is malformed at a known line.
@@ -23,7 +30,7 @@ pub enum ParseError {
 impl fmt::Display for ParseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnknownKey(key) => write!(formatter, "unknown key `{key}`"),
+            Self::Renamed { old, new, .. } => write!(formatter, "`{old}` is renamed to {new}"),
             Self::Invalid(reason) | Self::InvalidAt { reason, .. } => formatter.write_str(reason),
         }
     }
@@ -44,7 +51,7 @@ pub trait StackParser {
     ///
     /// # Errors
     ///
-    /// Returns [`ParseError::UnknownKey`] for a key outside the schema and
-    /// [`ParseError::Invalid`] for any other malformed content.
+    /// Returns [`ParseError::Renamed`] for a key the format has renamed and
+    /// [`ParseError::Invalid`] for an unknown key or any other malformed content.
     fn parse_policy(&self, text: &str) -> Result<StackPolicy, ParseError>;
 }

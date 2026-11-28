@@ -251,10 +251,10 @@ async fn tombstoned(name: &str, compose: &str, policy: &str) -> Scratch {
 const OLD_COMPOSE: &str = "services:\n  app:\n    image: nginx:1\n    volumes:\n      - data:/var/lib/app\n      - /srv/data/old:/mnt/old\n      - /srv/keep/old:/mnt/keep:ro\nvolumes:\n  data: {}\n";
 
 #[cfg(test)]
-const PURGED: &str = "state = \"purged\"\n";
+const PURGED: &str = "[lifecycle]\nstate = \"purged\"\n";
 
 #[cfg(test)]
-const PURGED_EXPOSED: &str = "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[nodes.app]\nroutes = [{ service = \"app\", port = 80 }]\n";
+const PURGED_EXPOSED: &str = "tags = [\"tag:app\"]\n\n[lifecycle]\nstate = \"purged\"\n\n[nodes.app]\nroutes = [{ service = \"app\", port = 80 }]\n";
 
 #[test]
 fn a_stack_deleted_from_git_is_taken_down_and_its_data_is_kept() {
@@ -414,7 +414,7 @@ fn a_tombstone_takes_the_stack_down_then_removes_node_volumes_and_paths_in_order
 }
 
 #[cfg(test)]
-const PURGED_TWO_NODES: &str = "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[nodes.app]\nroutes = [{ service = \"app\", port = 80 }]\n\n[nodes.files]\nroutes = [{ path = \"/f\", service = \"app\", port = 81 }]\n";
+const PURGED_TWO_NODES: &str = "tags = [\"tag:app\"]\n\n[lifecycle]\nstate = \"purged\"\n\n[nodes.app]\nroutes = [{ service = \"app\", port = 80 }]\n\n[nodes.files]\nroutes = [{ path = \"/f\", service = \"app\", port = 81 }]\n";
 
 #[test]
 fn a_tombstone_of_a_stack_with_several_nodes_removes_every_node() {
@@ -624,7 +624,7 @@ fn a_purged_stack_that_still_has_containers_is_purged_once_and_not_also_an_orpha
 
 #[cfg(test)]
 const EXPOSING: &str =
-    "tailnet_tags = [\"tag:app\"]\n\n[nodes.app]\nroutes = [{ service = \"app\", port = 80 }]\n";
+    "tags = [\"tag:app\"]\n\n[nodes.app]\nroutes = [{ service = \"app\", port = 80 }]\n";
 
 #[cfg(test)]
 const APP: &str = "services:\n  app:\n    image: nginx:1\n";

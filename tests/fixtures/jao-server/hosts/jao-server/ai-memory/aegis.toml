@@ -1,4 +1,4 @@
-tailnet_tags = ["tag:app"]
+tags = ["tag:app"]
 
 [nodes.ai-memory]
 routes = [{ service = "ai-memory", port = 8765 }]

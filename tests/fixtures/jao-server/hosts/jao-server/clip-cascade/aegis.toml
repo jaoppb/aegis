@@ -1,4 +1,4 @@
-tailnet_tags = ["tag:app"]
+tags = ["tag:app"]
 
 [nodes.clip-cascade]
 routes = [{ service = "clip-cascade", port = 8443 }]

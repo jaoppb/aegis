@@ -118,7 +118,7 @@ fn stack_violations(context: &Context<'_>) -> Vec<Violation> {
 fn exposure_violations(context: &Context<'_>) -> Vec<Violation> {
     let policy = context.stack.policy();
     if policy.nodes().is_empty() {
-        return Vec::new();
+        return dead_tags(context);
     }
     let mut found: Vec<Violation> = policy
         .nodes()
@@ -166,7 +166,7 @@ fn duplicate_paths(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
 fn unknown_services(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
     let known = context.stack.compose().services();
     let routed = node.routes().iter().map(Route::service);
-    let named = routed.chain(node.services());
+    let named = routed.chain(node.join());
     let missing = named.filter(|name| known.iter().all(|service| service.name() != *name));
     let problem = |service: &ServiceName| Problem::UnknownNodeService {
         node: node.hostname().clone(),
@@ -180,11 +180,8 @@ fn unknown_services(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation>
 /// A service that joins a node's namespace and sets a network of its own.
 fn joined_networks(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
     let services = context.stack.compose().services().iter();
-    let joined = services.filter(|service| {
-        node.services()
-            .iter()
-            .any(|joined| joined == service.name())
-    });
+    let joined =
+        services.filter(|service| node.join().iter().any(|joined| joined == service.name()));
     let own = joined.filter(|service| service.networking() == Networking::Own);
     own.map(|service| {
         let problem = Problem::OwnNetworkOnNodeService {
@@ -199,7 +196,7 @@ fn joined_networks(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
 /// reach.
 fn namespace_violations(context: &Context<'_>) -> Vec<Violation> {
     let nodes = context.stack.policy().nodes();
-    let joined: Vec<&ServiceName> = nodes.iter().flat_map(TailnetNode::services).collect();
+    let joined: Vec<&ServiceName> = nodes.iter().flat_map(TailnetNode::join).collect();
     let twice = |(position, service): &(usize, &&ServiceName)| {
         joined
             .iter()
@@ -222,9 +219,17 @@ fn namespace_violations(context: &Context<'_>) -> Vec<Violation> {
         .collect()
 }
 
+/// Stack tags with no node to apply to are configuration that does nothing, so a typo hides.
+fn dead_tags(context: &Context<'_>) -> Vec<Violation> {
+    if context.stack.policy().tags().is_empty() {
+        return Vec::new();
+    }
+    vec![context.policy_violation(Problem::TagsWithoutNode)]
+}
+
 /// A tailnet node needs at least one tag, and none of them may be an Aegis role tag.
 fn tag_violations(context: &Context<'_>) -> Vec<Violation> {
-    let tags = context.stack.policy().tailnet_tags();
+    let tags = context.stack.policy().tags();
     if tags.is_empty() {
         return vec![context.policy_violation(Problem::MissingTailnetTags)];
     }

@@ -91,7 +91,7 @@ pub fn check_enrollment(
     (active && exposes(policy, request.node()))
         .then_some(())
         .ok_or(Misplaced::NotPlaced)?;
-    same_tags(request.tags(), policy.tailnet_tags())
+    same_tags(request.tags(), policy.tags())
         .then_some(())
         .ok_or(Misplaced::WrongTags)
 }
