@@ -69,8 +69,12 @@ build-release:
 actions-check:
     tools actions check
 
+# Fail when an image Aegis pins (the tailscale and caddy sidecars) does not resolve on its registry (`docker manifest inspect`: needs network, no daemon).
+images-check:
+    cargo nextest run -p aegis-adapters --test pinned_images --run-ignored only
+
 # Run every check: `check-offline` plus the audits that need network.
-check: check-offline actions-check deny-advisories
+check: check-offline actions-check deny-advisories images-check
 
 # Audit the live GitHub repository settings, labels and milestones against tools.toml.
 repo-check:

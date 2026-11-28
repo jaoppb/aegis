@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- The sidecar images are the latest stable releases, `tailscale/tailscale:v1.104.7` and `caddy:2.11.9`: `v0.1.0-rc.1` pinned `tailscale/tailscale:v1.80.2`, a tag that does not exist on Docker Hub, so no sidecar could start. The new `just images-check` (part of `just check` and CI) fails when a pinned image does not resolve on its registry (#119, #121)
+
 ## [0.1.0-rc.1] - 2026-11-28
 
 ### Added

@@ -48,9 +48,9 @@ pub use reconcile::{Reconcile, ReconcileError, ReconcilePorts, Reconciler, Repos
 pub use removal::{NodeDeleter, Projects, Purger, Refusal, SafePath, Teardown};
 pub use secrets::{DecryptError, SecretDecryptor, SecretStore, Slot, StoreError};
 pub use sidecar::{
-    Caddyfile, Exposure, KEY_VARIABLE, KeyUse, OverrideYaml, RenderedSidecar, STATE_DIRECTORY,
-    STATE_FILE, STATE_VOLUME, SidecarSpec, TAILSCALE_IMAGE, TaggedNode, is_sidecar_service,
-    is_sidecar_volume, key_variable_of, state_volume_of,
+    Caddyfile, Exposure, KEY_VARIABLE, KeyUse, OverrideYaml, PINNED_IMAGES, RenderedSidecar,
+    STATE_DIRECTORY, STATE_FILE, STATE_VOLUME, SidecarSpec, TAILSCALE_IMAGE, TaggedNode,
+    is_sidecar_service, is_sidecar_volume, key_variable_of, state_volume_of,
 };
 pub use source::{DirEntry, EntryKind, EntryName, Reason, RepoSource, SourceError};
 pub use tailnet::{
