@@ -199,5 +199,5 @@ A body that is not this JSON, or has no `stack`, gets the framework's `415` or `
 - The state check starts a throw-away container that mounts the volume, so Docker creates it without Compose's labels and Compose prints a warning about it on the first deploy. It is harmless.
 - A deploy that fails before the node joins leaves the volume empty, so the next deploy mints another key; the unused single-use key expires after an hour.
 - The auth key stays in the sidecar container's environment (`docker inspect`) until the container is recreated; it is single-use, so it cannot enrol a second node.
-- The sidecar and Caddy images are pinned by tag, not by digest.
+- The sidecar and Caddy images are pinned by tag, not by digest. `just images-check` (in `just check` and CI) fails when a pinned tag does not resolve on its registry.
 - A stack with nodes may not declare the volumes `tailscale-state-<hostname>` or `tailscale-socket-<hostname>` of a node, which Compose would merge into the injected ones.

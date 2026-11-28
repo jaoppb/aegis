@@ -15,10 +15,14 @@ use aegis_domain::{
 pub const KEY_VARIABLE: &str = "AEGIS_TS_AUTHKEY";
 
 /// The image of the tailscale sidecar. The agent also runs it to look into the state volume.
-pub const TAILSCALE_IMAGE: &str = "tailscale/tailscale:v1.80.2";
+pub const TAILSCALE_IMAGE: &str = "tailscale/tailscale:v1.104.7";
 
 /// The image of the reverse proxy.
-const CADDY_IMAGE: &str = "caddy:2.9.1";
+const CADDY_IMAGE: &str = "caddy:2.11.9";
+
+/// Every third-party image Aegis pins by tag, so an audit can check that each one still resolves
+/// on its registry.
+pub const PINNED_IMAGES: [&str; 2] = [TAILSCALE_IMAGE, CADDY_IMAGE];
 
 /// The compose service that runs tailscale.
 pub const TAILSCALE_SERVICE: &str = "tailscale";
