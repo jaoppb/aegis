@@ -150,6 +150,31 @@ mod cases {
     }
 
     #[test]
+    fn a_node_with_empty_own_tags_does_not_fall_back_to_the_stack_tags() {
+        let state = overriding(&[], &["tag:app"]);
+        let asked = request("vault", &["tag:app"]);
+        assert_eq!(
+            check_enrollment(&state, &name("h"), &asked),
+            Err(Misplaced::WrongTags)
+        );
+    }
+
+    #[test]
+    fn a_node_that_inherits_keeps_the_stack_tags_beside_one_that_overrides() {
+        let own = web_node("one", "one").with_tags(tags(&["tag:web"]));
+        let nodes = TailnetNodes::new(vec![own, web_node("two", "two")]);
+        let policy = StackPolicy::new(nodes, tags(&["tag:app"]), StackState::Active);
+        let state = desired(vec![host("h", vec![stack("vault", policy)])]);
+        let inherits = request("two", &["tag:app"]);
+        assert_eq!(check_enrollment(&state, &name("h"), &inherits), Ok(()));
+        let overrides = request("one", &["tag:app"]);
+        assert_eq!(
+            check_enrollment(&state, &name("h"), &overrides),
+            Err(Misplaced::WrongTags)
+        );
+    }
+
+    #[test]
     fn the_tags_of_a_node_are_not_merged_with_the_stack_tags() {
         let state = overriding(&["tag:web"], &["tag:app"]);
         let merged = request("vault", &["tag:web", "tag:app"]);

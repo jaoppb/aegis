@@ -725,3 +725,28 @@ fn a_reserved_stack_tag_a_node_replaces_is_not_reported() {
     let nodes = vec![node_tagged(routed("web", &[("/", "web")]), "tag:web")];
     assert!(tagged("tag:aegis-agent", nodes).is_empty());
 }
+
+#[test]
+fn an_empty_node_without_an_effective_tag_is_reported_for_both_problems() {
+    let found = tagged("", vec![TailnetNode::new(label("bare"))]);
+    assert!(found.contains(&Problem::EmptyNode {
+        node: label("bare")
+    }));
+    assert!(found.contains(&Problem::MissingTailnetTags {
+        node: label("bare")
+    }));
+}
+
+#[test]
+fn an_empty_node_with_empty_own_tags_is_reported_for_both_problems() {
+    let found = tagged(
+        "tag:app",
+        vec![node_tagged(TailnetNode::new(label("bare")), "")],
+    );
+    assert!(found.contains(&Problem::EmptyNode {
+        node: label("bare")
+    }));
+    assert!(found.contains(&Problem::EmptyNodeTags {
+        node: label("bare")
+    }));
+}
