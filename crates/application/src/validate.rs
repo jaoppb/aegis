@@ -7,13 +7,12 @@ use aegis_domain::{
     Violations, VolumeName,
 };
 
-use crate::loader::unreadable;
+use crate::loader::{POLICY_FILE, unreadable};
 use crate::outcome::Outcome;
 use crate::sidecar::{is_sidecar_service, is_sidecar_volume};
 use crate::source::RepoSource;
 
 const COMPOSE_FILE: &str = "compose.yaml";
-const POLICY_FILE: &str = "aegis.toml";
 
 /// Tells whether a file's text is SOPS-encrypted. It checks the format only and never decrypts.
 pub trait EncryptionCheck {

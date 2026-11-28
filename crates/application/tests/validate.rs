@@ -584,9 +584,16 @@ fn a_reserved_role_tag_is_a_violation_for_exposed_and_node_stacks() {
         let found = tagged_problems(policy, "web");
         assert!(matches!(
             found.as_slice(),
-            [Problem::ReservedTailnetTag { .. }]
+            [Problem::ReservedTailnetTag { tag }] if tag.as_str().starts_with("tag:aegis-")
         ));
     }
+}
+
+#[test]
+fn reserved_role_tags_are_ignored_on_a_stack_without_a_tailnet_node() {
+    let tags = TailnetTags::parse_list("tag:aegis-agent").unwrap();
+    let policy = StackPolicy::new(None, tags, StackState::Active);
+    assert!(tagged_problems(policy, "web").is_empty());
 }
 
 #[test]
