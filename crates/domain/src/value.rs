@@ -34,6 +34,9 @@ pub enum ValueError {
     EmbeddedPassword,
     /// A DNS name is not made of non-empty lower-case labels of letters, digits and inner `-`.
     BadDnsName,
+    /// A route path does not start with `/`, ends with one, or holds a character other than
+    /// letters, digits, `-`, `_`, `.`, `~` and `/`.
+    BadRoutePath,
 }
 
 impl fmt::Display for ValueError {
@@ -54,6 +57,9 @@ impl fmt::Display for ValueError {
             Self::EmbeddedPassword => formatter
                 .write_str("URL must not carry credentials; use an SSH key or a credential helper"),
             Self::BadDnsName => formatter.write_str("name must be lower-case DNS labels"),
+            Self::BadRoutePath => formatter.write_str(
+                "route path must start with `/`, may not end with one and holds only letters, digits and `-_.~/`",
+            ),
         }
     }
 }
@@ -158,6 +164,20 @@ fn validate_dns_name(value: &str) -> Result<(), ValueError> {
         .ok_or(ValueError::BadDnsName)
 }
 
+/// A URL path prefix a route serves, such as `/grafana`: literal, with no wildcard.
+fn validate_route_path(value: &str) -> Result<(), ValueError> {
+    let literal =
+        |candidate: char| candidate.is_ascii_alphanumeric() || "-_.~/".contains(candidate);
+    let rooted = value.starts_with('/');
+    let closed = value.len() > 1 && value.ends_with('/');
+    let climbs = value
+        .split('/')
+        .any(|segment| segment == ".." || segment == ".");
+    let doubled = value.contains("//");
+    let valid = rooted && !closed && !climbs && !doubled && value.chars().all(literal);
+    valid.then_some(()).ok_or(ValueError::BadRoutePath)
+}
+
 macro_rules! string_newtype {
     ($(#[$meta:meta])* $name:ident, $validate:path) => {
         $(#[$meta])*
@@ -252,6 +272,11 @@ string_newtype!(
     /// The DNS label of a tailnet node: its hostname.
     NodeLabel,
     validate_label
+);
+string_newtype!(
+    /// The URL path prefix a route of a tailnet node serves, such as `/grafana`.
+    RoutePath,
+    validate_route_path
 );
 string_newtype!(
     /// The `MagicDNS` suffix of a tailnet, such as `taildfab0.ts.net`.
@@ -530,6 +555,21 @@ impl fmt::Display for Port {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_route_path_is_a_literal_prefix_that_starts_with_a_slash() {
+        let good = ["/", "/grafana", "/a/b-c_d.e~f"];
+        assert!(good.iter().all(|path| RoutePath::new(*path).is_ok()));
+    }
+
+    #[test]
+    fn a_route_path_with_a_wildcard_a_trailing_slash_or_dots_is_refused() {
+        let bad = [
+            "", "grafana", "/a/", "/a*", "/a//b", "/a/../b", "/a b", "/{x}", "/a/./b",
+        ];
+        let refused = |path: &&str| RoutePath::new(*path) == Err(ValueError::BadRoutePath);
+        assert!(bad.iter().all(refused));
+    }
 
     #[test]
     fn names_accept_compose_style_identifiers() {

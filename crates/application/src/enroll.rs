@@ -4,7 +4,9 @@
 use std::future::Future;
 use std::sync::OnceLock;
 
-use aegis_domain::{NodeLabel, ProjectName, StackName, TailnetName, TailnetTag, TailnetTags};
+use aegis_domain::{
+    NodeLabel, ProjectName, StackName, TailnetName, TailnetTag, TailnetTags, VolumeName,
+};
 
 use crate::source::Reason;
 use crate::tailnet::{
@@ -112,7 +114,7 @@ pub trait SidecarEnroller {
 
 /// What the agent finds in a project's sidecar state volume.
 pub trait StateProbe {
-    /// The state of the sidecar of `project`.
+    /// The state of the sidecar whose identity lives in the compose volume `volume` of `project`.
     ///
     /// # Errors
     ///
@@ -120,6 +122,7 @@ pub trait StateProbe {
     fn probe(
         &self,
         project: &ProjectName,
+        volume: &VolumeName,
     ) -> impl Future<Output = Result<StateVolume, Reason>> + Send;
 }
 

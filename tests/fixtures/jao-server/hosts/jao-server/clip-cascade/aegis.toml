@@ -1,5 +1,4 @@
 tailnet_tags = ["tag:app"]
 
-[expose]
-service = "clip-cascade"
-port = 8443
+[nodes.clip-cascade]
+routes = [{ service = "clip-cascade", port = 8443 }]

@@ -2,7 +2,9 @@
 
 use aegis_adapters::{compose, policy};
 use aegis_application::ParseError;
-use aegis_domain::{Access, Mount, Networking, Reach, StackState, ValueError};
+use aegis_domain::{
+    Access, Mount, Networking, PathHandling, ServiceName, StackState, TailnetNode, ValueError,
+};
 
 fn first_mount(mount: &str) -> Result<Mount, ParseError> {
     let text = format!("services:\n  app:\n    volumes:\n      - {mount}\n");
@@ -130,44 +132,123 @@ fn an_unknown_top_level_key_is_a_typed_error() {
     );
 }
 
-#[test]
-fn an_unknown_key_under_expose_is_a_typed_error() {
-    let text = "[expose]\nservice = \"web\"\nport = 80\nhost = \"x\"\n";
-    assert_eq!(
-        policy::parse(text),
-        Err(ParseError::UnknownKey("expose.host".to_owned()))
-    );
+#[cfg(test)]
+fn node_of(text: &str) -> TailnetNode {
+    policy::parse(text).unwrap().nodes().as_slice()[0].clone()
 }
 
 #[test]
-fn a_node_names_the_service_that_joins_the_tailnet_node() {
-    let found = policy::parse("[node]\nservice = \"sharefile\"\n").unwrap();
+fn a_node_is_keyed_by_its_hostname_and_lists_the_services_that_join_it() {
+    let found =
+        policy::parse("[nodes.sharefile]\nservices = [\"nfs\", \"timemachine\"]\n").unwrap();
+    let node = &found.nodes().as_slice()[0];
+    assert_eq!(node.hostname().as_str(), "sharefile");
+    let joined: Vec<&str> = node.services().iter().map(ServiceName::as_str).collect();
+    assert_eq!(joined, ["nfs", "timemachine"]);
+    assert!(node.routes().is_empty());
+}
+
+#[test]
+fn a_route_defaults_to_the_root_path_and_keeps_the_prefix() {
+    let node = node_of("[nodes.web]\nroutes = [{ service = \"web\", port = 80 }]\n");
+    let route = &node.routes().as_slice()[0];
+    assert_eq!(route.path().as_str(), "/");
+    assert_eq!(route.service().as_str(), "web");
+    assert_eq!(route.port().get(), 80);
+    assert_eq!(route.handling(), PathHandling::Keep);
+}
+
+#[test]
+fn a_route_may_strip_its_prefix() {
+    let text = "[nodes.m]\nroutes = [{ path = \"/p\", service = \"p\", port = 9090, strip_prefix = true }]\n";
+    let route = node_of(text).routes().as_slice()[0].clone();
+    assert_eq!(route.path().as_str(), "/p");
+    assert_eq!(route.handling(), PathHandling::Strip);
+}
+
+#[test]
+fn a_stack_may_declare_several_nodes_with_several_routes_and_services() {
+    let text = "[nodes.a]\nroutes = [{ path = \"/x\", service = \"x\", port = 1 }, { path = \"/y\", service = \"y\", port = 2 }]\n[nodes.b]\nservices = [\"z\"]\n";
+    let found = policy::parse(text).unwrap();
+    let names: Vec<&str> = found
+        .nodes()
+        .iter()
+        .map(|node| node.hostname().as_str())
+        .collect();
+    assert_eq!(names, ["a", "b"]);
+    assert_eq!(found.nodes().as_slice()[0].routes().len(), 2);
+}
+
+#[test]
+fn a_node_may_have_both_routes_and_services() {
+    let text = "[nodes.a]\nservices = [\"nfs\"]\nroutes = [{ service = \"w\", port = 80 }]\n";
+    let node = node_of(text);
+    assert_eq!(node.services().len(), 1);
+    assert_eq!(node.routes().len(), 1);
+}
+
+#[test]
+fn a_policy_without_nodes_has_none() {
     assert!(
-        matches!(found.reach(), Some(Reach::Raw(node)) if node.service().as_str() == "sharefile")
+        policy::parse("tailnet_tags = [\"tag:app\"]")
+            .unwrap()
+            .nodes()
+            .is_empty()
     );
-    assert_eq!(found.expose(), None);
-    assert_eq!(found.tailnet_service().unwrap().as_str(), "sharefile");
 }
 
 #[test]
-fn an_unknown_key_under_node_is_a_typed_error() {
-    let text = "[node]\nservice = \"nfs\"\nport = 2049\n";
+fn the_old_expose_and_node_keys_are_unknown_now() {
+    for (text, key) in [
+        ("[expose]\nservice = \"web\"\nport = 80\n", "expose"),
+        ("[node]\nservice = \"nfs\"\n", "node"),
+    ] {
+        assert_eq!(
+            policy::parse(text),
+            Err(ParseError::UnknownKey(key.to_owned()))
+        );
+    }
+}
+
+#[test]
+fn an_unknown_key_under_a_node_is_a_typed_error() {
+    let text = "[nodes.a]\nservices = [\"x\"]\nport = 2049\n";
     assert_eq!(
         policy::parse(text),
-        Err(ParseError::UnknownKey("node.port".to_owned()))
+        Err(ParseError::UnknownKey("nodes.a.port".to_owned()))
     );
 }
 
 #[test]
-fn a_stack_cannot_have_both_a_node_and_an_exposure() {
-    let text = "[expose]\nservice = \"web\"\nport = 80\n[node]\nservice = \"nfs\"\n";
-    assert!(matches!(policy::parse(text), Err(ParseError::Invalid(_))));
+fn an_unknown_key_in_a_route_is_a_typed_error() {
+    let text = "[nodes.a]\nroutes = [{ service = \"w\", port = 80, host = \"x\" }]\n";
+    assert_eq!(
+        policy::parse(text),
+        Err(ParseError::UnknownKey("nodes.a.routes.host".to_owned()))
+    );
 }
 
 #[test]
-fn a_node_needs_a_valid_service_name() {
-    assert!(policy::parse("[node]\nservice = \"\"\n").is_err());
-    assert!(policy::parse("[node]\n").is_err());
+fn a_node_hostname_must_be_a_dns_label() {
+    for key in ["Web_App", "\"\"", "a.b"] {
+        let text = format!("[nodes.{key}]\nservices = [\"x\"]\n");
+        assert!(policy::parse(&text).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn a_route_needs_a_service_a_port_and_a_literal_path() {
+    for routes in [
+        "{ port = 80 }",
+        "{ service = \"w\" }",
+        "{ service = \"w\", port = 0 }",
+        "{ service = \"w\", port = 80, path = \"grafana\" }",
+        "{ service = \"w\", port = 80, path = \"/a/*\" }",
+        "{ service = \"w\", port = 80, path = \"/a/\" }",
+    ] {
+        let text = format!("[nodes.a]\nroutes = [{routes}]\n");
+        assert!(policy::parse(&text).is_err(), "{routes}");
+    }
 }
 
 #[test]
@@ -198,7 +279,7 @@ fn invalid_values_are_not_unknown_keys() {
         "state = \"gone\"",
         "update = \"auto\"",
         "tailnet_tags = [\"nope\"]",
-        "[expose]\nservice = \"web\"\nport = 0",
+        "[nodes.web]\nroutes = [{ service = \"web\", port = 0 }]",
     ] {
         assert!(
             matches!(policy::parse(text), Err(ParseError::Invalid(_))),

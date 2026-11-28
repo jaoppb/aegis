@@ -1,13 +1,14 @@
 //! Binds the requests of an agent to the host it serves and to what the desired state says that
 //! host runs.
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Instant;
 
 use aegis_api::version_1::RefusalReason;
 use aegis_application::{
     Caller, EnrollmentRequest, Exceeded, Goal, Minting, Misplaced, StateVolume, check_enrollment,
-    knows_stack, purges_node,
+    knows_stack, node_count, purges_node,
 };
 use aegis_domain::{DesiredState, HostName, NodeLabel, StackName};
 use axum::http::StatusCode;
@@ -48,13 +49,13 @@ impl Binding {
             .checked
             .map_err(|misplaced| self.misplaced(who, misplaced))?;
         match request.state() {
-            StateVolume::Empty => self.reserve(host, stack),
+            StateVolume::Empty => self.reserve(who, minting_of(host, stack, judged.nodes)),
             StateVolume::Populated => Ok(()),
         }
     }
 
     /// Let the agent of `host` delete the node `node` when the desired state marks a stack of
-    /// that host purged with an exposed service named like the node, and no other or
+    /// that host purged with a node of that hostname, and no other or
     /// rejected stack still holds the name (see [`purges_node`]).
     pub(in crate::api) fn admit_deletion(
         &self,
@@ -72,9 +73,7 @@ impl Binding {
         answer
     }
 
-    fn reserve(&self, host: &HostName, stack: &StackName) -> Result<(), Refusal> {
-        let who = Who::new(host, Some(stack));
-        let minting = Minting::new(host.clone(), stack.clone());
+    fn reserve(&self, who: Who<'_>, minting: Minting) -> Result<(), Refusal> {
         let reserved = self
             .shared
             .vigil()
@@ -110,10 +109,15 @@ impl Binding {
     }
 }
 
+fn minting_of(host: &HostName, stack: &StackName, nodes: NonZeroU32) -> Minting {
+    Minting::new(host.clone(), stack.clone()).across(nodes)
+}
+
 /// What the desired state says of a request for a node: the stack when the host has it at all, and
 /// whether the request matches it.
 struct Judged {
     known: Option<StackName>,
+    nodes: NonZeroU32,
     checked: Result<(), Misplaced>,
 }
 
@@ -121,6 +125,7 @@ fn judge(goal: &Goal, host: &HostName, request: &EnrollmentRequest) -> Judged {
     let state = state_of(goal);
     Judged {
         known: knows_stack(state, host, request.stack()).then(|| request.stack().clone()),
+        nodes: node_count(state, host, request.stack()),
         checked: check_enrollment(state, host, request),
     }
 }

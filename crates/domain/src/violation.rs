@@ -3,7 +3,8 @@
 use std::fmt;
 
 use crate::value::{
-    DeclaredPath, Line, RepoPath, ServiceName, TailnetTag, ValueError, VolumeName, collection,
+    DeclaredPath, Line, NodeLabel, RepoPath, RoutePath, ServiceName, TailnetTag, ValueError,
+    VolumeName, collection,
 };
 
 /// A file, and the line in it when it is known.
@@ -152,20 +153,45 @@ pub enum Problem {
         /// The file.
         path: RepoPath,
     },
-    /// A service the stack exposes is not in its compose file.
-    UnknownExposedService {
-        /// The service `expose` names.
+    /// A service a tailnet node routes to or joins is not in the stack's compose file.
+    UnknownNodeService {
+        /// The node that names the service.
+        node: NodeLabel,
+        /// The service.
         service: ServiceName,
     },
-    /// A stack that exposes a service defines a service Aegis injects itself.
+    /// A stack with tailnet nodes defines a service Aegis injects for one of them.
     ReservedSidecarService {
-        /// The service, `tailscale` or `caddy`.
+        /// The service, such as `tailscale-sharefile` or `caddy-sharefile`.
         service: ServiceName,
     },
-    /// The service that joins the tailnet node sets its own network, which would clash with the
+    /// A service that joins a tailnet node sets its own network, which would clash with the
     /// node's network namespace.
     OwnNetworkOnNodeService {
-        /// The service `node` names.
+        /// The service a node's `services` names.
+        service: ServiceName,
+    },
+    /// A tailnet node has no `routes` and no `services`, so it serves nothing.
+    EmptyNode {
+        /// The node.
+        node: NodeLabel,
+    },
+    /// Two routes of one node serve the same path.
+    DuplicateRoutePath {
+        /// The node.
+        node: NodeLabel,
+        /// The path two routes share.
+        path: RoutePath,
+    },
+    /// A service joins more than one node, or the same node twice; it has one network namespace.
+    ServiceInTwoNodes {
+        /// The service.
+        service: ServiceName,
+    },
+    /// A service is a route's upstream and also joins a node's network namespace, where Caddy
+    /// cannot reach it by name.
+    RoutedServiceJoinsNode {
+        /// The service.
         service: ServiceName,
     },
     /// A stack with a tailnet node lists no `tailnet_tags`, and Tailscale mints only tagged keys.
@@ -175,7 +201,7 @@ pub enum Problem {
         /// The tag, which the API authorizer trusts.
         tag: TailnetTag,
     },
-    /// A stack that exposes a service declares a volume Aegis injects itself.
+    /// A stack with tailnet nodes declares a volume Aegis injects for one of them.
     ReservedSidecarVolume {
         /// The volume, which Compose would merge into the injected one.
         volume: VolumeName,
@@ -236,21 +262,39 @@ fn describe_file(problem: &Problem) -> String {
 
 fn describe_exposure(problem: &Problem) -> String {
     match problem {
-        Problem::UnknownExposedService { service } => {
-            format!("aegis.toml exposes service `{service}`, which compose.yaml does not define")
-        }
+        Problem::UnknownNodeService { node, service } => format!(
+            "node `{node}` of aegis.toml uses service `{service}`, which compose.yaml does not define"
+        ),
         Problem::ReservedSidecarService { service } => format!(
-            "service `{service}` is injected by Aegis when the stack exposes a service or sets a node: rename it or remove the exposure"
+            "service `{service}` is injected by Aegis for a tailnet node: rename it or remove the node"
         ),
         Problem::OwnNetworkOnNodeService { service } => format!(
-            "service `{service}` joins the tailnet node's network, so it may not set `network_mode`, `networks`, `ports` or `hostname`: remove them"
+            "service `{service}` joins a tailnet node's network, so it may not set `network_mode`, `networks`, `ports` or `hostname`: remove them"
         ),
-        Problem::MissingTailnetTags => "aegis.toml sets `expose` or `node` but no `tailnet_tags`: Tailscale mints only tagged keys, so list at least one tag the controller allows".to_owned(),
+        other => describe_node(other),
+    }
+}
+
+fn describe_node(problem: &Problem) -> String {
+    match problem {
+        Problem::EmptyNode { node } => format!(
+            "node `{node}` of aegis.toml has no `routes` and no `services`: give it something to serve or remove it"
+        ),
+        Problem::DuplicateRoutePath { node, path } => {
+            format!("node `{node}` of aegis.toml has two routes for the path `{path}`")
+        }
+        Problem::ServiceInTwoNodes { service } => format!(
+            "service `{service}` is listed in `services` of more than one node: a service has one network namespace"
+        ),
+        Problem::RoutedServiceJoinsNode { service } => format!(
+            "service `{service}` is both a route's upstream and joined to a node's network: Caddy reaches an upstream by its compose name, which a joined service does not have"
+        ),
+        Problem::MissingTailnetTags => "aegis.toml declares `nodes` but no `tailnet_tags`: Tailscale mints only tagged keys, so list at least one tag the controller allows".to_owned(),
         Problem::ReservedTailnetTag { tag } => format!(
             "tailnet_tags lists `{tag}`, which is reserved for Aegis itself: use a tag of your own"
         ),
         Problem::ReservedSidecarVolume { volume } => format!(
-            "volume `{volume}` is injected by Aegis when the stack exposes a service or sets a node: rename it or remove the exposure"
+            "volume `{volume}` is injected by Aegis for a tailnet node: rename it or remove the node"
         ),
         other => format!("{other:?}"),
     }
@@ -380,9 +424,21 @@ mod tests {
     fn exposure_problems() -> Vec<Problem> {
         let service = || ServiceName::new("s").unwrap();
         vec![
-            Problem::UnknownExposedService { service: service() },
+            Problem::UnknownNodeService {
+                node: NodeLabel::new("web").unwrap(),
+                service: service(),
+            },
             Problem::ReservedSidecarService { service: service() },
             Problem::OwnNetworkOnNodeService { service: service() },
+            Problem::EmptyNode {
+                node: NodeLabel::new("web").unwrap(),
+            },
+            Problem::DuplicateRoutePath {
+                node: NodeLabel::new("web").unwrap(),
+                path: RoutePath::new("/a").unwrap(),
+            },
+            Problem::ServiceInTwoNodes { service: service() },
+            Problem::RoutedServiceJoinsNode { service: service() },
             Problem::ReservedSidecarVolume {
                 volume: VolumeName::new("v").unwrap(),
             },

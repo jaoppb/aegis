@@ -2,9 +2,9 @@
 
 use aegis_domain::{
     Access, AegisRole, Build, DeclaredPath, DesiredState, EnvFile, FileReference, FileRole, Host,
-    Hosts, Line, Location, Mount, Networking, Presence, Problem, Reach, ReferenceKind, Rejection,
-    Rejections, RepoPath, Service, ServiceName, Stack, Stacks, TailnetTag, ValueError, Violation,
-    Violations, VolumeName,
+    Hosts, Line, Location, Mount, Networking, Presence, Problem, ReferenceKind, Rejection,
+    Rejections, RepoPath, Route, RoutePath, Service, ServiceName, Stack, Stacks, TailnetNode,
+    TailnetTag, ValueError, Violation, Violations, VolumeName,
 };
 
 use crate::loader::{POLICY_FILE, unreadable};
@@ -112,27 +112,114 @@ fn stack_violations(context: &Context<'_>) -> Vec<Violation> {
     found
 }
 
-/// An exposed service the compose file lacks, a node service that sets its own network, and the
-/// services and volumes the sidecar would collide with.
+/// What the tailnet nodes of a stack get wrong: services the compose file lacks, joined services
+/// that set a network of their own, services in two namespaces, and the services and volumes the
+/// sidecars would collide with.
 fn exposure_violations(context: &Context<'_>) -> Vec<Violation> {
-    let Some(exposed) = context.stack.policy().tailnet_service() else {
+    let policy = context.stack.policy();
+    if policy.nodes().is_empty() {
         return Vec::new();
-    };
-    let services = context.stack.compose().services();
-    let mut found = Vec::new();
-    match services.iter().find(|service| service.name() == exposed) {
-        None => {
-            let problem = Problem::UnknownExposedService {
-                service: exposed.clone(),
-            };
-            found.push(context.violation(exposed.as_str(), problem));
-        }
-        Some(service) => found.extend(own_network(context, service)),
     }
+    let mut found: Vec<Violation> = policy
+        .nodes()
+        .iter()
+        .flat_map(|node| node_violations(context, node))
+        .collect();
+    found.extend(namespace_violations(context));
     found.extend(tag_violations(context));
     found.extend(reserved_services(context));
     found.extend(reserved_volumes(context));
     found
+}
+
+fn node_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
+    let mut found = Vec::new();
+    if node.is_empty() {
+        let problem = Problem::EmptyNode {
+            node: node.hostname().clone(),
+        };
+        found.push(context.policy_violation(problem));
+    }
+    found.extend(duplicate_paths(context, node));
+    found.extend(unknown_services(context, node));
+    found.extend(joined_networks(context, node));
+    found
+}
+
+/// Two routes of a node that serve the same path.
+fn duplicate_paths(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
+    let paths: Vec<&RoutePath> = node.routes().iter().map(Route::path).collect();
+    let repeated = |(position, path): &(usize, &&RoutePath)| {
+        paths.iter().take(*position).any(|earlier| earlier == *path)
+    };
+    let problem = |path: &RoutePath| Problem::DuplicateRoutePath {
+        node: node.hostname().clone(),
+        path: path.clone(),
+    };
+    let later = paths.iter().enumerate().filter(repeated);
+    later
+        .map(|(_, path)| context.policy_violation(problem(path)))
+        .collect()
+}
+
+/// Every service a node routes to or joins must be in the compose file.
+fn unknown_services(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
+    let known = context.stack.compose().services();
+    let routed = node.routes().iter().map(Route::service);
+    let named = routed.chain(node.services());
+    let missing = named.filter(|name| known.iter().all(|service| service.name() != *name));
+    let problem = |service: &ServiceName| Problem::UnknownNodeService {
+        node: node.hostname().clone(),
+        service: service.clone(),
+    };
+    missing
+        .map(|service| context.policy_violation(problem(service)))
+        .collect()
+}
+
+/// A service that joins a node's namespace and sets a network of its own.
+fn joined_networks(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
+    let services = context.stack.compose().services().iter();
+    let joined = services.filter(|service| {
+        node.services()
+            .iter()
+            .any(|joined| joined == service.name())
+    });
+    let own = joined.filter(|service| service.networking() == Networking::Own);
+    own.map(|service| {
+        let problem = Problem::OwnNetworkOnNodeService {
+            service: service.name().clone(),
+        };
+        context.violation(service.name().as_str(), problem)
+    })
+    .collect()
+}
+
+/// A service has one network namespace, and a joined service has no compose name for Caddy to
+/// reach.
+fn namespace_violations(context: &Context<'_>) -> Vec<Violation> {
+    let nodes = context.stack.policy().nodes();
+    let joined: Vec<&ServiceName> = nodes.iter().flat_map(TailnetNode::services).collect();
+    let twice = |(position, service): &(usize, &&ServiceName)| {
+        joined
+            .iter()
+            .take(*position)
+            .any(|earlier| earlier == *service)
+    };
+    let routed = nodes.iter().flat_map(TailnetNode::routes);
+    let upstreams = routed.map(Route::service);
+    let both = upstreams.filter(|service| joined.contains(service));
+    let doubled = joined.iter().enumerate().filter(twice);
+    let two = doubled.map(|(_, service)| Problem::ServiceInTwoNodes {
+        service: (*service).clone(),
+    });
+    let mixed = both.map(|service| Problem::RoutedServiceJoinsNode {
+        service: service.clone(),
+    });
+    let problems = two.chain(mixed);
+    problems
+        .map(|problem| context.policy_violation(problem))
+        .collect()
 }
 
 /// A tailnet node needs at least one tag, and none of them may be an Aegis role tag.
@@ -148,21 +235,10 @@ fn tag_violations(context: &Context<'_>) -> Vec<Violation> {
         .collect()
 }
 
-/// A service that joins the node's network namespace and sets a network of its own.
-fn own_network(context: &Context<'_>, service: &Service) -> Option<Violation> {
-    let joins = matches!(context.stack.policy().reach(), Some(Reach::Raw(_)));
-    let own = service.networking() == Networking::Own;
-    (joins && own).then(|| {
-        let problem = Problem::OwnNetworkOnNodeService {
-            service: service.name().clone(),
-        };
-        context.violation(service.name().as_str(), problem)
-    })
-}
-
 fn reserved_services(context: &Context<'_>) -> Vec<Violation> {
     let services = context.stack.compose().services().iter();
-    let reserved = services.filter(|service| is_sidecar_service(service.name().as_str()));
+    let nodes = context.stack.policy().nodes();
+    let reserved = services.filter(|service| is_sidecar_service(service.name().as_str(), nodes));
     let violation = |service: &Service| {
         let problem = Problem::ReservedSidecarService {
             service: service.name().clone(),
@@ -174,7 +250,8 @@ fn reserved_services(context: &Context<'_>) -> Vec<Violation> {
 
 fn reserved_volumes(context: &Context<'_>) -> Vec<Violation> {
     let volumes = context.stack.compose().volumes().iter();
-    let reserved = volumes.filter(|volume| is_sidecar_volume(volume.as_str()));
+    let nodes = context.stack.policy().nodes();
+    let reserved = volumes.filter(|volume| is_sidecar_volume(volume.as_str(), nodes));
     let violation = |volume: &VolumeName| {
         let problem = Problem::ReservedSidecarVolume {
             volume: volume.clone(),

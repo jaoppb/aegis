@@ -1,6 +1,8 @@
 update = "manual"
 tailnet_tags = ["tag:app"]
 
-[expose]
-service = "grafana"
-port = 3000
+[nodes.monitoring]
+routes = [
+  { path = "/grafana", service = "grafana", port = 3000 },
+  { path = "/prometheus", service = "prometheus", port = 9090, strip_prefix = true },
+]

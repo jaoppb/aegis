@@ -1,3 +1,9 @@
 services:
   files:
     image: example/files:1
+  timemachine:
+    image: example/timemachine:1
+  api:
+    image: example/api:1
+  web:
+    image: example/web:1

@@ -22,17 +22,20 @@ pub use deployment::{
     StackReport, StackReports,
 };
 pub use peer::{AegisRole, Login, Logins, PeerIdentity};
-pub use policy::{Expose, Node, Reach, StackPolicy, StackState, TailnetTags, UpdatePolicy};
+pub use policy::{
+    PathHandling, Route, Routes, ServiceNames, StackPolicy, StackState, TailnetNode, TailnetNodes,
+    TailnetTags, UpdatePolicy,
+};
 pub use removal::{
-    HostPaths, Leftover, Leftovers, ProjectNames, Remains, Tombstone, TombstoneError, exposed_node,
-    mounted_paths,
+    HostPaths, Leftover, Leftovers, NodeLabels, ProjectNames, Remains, Tombstone, TombstoneError,
+    exposed_nodes, mounted_paths,
 };
 pub use state::{
     DesiredState, Host, Hosts, Stack, StackDefinition, StackIdentity, StackKind, Stacks,
 };
 pub use value::{
     ComposeSource, ContainerPath, DeclaredPath, HostName, HostPath, ImageRef, Line, NodeLabel,
-    Port, RepoPath, Secret, SecretName, ServiceName, SlotName, StackName, TailnetName, TailnetTag,
-    ValueError, VolumeName,
+    Port, RepoPath, RoutePath, Secret, SecretName, ServiceName, SlotName, StackName, TailnetName,
+    TailnetTag, ValueError, VolumeName,
 };
 pub use violation::{FileRole, Location, Problem, Rejection, Rejections, Violation, Violations};

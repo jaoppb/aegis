@@ -1,12 +1,12 @@
 //! The `docker run` adapter of the [`StateProbe`] port: looks for the node identity in a
-//! project's sidecar state volume.
+//! sidecar state volume of a project.
 
 use std::time::Duration;
 
 use aegis_application::{
-    Reason, STATE_DIRECTORY, STATE_FILE, StateProbe, StateVolume, TAILSCALE_IMAGE, state_volume_of,
+    Reason, STATE_DIRECTORY, STATE_FILE, StateProbe, StateVolume, TAILSCALE_IMAGE,
 };
-use aegis_domain::ProjectName;
+use aegis_domain::{ProjectName, VolumeName};
 use tokio::process::Command;
 
 use crate::cli;
@@ -39,8 +39,8 @@ impl DockerStateProbe {
         }
     }
 
-    fn command(&self, project: &ProjectName) -> Command {
-        let volume = format!("{}:{STATE_DIRECTORY}:ro", state_volume_of(project));
+    fn command(&self, project: &ProjectName, volume: &VolumeName) -> Command {
+        let volume = format!("{project}_{volume}:{STATE_DIRECTORY}:ro");
         let file = format!("{STATE_DIRECTORY}/{STATE_FILE}");
         let mut command = Command::new(&self.program);
         cli::inherit_only(&mut command, &cli::COMPOSE_INHERITED);
@@ -51,8 +51,12 @@ impl DockerStateProbe {
 }
 
 impl StateProbe for DockerStateProbe {
-    async fn probe(&self, project: &ProjectName) -> Result<StateVolume, Reason> {
-        let output = cli::run(self.command(project), String::new(), PROBE_TIMEOUT).await?;
+    async fn probe(
+        &self,
+        project: &ProjectName,
+        volume: &VolumeName,
+    ) -> Result<StateVolume, Reason> {
+        let output = cli::run(self.command(project, volume), String::new(), PROBE_TIMEOUT).await?;
         match output.status.code() {
             Some(0) => Ok(StateVolume::Populated),
             Some(NOT_FOUND) => Ok(StateVolume::Empty),

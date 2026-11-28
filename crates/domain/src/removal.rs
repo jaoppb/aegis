@@ -16,6 +16,12 @@ collection!(
 );
 
 collection!(
+    /// Tailnet hostnames.
+    NodeLabels,
+    NodeLabel
+);
+
+collection!(
     /// What a removed stack left behind, one line each, such as `volume aegis-web_data`.
     Remains,
     Detail
@@ -102,7 +108,7 @@ pub struct Tombstone {
     directory: RepoPath,
     project: ProjectName,
     stack: Stack,
-    node: Option<NodeLabel>,
+    nodes: NodeLabels,
 }
 
 impl Tombstone {
@@ -115,20 +121,24 @@ impl Tombstone {
     pub fn of(directory: RepoPath, stack: &Stack) -> Result<Self, TombstoneError> {
         allow_purge(stack)?;
         let project = ProjectName::of(stack.name()).map_err(TombstoneError::NoProject)?;
-        let node = exposed_node(stack);
+        let nodes = exposed_nodes(stack);
         Ok(Self {
             directory,
             project,
             stack: stack.clone(),
-            node,
+            nodes,
         })
     }
 
-    /// The same tombstone that leaves the tailnet node alone, because another stack now exposes
-    /// a node with the same hostname.
+    /// The same tombstone that leaves the tailnet node `held` alone, because another stack now
+    /// exposes a node with the same hostname.
     #[must_use]
-    pub fn keeping_node(self) -> Self {
-        Self { node: None, ..self }
+    pub fn keeping_node(self, held: &NodeLabel) -> Self {
+        let kept = self.nodes.iter().filter(|node| *node != held);
+        Self {
+            nodes: kept.cloned().collect(),
+            ..self
+        }
     }
 
     /// The stack directory.
@@ -143,10 +153,10 @@ impl Tombstone {
         &self.project
     }
 
-    /// The tailnet node to remove: the exposed service's hostname, when the stack exposes one.
+    /// The tailnet nodes to remove: every hostname the stack declares, less the ones kept.
     #[must_use]
-    pub fn node(&self) -> Option<NodeLabel> {
-        self.node.clone()
+    pub const fn nodes(&self) -> &NodeLabels {
+        &self.nodes
     }
 
     /// The absolute host paths the stack mounts read-write, once each.
@@ -156,12 +166,11 @@ impl Tombstone {
     }
 }
 
-/// The hostname of the node a stack's sidecar enrols as: the name of the exposed service, or of
-/// the service that joins the node.
+/// The hostnames of the nodes a stack's sidecars enrol as: the keys of its `nodes` table.
 #[must_use]
-pub fn exposed_node(stack: &Stack) -> Option<NodeLabel> {
-    let service = stack.policy().tailnet_service()?;
-    NodeLabel::new(service.as_str()).ok()
+pub fn exposed_nodes(stack: &Stack) -> NodeLabels {
+    let nodes = stack.policy().nodes().iter();
+    nodes.map(|node| node.hostname().clone()).collect()
 }
 
 fn allow_purge(stack: &Stack) -> Result<(), TombstoneError> {

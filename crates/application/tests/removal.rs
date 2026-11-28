@@ -2,9 +2,9 @@
 
 use aegis_application::{Refusal, SafePath};
 use aegis_domain::{
-    ComposeSource, ComposeSummary, HostPath, HostPaths, RepoPath, Stack, StackDefinition,
-    StackIdentity, StackKind, StackName, StackPolicy, StackState, TailnetTags, Tombstone,
-    TombstoneError,
+    ComposeSource, ComposeSummary, HostPath, HostPaths, NodeLabel, RepoPath, Stack,
+    StackDefinition, StackIdentity, StackKind, StackName, StackPolicy, StackState, TailnetNode,
+    TailnetNodes, TailnetTags, Tombstone, TombstoneError,
 };
 
 #[cfg(test)]
@@ -157,7 +157,7 @@ fn a_sibling_whose_name_starts_the_same_is_not_shared() {
 
 #[cfg(test)]
 fn stack(kind: StackKind, state: StackState) -> Stack {
-    let policy = StackPolicy::new(None, TailnetTags::default(), state);
+    let policy = StackPolicy::new(TailnetNodes::default(), TailnetTags::default(), state);
     let identity = StackIdentity::new(StackName::new("old").unwrap(), kind);
     let definition = StackDefinition::new(
         policy,
@@ -197,21 +197,40 @@ fn a_tombstone_names_the_project_of_its_stack() {
     let purged = stack(StackKind::Host, StackState::Purged);
     let tombstone = Tombstone::of(directory(), &purged).unwrap();
     assert_eq!(tombstone.project().as_str(), "aegis-old");
-    assert!(tombstone.node().is_none());
+    assert!(tombstone.nodes().is_empty());
     assert!(tombstone.paths().is_empty());
 }
 
-#[test]
-fn a_purged_stack_with_a_node_names_the_node_to_delete() {
-    let node = aegis_domain::Node::new(aegis_domain::ServiceName::new("files").unwrap());
-    let policy = StackPolicy::new(None, TailnetTags::default(), StackState::Purged).with_node(node);
+#[cfg(test)]
+fn purged_with_nodes(hostnames: &[&str]) -> Tombstone {
+    let nodes = hostnames
+        .iter()
+        .map(|name| TailnetNode::new(NodeLabel::new(*name).unwrap()))
+        .collect();
+    let policy = StackPolicy::new(nodes, TailnetTags::default(), StackState::Purged);
     let identity = StackIdentity::new(StackName::new("old").unwrap(), StackKind::Host);
     let definition = StackDefinition::new(
         policy,
         ComposeSource::new("services: {}\n"),
         ComposeSummary::default(),
     );
-    let tombstone = Tombstone::of(directory(), &Stack::new(identity, definition)).unwrap();
-    assert_eq!(tombstone.node().unwrap().as_str(), "files");
-    assert_eq!(tombstone.keeping_node().node(), None);
+    Tombstone::of(directory(), &Stack::new(identity, definition)).unwrap()
+}
+
+#[cfg(test)]
+fn hostnames(tombstone: &Tombstone) -> Vec<&str> {
+    tombstone.nodes().iter().map(NodeLabel::as_str).collect()
+}
+
+#[test]
+fn a_purged_stack_with_nodes_names_every_node_to_delete() {
+    let tombstone = purged_with_nodes(&["files", "photos"]);
+    assert_eq!(hostnames(&tombstone), ["files", "photos"]);
+}
+
+#[test]
+fn keeping_a_node_leaves_only_that_node_alone() {
+    let tombstone = purged_with_nodes(&["files", "photos"]);
+    let kept = tombstone.keeping_node(&NodeLabel::new("files").unwrap());
+    assert_eq!(hostnames(&kept), ["photos"]);
 }

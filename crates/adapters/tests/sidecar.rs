@@ -14,8 +14,9 @@ use aegis_application::{
     SecretDecryptor, SidecarEnroller, StateProbe, StateVolume, Target,
 };
 use aegis_domain::{
-    CommitSha, Expose, HostPath, Port, ProjectName, RepoPath, Secret, ServiceName, StackName,
-    TailnetName, TailnetTag, TailnetTags,
+    CommitSha, HostPath, NodeLabel, Port, ProjectName, RepoPath, Route, RoutePath, Routes, Secret,
+    ServiceName, StackName, TailnetName, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
+    VolumeName,
 };
 use serde_norway::Value;
 
@@ -24,11 +25,29 @@ const KEY: &str = "tskey-auth-minted-secret";
 #[cfg(test)]
 struct Probe(Result<StateVolume, &'static str>);
 
+/// Reports `Populated` for the listed volumes and `Empty` for any other.
+#[cfg(test)]
+struct PerVolume(Vec<&'static str>);
+
+#[cfg(test)]
+impl StateProbe for PerVolume {
+    fn probe(
+        &self,
+        _project: &ProjectName,
+        volume: &VolumeName,
+    ) -> impl Future<Output = Result<StateVolume, Reason>> + Send {
+        let known = self.0.contains(&volume.as_str());
+        let state = [StateVolume::Empty, StateVolume::Populated][usize::from(known)];
+        ready(Ok(state))
+    }
+}
+
 #[cfg(test)]
 impl StateProbe for Probe {
     fn probe(
         &self,
         _project: &ProjectName,
+        _volume: &VolumeName,
     ) -> impl Future<Output = Result<StateVolume, Reason>> + Send {
         ready(self.0.map_err(|text| Reason::new(&text)))
     }
@@ -56,15 +75,61 @@ impl SidecarEnroller for Desk {
     }
 }
 
+/// Mints a key only for a node whose state volume is empty, like the controller.
+#[cfg(test)]
+struct StateAwareDesk;
+
+#[cfg(test)]
+impl SidecarEnroller for StateAwareDesk {
+    fn enroll(
+        &self,
+        request: &EnrollmentRequest,
+    ) -> impl Future<Output = Result<Grant, EnrollError>> + Send {
+        let tailnet = TailnetName::new("taildfab0.ts.net").unwrap();
+        let enrolled = match request.state() {
+            StateVolume::Empty => minted(),
+            StateVolume::Populated => Enrolled::AlreadyEnrolled,
+        };
+        ready(Ok(Grant::new(tailnet, enrolled)))
+    }
+}
+
 /// What the runner saw while it ran.
 #[derive(Debug, Clone)]
 #[cfg(test)]
 struct Seen {
     override_text: String,
     key_variable: Option<String>,
+    keys: BTreeMap<String, String>,
     other_variable: Option<String>,
     dotenv: Option<String>,
     files: Vec<PathBuf>,
+}
+
+/// The auth key variables of `variables`, by name.
+#[cfg(test)]
+fn key_variables(variables: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let keyed = variables
+        .iter()
+        .filter(|entry| entry.0.starts_with("AEGIS_TS_AUTHKEY_"));
+    keyed
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
+}
+
+#[cfg(test)]
+impl Seen {
+    fn of(request: &DeployRequest, override_text: String, files: Vec<PathBuf>) -> Self {
+        let variables = request.extras().environment().variables();
+        Self {
+            override_text,
+            key_variable: variables.get("AEGIS_TS_AUTHKEY_VAULTWARDEN").cloned(),
+            keys: key_variables(variables),
+            other_variable: variables.get("KEPT").cloned(),
+            dotenv: request.extras().dotenv().map(ToString::to_string),
+            files,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -84,17 +149,7 @@ impl ComposeRunner for Runner {
             .map(|file| PathBuf::from(file.as_str()))
             .collect();
         let text = read_all(&files).await;
-        let variables = request.extras().environment().variables();
-        let key_variable = variables.get("AEGIS_TS_AUTHKEY").cloned();
-        let other_variable = variables.get("KEPT").cloned();
-        let dotenv = request.extras().dotenv().map(ToString::to_string);
-        let seen = Seen {
-            override_text: text,
-            key_variable,
-            other_variable,
-            dotenv,
-            files,
-        };
+        let seen = Seen::of(request, text, files);
         self.seen.lock().unwrap().push(seen);
         self.failure
             .map_or(Ok(()), |text| Err(ComposeError::new(Reason::new(&text))))
@@ -139,9 +194,31 @@ fn harness(
 
 #[cfg(test)]
 fn exposure() -> Exposure {
-    let service = ServiceName::new("vaultwarden").unwrap();
-    let tags: TailnetTags = std::iter::once(TailnetTag::new("tag:app").unwrap()).collect();
-    Exposure::new(Expose::new(service, Port::new(80).unwrap()), tags)
+    let nodes = TailnetNodes::new(vec![web_node("vaultwarden")]);
+    Exposure::new(nodes, tags())
+}
+
+#[cfg(test)]
+fn tags() -> TailnetTags {
+    std::iter::once(TailnetTag::new("tag:app").unwrap()).collect()
+}
+
+/// A node named `hostname` that serves a service of that name over HTTPS.
+#[cfg(test)]
+fn web_node(hostname: &str) -> TailnetNode {
+    let route = Route::new(
+        RoutePath::new("/").unwrap(),
+        ServiceName::new(hostname).unwrap(),
+        Port::new(80).unwrap(),
+    );
+    TailnetNode::new(NodeLabel::new(hostname).unwrap()).with_routes(Routes::new(vec![route]))
+}
+
+/// A node named `hostname` that `services` join.
+#[cfg(test)]
+fn raw_node(hostname: &str, services: &[&str]) -> TailnetNode {
+    let joined = services.iter().map(|text| ServiceName::new(*text).unwrap());
+    TailnetNode::new(NodeLabel::new(hostname).unwrap()).with_services(joined.collect())
 }
 
 #[cfg(test)]
@@ -225,25 +302,80 @@ fn a_new_node_gets_the_override_and_its_key_only_in_the_environment() {
 }
 
 #[test]
-fn a_raw_node_is_enrolled_by_its_service_name_and_joined_without_caddy() {
+fn a_node_with_services_is_enrolled_by_its_hostname_and_joined_without_caddy() {
     runtime().block_on(async {
         let rig = harness("raw", Ok(StateVolume::Empty), Ok(minted()));
-        let tags: TailnetTags = std::iter::once(TailnetTag::new("tag:app").unwrap()).collect();
-        let node = aegis_domain::Node::new(ServiceName::new("sharefile").unwrap());
-        let raw = Exposure::raw(node, tags);
+        let nodes = TailnetNodes::new(vec![raw_node("sharefile", &["nfs", "timemachine"])]);
+        let raw = Exposure::new(nodes, tags());
         rig.compose.converge(&request(Some(raw))).await.unwrap();
         let seen = rig.seen.lock().unwrap().clone();
-        assert_eq!(seen[0].key_variable.as_deref(), Some(KEY));
+        assert_eq!(
+            seen[0]
+                .keys
+                .get("AEGIS_TS_AUTHKEY_SHAREFILE")
+                .map(String::as_str),
+            Some(KEY)
+        );
         assert!(!seen[0].override_text.contains(KEY));
         let document: Value = serde_norway::from_str(&seen[0].override_text).unwrap();
-        assert_eq!(
-            document["services"]["sharefile"]["network_mode"],
-            Value::from("service:tailscale")
-        );
-        assert!(document["services"]["caddy"].is_null());
+        let joined = Value::from("service:tailscale-sharefile");
+        assert_eq!(document["services"]["nfs"]["network_mode"], joined);
+        assert_eq!(document["services"]["timemachine"]["network_mode"], joined);
+        assert!(document["services"]["caddy-sharefile"].is_null());
         let asked = rig.asked.lock().unwrap().clone();
         assert_eq!(asked[0].node().as_str(), "sharefile");
         assert!(workspace_is_gone(&seen[0].files).await);
+    });
+}
+
+#[test]
+fn every_node_of_a_stack_is_enrolled_with_its_own_key_and_override() {
+    runtime().block_on(async {
+        let rig = harness("several", Ok(StateVolume::Empty), Ok(minted()));
+        let nodes = TailnetNodes::new(vec![web_node("alpha"), raw_node("beta", &["nfs"])]);
+        let several = Exposure::new(nodes, tags());
+        rig.compose.converge(&request(Some(several))).await.unwrap();
+        let seen = rig.seen.lock().unwrap().clone();
+        let asked = rig.asked.lock().unwrap().clone();
+        let hostnames: Vec<&str> = asked.iter().map(|ask| ask.node().as_str()).collect();
+        assert_eq!(hostnames, ["alpha", "beta"]);
+        assert!(asked.iter().all(|ask| ask.tags() == &tags()));
+        let names: Vec<&str> = seen[0].keys.keys().map(String::as_str).collect();
+        assert_eq!(names, ["AEGIS_TS_AUTHKEY_ALPHA", "AEGIS_TS_AUTHKEY_BETA"]);
+        assert_eq!(seen[0].files.len(), 2);
+        assert!(seen[0].files[0].ends_with("sidecar-alpha.yaml"));
+        assert!(seen[0].files[1].ends_with("sidecar-beta.yaml"));
+        assert!(seen[0].override_text.contains("tailscale-alpha:"));
+        assert!(seen[0].override_text.contains("tailscale-beta:"));
+        assert!(workspace_is_gone(&seen[0].files).await);
+    });
+}
+
+#[test]
+fn a_node_that_has_joined_gets_no_key_while_a_new_one_of_the_same_stack_does() {
+    runtime().block_on(async {
+        let probe = PerVolume(vec!["tailscale-state-alpha"]);
+        let store = TmpfsStore::at(
+            PathBuf::from("/dev/shm").join(format!("aegis-sidecar-{}-mixed", std::process::id())),
+        );
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let runner = Runner {
+            failure: None,
+            seen: seen.clone(),
+        };
+        let compose = SidecarCompose::new(runner, SidecarPorts::new(probe, StateAwareDesk, store));
+        let nodes = TailnetNodes::new(vec![web_node("alpha"), web_node("beta")]);
+        let both = Exposure::new(nodes, tags());
+        compose.converge(&request(Some(both))).await.unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert!(
+            seen[0]
+                .override_text
+                .contains("TS_AUTHKEY: \"${AEGIS_TS_AUTHKEY_BETA}\"")
+        );
+        assert!(!seen[0].override_text.contains("AEGIS_TS_AUTHKEY_ALPHA"));
+        let names: Vec<&str> = seen[0].keys.keys().map(String::as_str).collect();
+        assert_eq!(names, ["AEGIS_TS_AUTHKEY_BETA"]);
     });
 }
 
@@ -278,9 +410,12 @@ fn the_rendered_override_is_valid_yaml_with_no_tags() {
         let seen = rig.seen.lock().unwrap().clone();
         let document: Value = serde_norway::from_str(&seen[0].override_text).unwrap();
         assert!(allowlist::tags(&document).is_empty());
-        let caddy = &document["services"]["caddy"];
-        assert_eq!(caddy["network_mode"], Value::from("service:tailscale"));
-        assert!(document["configs"]["aegis-caddyfile"]["content"].is_string());
+        let caddy = &document["services"]["caddy-vaultwarden"];
+        assert_eq!(
+            caddy["network_mode"],
+            Value::from("service:tailscale-vaultwarden")
+        );
+        assert!(document["configs"]["aegis-caddyfile-vaultwarden"]["content"].is_string());
     });
 }
 
@@ -387,7 +522,7 @@ fn extras_already_on_the_request_survive_next_to_the_override_and_the_key() {
         assert_eq!(seen[0].key_variable.as_deref(), Some(KEY));
         assert_eq!(seen[0].dotenv.as_deref(), Some("/srv/.env"));
         assert_eq!(seen[0].files.len(), 2);
-        assert!(seen[0].files[1].ends_with("sidecar.yaml"));
+        assert!(seen[0].files[1].ends_with("sidecar-vaultwarden.yaml"));
         tokio::fs::remove_file(path).await.unwrap();
     });
 }

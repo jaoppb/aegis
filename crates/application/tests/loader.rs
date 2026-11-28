@@ -8,7 +8,7 @@ use aegis_application::{
 };
 use aegis_domain::{
     ComposeSummary, DesiredState, Problem, RepoPath, StackKind, StackPolicy, StackState, Stacks,
-    TailnetTags, UpdatePolicy, ValueError,
+    TailnetNodes, TailnetTags, UpdatePolicy, ValueError,
 };
 
 struct MemoryRepo {
@@ -68,7 +68,7 @@ fn fake_policy(text: &str) -> Result<StackPolicy, ParseError> {
         "unknown" => Err(ParseError::UnknownKey("bogus".to_owned())),
         "garbage" => Err(ParseError::Invalid("bad toml".to_owned())),
         "purged" => Ok(StackPolicy::new(
-            None,
+            TailnetNodes::default(),
             TailnetTags::default(),
             StackState::Purged,
         )),

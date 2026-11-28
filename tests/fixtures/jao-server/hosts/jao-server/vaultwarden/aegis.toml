@@ -1,5 +1,4 @@
 tailnet_tags = ["tag:aegis-service"]
 
-[expose]
-service = "vaultwarden"
-port = 80
+[nodes.vaultwarden]
+routes = [{ service = "vaultwarden", port = 80 }]
