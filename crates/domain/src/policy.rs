@@ -81,7 +81,7 @@ collection!(
 pub struct TailnetNode {
     hostname: NodeLabel,
     routes: Routes,
-    services: ServiceNames,
+    join: ServiceNames,
 }
 
 impl TailnetNode {
@@ -91,7 +91,7 @@ impl TailnetNode {
         Self {
             hostname,
             routes: Routes::default(),
-            services: ServiceNames::default(),
+            join: ServiceNames::default(),
         }
     }
 
@@ -103,8 +103,8 @@ impl TailnetNode {
 
     /// The same node that `services` join, to serve raw TCP and UDP.
     #[must_use]
-    pub fn with_services(self, services: ServiceNames) -> Self {
-        Self { services, ..self }
+    pub fn with_join(self, join: ServiceNames) -> Self {
+        Self { join, ..self }
     }
 
     /// The hostname of the node, a DNS label.
@@ -121,14 +121,14 @@ impl TailnetNode {
 
     /// The services that join the node's network namespace.
     #[must_use]
-    pub const fn services(&self) -> &ServiceNames {
-        &self.services
+    pub const fn join(&self) -> &ServiceNames {
+        &self.join
     }
 
     /// Whether the node has neither a route nor a service.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.routes.is_empty() && self.services.is_empty()
+        self.routes.is_empty() && self.join.is_empty()
     }
 }
 
@@ -167,18 +167,18 @@ collection!(
 pub struct StackPolicy {
     nodes: TailnetNodes,
     update: UpdatePolicy,
-    tailnet_tags: TailnetTags,
+    tags: TailnetTags,
     state: StackState,
 }
 
 impl StackPolicy {
     /// A policy with the default update policy.
     #[must_use]
-    pub const fn new(nodes: TailnetNodes, tailnet_tags: TailnetTags, state: StackState) -> Self {
+    pub const fn new(nodes: TailnetNodes, tags: TailnetTags, state: StackState) -> Self {
         Self {
             nodes,
             update: UpdatePolicy::Manual,
-            tailnet_tags,
+            tags,
             state,
         }
     }
@@ -203,8 +203,8 @@ impl StackPolicy {
 
     /// ACL tags for the tailnet node.
     #[must_use]
-    pub const fn tailnet_tags(&self) -> &TailnetTags {
-        &self.tailnet_tags
+    pub const fn tags(&self) -> &TailnetTags {
+        &self.tags
     }
 
     /// The lifecycle state.

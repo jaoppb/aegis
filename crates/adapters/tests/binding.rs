@@ -53,7 +53,7 @@ const MOVED: [(&str, &str); 6] = [
     ),
     (
         "hosts/g/gone/aegis.toml",
-        "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[nodes.gnode]\nroutes = [{ service = \"gnode\", port = 80 }]\n",
+        "tags = [\"tag:app\"]\n\n[lifecycle]\nstate = \"purged\"\n\n[nodes.gnode]\nroutes = [{ service = \"gnode\", port = 80 }]\n",
     ),
     (
         "hosts/h/moved/compose.yaml",
@@ -61,7 +61,7 @@ const MOVED: [(&str, &str); 6] = [
     ),
     (
         "hosts/h/moved/aegis.toml",
-        "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[nodes.moved]\nroutes = [{ service = \"moved\", port = 80 }]\n",
+        "tags = [\"tag:app\"]\n\n[lifecycle]\nstate = \"purged\"\n\n[nodes.moved]\nroutes = [{ service = \"moved\", port = 80 }]\n",
     ),
     (
         "hosts/g/moved/compose.yaml",
@@ -69,7 +69,7 @@ const MOVED: [(&str, &str); 6] = [
     ),
     (
         "hosts/g/moved/aegis.toml",
-        "tailnet_tags = [\"tag:app\"]\n\n[nodes.moved]\nroutes = [{ service = \"moved\", port = 80 }]\n",
+        "tags = [\"tag:app\"]\n\n[nodes.moved]\nroutes = [{ service = \"moved\", port = 80 }]\n",
     ),
 ];
 
@@ -81,7 +81,7 @@ const VAULT: [(&str, &str); 2] = [
     ),
     (
         "hosts/h/vault/aegis.toml",
-        "tailnet_tags = [\"tag:app\"]\n\n[nodes.vaultwarden]\nroutes = [{ service = \"vaultwarden\", port = 80 }]\n",
+        "tags = [\"tag:app\"]\n\n[nodes.vaultwarden]\nroutes = [{ service = \"vaultwarden\", port = 80 }]\n",
     ),
 ];
 
@@ -94,7 +94,7 @@ const SITE: [(&str, &str); 2] = [
     ),
     (
         "hosts/h/site/aegis.toml",
-        "tailnet_tags = [\"tag:app\"]\n\n[nodes.alpha]\nroutes = [{ service = \"app\", port = 80 }]\n\n[nodes.beta]\nroutes = [{ path = \"/b\", service = \"app\", port = 81 }]\n\n[nodes.gamma]\nservices = [\"files\"]\n",
+        "tags = [\"tag:app\"]\n\n[nodes.alpha]\nroutes = [{ service = \"app\", port = 80 }]\n\n[nodes.beta]\nroutes = [{ path = \"/b\", service = \"app\", port = 81 }]\n\n[nodes.gamma]\njoin = [\"files\"]\n",
     ),
 ];
 
@@ -106,7 +106,7 @@ const OLD: [(&str, &str); 2] = [
     ),
     (
         "hosts/h/old/aegis.toml",
-        "state = \"purged\"\ntailnet_tags = [\"tag:app\"]\n\n[nodes.vault]\nroutes = [{ service = \"vault\", port = 80 }]\n",
+        "tags = [\"tag:app\"]\n\n[lifecycle]\nstate = \"purged\"\n\n[nodes.vault]\nroutes = [{ service = \"vault\", port = 80 }]\n",
     ),
 ];
 

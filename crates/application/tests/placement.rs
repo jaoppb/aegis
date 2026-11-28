@@ -82,7 +82,7 @@ mod cases {
 
     fn raw(service: &str, state: StackState) -> StackPolicy {
         let joined = ServiceNames::new(vec![ServiceName::new(service).unwrap()]);
-        let node = TailnetNode::new(NodeLabel::new(service).unwrap()).with_services(joined);
+        let node = TailnetNode::new(NodeLabel::new(service).unwrap()).with_join(joined);
         StackPolicy::new(TailnetNodes::new(vec![node]), tags(&["tag:app"]), state)
     }
 

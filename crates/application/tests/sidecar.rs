@@ -46,7 +46,7 @@ fn web(name: &str) -> TailnetNode {
 #[cfg(test)]
 fn raw(name: &str, services: &[&str]) -> TailnetNode {
     let joined = services.iter().map(|text| service(text)).collect();
-    TailnetNode::new(label(name)).with_services(joined)
+    TailnetNode::new(label(name)).with_join(joined)
 }
 
 #[cfg(test)]
@@ -229,7 +229,7 @@ fn a_node_may_serve_routes_and_have_services_join_it() {
     let services = ServiceNames::new(vec![service("nfs")]);
     let node = TailnetNode::new(label("both"))
         .with_routes(routes)
-        .with_services(services);
+        .with_join(services);
     let yaml = spec(&node).render(KeyUse::Fresh);
     let yaml = yaml.compose().as_str();
     assert!(yaml.contains("  caddy-both:\n"), "{yaml}");

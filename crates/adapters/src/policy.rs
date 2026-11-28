@@ -9,32 +9,78 @@ use aegis_domain::{
     ValueError,
 };
 use serde::Deserialize;
-use toml::{Table, Value};
+use toml::de::{DeTable, Deserializer};
 
-const TOP_KEYS: [&str; 4] = ["nodes", "update", "tailnet_tags", "state"];
-const NODE_KEYS: [&str; 2] = ["routes", "services"];
-const ROUTE_KEYS: [&str; 4] = ["path", "service", "port", "strip_prefix"];
+/// A key the format renamed or dropped, and what replaces it.
+struct Legacy {
+    old: &'static str,
+    new: &'static str,
+}
+
+const EXPOSE_HINT: &str =
+    "`[nodes.<hostname>]`, following docs/exposure.md#moving-from-expose-and-node";
+const LEGACY_TOP: [Legacy; 5] = [
+    Legacy {
+        old: "tailnet_tags",
+        new: "`tags`",
+    },
+    Legacy {
+        old: "state",
+        new: "`state` under `[lifecycle]`",
+    },
+    Legacy {
+        old: "update",
+        new: "`policy` under `[updates]`",
+    },
+    Legacy {
+        old: "expose",
+        new: EXPOSE_HINT,
+    },
+    Legacy {
+        old: "node",
+        new: EXPOSE_HINT,
+    },
+];
+const LEGACY_NODE: [Legacy; 1] = [Legacy {
+    old: "services",
+    new: "`join`",
+}];
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawPolicy {
+    tags: Option<Vec<String>>,
     nodes: Option<BTreeMap<String, RawNode>>,
-    update: Option<RawUpdate>,
-    tailnet_tags: Option<Vec<String>>,
-    state: Option<RawState>,
+    lifecycle: Option<RawLifecycle>,
+    updates: Option<RawUpdates>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawNode {
     routes: Option<Vec<RawRoute>>,
-    services: Option<Vec<String>>,
+    join: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawRoute {
     path: Option<String>,
     service: String,
     port: u16,
     strip_prefix: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLifecycle {
+    state: Option<RawState>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawUpdates {
+    policy: Option<RawUpdate>,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -50,92 +96,105 @@ enum RawState {
     Purged,
 }
 
-/// Read `text` as a policy. Unknown keys, at the top level, under a node or in a route, are an
-/// error.
+/// Read `text` as a policy. The text is parsed once; a renamed key gets a hint, and any other
+/// key outside the schema, at the top level, under a node or in a route, is an error.
 ///
 /// # Errors
 ///
-/// Returns [`ParseError::UnknownKey`] for a key outside the schema and [`ParseError::Invalid`] for
-/// malformed TOML or an invalid value.
+/// Returns [`ParseError::Renamed`] for a key the format renamed or dropped and
+/// [`ParseError::Invalid`] or [`ParseError::InvalidAt`] for malformed TOML, an unknown key or an
+/// invalid value.
 pub fn parse(text: &str) -> Result<StackPolicy, ParseError> {
-    let table: Table = text
-        .parse()
-        .map_err(|error: toml::de::Error| located(text, &error))?;
-    if let Some(key) = unknown_key(&table) {
-        return Err(ParseError::UnknownKey(key));
+    let document = DeTable::parse(text).map_err(|error| located(text, &error))?;
+    if let Some(renamed) = legacy_key(text, document.get_ref()) {
+        return Err(renamed);
     }
-    let raw = table
-        .try_into()
-        .map_err(|error: toml::de::Error| invalid(&error.message()))?;
+    let raw = RawPolicy::deserialize(Deserializer::from(document))
+        .map_err(|error| located(text, &error))?;
     policy(raw).map_err(|error| invalid(&error))
 }
 
 /// A TOML error at the line of its span, when it has one.
 fn located(text: &str, error: &toml::de::Error) -> ParseError {
     let reason = error.message().to_owned();
-    let before = error.span().and_then(|span| text.get(..span.start));
-    let line = before.and_then(|head| Line::new(head.matches('\n').count().saturating_add(1)));
-    match line {
+    match error.span().and_then(|span| line_at(text, span.start)) {
         Some(line) => ParseError::InvalidAt { reason, line },
         None => ParseError::Invalid(reason),
     }
+}
+
+/// The 1-based line of a byte offset.
+fn line_at(text: &str, offset: usize) -> Option<Line> {
+    let head = text.get(..offset)?;
+    Line::new(head.matches('\n').count().saturating_add(1))
 }
 
 fn invalid(reason: &impl ToString) -> ParseError {
     ParseError::Invalid(reason.to_string())
 }
 
-fn unknown_in(table: &Table, allowed: &[&str], prefix: &str) -> Option<String> {
-    let unknown = table.keys().find(|key| !allowed.contains(&key.as_str()));
-    unknown.map(|key| format!("{prefix}{key}"))
+/// The first renamed key of the top level or of a node, as a hint.
+fn legacy_key(text: &str, top: &DeTable<'_>) -> Option<ParseError> {
+    renamed_in(text, top, &LEGACY_TOP).or_else(|| legacy_node_key(text, top))
 }
 
-fn unknown_key(table: &Table) -> Option<String> {
-    unknown_in(table, &TOP_KEYS, "").or_else(|| unknown_in_nodes(table))
-}
-
-/// An unknown key of a node or of one of its routes.
-fn unknown_in_nodes(table: &Table) -> Option<String> {
-    let nodes = table.get("nodes")?.as_table()?;
+fn legacy_node_key(text: &str, top: &DeTable<'_>) -> Option<ParseError> {
+    let nodes = top.get("nodes")?.get_ref().as_table()?;
     nodes.iter().find_map(|(name, node)| {
-        let node = node.as_table()?;
-        let prefix = format!("nodes.{name}.");
-        unknown_in(node, &NODE_KEYS, &prefix).or_else(|| unknown_in_routes(node, &prefix))
+        let renamed = renamed_in(text, node.get_ref().as_table()?, &LEGACY_NODE)?;
+        Some(under_node(renamed, name.get_ref()))
     })
 }
 
-fn unknown_in_routes(node: &Table, prefix: &str) -> Option<String> {
-    let routes = node.get("routes")?.as_array()?;
-    let tables = routes.iter().filter_map(Value::as_table);
-    let prefix = format!("{prefix}routes.");
-    tables
-        .into_iter()
-        .find_map(|route| unknown_in(route, &ROUTE_KEYS, &prefix))
+fn renamed_in(text: &str, table: &DeTable<'_>, legacy: &[Legacy]) -> Option<ParseError> {
+    table.keys().find_map(|key| {
+        let found = legacy
+            .iter()
+            .find(|item| item.old == key.get_ref().as_ref())?;
+        Some(ParseError::Renamed {
+            old: found.old.to_owned(),
+            new: found.new.to_owned(),
+            line: line_at(text, key.span().start),
+        })
+    })
+}
+
+/// A hint for a key of node `hostname` names its path from the top.
+fn under_node(error: ParseError, hostname: &str) -> ParseError {
+    match error {
+        ParseError::Renamed { old, new, line } => ParseError::Renamed {
+            old: format!("nodes.{hostname}.{old}"),
+            new,
+            line,
+        },
+        other => other,
+    }
 }
 
 fn policy(raw: RawPolicy) -> Result<StackPolicy, ValueError> {
-    let tags = raw.tailnet_tags.unwrap_or_default().into_iter();
-    let update = raw.update.map_or(UpdatePolicy::Manual, update);
+    let tags = raw.tags.unwrap_or_default().into_iter();
     let tags = tags
         .map(TailnetTag::new)
         .collect::<Result<TailnetTags, _>>()?;
-    let state = raw.state.map_or(StackState::Active, state);
+    let state = raw.lifecycle.and_then(|lifecycle| lifecycle.state);
+    let update = raw.updates.and_then(|updates| updates.policy);
     let nodes = raw.nodes.unwrap_or_default().into_iter();
     let nodes = nodes
         .map(|(hostname, node)| tailnet_node(&hostname, node))
         .collect::<Result<TailnetNodes, _>>()?;
-    Ok(StackPolicy::new(nodes, tags, state).with_update(update))
+    let policy = StackPolicy::new(nodes, tags, state.map_or(StackState::Active, self::state));
+    Ok(policy.with_update(update.map_or(UpdatePolicy::Manual, self::update)))
 }
 
 fn tailnet_node(hostname: &str, raw: RawNode) -> Result<TailnetNode, ValueError> {
     let routes = raw.routes.unwrap_or_default().into_iter();
     let routes = routes.map(route).collect::<Result<Routes, _>>()?;
-    let services = raw.services.unwrap_or_default().into_iter();
-    let services = services
+    let join = raw.join.unwrap_or_default().into_iter();
+    let join = join
         .map(ServiceName::new)
         .collect::<Result<ServiceNames, _>>()?;
     let node = TailnetNode::new(NodeLabel::new(hostname)?);
-    Ok(node.with_routes(routes).with_services(services))
+    Ok(node.with_routes(routes).with_join(join))
 }
 
 fn route(raw: RawRoute) -> Result<Route, ValueError> {

@@ -95,11 +95,6 @@ pub enum Problem {
         /// What was wrong.
         reason: String,
     },
-    /// The `aegis.toml` has a key outside the schema.
-    UnknownKey {
-        /// The unknown key.
-        key: String,
-    },
     /// A service mounts a named volume the compose file never declares.
     UndeclaredVolume {
         /// The service.
@@ -194,8 +189,10 @@ pub enum Problem {
         /// The service.
         service: ServiceName,
     },
-    /// A stack with a tailnet node lists no `tailnet_tags`, and Tailscale mints only tagged keys.
+    /// A stack with a tailnet node lists no `tags`, and Tailscale mints only tagged keys.
     MissingTailnetTags,
+    /// A stack lists `tags` but declares no node to apply them to.
+    TagsWithoutNode,
     /// A stack with a tailnet node asks for one of Aegis's own role tags.
     ReservedTailnetTag {
         /// The tag, which the API authorizer trusts.
@@ -221,7 +218,6 @@ fn describe(problem: &Problem) -> String {
         Problem::MissingCompose => "the stack has no compose.yaml".to_owned(),
         Problem::InvalidCompose { reason } => format!("invalid compose file: {reason}"),
         Problem::InvalidPolicy { reason } => format!("invalid aegis.toml: {reason}"),
-        Problem::UnknownKey { key } => format!("aegis.toml has an unknown key `{key}`"),
         other => describe_rule(other),
     }
 }
@@ -289,9 +285,10 @@ fn describe_node(problem: &Problem) -> String {
         Problem::RoutedServiceJoinsNode { service } => format!(
             "service `{service}` is both a route's upstream and joined to a node's network: Caddy reaches an upstream by its compose name, which a joined service does not have"
         ),
-        Problem::MissingTailnetTags => "aegis.toml declares `nodes` but no `tailnet_tags`: Tailscale mints only tagged keys, so list at least one tag the controller allows".to_owned(),
+        Problem::TagsWithoutNode => "aegis.toml lists `tags` but declares no `[nodes.<hostname>]` to apply them to: remove `tags` or add a node".to_owned(),
+        Problem::MissingTailnetTags => "aegis.toml declares `nodes` but no `tags`: Tailscale mints only tagged keys, so list at least one tag the controller allows".to_owned(),
         Problem::ReservedTailnetTag { tag } => format!(
-            "tailnet_tags lists `{tag}`, which is reserved for Aegis itself: use a tag of your own"
+            "tags lists `{tag}`, which is reserved for Aegis itself: use a tag of your own"
         ),
         Problem::ReservedSidecarVolume { volume } => format!(
             "volume `{volume}` is injected by Aegis for a tailnet node: rename it or remove the node"
@@ -392,7 +389,6 @@ mod tests {
             Problem::MissingCompose,
             Problem::InvalidCompose { reason: text("r") },
             Problem::InvalidPolicy { reason: text("r") },
-            Problem::UnknownKey { key: text("k") },
         ]
     }
 

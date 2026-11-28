@@ -3,7 +3,7 @@
 A stack gets one or more tailnet nodes from its `aegis.toml`. A node is a hostname with a tailscale sidecar, and it serves HTTPS routes (Caddy), raw TCP and UDP services, or both. The stack's `compose.yaml` describes only the app.
 
 ```toml
-tailnet_tags = ["tag:app"]
+tags = ["tag:app"]
 
 [nodes.vaultwarden]
 routes = [{ service = "vaultwarden", port = 80 }]
@@ -18,7 +18,7 @@ Each key of `[nodes]` is a node's hostname, a DNS label (lower-case letters, dig
 | Key | Meaning |
 |-----|---------|
 | `routes` | HTTPS paths on the node, each proxied by Caddy to a service of the stack. |
-| `services` | Services that join the node's network namespace, to serve raw TCP and UDP (NFS, SMB, DNS). |
+| `join` | Services that join the node's network namespace, to serve raw TCP and UDP (NFS, SMB, DNS). |
 
 A route has these keys:
 
@@ -29,12 +29,31 @@ A route has these keys:
 | `path` | `"/"` | The URL path prefix the route serves. |
 | `strip_prefix` | `false` | Remove the prefix before proxying. |
 
-`tailnet_tags` is a top-level key shared by every node of the stack (per-node tags are #98). Unknown keys are an error.
+`tags` is a top-level key shared by every node of the stack (per-node tags are #98). Two optional tables hold the rest of the file:
+
+```toml
+[lifecycle]
+state = "purged"   # "active" (the default) or "purged", the tombstone
+
+[updates]
+policy = "manual"  # the only value in v0.1.0, and the default
+```
+
+An empty or missing file means no nodes, `state = "active"` and `policy = "manual"`; an empty `[lifecycle]` or `[updates]` table means the defaults. Unknown keys are an error at any level, including inside a route, and are reported with their line. The keys of earlier builds are rejected with a hint that names the new one:
+
+| Before | Now |
+|--------|-----|
+| `tailnet_tags = [...]` | `tags = [...]` |
+| `[nodes.<hostname>] services = [...]` | `[nodes.<hostname>] join = [...]` |
+| `state = "purged"` | `[lifecycle]` with `state = "purged"` |
+| `update = "manual"` | `[updates]` with `policy = "manual"` |
+
+The hints go away in v0.2.0. Old binaries reject the new keys and new binaries reject the old ones, so roll out the controller, then the agents, then rename the keys of every `aegis.toml` (tombstones too: an old-format file is an invalid stack, and an invalid stack blocks every purge's node delete).
 
 ### Several paths on one hostname
 
 ```toml
-tailnet_tags = ["tag:app"]
+tags = ["tag:app"]
 
 [nodes.monitoring]
 routes = [
@@ -48,7 +67,7 @@ A `path` is a literal prefix that starts with `/`: `/grafana` serves `/grafana` 
 ### Several hostnames in one stack
 
 ```toml
-tailnet_tags = ["tag:app"]
+tags = ["tag:app"]
 
 [nodes.grafana]
 routes = [{ service = "grafana", port = 3000 }]
@@ -62,22 +81,22 @@ Each node has its own sidecar, state volume, key and enrollment.
 ### Raw TCP and UDP: several services on one node
 
 ```toml
-tailnet_tags = ["tag:container", "tag:samba"]
+tags = ["tag:container", "tag:samba"]
 
 [nodes.sharefile]
-services = ["nfs", "timemachine"]
+join = ["nfs", "timemachine"]
 ```
 
-Every service listed in `services` is put in the node's network namespace with `network_mode: service:tailscale-<hostname>` and `depends_on` the sidecar. They share the node's tailnet address and are reachable on it at any TCP or UDP port they listen on, such as 2049 or 445. Aegis declares and opens no port: which peers may reach which ports is the tailnet ACL's decision. A service may be `privileged` or run kernel services such as nfsd in the shared namespace, as the allowlist already allows `privileged`. A node may have both `routes` and `services`.
+Every service listed in `join` is put in the node's network namespace with `network_mode: service:tailscale-<hostname>` and `depends_on` the sidecar. They share the node's tailnet address and are reachable on it at any TCP or UDP port they listen on, such as 2049 or 445. Aegis declares and opens no port: which peers may reach which ports is the tailnet ACL's decision. A service may be `privileged` or run kernel services such as nfsd in the shared namespace, as the allowlist already allows `privileged`. A node may have both `routes` and `join`.
 
 ### Moving from `expose` and `node`
 
-The `expose` and `node` keys are gone; `aegis validate` reports them as unknown keys.
+The `expose` and `node` keys are gone; `aegis validate` rejects them with a hint that points back to this section.
 
 | Before | Now |
 |--------|-----|
 | `expose = { service = "vaultwarden", port = 80 }` | `[nodes.vaultwarden]` with `routes = [{ service = "vaultwarden", port = 80 }]` |
-| `node = { service = "sharefile" }` | `[nodes.sharefile]` with `services = ["sharefile"]` |
+| `node = { service = "sharefile" }` | `[nodes.sharefile]` with `join = ["sharefile"]` |
 
 The hostname used to be the service's name; it is now the key, so write the old service name as the key to keep the hostname. The names of what Aegis injects changed too: they carry the hostname, so a stack that runs under the old names finds an empty state volume and mints a new node on its next deploy, and the agent does not remove the old `tailscale` and `caddy` containers, which keep the old node online (the new one would join as `<hostname>-1`). Migrate in this order:
 
@@ -110,18 +129,18 @@ For each node the agent adds a compose override (merged after the stack's own `c
   }
   ```
 
-- for each service of `services`, `network_mode: service:tailscale-<hostname>` and `depends_on` the sidecar.
+- for each service of `join`, `network_mode: service:tailscale-<hostname>` and `depends_on` the sidecar.
 
 `aegis diff` shows the override of every node.
 
 ## Rules
 
-A stack with at least one node must list at least one entry in `tailnet_tags`, because Tailscale OAuth clients mint only tagged keys, and may not list `tag:aegis-controller` or `tag:aegis-agent`, which are reserved for Aegis itself. A stack that breaks this is rejected as invalid, by `aegis validate` and by the controller's load, instead of failing at enrollment. A stack with no node has none of this, and its `tailnet_tags` are ignored. Validation also rejects:
+A stack with at least one node must list at least one entry in `tags`, because Tailscale OAuth clients mint only tagged keys, and may not list `tag:aegis-controller` or `tag:aegis-agent`, which are reserved for Aegis itself. A stack that breaks this is rejected as invalid, by `aegis validate` and by the controller's load, instead of failing at enrollment. A stack with no node needs no tags, and `tags` without a node is rejected too: configuration that does nothing is a typo waiting to happen (this holds for a tombstone as well). Validation also rejects:
 
-- a service named in `routes` or `services` that `compose.yaml` does not define;
-- a node with neither `routes` nor `services`, and two routes of a node with the same path;
-- a service in `services` of more than one node (it has one network namespace), and a service that is both a route's upstream and in some node's `services` (Caddy reaches an upstream by its compose name, which a joined service does not have);
-- a service in `services` that sets `network_mode`, `networks`, `ports` or `hostname`, because it shares the sidecar's namespace and Compose refuses those options there. Other services keep their own networks;
+- a service named in `routes` or `join` that `compose.yaml` does not define;
+- a node with neither `routes` nor `join`, and two routes of a node with the same path;
+- a service in `join` of more than one node (it has one network namespace), and a service that is both a route's upstream and in some node's `join` (Caddy reaches an upstream by its compose name, which a joined service does not have);
+- a service in `join` that sets `network_mode`, `networks`, `ports` or `hostname`, because it shares the sidecar's namespace and Compose refuses those options there. Other services keep their own networks;
 - a service named `tailscale-<hostname>` or `caddy-<hostname>`, or a volume named `tailscale-state-<hostname>` or `tailscale-socket-<hostname>`, for a declared node (`tailscale` and `caddy` alone are free);
 - a hand-written `devices:`, which the allowlist still rejects: the `/dev/net/tun` device and `NET_ADMIN` of the sidecar are generated by Aegis.
 
@@ -138,7 +157,7 @@ For each node of each stack, one after the other, the agent looks into the node'
 
 `POST /v1/enrollments` takes `{"stack":"vault","hostname":"vaultwarden","tags":["tag:app"],"state":"empty"}` and answers `{"tailnet":"taildfab0.ts.net","key":"tskey-..."}` (`key` is `null` when none was minted). It is served to `tag:aegis-agent` peers only, and only to the agent of a host of `AEGIS_AGENTS` ([controller.md](controller.md)). It answers `200` (nothing is stored, so there is no `201`), `400` for a malformed request, `403` for a caller that is no agent of the host or a request the desired state or the tag ceiling refuses, `429` with `Retry-After` over a key limit, `502` when Tailscale cannot be reached or refuses, and `503` before a commit has loaded.
 
-The controller mints only for a stack the desired state places on the calling host: the stack must exist under `hosts/<host>/`, not be `purged` and declare a node whose key is the hostname, and the tags must be exactly the stack's `tailnet_tags` (an extra or a missing tag is refused). `AEGIS_ENROLL_TAGS` stays a ceiling on top. Until a commit has loaded, the controller answers `503`: it cannot tell yet, and that is not a refusal.
+The controller mints only for a stack the desired state places on the calling host: the stack must exist under `hosts/<host>/`, not be `purged` and declare a node whose key is the hostname, and the tags must be exactly the stack's `tags` (an extra or a missing tag is refused). `AEGIS_ENROLL_TAGS` stays a ceiling on top. Until a commit has loaded, the controller answers `503`: it cannot tell yet, and that is not a refusal.
 
 Keys are limited: per stack of a host, `AEGIS_MINT_PER_STACK` (3) times the number of nodes it declares, shared by those nodes, so a first deploy can mint every node, 20 per host and 50 in total over one hour, counted once a request that would mint (`"state":"empty"`) passes the desired-state check, even if the tag ceiling or Tailscale then refuses it. Change them with `AEGIS_MINT_PER_STACK`, `AEGIS_MINT_PER_HOST`, `AEGIS_MINT_TOTAL` and `AEGIS_MINT_WINDOW_SECS` ([controller.md](controller.md)). The counts live in memory and start again when the controller restarts. A refusal for the desired state or for the key limit shows in `GET /v1/fleet` as `refusals`.
 

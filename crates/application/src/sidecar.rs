@@ -110,7 +110,7 @@ impl Exposure {
     #[must_use]
     pub fn of(policy: &StackPolicy) -> Option<Self> {
         let nodes = policy.nodes();
-        let asked = Self::new(nodes.clone(), policy.tailnet_tags().clone());
+        let asked = Self::new(nodes.clone(), policy.tags().clone());
         (!nodes.is_empty()).then_some(asked)
     }
 
@@ -284,7 +284,7 @@ impl SidecarSpec {
     /// The services that join the node's network namespace.
     fn joined_services(&self) -> String {
         let sidecar = tailscale_service_of(self.node.hostname());
-        let services = self.node.services().iter();
+        let services = self.node.join().iter();
         services
             .map(|service| joined_service(service, &sidecar))
             .collect()

@@ -368,11 +368,7 @@ fn a_stack_with_several_nodes_is_deployed_with_every_one_of_them() {
         .collect();
     assert_eq!(names, ["sharefile", "site"]);
     let sharefile = &exposure.nodes().as_slice()[0];
-    let joined: Vec<&str> = sharefile
-        .services()
-        .iter()
-        .map(ServiceName::as_str)
-        .collect();
+    let joined: Vec<&str> = sharefile.join().iter().map(ServiceName::as_str).collect();
     assert_eq!(joined, ["files", "timemachine"]);
     assert_eq!(exposure.nodes().as_slice()[1].routes().len(), 2);
     assert_eq!(exposure.tags().as_slice()[0].as_str(), "tag:app");

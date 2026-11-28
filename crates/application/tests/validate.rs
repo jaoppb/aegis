@@ -377,7 +377,7 @@ fn routed(hostname: &str, routes: &[(&str, &str)]) -> TailnetNode {
 #[cfg(test)]
 fn joined(hostname: &str, services: &[&str]) -> TailnetNode {
     let services = services.iter().map(|service| name(service));
-    TailnetNode::new(label(hostname)).with_services(services.collect())
+    TailnetNode::new(label(hostname)).with_join(services.collect())
 }
 
 #[cfg(test)]
@@ -606,17 +606,17 @@ fn one_node() -> Vec<TailnetNode> {
 }
 
 #[test]
-fn a_stack_with_nodes_and_no_tailnet_tags_is_a_violation() {
+fn a_stack_with_nodes_and_no_tags_is_a_violation() {
     assert_eq!(tagged("", one_node()), vec![Problem::MissingTailnetTags]);
 }
 
 #[test]
-fn a_stack_with_nodes_and_a_tailnet_tag_passes() {
+fn a_stack_with_nodes_and_a_tag_passes() {
     assert!(tagged("tag:app", one_node()).is_empty());
 }
 
 #[test]
-fn a_stack_without_a_tailnet_node_needs_no_tailnet_tags() {
+fn a_stack_without_a_node_needs_no_tags() {
     assert!(tagged("", Vec::new()).is_empty());
 }
 
@@ -637,8 +637,14 @@ fn a_reserved_role_tag_is_a_violation_once_for_every_stack_whatever_its_node_cou
 }
 
 #[test]
-fn reserved_role_tags_are_ignored_on_a_stack_without_a_tailnet_node() {
-    assert!(tagged("tag:aegis-agent", Vec::new()).is_empty());
+fn tags_without_a_node_are_one_violation_whatever_the_tags_are() {
+    for tags in ["tag:app", "tag:aegis-agent", "tag:app,tag:web"] {
+        assert_eq!(
+            tagged(tags, Vec::new()),
+            vec![Problem::TagsWithoutNode],
+            "{tags}"
+        );
+    }
 }
 
 #[test]
@@ -658,7 +664,7 @@ fn a_service_routed_on_two_nodes_is_not_a_violation() {
 
 #[test]
 fn a_service_routed_and_joined_on_the_same_node_is_a_violation() {
-    let node = routed("web", &[("/", "app")]).with_services(ServiceNames::new(vec![name("app")]));
+    let node = routed("web", &[("/", "app")]).with_join(ServiceNames::new(vec![name("app")]));
     let found = problems_of(with_nodes(vec![node]), plain(&["app"]), &[]);
     assert!(matches!(
         found.as_slice(),

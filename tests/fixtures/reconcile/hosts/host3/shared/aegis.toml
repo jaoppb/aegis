@@ -1,7 +1,7 @@
-tailnet_tags = ["tag:app"]
+tags = ["tag:app"]
 
 [nodes.sharefile]
-services = ["files", "timemachine"]
+join = ["files", "timemachine"]
 
 [nodes.site]
 routes = [

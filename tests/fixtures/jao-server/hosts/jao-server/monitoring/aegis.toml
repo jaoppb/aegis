@@ -1,5 +1,7 @@
-update = "manual"
-tailnet_tags = ["tag:app"]
+tags = ["tag:app"]
+
+[updates]
+policy = "manual"
 
 [nodes.monitoring]
 routes = [

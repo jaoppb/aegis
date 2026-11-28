@@ -218,7 +218,7 @@ fn web_node(hostname: &str) -> TailnetNode {
 #[cfg(test)]
 fn raw_node(hostname: &str, services: &[&str]) -> TailnetNode {
     let joined = services.iter().map(|text| ServiceName::new(*text).unwrap());
-    TailnetNode::new(NodeLabel::new(hostname).unwrap()).with_services(joined.collect())
+    TailnetNode::new(NodeLabel::new(hostname).unwrap()).with_join(joined.collect())
 }
 
 #[cfg(test)]
@@ -302,7 +302,7 @@ fn a_new_node_gets_the_override_and_its_key_only_in_the_environment() {
 }
 
 #[test]
-fn a_node_with_services_is_enrolled_by_its_hostname_and_joined_without_caddy() {
+fn a_node_with_join_is_enrolled_by_its_hostname_and_joined_without_caddy() {
     runtime().block_on(async {
         let rig = harness("raw", Ok(StateVolume::Empty), Ok(minted()));
         let nodes = TailnetNodes::new(vec![raw_node("sharefile", &["nfs", "timemachine"])]);

@@ -3,7 +3,8 @@
 use aegis_adapters::{compose, policy};
 use aegis_application::ParseError;
 use aegis_domain::{
-    Access, Mount, Networking, PathHandling, ServiceName, StackState, TailnetNode, ValueError,
+    Access, Mount, Networking, PathHandling, ServiceName, StackState, TailnetNode, UpdatePolicy,
+    ValueError,
 };
 
 fn first_mount(mount: &str) -> Result<Mount, ParseError> {
@@ -119,17 +120,33 @@ fn an_empty_policy_is_the_default() {
 #[test]
 fn the_state_is_read() {
     assert_eq!(
-        policy::parse("state = \"purged\"").unwrap().state(),
+        policy::parse("[lifecycle]\nstate = \"purged\"")
+            .unwrap()
+            .state(),
         StackState::Purged
     );
 }
 
+fn rejected_at(text: &str, needle: &str) -> bool {
+    matches!(policy::parse(text), Err(ParseError::InvalidAt { reason, .. }) if reason.contains(needle))
+}
+
+fn is_hint(text: &str, old: &str, new: &str) -> bool {
+    matches!(
+        policy::parse(text),
+        Err(ParseError::Renamed { old: found_old, new: found_new, line: Some(_) })
+            if found_old == old && found_new == new
+    )
+}
+
 #[test]
-fn an_unknown_top_level_key_is_a_typed_error() {
-    assert_eq!(
-        policy::parse("colour = 1"),
-        Err(ParseError::UnknownKey("colour".to_owned()))
-    );
+fn an_unknown_top_level_key_is_rejected_with_its_line() {
+    assert!(rejected_at("colour = 1", "unknown field `colour`"));
+}
+
+#[test]
+fn version_is_still_an_unknown_key() {
+    assert!(rejected_at("version = 1", "unknown field `version`"));
 }
 
 #[cfg(test)]
@@ -139,11 +156,10 @@ fn node_of(text: &str) -> TailnetNode {
 
 #[test]
 fn a_node_is_keyed_by_its_hostname_and_lists_the_services_that_join_it() {
-    let found =
-        policy::parse("[nodes.sharefile]\nservices = [\"nfs\", \"timemachine\"]\n").unwrap();
+    let found = policy::parse("[nodes.sharefile]\njoin = [\"nfs\", \"timemachine\"]\n").unwrap();
     let node = &found.nodes().as_slice()[0];
     assert_eq!(node.hostname().as_str(), "sharefile");
-    let joined: Vec<&str> = node.services().iter().map(ServiceName::as_str).collect();
+    let joined: Vec<&str> = node.join().iter().map(ServiceName::as_str).collect();
     assert_eq!(joined, ["nfs", "timemachine"]);
     assert!(node.routes().is_empty());
 }
@@ -168,7 +184,7 @@ fn a_route_may_strip_its_prefix() {
 
 #[test]
 fn a_stack_may_declare_several_nodes_with_several_routes_and_services() {
-    let text = "[nodes.a]\nroutes = [{ path = \"/x\", service = \"x\", port = 1 }, { path = \"/y\", service = \"y\", port = 2 }]\n[nodes.b]\nservices = [\"z\"]\n";
+    let text = "[nodes.a]\nroutes = [{ path = \"/x\", service = \"x\", port = 1 }, { path = \"/y\", service = \"y\", port = 2 }]\n[nodes.b]\njoin = [\"z\"]\n";
     let found = policy::parse(text).unwrap();
     let names: Vec<&str> = found
         .nodes()
@@ -181,16 +197,16 @@ fn a_stack_may_declare_several_nodes_with_several_routes_and_services() {
 
 #[test]
 fn a_node_may_have_both_routes_and_services() {
-    let text = "[nodes.a]\nservices = [\"nfs\"]\nroutes = [{ service = \"w\", port = 80 }]\n";
+    let text = "[nodes.a]\njoin = [\"nfs\"]\nroutes = [{ service = \"w\", port = 80 }]\n";
     let node = node_of(text);
-    assert_eq!(node.services().len(), 1);
+    assert_eq!(node.join().len(), 1);
     assert_eq!(node.routes().len(), 1);
 }
 
 #[test]
 fn a_policy_without_nodes_has_none() {
     assert!(
-        policy::parse("tailnet_tags = [\"tag:app\"]")
+        policy::parse("tags = [\"tag:app\"]")
             .unwrap()
             .nodes()
             .is_empty()
@@ -198,40 +214,103 @@ fn a_policy_without_nodes_has_none() {
 }
 
 #[test]
-fn the_old_expose_and_node_keys_are_unknown_now() {
-    for (text, key) in [
-        ("[expose]\nservice = \"web\"\nport = 80\n", "expose"),
-        ("[node]\nservice = \"nfs\"\n", "node"),
+fn each_old_key_fails_with_a_hint_naming_its_replacement() {
+    assert!(is_hint(
+        "tailnet_tags = [\"tag:app\"]\n",
+        "tailnet_tags",
+        "`tags`"
+    ));
+    assert!(is_hint(
+        "state = \"purged\"\n",
+        "state",
+        "`state` under `[lifecycle]`"
+    ));
+    assert!(is_hint(
+        "update = \"manual\"\n",
+        "update",
+        "`policy` under `[updates]`"
+    ));
+    assert!(is_hint(
+        "[nodes.a]\nservices = [\"x\"]\n",
+        "nodes.a.services",
+        "`join`"
+    ));
+}
+
+#[test]
+fn the_old_expose_and_node_keys_point_at_the_ordered_steps() {
+    for text in [
+        "[expose]\nservice = \"web\"\nport = 80\n",
+        "[node]\nservice = \"nfs\"\n",
     ] {
-        assert_eq!(
-            policy::parse(text),
-            Err(ParseError::UnknownKey(key.to_owned()))
-        );
+        let message = policy::parse(text).err().map(|error| error.to_string());
+        let message = message.unwrap_or_default();
+        assert!(message.contains("is renamed to"), "{message}");
+        assert!(message.contains("docs/exposure.md#moving-from-expose-and-node"));
     }
 }
 
 #[test]
-fn an_unknown_key_under_a_node_is_a_typed_error() {
-    let text = "[nodes.a]\nservices = [\"x\"]\nport = 2049\n";
-    assert_eq!(
-        policy::parse(text),
-        Err(ParseError::UnknownKey("nodes.a.port".to_owned()))
-    );
+fn the_hint_names_the_line_of_the_old_key() {
+    let found = policy::parse("\n\ntailnet_tags = []\n");
+    let line = match found {
+        Err(ParseError::Renamed { line, .. }) => line.map(|line| line.to_string()),
+        _ => None,
+    };
+    assert_eq!(line, Some("3".to_owned()));
 }
 
 #[test]
-fn an_unknown_key_in_a_route_is_a_typed_error() {
+fn an_unknown_key_under_a_node_is_rejected() {
+    assert!(rejected_at(
+        "[nodes.a]\njoin = [\"x\"]\nport = 2049\n",
+        "unknown field `port`",
+    ));
+}
+
+#[test]
+fn an_unknown_key_in_a_route_is_rejected() {
     let text = "[nodes.a]\nroutes = [{ service = \"w\", port = 80, host = \"x\" }]\n";
-    assert_eq!(
-        policy::parse(text),
-        Err(ParseError::UnknownKey("nodes.a.routes.host".to_owned()))
-    );
+    assert!(rejected_at(text, "unknown field `host`"));
+}
+
+#[test]
+fn an_unknown_key_in_lifecycle_or_updates_is_rejected() {
+    assert!(rejected_at(
+        "[lifecycle]\nmode = \"x\"\n",
+        "unknown field `mode`"
+    ));
+    assert!(rejected_at(
+        "[updates]\nevery = \"day\"\n",
+        "unknown field `every`"
+    ));
+}
+
+#[test]
+fn the_new_keys_parse() {
+    let text = "tags = [\"tag:app\"]\n[lifecycle]\nstate = \"purged\"\n[updates]\npolicy = \"manual\"\n[nodes.a]\njoin = [\"nfs\"]\n";
+    let found = policy::parse(text).unwrap();
+    assert_eq!(found.tags().len(), 1);
+    assert_eq!(found.state(), StackState::Purged);
+    assert_eq!(found.update(), UpdatePolicy::Manual);
+    assert_eq!(found.nodes().as_slice()[0].join().len(), 1);
+}
+
+#[test]
+fn an_empty_file_means_no_nodes_active_and_manual() {
+    for text in ["", "\n# nothing\n", "[lifecycle]\n[updates]\n"] {
+        let found = policy::parse(text).unwrap();
+        assert!(found.nodes().is_empty(), "{text:?}");
+        assert!(found.tags().is_empty());
+        assert_eq!(found.state(), StackState::Active);
+        assert_eq!(found.update(), UpdatePolicy::Manual);
+    }
 }
 
 #[test]
 fn a_node_hostname_must_be_a_dns_label() {
     for key in ["Web_App", "\"\"", "a.b"] {
-        let text = format!("[nodes.{key}]\nservices = [\"x\"]\n");
+        let text = format!("[nodes.{key}]\njoin = [\"x\"]\n");
         assert!(policy::parse(&text).is_err(), "{key}");
     }
 }
@@ -274,15 +353,18 @@ fn a_service_that_sets_its_own_network_is_noticed() {
 }
 
 #[test]
-fn invalid_values_are_not_unknown_keys() {
+fn an_invalid_value_is_an_error_without_a_hint() {
     for text in [
-        "state = \"gone\"",
-        "update = \"auto\"",
-        "tailnet_tags = [\"nope\"]",
+        "[lifecycle]\nstate = \"gone\"",
+        "[updates]\npolicy = \"auto\"",
+        "tags = [\"nope\"]",
         "[nodes.web]\nroutes = [{ service = \"web\", port = 0 }]",
     ] {
         assert!(
-            matches!(policy::parse(text), Err(ParseError::Invalid(_))),
+            matches!(
+                policy::parse(text),
+                Err(ParseError::Invalid(_) | ParseError::InvalidAt { .. })
+            ),
             "{text}"
         );
     }
@@ -298,7 +380,7 @@ fn malformed_toml_is_invalid() {
 
 #[test]
 fn malformed_toml_reports_its_line() {
-    let Err(ParseError::InvalidAt { line, .. }) = policy::parse("state = \"active\"\n= =") else {
+    let Err(ParseError::InvalidAt { line, .. }) = policy::parse("tags = []\n= =") else {
         panic!("expected a located error");
     };
     assert_eq!(line.to_string(), "2");

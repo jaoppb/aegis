@@ -141,7 +141,10 @@ fn a_purge_that_has_not_run_yet_is_a_difference_and_a_finished_one_is_not() {
     let files = [
         WEB,
         ("hosts/h/gone/compose.yaml", COMPOSE),
-        ("hosts/h/gone/aegis.toml", "state = \"purged\"\n"),
+        (
+            "hosts/h/gone/aegis.toml",
+            "[lifecycle]\nstate = \"purged\"\n",
+        ),
     ];
     let root = checkout("purge", &files);
     let outcome = load_checkout(&root).unwrap();
@@ -186,7 +189,7 @@ fn a_stack_that_exposes_a_service_shows_its_override_without_a_key() {
         WEB,
         (
             "hosts/h/web/aegis.toml",
-            "tailnet_tags = [\"tag:app\"]\n[nodes.web]\nroutes = [{ service = \"web\", port = 80 }]\n",
+            "tags = [\"tag:app\"]\n[nodes.web]\nroutes = [{ service = \"web\", port = 80 }]\n",
         ),
     ];
     let root = checkout("override", &files);
@@ -203,7 +206,7 @@ fn a_stack_that_exposes_a_service_shows_its_override_without_a_key() {
 
 #[test]
 fn a_stack_with_several_nodes_shows_one_override_for_each() {
-    let toml = "tailnet_tags = [\"tag:app\"]\n[nodes.web]\nroutes = [{ service = \"web\", port = 80 }]\n[nodes.files]\nroutes = [{ path = \"/f\", service = \"web\", port = 81 }]\n";
+    let toml = "tags = [\"tag:app\"]\n[nodes.web]\nroutes = [{ service = \"web\", port = 80 }]\n[nodes.files]\nroutes = [{ path = \"/f\", service = \"web\", port = 81 }]\n";
     let files = [WEB, ("hosts/h/web/aegis.toml", toml)];
     let root = checkout("several", &files);
     let status = status_with("abc1234", vec![stack("hosts/h/web", StackState::Running)]);

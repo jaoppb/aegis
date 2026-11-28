@@ -60,12 +60,16 @@ impl RepoSource for MemoryRepo {
     }
 }
 
-/// Fails on `BROKEN`, reports `unknown` as an unknown key and reads `purged` as a tombstone.
+/// Fails on `BROKEN`, reports `renamed` as a renamed key and reads `purged` as a tombstone.
 struct FakeParser;
 
 fn fake_policy(text: &str) -> Result<StackPolicy, ParseError> {
     match text {
-        "unknown" => Err(ParseError::UnknownKey("bogus".to_owned())),
+        "renamed" => Err(ParseError::Renamed {
+            old: "tailnet_tags".to_owned(),
+            new: "`tags`".to_owned(),
+            line: None,
+        }),
         "garbage" => Err(ParseError::Invalid("bad toml".to_owned())),
         "purged" => Ok(StackPolicy::new(
             TailnetNodes::default(),
@@ -204,17 +208,17 @@ fn dotfiles_and_loose_files_are_skipped() {
 }
 
 #[test]
-fn an_unknown_policy_key_rejects_only_its_stack() {
+fn a_renamed_policy_key_rejects_only_its_stack() {
     let files = [
         ("hosts/host/stack/compose.yaml", ""),
-        ("hosts/host/stack/aegis.toml", "unknown"),
+        ("hosts/host/stack/aegis.toml", "renamed"),
         ("hosts/host/fine/compose.yaml", ""),
     ];
     let outcome = load(&files);
     let expected = vec![(
         "hosts/host/stack".to_owned(),
-        vec![Problem::UnknownKey {
-            key: "bogus".to_owned(),
+        vec![Problem::InvalidPolicy {
+            reason: "`tailnet_tags` is renamed to `tags`".to_owned(),
         }],
     )];
     assert_eq!(problems(&outcome), expected);
@@ -228,7 +232,7 @@ fn an_unknown_policy_key_rejects_only_its_stack() {
 fn the_violation_names_the_policy_file() {
     let files = [
         ("hosts/host/stack/compose.yaml", ""),
-        ("hosts/host/stack/aegis.toml", "unknown"),
+        ("hosts/host/stack/aegis.toml", "renamed"),
     ];
     let outcome = load(&files);
     let violation = &outcome.rejected().as_slice()[0].violations().as_slice()[0];
