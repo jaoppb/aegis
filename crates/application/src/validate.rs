@@ -1,12 +1,13 @@
 //! The validation rules for a loaded stack: mounts, builds and encrypted secret files.
 
 use aegis_domain::{
-    Access, Build, DeclaredPath, DesiredState, EnvFile, FileReference, FileRole, Host, Hosts, Line,
-    Location, Mount, Networking, Presence, Problem, Reach, ReferenceKind, Rejection, Rejections,
-    RepoPath, Service, ServiceName, Stack, Stacks, ValueError, Violation, Violations, VolumeName,
+    Access, AegisRole, Build, DeclaredPath, DesiredState, EnvFile, FileReference, FileRole, Host,
+    Hosts, Line, Location, Mount, Networking, Presence, Problem, Reach, ReferenceKind, Rejection,
+    Rejections, RepoPath, Service, ServiceName, Stack, Stacks, TailnetTag, ValueError, Violation,
+    Violations, VolumeName,
 };
 
-use crate::loader::unreadable;
+use crate::loader::{POLICY_FILE, unreadable};
 use crate::outcome::Outcome;
 use crate::sidecar::{is_sidecar_service, is_sidecar_volume};
 use crate::source::RepoSource;
@@ -128,9 +129,23 @@ fn exposure_violations(context: &Context<'_>) -> Vec<Violation> {
         }
         Some(service) => found.extend(own_network(context, service)),
     }
+    found.extend(tag_violations(context));
     found.extend(reserved_services(context));
     found.extend(reserved_volumes(context));
     found
+}
+
+/// A tailnet node needs at least one tag, and none of them may be an Aegis role tag.
+fn tag_violations(context: &Context<'_>) -> Vec<Violation> {
+    let tags = context.stack.policy().tailnet_tags();
+    if tags.is_empty() {
+        return vec![context.policy_violation(Problem::MissingTailnetTags)];
+    }
+    let reserved = tags.iter().filter(|tag| AegisRole::is_role_tag(tag));
+    let problem = |tag: &TailnetTag| Problem::ReservedTailnetTag { tag: tag.clone() };
+    reserved
+        .map(|tag| context.policy_violation(problem(tag)))
+        .collect()
 }
 
 /// A service that joins the node's network namespace and sets a network of its own.
@@ -170,6 +185,11 @@ fn reserved_volumes(context: &Context<'_>) -> Vec<Violation> {
 }
 
 impl Context<'_> {
+    fn policy_violation(&self, problem: Problem) -> Violation {
+        let file = self.dir.listed(POLICY_FILE);
+        Violation::new(Location::file(file), problem)
+    }
+
     fn violation(&self, needle: &str, problem: Problem) -> Violation {
         let text = self.stack.compose_source().as_str();
         let file = self.dir.listed(COMPOSE_FILE);

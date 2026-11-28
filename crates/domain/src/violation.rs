@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use crate::value::{DeclaredPath, Line, RepoPath, ServiceName, ValueError, VolumeName, collection};
+use crate::value::{
+    DeclaredPath, Line, RepoPath, ServiceName, TailnetTag, ValueError, VolumeName, collection,
+};
 
 /// A file, and the line in it when it is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,6 +168,13 @@ pub enum Problem {
         /// The service `node` names.
         service: ServiceName,
     },
+    /// A stack with a tailnet node lists no `tailnet_tags`, and Tailscale mints only tagged keys.
+    MissingTailnetTags,
+    /// A stack with a tailnet node asks for one of Aegis's own role tags.
+    ReservedTailnetTag {
+        /// The tag, which the API authorizer trusts.
+        tag: TailnetTag,
+    },
     /// A stack that exposes a service declares a volume Aegis injects itself.
     ReservedSidecarVolume {
         /// The volume, which Compose would merge into the injected one.
@@ -235,6 +244,10 @@ fn describe_exposure(problem: &Problem) -> String {
         ),
         Problem::OwnNetworkOnNodeService { service } => format!(
             "service `{service}` joins the tailnet node's network, so it may not set `network_mode`, `networks`, `ports` or `hostname`: remove them"
+        ),
+        Problem::MissingTailnetTags => "aegis.toml sets `expose` or `node` but no `tailnet_tags`: Tailscale mints only tagged keys, so list at least one tag the controller allows".to_owned(),
+        Problem::ReservedTailnetTag { tag } => format!(
+            "tailnet_tags lists `{tag}`, which is reserved for Aegis itself: use a tag of your own"
         ),
         Problem::ReservedSidecarVolume { volume } => format!(
             "volume `{volume}` is injected by Aegis when the stack exposes a service or sets a node: rename it or remove the exposure"

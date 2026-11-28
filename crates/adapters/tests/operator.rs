@@ -186,7 +186,7 @@ fn a_stack_that_exposes_a_service_shows_its_override_without_a_key() {
         WEB,
         (
             "hosts/h/web/aegis.toml",
-            "[expose]\nservice = \"web\"\nport = 80\n",
+            "tailnet_tags = [\"tag:app\"]\n[expose]\nservice = \"web\"\nport = 80\n",
         ),
     ];
     let root = checkout("override", &files);

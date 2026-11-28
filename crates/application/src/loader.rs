@@ -11,7 +11,7 @@ use crate::parse::{ParseError, StackParser};
 use crate::source::{DirEntry, EntryName, RepoSource, SourceError};
 
 const COMPOSE_FILE: &str = "compose.yaml";
-const POLICY_FILE: &str = "aegis.toml";
+pub(crate) const POLICY_FILE: &str = "aegis.toml";
 
 /// The two ports every loading step needs.
 #[derive(Clone, Copy)]

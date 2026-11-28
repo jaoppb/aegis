@@ -92,7 +92,7 @@ Name: **Aegis**. Tagline: "GitOps-driven container manager".
 
 ## Evidence on Hand
 
-No users, benchmarks or screenshots exist yet. The incumbent `jao-server` stacks (vaultwarden, monitoring, ferrous, sharefile, proxy, pihole, ai-memory) are the real migration target and test corpus.
+No users, benchmarks or screenshots exist yet. The incumbent `jao-server` stacks (vaultwarden, monitoring, sharefile, ai-memory) are the real migration target and test corpus; ferrous and pihole are dropped and proxy stays hand-run.
 
 ## Product Principles
 
