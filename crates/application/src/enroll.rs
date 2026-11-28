@@ -148,7 +148,7 @@ pub struct Enroller<Names, Minter> {
 
 impl<Names, Minter> Enroller<Names, Minter> {
     /// An enroller that names the tailnet with `names` and mints keys with `minter`, for the
-    /// stack tags in `allowed`.
+    /// ACL tags in `allowed`.
     #[must_use]
     pub const fn new(names: Names, minter: Minter, allowed: TailnetTags) -> Self {
         Self {
