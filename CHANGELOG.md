@@ -6,6 +6,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+## [0.1.0-rc.2] - 2026-11-28
+
 ### Fixed
 
 - The sidecar images are the latest stable releases, `tailscale/tailscale:v1.104.7` and `caddy:2.11.9`: `v0.1.0-rc.1` pinned `tailscale/tailscale:v1.80.2`, a tag that does not exist on Docker Hub, so no sidecar could start. The new `just images-check` (part of `just check` and CI) fails when a pinned image does not resolve on its registry (#119, #121)
@@ -47,5 +49,6 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The controller and agent HTTP API is resource-oriented, renamed in place before any release: no path has a verb and the method states the action. The agent's status report is a `PUT` to the status of its host, the controller's status is the `/v1/fleet` resource, and an agent's path host must be the host the caller serves. Every caller-role, host-binding and mint-limit rule is unchanged. `AGENTS.md` gains the rule and `docs/controller.md` lists every route with its statuses (#76, #80)
 - Release tags are protected: the `tags-create` and `tags-immutable` rulesets on `refs/tags/v*` let only the release GitHub App create them and let nobody update or delete them, `release.yml` is only called by `tag-release.yml`, `tag-release.yml` pushes the tag with that App's token, and `just ruleset-check` and `just ruleset-apply` handle every file in `.github/rulesets/` (#49, #52)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.1...HEAD
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.2...HEAD
+[0.1.0-rc.2]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.1...v0.1.0-rc.2
 [0.1.0-rc.1]: https://github.com/jaoppb/aegis/releases/tag/v0.1.0-rc.1
