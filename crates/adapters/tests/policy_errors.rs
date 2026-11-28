@@ -90,3 +90,11 @@ fn an_invalid_service_or_route_value_names_its_key_path() {
         "2: nodes.a.routes[0].path: route path must start with `/`, may not end with one and holds only letters, digits and `-_.~/`"
     );
 }
+
+#[test]
+fn an_unsupported_version_is_printed_with_its_line() {
+    assert_eq!(
+        message("\nversion = 2\n"),
+        "2: unsupported version 2: supported versions are 1"
+    );
+}

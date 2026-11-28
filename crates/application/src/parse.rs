@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use aegis_domain::{ComposeSummary, Line, StackPolicy};
+use aegis_domain::{ComposeSummary, KeyPath, Line, StackPolicy};
 
 /// A file's contents could not be turned into domain types.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub enum ParseError {
     /// A value is rejected, with the key path it sits at and its line when known.
     InvalidValue {
         /// The key path from the top of the file, such as `nodes.sharefile.join[0]`.
-        path: String,
+        path: KeyPath,
         /// What was wrong.
         reason: String,
         /// Where the value is, when known.

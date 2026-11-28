@@ -163,11 +163,9 @@ fn shaped(text: &str, error: &serde_path_to_error::Error<toml::de::Error>) -> Pa
     }
     let line = inner.span().and_then(|span| line_at(text, span.start));
     match (steps.pop(), line) {
-        (Some(path), _) if path != KeyPath::root() => ParseError::InvalidValue {
-            path: path.to_string(),
-            reason,
-            line,
-        },
+        (Some(path), _) if path != KeyPath::root() => {
+            ParseError::InvalidValue { path, reason, line }
+        }
         (_, Some(line)) => ParseError::InvalidAt { reason, line },
         _ => ParseError::Invalid(reason),
     }
@@ -267,7 +265,7 @@ struct Reader<'text> {
 impl Reader<'_> {
     fn check<T>(&self, site: &Site, result: Result<T, ValueError>) -> Result<T, ParseError> {
         result.map_err(|error| ParseError::InvalidValue {
-            path: site.path.to_string(),
+            path: site.path.clone(),
             reason: error.to_string(),
             line: line_at(self.text, site.start),
         })

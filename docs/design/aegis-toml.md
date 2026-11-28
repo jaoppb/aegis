@@ -56,11 +56,11 @@ A node has `routes`, `join` or both, and at least one of them (unchanged from #9
 Every parse and validation error names the stack's file and, when one is known, the line and the key path (the table below says which error carries what):
 
 ```text
-hosts/jao-server/sharefile/aegis.toml:4: nodes.sharefile.join: service "nfs" is not defined in compose.yaml
-hosts/jao-server/monitoring/aegis.toml:1: tailnet_tags: renamed to `tags`
-hosts/jao-server/monitoring/aegis.toml:3: TOML syntax: expected `=` after the key
-hosts/jao-server/monitoring/aegis.toml:5: unknown field `servics`, expected one of `routes`, `join`, `tags`
-hosts/jao-server/monitoring/aegis.toml:5: nodes.Monitoring: hostname must be a lower-case DNS label
+hosts/jao-server/sharefile/aegis.toml:4: nodes.sharefile.join[0]: service `nfs` is not defined in compose.yaml
+hosts/jao-server/monitoring/aegis.toml:1: invalid aegis.toml: `tailnet_tags` is renamed to `tags`
+hosts/jao-server/monitoring/aegis.toml:3: invalid aegis.toml: unclosed array, expected `]`
+hosts/jao-server/monitoring/aegis.toml:5: invalid aegis.toml: nodes.monitoring: unknown field `servics`, expected one of `tags`, `routes`, `join`
+hosts/jao-server/monitoring/aegis.toml:5: invalid aegis.toml: nodes.Monitoring: name must be lower-case DNS labels
 ```
 
 Mechanism, in one parse and two steps, so the raw structs stay within the four-field limit of `AGENTS.md` (`struct-fields` counts adapter wire structs, and `#[serde(flatten)]` cannot be combined with `deny_unknown_fields`):

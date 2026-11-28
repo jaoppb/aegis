@@ -203,7 +203,7 @@ fn included_and_extended_files_are_not_accepted_unvalidated() {
 }
 
 /// The stack of `validation/policy-errors` and what its one violation says after the file.
-const GOLDEN: [(&str, &str); 7] = [
+const GOLDEN: [(&str, &str); 8] = [
     (
         "syntax",
         "1: invalid aegis.toml: unclosed array, expected `]`",
@@ -227,6 +227,10 @@ const GOLDEN: [(&str, &str); 7] = [
     (
         "bad-value",
         "6: invalid aegis.toml: nodes.web.routes[1].port: port must not be zero",
+    ),
+    (
+        "duplicate-default-path",
+        "6: nodes.web.routes[1].path: another route of the node already serves the path `/`",
     ),
     (
         "duplicate-path",
@@ -263,9 +267,10 @@ fn a_service_missing_from_compose_is_blamed_on_the_route_or_the_node() {
 fn a_node_with_no_tags_is_blamed_on_the_line_of_its_table() {
     let outcome = validate("validation/policy-errors");
     let found = violations_of(&outcome, "no-tags");
-    assert_eq!(found.len(), 1);
-    assert!(
-        found[0].starts_with("hosts/host/no-tags/aegis.toml:1: "),
-        "{found:?}"
+    assert_eq!(
+        found,
+        [
+            "hosts/host/no-tags/aegis.toml:1: node `web` of aegis.toml has no tag: Tailscale mints only tagged keys, so give the node `tags` or list `tags` for the stack, with at least one tag the controller allows"
+        ]
     );
 }

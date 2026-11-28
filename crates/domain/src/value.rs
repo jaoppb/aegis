@@ -552,6 +552,16 @@ impl PartialEq for Place {
 
 impl Eq for Place {}
 
+/// A key as TOML writes it: bare when it can be, else quoted and escaped, so a key with a
+/// newline or an escape sequence cannot reshape the message that names it.
+fn written_key(name: &str) -> String {
+    let bare = |character: char| character.is_ascii_alphanumeric() || "_-".contains(character);
+    if name.chars().all(bare) {
+        return name.to_owned();
+    }
+    format!("\"{}\"", name.escape_debug())
+}
+
 /// The dotted path of a key from the top of a file, such as `nodes.sharefile.join[0]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyPath(String);
@@ -566,7 +576,8 @@ impl KeyPath {
     /// The key `name` of the table or inline table at this path.
     #[must_use]
     pub fn key(&self, name: &str) -> Self {
-        let parts = [self.0.as_str(), name].into_iter();
+        let name = written_key(name);
+        let parts = [self.0.as_str(), name.as_str()].into_iter();
         Self(
             parts
                 .filter(|part| !part.is_empty())
@@ -773,6 +784,8 @@ mod tests {
         assert_eq!(path.to_string(), "nodes.web.join[1]");
         assert_eq!(KeyPath::root().key("tags").to_string(), "tags");
         assert_eq!(KeyPath::root().to_string(), "");
+        let odd = KeyPath::root().key("nodes").key("a.b\n\u{1b}[31m");
+        assert_eq!(odd.to_string(), "nodes.\"a.b\\n\\u{1b}[31m\"");
     }
 
     #[test]

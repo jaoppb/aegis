@@ -7,8 +7,8 @@ use aegis_application::{
     StackParser, load_desired_state,
 };
 use aegis_domain::{
-    ComposeSummary, DesiredState, Line, Problem, RepoPath, StackKind, StackPolicy, StackState,
-    Stacks, TailnetNodes, TailnetTags, UpdatePolicy, ValueError,
+    ComposeSummary, DesiredState, KeyPath, Line, Problem, RepoPath, StackKind, StackPolicy,
+    StackState, Stacks, TailnetNodes, TailnetTags, UpdatePolicy, ValueError,
 };
 
 struct MemoryRepo {
@@ -76,7 +76,7 @@ fn fake_policy(text: &str) -> Result<StackPolicy, ParseError> {
             line: Line::new(3),
         }),
         "value" => Err(ParseError::InvalidValue {
-            path: "nodes.web.join[0]".to_owned(),
+            path: KeyPath::root().key("nodes").key("web").key("join").index(0),
             reason: "bad".to_owned(),
             line: Line::new(4),
         }),
