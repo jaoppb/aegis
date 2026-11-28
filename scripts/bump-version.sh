@@ -101,8 +101,27 @@ version_key() {
 # The same version is allowed once, for the first release: the workspace starts at the version it
 # will release, so only the changelog rotates. The tag check below refuses it after that.
 SAME_VERSION=0
+# Whether the remote has the tag $1: 0 when present, 1 when absent. Any other failure (no
+# network, no access) aborts, so an unreachable remote never lets an rc through.
+remote_has_tag() {
+    local status=0
+    git ls-remote --exit-code --tags origin "refs/tags/$1" >/dev/null 2>&1 || status=$?
+    case "$status" in
+        0) return 0 ;;
+        2) return 1 ;;
+        *) die "Could not check origin for the tag '$1' (git ls-remote failed with status $status)." ;;
+    esac
+}
+# A release candidate X.Y.Z-rc.N sorts below the workspace's own X.Y.Z, yet it is allowed while
+# X.Y.Z was never released (no vX.Y.Z tag on the remote), so the first release can have a candidate.
+is_rc_of_unreleased_current() {
+    [ "${NEW_VERSION%-rc.*}" = "$CURRENT_VERSION" ] || return 1
+    ! remote_has_tag "v$CURRENT_VERSION"
+}
 if [ "$NEW_VERSION" = "$CURRENT_VERSION" ]; then
     SAME_VERSION=1
+elif is_rc_of_unreleased_current; then
+    :
 elif [[ ! "$(version_key "$NEW_VERSION")" > "$(version_key "$CURRENT_VERSION")" ]]; then
     die "New version $NEW_VERSION must be greater than the current version $CURRENT_VERSION."
 fi
