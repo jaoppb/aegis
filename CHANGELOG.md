@@ -6,6 +6,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+## [0.1.0-rc.1] - 2026-11-28
+
 ### Added
 
 - `aegis.toml` errors in the file's own terms: every parse and validation error is printed with its file and the line of the offending value, node or route, and with the key path of the value where there is one (for example `hosts/jao-server/sharefile/aegis.toml:6: nodes.sharefile.join[0]: service \`nfs\` is not defined in compose.yaml`); `aegis validate`, `aegis status` and the agent's report carry it, and `docs/cli.md` lists what each error carries (#103, #107)
@@ -41,4 +43,5 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The controller and agent HTTP API is resource-oriented, renamed in place before any release: no path has a verb and the method states the action. The agent's status report is a `PUT` to the status of its host, the controller's status is the `/v1/fleet` resource, and an agent's path host must be the host the caller serves. Every caller-role, host-binding and mint-limit rule is unchanged. `AGENTS.md` gains the rule and `docs/controller.md` lists every route with its statuses (#76, #80)
 - Release tags are protected: the `tags-create` and `tags-immutable` rulesets on `refs/tags/v*` let only the release GitHub App create them and let nobody update or delete them, `release.yml` is only called by `tag-release.yml`, `tag-release.yml` pushes the tag with that App's token, and `just ruleset-check` and `just ruleset-apply` handle every file in `.github/rulesets/` (#49, #52)
 
-[Unreleased]: https://github.com/jaoppb/aegis/commits/main
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.1...HEAD
+[0.1.0-rc.1]: https://github.com/jaoppb/aegis/releases/tag/v0.1.0-rc.1
