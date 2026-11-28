@@ -177,10 +177,19 @@ fn a_version_other_than_one_names_the_supported_versions() {
         "version = 2",
         "version = -1",
         "version = 4294967297",
+        "version = 0x2",
+        "version = 0b10",
     ] {
         let (found, supported, _) = unsupported(text).unwrap();
         assert_eq!(found, text.trim_start_matches("version = "));
         assert_eq!(supported, "1");
+    }
+}
+
+#[test]
+fn a_version_written_in_another_radix_is_read_by_its_value() {
+    for text in ["version = 0x1", "version = 0o1", "version = 0b1"] {
+        assert_eq!(policy::parse(text).unwrap(), policy::parse("").unwrap());
     }
 }
 
