@@ -16,6 +16,15 @@ pub enum ParseError {
         /// Where the old key is, when known.
         line: Option<Line>,
     },
+    /// The file declares a `version` this build does not read.
+    UnsupportedVersion {
+        /// The version as written.
+        found: String,
+        /// The versions this build reads, as text.
+        supported: String,
+        /// Where the `version` key is, when known.
+        line: Option<Line>,
+    },
     /// The file is malformed or holds an invalid value.
     Invalid(String),
     /// The file is malformed at a known line.
@@ -31,6 +40,12 @@ impl fmt::Display for ParseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Renamed { old, new, .. } => write!(formatter, "`{old}` is renamed to {new}"),
+            Self::UnsupportedVersion {
+                found, supported, ..
+            } => write!(
+                formatter,
+                "unsupported version {found}: supported versions are {supported}"
+            ),
             Self::Invalid(reason) | Self::InvalidAt { reason, .. } => formatter.write_str(reason),
         }
     }

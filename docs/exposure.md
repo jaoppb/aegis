@@ -52,6 +52,13 @@ state = "purged"   # "active" (the default) or "purged", the tombstone
 policy = "manual"  # the only value in v0.1.0, and the default
 ```
 
+A file may start with `version = 1`, the version of this format. The key is optional and a missing one means `1`; any other value (`0`, `2`, `"1"`) is an error that names the supported versions, so a later breaking change fails loudly on an older binary instead of being misread:
+
+```toml
+version = 1        # optional, absent means 1
+tags = ["tag:app"]
+```
+
 An empty or missing file means no nodes, `state = "active"` and `policy = "manual"`; an empty `[lifecycle]` or `[updates]` table means the defaults. Unknown keys are an error at any level, including inside a route, and are reported with their line. The keys of earlier builds are rejected with a hint that names the new one:
 
 | Before | Now |

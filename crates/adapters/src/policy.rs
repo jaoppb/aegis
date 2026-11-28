@@ -17,6 +17,9 @@ struct Legacy {
     new: &'static str,
 }
 
+/// The format versions this build reads. A file without a `version` key is the first.
+const SUPPORTED_VERSIONS: [u32; 1] = [1];
+
 const EXPOSE_HINT: &str =
     "`[nodes.<hostname>]`, following docs/exposure.md#moving-from-expose-and-node";
 const LEGACY_TOP: [Legacy; 5] = [
@@ -106,13 +109,35 @@ enum RawState {
 /// [`ParseError::Invalid`] or [`ParseError::InvalidAt`] for malformed TOML, an unknown key or an
 /// invalid value.
 pub fn parse(text: &str) -> Result<StackPolicy, ParseError> {
-    let document = DeTable::parse(text).map_err(|error| located(text, &error))?;
+    let mut document = DeTable::parse(text).map_err(|error| located(text, &error))?;
     if let Some(renamed) = legacy_key(text, document.get_ref()) {
         return Err(renamed);
     }
+    check_version(text, document.get_mut())?;
     let raw = RawPolicy::deserialize(Deserializer::from(document))
         .map_err(|error| located(text, &error))?;
     policy(raw).map_err(|error| invalid(&error))
+}
+
+/// Check the optional `version` key and take it out of the table, so the strict structs never
+/// see it. A missing key means version 1.
+fn check_version(text: &str, top: &mut DeTable<'_>) -> Result<(), ParseError> {
+    let Some((key, value)) = top.remove_entry("version") else {
+        return Ok(());
+    };
+    let number = value.get_ref().as_integer();
+    let found = number.and_then(|digits| digits.as_str().parse::<u32>().ok());
+    if found.is_some_and(|version| SUPPORTED_VERSIONS.contains(&version)) {
+        return Ok(());
+    }
+    let written = text.get(value.span()).unwrap_or_default().trim();
+    Err(ParseError::UnsupportedVersion {
+        found: written.to_owned(),
+        supported: SUPPORTED_VERSIONS
+            .map(|version| version.to_string())
+            .join(", "),
+        line: line_at(text, key.span().start),
+    })
 }
 
 /// A TOML error at the line of its span, when it has one.
