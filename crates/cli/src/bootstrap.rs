@@ -125,6 +125,7 @@ fn choice(flags: &Flags, oauth: &OAuthEnvironment) -> Result<ControllerChoice, U
 /// # Errors
 ///
 /// Returns [`UsageError::ImageTagMismatch`] for another tag without the override.
+/// Returns [`UsageError::Needs`] for `--allow-image-tag-mismatch` without `--image-tag`.
 pub fn image_tag_notice(flags: &Flags, version: &str) -> Result<Option<String>, UsageError> {
     let given = flags.value("--image-tag");
     if flags.has("--allow-image-tag-mismatch") && given.is_none() {
