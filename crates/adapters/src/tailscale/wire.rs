@@ -18,6 +18,19 @@ impl TokenReply {
     }
 }
 
+/// The body Tailscale answers a refused request with. Only its `message` is read.
+#[derive(Deserialize)]
+pub(super) struct ErrorReply {
+    message: String,
+}
+
+impl ErrorReply {
+    /// The message, unless it is empty.
+    pub(super) fn into_message(self) -> Option<String> {
+        (!self.message.is_empty()).then_some(self.message)
+    }
+}
+
 /// A flag of a key request, written as a JSON boolean.
 #[derive(Clone, Copy)]
 enum Switch {
