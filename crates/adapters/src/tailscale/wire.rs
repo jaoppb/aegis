@@ -25,8 +25,9 @@ pub(super) struct ErrorReply {
 }
 
 impl ErrorReply {
-    pub(super) fn into_message(self) -> String {
-        self.message
+    /// The message, unless it is empty.
+    pub(super) fn into_message(self) -> Option<String> {
+        (!self.message.is_empty()).then_some(self.message)
     }
 }
 

@@ -29,38 +29,40 @@ impl<'secret> Refusal<'secret> {
     /// The status, then the `message` of the answer `body` when it has one. The message is
     /// replaced whole when it holds a secret, and is cut and cleaned of control characters.
     pub(super) fn reason(&self, body: &[u8]) -> Reason {
-        let reply = serde_json::from_slice::<ErrorReply>(body);
-        reply.map_or_else(|_| Reason::new(&self.status), |found| self.described(found))
+        let reply = serde_json::from_slice::<ErrorReply>(body).ok();
+        reply.and_then(ErrorReply::into_message).map_or_else(
+            || Reason::new(&self.status),
+            |message| self.described(&message),
+        )
     }
 
-    fn described(&self, reply: ErrorReply) -> Reason {
-        let message = reply.into_message();
-        Reason::new(&format!("{}: {}", self.status, self.shown(&message)))
-    }
-
-    fn shown(&self, message: &str) -> String {
-        shown(self, message)
+    fn described(&self, message: &str) -> Reason {
+        Reason::new(&format!("{}: {}", self.status, shown(self, message)))
     }
 
     fn holds_secret(&self, message: &str) -> bool {
         let exposed = self.secret.expose();
-        message.contains(KEY_PREFIX) || (!exposed.is_empty() && message.contains(exposed))
+        message.to_lowercase().contains(KEY_PREFIX)
+            || (!exposed.is_empty() && message.contains(exposed))
     }
 }
 
-/// `message` cut to the limit, with an ellipsis when it was cut, and each control character
-/// (a line break could forge a log line) turned into a space.
+/// `message` cut to the limit, with an ellipsis when it was cut, and each other character
+/// than a printable one turned into a space.
 fn bounded(message: &str) -> String {
     let cut = message.chars().nth(MAX_MESSAGE_CHARS).is_some();
     let kept = message.chars().take(MAX_MESSAGE_CHARS).map(printable);
     kept.chain(cut.then_some('…')).collect()
 }
 
-const fn printable(character: char) -> char {
-    if character.is_control() {
-        return ' ';
+/// Keep letters, digits, ASCII punctuation and spaces. Anything else (control characters, line
+/// separators, bidirectional overrides) could split or reorder a log line.
+fn printable(character: char) -> char {
+    let plain = character.is_alphanumeric() || character.is_ascii_punctuation();
+    if plain || character == ' ' {
+        return character;
     }
-    character
+    ' '
 }
 
 fn shown(refusal: &Refusal<'_>, message: &str) -> String {

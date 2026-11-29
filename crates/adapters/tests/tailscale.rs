@@ -33,6 +33,8 @@ mod cases {
         Status(StatusCode),
         /// Every call except the token exchange answers 400 with this body.
         Refuse(Value),
+        /// Every call except the token exchange answers 400 with this plain text.
+        RefuseText(String),
         /// The token exchange answers 400 with this body.
         RefuseToken(Value),
         /// Every answer has the right fields with the wrong types, holding the secret.
@@ -82,10 +84,15 @@ mod cases {
             (_, false) => StatusCode::UNAUTHORIZED.into_response(),
             (Behavior::Status(code), _) => (*code, Json(json!({}))).into_response(),
             (Behavior::Refuse(body), _) => refusal(body),
+            (Behavior::RefuseText(text), _) => plain_refusal(text),
             (Behavior::Malformed, _) => Json(wrong).into_response(),
             (Behavior::Oversized, _) => Json(json!({ "key": "k".repeat(2 << 20) })).into_response(),
             _ => Json(answer).into_response(),
         }
+    }
+
+    fn plain_refusal(text: &str) -> Response {
+        (StatusCode::BAD_REQUEST, text.to_owned()).into_response()
     }
 
     fn refusal(body: &Value) -> Response {
@@ -378,6 +385,78 @@ mod cases {
         assert!(
             !shown.contains('\n') && !shown.contains('\u{1b}'),
             "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn a_message_that_echoes_a_secret_without_a_key_prefix_is_withheld() {
+        let runtime = runtime();
+        let body = json!({ "message": "bad plainsecret here" });
+        let harness = runtime.block_on(harness_with(Behavior::RefuseToken(body), "plainsecret"));
+        let error = runtime.block_on(harness.api.mint(&app_tags())).unwrap_err();
+        assert!(!error.to_string().contains("plainsecret"), "{error}");
+        assert!(error.to_string().contains("withheld"), "{error}");
+    }
+
+    #[test]
+    fn a_key_prefix_is_withheld_whatever_its_case() {
+        let shown = refusal_of(json!({ "message": "got TSKEY-auth-abc" }));
+        assert!(!shown.contains("abc"), "{shown}");
+    }
+
+    #[test]
+    fn a_message_of_exactly_the_bound_is_not_cut() {
+        let shown = refusal_of(json!({ "message": "a".repeat(200) }));
+        assert!(shown.ends_with(&"a".repeat(200)), "{shown}");
+    }
+
+    #[test]
+    fn an_empty_message_keeps_the_status_only() {
+        assert_eq!(
+            refusal_of(json!({ "message": "" })),
+            "tailscale refused the request: 400 Bad Request"
+        );
+    }
+
+    #[test]
+    fn a_refused_delete_reports_the_message() {
+        let runtime = runtime();
+        let body = json!({ "message": "device is locked" });
+        let harness = runtime.block_on(harness_with(Behavior::Refuse(body), CLIENT_SECRET));
+        let error = runtime
+            .block_on(harness.api.remove(&by_id("111")))
+            .unwrap_err();
+        assert!(error.to_string().contains("device is locked"), "{error}");
+    }
+
+    #[test]
+    fn a_line_separator_in_a_message_is_blanked() {
+        let shown = refusal_of(json!({ "message": "a\u{2028}b\u{202e}c" }));
+        assert!(shown.ends_with("a b c"), "{shown:?}");
+    }
+
+    fn text_refusal_of(text: String) -> String {
+        let runtime = runtime();
+        let harness = runtime.block_on(harness_with(Behavior::RefuseText(text), CLIENT_SECRET));
+        runtime
+            .block_on(harness.api.mint(&app_tags()))
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn a_plain_text_refusal_keeps_the_status_only() {
+        assert_eq!(
+            text_refusal_of("<html>internal detail</html>".to_owned()),
+            "tailscale refused the request: 400 Bad Request"
+        );
+    }
+
+    #[test]
+    fn an_oversized_refusal_keeps_the_status_only() {
+        assert_eq!(
+            text_refusal_of("x".repeat(2 << 20)),
+            "tailscale refused the request: 400 Bad Request"
         );
     }
 
