@@ -22,8 +22,8 @@ Add this to the tailnet policy file (Access controls in the admin console). The 
 ```json
 {
   "tagOwners": {
-    "tag:aegis-controller": ["autogroup:admin"],
-    "tag:aegis-agent": ["autogroup:admin"]
+    "tag:aegis-controller": ["autogroup:admin", "tag:aegis-controller"],
+    "tag:aegis-agent": ["autogroup:admin", "tag:aegis-controller"]
   },
   "acls": [
     {
@@ -40,7 +40,19 @@ Add this to the tailnet policy file (Access controls in the admin console). The 
 }
 ```
 
-Nodes get their tag from the auth key they join with. `aegis bootstrap` ([docs/bootstrap.md](bootstrap.md)) mints those keys, so create its OAuth client with the `auth_keys` (write) scope and select both `tag:aegis-controller` and `tag:aegis-agent` as its tags (with `--with-controller`, also the `devices:core` scope and every tag you pass to `--enroll-tags`, each with its own `tagOwners` entry): Tailscale mints a tagged key only for tags the OAuth client has. `autogroup:admin` in `tagOwners` lets an admin own the tags; it does not by itself let the OAuth client mint them. For a node you join by hand, use `tailscale up --advertise-tags=tag:aegis-agent`. In the containers bootstrap installs, each daemon shares its Tailscale sidecar's network and listens on `0.0.0.0:7480`. With kernel networking that port is also reachable on the Docker network of the stack, so what refuses a caller that is not a tagged tailnet node is the whois check above, not the listen address.
+Nodes get their tag from the auth key they join with. `aegis bootstrap` ([docs/bootstrap.md](bootstrap.md)) mints those keys, so create its OAuth client with the `auth_keys` (write) scope and select both `tag:aegis-controller` and `tag:aegis-agent` as its tags (with `--with-controller`, also the `devices:core` scope). For a node you join by hand, use `tailscale up --advertise-tags=tag:aegis-agent`. In the containers bootstrap installs, each daemon shares its Tailscale sidecar's network and listens on `0.0.0.0:7480`. With kernel networking that port is also reachable on the Docker network of the stack, so what refuses a caller that is not a tagged tailnet node is the whois check above, not the listen address.
+
+## Who owns the tags
+
+Tailscale lets an OAuth client mint a key for the tags selected on it and for every tag whose `tagOwners` lists a tag the client holds (see [OAuth clients](https://tailscale.com/docs/features/oauth-clients), "tag ownership"). `autogroup:admin` lets a person own a tag; it does not let the OAuth client mint it. That is why the snippet lists `tag:aegis-controller` as an owner of both role tags. On a live tailnet, with only `autogroup:admin` as owner, minting the role tags failed with `400` `requested tags [tag:aegis-controller] are invalid or not permitted`, and it worked once `tag:aegis-controller` owned both. Keep `autogroup:admin` beside it so an admin can still tag a node by hand.
+
+The same rule covers the stack tags of `AEGIS_ENROLL_TAGS` (for example `tag:container`, [exposure.md](exposure.md)). Each needs a `tagOwners` entry and must be either selected on the OAuth client or owned by `tag:aegis-controller`. Prefer ownership, so the client keeps only the two role tags and a new stack tag needs only a policy edit. Whoever holds the OAuth client or the controller node can then mint or advertise those tags whatever `AEGIS_ENROLL_TAGS` says (it limits only what the controller accepts), so let `tag:aegis-controller` own only stack tags that carry no privileged grant, and never let a stack tag own a role tag:
+
+```json
+"tag:container": ["autogroup:admin", "tag:aegis-controller"]
+```
+
+Tailscale does not state in its documentation whether a tag must own itself to be minted when it is selected on the client; the self-ownership above is what was verified.
 
 ## Running a server
 
