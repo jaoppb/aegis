@@ -173,7 +173,7 @@ For each node of each stack, one after the other, the agent looks into the node'
 | Variable | Meaning |
 |----------|---------|
 | `AEGIS_TS_CLIENT_ID`, `AEGIS_TS_CLIENT_SECRET` | The Tailscale OAuth client, with the `auth_keys` and `devices:core` scopes. The secret comes decrypted from the deployment that runs the controller. |
-| `AEGIS_ENROLL_TAGS` | Comma-separated ACL tags a stack's node may carry, such as `tag:app`. The controller refuses any other tag, and always refuses `tag:aegis-controller` and `tag:aegis-agent`. |
+| `AEGIS_ENROLL_TAGS` | Comma-separated ACL tags a stack's node may carry, such as `tag:app`. The controller refuses any other tag, and always refuses `tag:aegis-controller` and `tag:aegis-agent`. Each needs a `tagOwners` entry and must be selected on the OAuth client or owned by `tag:aegis-controller` ([tailscale-acl.md](tailscale-acl.md)). |
 
 `POST /v1/enrollments` takes `{"stack":"vault","hostname":"vaultwarden","tags":["tag:app"],"state":"empty"}` and answers `{"tailnet":"taildfab0.ts.net","key":"tskey-..."}` (`key` is `null` when none was minted). It is served to `tag:aegis-agent` peers only, and only to the agent of a host of `AEGIS_AGENTS` ([controller.md](controller.md)). It answers `200` (nothing is stored, so there is no `201`), `400` for a malformed request, `403` for a caller that is no agent of the host or a request the desired state or the tag ceiling refuses, `429` with `Retry-After` over a key limit, `502` when Tailscale cannot be reached or refuses, and `503` before a commit has loaded.
 
