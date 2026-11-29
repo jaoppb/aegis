@@ -8,7 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Added
 
-- `aegis version` (also `--version` and `-V`) prints the release of the binary, and `aegis bootstrap` refuses an `--image-tag` that is not that version, naming both, unless `--allow-image-tag-mismatch` turns the refusal into a warning, so an older binary no longer renders its layout for newer images silently. (#134, #PR)
+- `aegis version` (also `--version` and `-V`) prints the release of the binary, and `aegis bootstrap` refuses an `--image-tag` that is not that version, naming both, unless `--allow-image-tag-mismatch` turns the refusal into a warning, so an older binary no longer renders its layout for newer images silently. (#134, #153)
 
 ## [0.1.0-rc.5] - 2026-11-29
 
