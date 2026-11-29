@@ -78,6 +78,16 @@ impl Output {
         }
     }
 
+    /// This output with `notice` before whatever it already has on standard error, for a command
+    /// that ran with a warning.
+    #[must_use]
+    pub fn with_notice(self, notice: &str) -> Self {
+        Self {
+            err: format!("{notice}{}", self.err),
+            ..self
+        }
+    }
+
     /// What goes to standard output.
     #[must_use]
     pub fn out(&self) -> &str {
@@ -118,6 +128,20 @@ mod tests {
     fn a_finding_maps_to_its_exit() {
         assert_eq!(Exit::from(Finding::Clean), Exit::Clean);
         assert_eq!(Exit::from(Finding::Found), Exit::Found);
+    }
+
+    #[test]
+    fn a_notice_goes_to_standard_error_beside_the_output() {
+        let output = Output::said("done").with_notice("careful");
+        assert_eq!((output.out(), output.err()), ("done", "careful"));
+        assert_eq!(output.exit(), Exit::Clean);
+    }
+
+    #[test]
+    fn a_notice_keeps_the_reason_of_a_failure() {
+        let output = Output::failed("nope\n").with_notice("careful\n");
+        assert_eq!(output.err(), "careful\nnope\n");
+        assert_eq!(output.exit(), Exit::Failed);
     }
 
     #[test]
