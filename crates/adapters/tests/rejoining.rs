@@ -119,14 +119,6 @@ fn a_failed_repair_fails_the_stack_and_names_the_node() {
     });
 }
 
-#[cfg(test)]
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
-
 #[test]
 fn the_first_failing_node_stops_the_repair() {
     runtime().block_on(async {
@@ -137,4 +129,12 @@ fn the_first_failing_node_stops_the_repair() {
             .unwrap_err();
         assert_eq!(seen.lock().unwrap().len(), 1);
     });
+}
+
+#[cfg(test)]
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
 }
