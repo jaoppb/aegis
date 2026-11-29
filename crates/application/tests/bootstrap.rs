@@ -344,7 +344,8 @@ mod cases {
         assert!(compose.contains("condition: service_healthy"));
     }
 
-    const SSH_MOUNT: &str = "\"/var/lib/aegis/ssh:/var/lib/aegis/home/.ssh:ro\"";
+    /// The mount as its own list item, right after the last one, with the next key on a new line.
+    const SSH_MOUNT: &str = "\"socket:/var/run/tailscale\"\n      - \"/var/lib/aegis/ssh:/var/lib/aegis/home/.ssh:ro\"\n";
 
     #[test]
     fn the_ssh_key_directory_is_mounted_read_only_into_both_containers() {

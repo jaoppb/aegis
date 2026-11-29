@@ -266,7 +266,7 @@ fn ssh_mount(sources: &Sources) -> Result<String, ValueError> {
     };
     let source = mountable(directory)?;
     Ok(format!(
-        "      - \"{}:{SSH_IN_CONTAINER}:ro\"\n",
+        "\n      - \"{}:{SSH_IN_CONTAINER}:ro\"",
         escaped(source)
     ))
 }
