@@ -71,6 +71,8 @@ const BOOTSTRAP: Spec = Spec {
         "--image-tag",
         "--enroll-tags",
         "--agents",
+        "--ssh-key-dir",
+        "--operators",
     ],
 };
 
@@ -92,6 +94,14 @@ pub enum UsageError {
     /// A tag a stack's node may carry is one of Aegis's own role tags.
     #[error("{0} is reserved for Aegis itself and cannot be a stack tag")]
     ReservedTag(String),
+    /// A flag is only meaningful together with another one.
+    #[error("{flag} needs {other}")]
+    Needs {
+        /// The flag that was given.
+        flag: &'static str,
+        /// The flag it depends on.
+        other: &'static str,
+    },
     /// A flag holds a value that is not valid.
     #[error("{flag}: {cause}")]
     Invalid {

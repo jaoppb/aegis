@@ -7,7 +7,7 @@ use std::fmt;
 use std::future::Future;
 
 use aegis_domain::{
-    AegisRole, HostName, HostPath, ProjectName, RepoPath, Secret, StackName, TailnetTags,
+    AegisRole, HostName, HostPath, Logins, ProjectName, RepoPath, Secret, StackName, TailnetTags,
     ValueError, VolumeName,
 };
 
@@ -308,6 +308,7 @@ pub struct Sources {
     repo: RepoUrl,
     controller: ControllerUrl,
     checkout: HostPath,
+    ssh_key_dir: Option<HostPath>,
 }
 
 impl Sources {
@@ -318,7 +319,25 @@ impl Sources {
             repo,
             controller,
             checkout,
+            ssh_key_dir: None,
         }
+    }
+
+    /// The same sources, fetched over ssh with the keys in `directory`: the host directory that
+    /// holds the deploy key, its `known_hosts` and an ssh `config` naming the key, mounted
+    /// read-only as the `.ssh` of the containers that fetch the repository.
+    #[must_use]
+    pub fn with_ssh_key_dir(self, directory: HostPath) -> Self {
+        Self {
+            ssh_key_dir: Some(directory),
+            ..self
+        }
+    }
+
+    /// The host directory with the ssh keys, if the remote needs them.
+    #[must_use]
+    pub const fn ssh_key_dir(&self) -> Option<&HostPath> {
+        self.ssh_key_dir.as_ref()
     }
 
     /// The git remote.
@@ -356,6 +375,7 @@ pub struct ControllerSetup {
     credentials: Secret,
     tags: TailnetTags,
     agents: AgentEndpoints,
+    operators: Logins,
 }
 
 impl ControllerSetup {
@@ -369,6 +389,7 @@ impl ControllerSetup {
             credentials,
             tags,
             agents: AgentEndpoints::default(),
+            operators: Logins::default(),
         }
     }
 
@@ -377,6 +398,19 @@ impl ControllerSetup {
     #[must_use]
     pub fn with_agents(self, agents: AgentEndpoints) -> Self {
         Self { agents, ..self }
+    }
+
+    /// The same controller that admits the people with these `operators` logins
+    /// (`AEGIS_OPERATORS`), who use `aegis status`, `diff` and `sync`.
+    #[must_use]
+    pub fn with_operators(self, operators: Logins) -> Self {
+        Self { operators, ..self }
+    }
+
+    /// The logins of `AEGIS_OPERATORS`.
+    #[must_use]
+    pub const fn operators(&self) -> &Logins {
+        &self.operators
     }
 
     /// The agents of other hosts.

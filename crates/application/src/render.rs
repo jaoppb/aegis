@@ -1,11 +1,13 @@
 //! The compose files Bootstrap renders for the agent and the controller. Everything a template
 //! takes is validated first, so no value can break out of its YAML scalar or its volume mapping.
 
-use aegis_domain::{AegisRole, HostName, HostPath, ProjectName, RepoPath, StackName, ValueError};
+use aegis_domain::{
+    AegisRole, HostName, HostPath, Login, ProjectName, RepoPath, StackName, ValueError,
+};
 
 use crate::bootstrap::{
     AgentEndpoint, AgentUrl, BootstrapPlan, ControllerChoice, ControllerSetup, Existing, FileText,
-    HostKey, ImageTag,
+    HostKey, ImageTag, Sources,
 };
 use crate::sidecar::{KEY_VARIABLE, STATE_DIRECTORY, STATE_VOLUME, TAILSCALE_IMAGE};
 
@@ -94,10 +96,14 @@ const CONTROLLER: &str = r#"  controller:
       AEGIS_ENROLL_TAGS: "@@TAGS@@"
       AEGIS_REPO_URL: "@@REPO@@"
       AEGIS_WORKDIR: "@@WORKDIR@@"
-      AEGIS_AGENTS: "@@AGENTS@@"
+      AEGIS_AGENTS: "@@AGENTS@@"@@OPERATORS@@
     volumes:
       - "socket:/var/run/tailscale"
 "#;
+
+/// Where the containers that fetch the repository find the ssh keys: `HOME` is
+/// `/var/lib/aegis/home` in the images.
+const SSH_IN_CONTAINER: &str = "/var/lib/aegis/home/.ssh";
 
 const VOLUMES: &str = r#"volumes:
   "@@STATE_VOLUME@@": {}
@@ -247,6 +253,33 @@ fn mountable(path: &HostPath) -> Result<&str, ValueError> {
     })
 }
 
+/// The mount of the ssh key directory, as a last item of a `volumes:` list, or nothing.
+fn ssh_mount(sources: &Sources) -> Result<String, ValueError> {
+    let Some(directory) = sources.ssh_key_dir() else {
+        return Ok(String::new());
+    };
+    let source = mountable(directory)?;
+    Ok(format!(
+        "      - \"{}:{SSH_IN_CONTAINER}:ro\"\n",
+        escaped(source)
+    ))
+}
+
+/// The `AEGIS_OPERATORS` line of the controller, or nothing. A login is printable ASCII, so it
+/// may hold a quote, a backslash or `$`: the escaping keeps them inside the YAML scalar and away
+/// from Compose's interpolation.
+fn operators_line(setup: &ControllerSetup) -> String {
+    let operators = setup.operators();
+    if operators.is_empty() {
+        return String::new();
+    }
+    let logins: Vec<&str> = operators.iter().map(Login::as_str).collect();
+    format!(
+        "\n      AEGIS_OPERATORS: \"{}\"",
+        escaped(&logins.join(","))
+    )
+}
+
 fn sidecar(node: &HostName) -> String {
     let template = Template::new(SIDECAR.to_owned());
     let filled = template
@@ -284,7 +317,7 @@ fn agent_text(plan: &BootstrapPlan, key: &HostKey) -> Result<String, ValueError>
         .with("KEY", mountable(key.path())?)
         .with("KEY_IN_CONTAINER", KEY_IN_CONTAINER)
         .with("RUNTIME", RUNTIME_DIRECTORY);
-    Ok(filled.0)
+    Ok(format!("{}{}", filled.0, ssh_mount(sources)?))
 }
 
 fn agent_document(
@@ -322,7 +355,10 @@ fn controller_document(
         .with("WORKDIR", CONTROLLER_WORKDIR)
         .with("AGENTS", &agents_of(plan, setup)?)
         .with("LISTEN", LISTEN);
-    let head = format!("services:\n{}{}", sidecar(node), filled.0);
+    // The line is already escaped, so it does not go through `Template::with`.
+    let text = filled.0.replace("@@OPERATORS@@", &operators_line(setup));
+    let text = format!("{text}{}", ssh_mount(plan.sources())?);
+    let head = format!("services:\n{}{}", sidecar(node), text);
     Ok(format!("{head}{}", volumes()))
 }
 

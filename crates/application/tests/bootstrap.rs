@@ -11,7 +11,7 @@ use aegis_application::{
     SecretEncryptor, Sources, StackRunner, StateProbe, StateVolume, TailnetError, Written,
 };
 use aegis_domain::{
-    AegisRole, HostName, HostPath, ProjectName, Secret, StackName, TailnetTag, TailnetTags,
+    AegisRole, HostName, HostPath, Logins, ProjectName, Secret, StackName, TailnetTag, TailnetTags,
     VolumeName,
 };
 
@@ -207,6 +207,31 @@ fn try_run(
 }
 
 #[cfg(test)]
+fn run_plan(files: &Files, runner: &Runner, plan: &BootstrapPlan) -> Result<(), BootstrapError> {
+    let host = HostSide::new(files, Cipher);
+    block_on(Bootstrap::new(host, Keys(None), runner).run(plan)).map(|_| ())
+}
+
+/// The plan of [`plan`] fetched over ssh with the keys in `directory`.
+#[cfg(test)]
+fn ssh_plan(directory: &str, controller: ControllerChoice) -> BootstrapPlan {
+    let base = plan(controller);
+    let sources = base.sources().clone();
+    let keyed = sources.with_ssh_key_dir(HostPath::new(directory).unwrap());
+    BootstrapPlan::new(base.host().clone(), keyed, base.image().clone())
+        .with_controller(base.controller().clone())
+}
+
+#[cfg(test)]
+fn operators(list: &str) -> ControllerChoice {
+    let ControllerChoice::Install(setup) = install() else {
+        panic!("install() installs the controller");
+    };
+    let logins = Logins::parse_list(list).unwrap();
+    ControllerChoice::Install(setup.with_operators(logins))
+}
+
+#[cfg(test)]
 fn run(files: &Files, runner: &Runner, scenario: Scenario) -> aegis_application::BootstrapReport {
     try_run(files, runner, scenario).unwrap()
 }
@@ -317,6 +342,72 @@ mod cases {
         assert!(compose.contains("env_file:"));
         assert!(compose.contains("controller.env"));
         assert!(compose.contains("condition: service_healthy"));
+    }
+
+    const SSH_MOUNT: &str = "\"/var/lib/aegis/ssh:/var/lib/aegis/home/.ssh:ro\"";
+
+    #[test]
+    fn the_ssh_key_directory_is_mounted_read_only_into_both_containers() {
+        let (files, runner) = (Files::default(), Runner::default());
+        let plan = ssh_plan("/var/lib/aegis/ssh", install());
+        run_plan(&files, &runner, &plan).unwrap();
+        assert!(
+            files
+                .text_of("aegis/agent/compose.yaml")
+                .contains(SSH_MOUNT)
+        );
+        assert!(
+            files
+                .text_of("aegis/controller/compose.yaml")
+                .contains(SSH_MOUNT)
+        );
+    }
+
+    #[test]
+    fn without_an_ssh_key_directory_nothing_is_mounted_and_no_operators_are_set() {
+        let (files, runner) = (Files::default(), Runner::default());
+        run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
+        let composes = ["aegis/agent/compose.yaml", "aegis/controller/compose.yaml"]
+            .map(|path| files.text_of(path));
+        assert!(composes.iter().all(|text| !text.contains(".ssh")));
+        assert!(
+            composes
+                .iter()
+                .all(|text| !text.contains("AEGIS_OPERATORS"))
+        );
+    }
+
+    #[test]
+    fn an_ssh_key_directory_cannot_break_the_volume_mapping() {
+        let (files, runner) = (Files::default(), Runner::default());
+        let plan = ssh_plan("/var/lib/aegis/a:b", ControllerChoice::Skip);
+        assert!(run_plan(&files, &runner, &plan).is_err());
+        assert!(files.paths().is_empty());
+    }
+
+    #[test]
+    fn the_operators_are_set_in_the_controller_environment_only() {
+        let (files, runner) = (Files::default(), Runner::default());
+        let choice = operators("jaoppb@github, Ada@Example.com");
+        run(&files, &runner, Scenario::new(Some(AUTH_KEY), choice));
+        let controller = files.text_of("aegis/controller/compose.yaml");
+        let line = "AEGIS_OPERATORS: \"jaoppb@github,ada@example.com\"";
+        assert!(controller.contains(line), "{controller}");
+        assert!(
+            !files
+                .text_of("aegis/agent/compose.yaml")
+                .contains("AEGIS_OPERATORS")
+        );
+    }
+
+    #[test]
+    fn an_operator_login_stays_inside_its_yaml_scalar_and_is_not_interpolated() {
+        let (files, runner) = (Files::default(), Runner::default());
+        let choice = operators("a\"b,a\\c,a$d");
+        run(&files, &runner, Scenario::new(Some(AUTH_KEY), choice));
+        let controller = files.text_of("aegis/controller/compose.yaml");
+        let line = r#"AEGIS_OPERATORS: "a\"b,a\\c,a$$d""#;
+        assert!(controller.contains(line), "{controller}");
     }
 
     #[test]

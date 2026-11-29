@@ -20,8 +20,9 @@ commands:
   sync [--host <name>] [--stack <name>] [--controller <url>]
                                                    converge now, instead of at the next poll
   bootstrap --repo <git url> --host <name> --controller <url>
-            [--with-controller --enroll-tags <tag,...> [--agents <host=url,...>]]
-            [--checkout <dir>] [--stacks <dir>] [--image-tag <tag>]
+            [--with-controller --enroll-tags <tag,...> [--agents <host=url,...>]
+             [--operators <login,...>]]
+            [--ssh-key-dir <dir>] [--checkout <dir>] [--stacks <dir>] [--image-tag <tag>]
                                                    install Aegis on this host
 
 status, diff and sync need the controller URL from --controller or AEGIS_CONTROLLER, and call it

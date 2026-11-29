@@ -12,12 +12,15 @@ the `PATH`. Run it as root, or as a user who can reach the Docker socket and own
 `/root/.config/sops/age/keys.txt` for root. Under `sudo`, `HOME` may still be the caller's, so check where
 the key ends up before you rely on the path.
 
-The agent container fetches the repository itself on every reconcile, and the rendered stack mounts no SSH
-key, agent socket or `known_hosts` into it (`docs/agent.md` lists what the agent needs). So `--repo` must be
-a remote the container can read without credentials, such as a public HTTPS URL. For a private repository,
-add the mounts your remote needs to `aegis/agent/compose.yaml` yourself and commit them; bootstrap does not
-do it. With `--with-controller` the controller container fetches `--repo` too, so the same mounts go into
-`aegis/controller/compose.yaml`, or the controller stays on `fetch_error`. A URL with credentials in it (`https://token@host/...`) is refused.
+The agent container fetches the repository itself on every reconcile, and so does the controller with
+`--with-controller`. `--repo` is either a remote the containers can read without credentials, such as a public
+HTTPS URL, or an SSH remote together with `--ssh-key-dir`. For a private repository, create a directory on the
+host that holds a read-only deploy key, a `known_hosts` with the remote's host key and an ssh `config` that names
+the key (`IdentityFile /var/lib/aegis/home/.ssh/<key>`), and pass it as `--ssh-key-dir`: bootstrap mounts it
+read-only as `/var/lib/aegis/home/.ssh` (the `.ssh` of `HOME` in the images) in the agent and, with
+`--with-controller`, the controller, so no file needs a hand edit. The mount is read-only, so ssh cannot add a
+host to `known_hosts` itself: the file must already list the remote. Other mounts (an SSH agent socket, a
+credential helper) are still yours to add to the compose files and commit. A URL with credentials in it (`https://token@host/...`) is refused.
 
 You also need a Tailscale OAuth client with the `auth_keys` (write) scope and both `tag:aegis-agent` and
 `tag:aegis-controller` selected as its tags, so it can mint keys for them (`docs/tailscale-acl.md` has the
@@ -47,6 +50,8 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
 | `--with-controller` | Also install the controller on this host. | agent only |
 | `--agents` | With `--with-controller`: the agents of other hosts, comma-separated `host=url` pairs (`AEGIS_AGENTS` of the controller). The agent installed here is always listed first, at `http://<host>-aegis-agent:7480`. No credentials in a URL. | this host only |
 | `--enroll-tags` | With `--with-controller`: the ACL tags a stack's node may carry, comma-separated (`AEGIS_ENROLL_TAGS` of the controller). Never an Aegis role tag. | required with the controller |
+| `--operators` | With `--with-controller`: the Tailscale logins, comma-separated, of the people who may use `aegis status`, `diff` and `sync` (`AEGIS_OPERATORS` of the controller, see [controller.md](controller.md)), such as `ada@example.com`. | nobody |
+| `--ssh-key-dir` | A host directory holding the deploy key, `known_hosts` and ssh `config`, mounted read-only as `/var/lib/aegis/home/.ssh` in the agent and the controller. Absolute path. | no mount |
 | `--checkout` | Where the repository is cloned (`AEGIS_CHECKOUT` of the agent). | `/var/lib/aegis/repo` |
 | `--stacks` | Where the `aegis/` stack files are rendered. | `/var/lib/aegis/stacks` |
 | `--image-tag` | The tag of the `ghcr.io/jaoppb/aegis-agent` and `aegis-controller` images. | the version of `aegis` |
@@ -101,8 +106,8 @@ or an error.
 
 The `--repo` URL must not carry credentials (bootstrap refuses `https://token@host` and
 `https://user:password@host`): they would show in the process list and be written to the checkout's git config.
-Use a public remote, or an SSH key or credential helper together with the agent (and controller) mounts described in
-"Before you run it". The
+Use a public remote, an SSH remote with `--ssh-key-dir`, or a credential helper together with the agent (and
+controller) mounts described in "Before you run it". The
 images are pinned by tag; `--image-tag` takes the tag you trust, and the agent holds the Docker socket, so
 a re-pushed tag runs on the host.
 
