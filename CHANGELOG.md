@@ -8,7 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
-- The controller and agent images carry a user database (root, home `/var/lib/aegis/home`), so `ssh` and git over ssh work inside them instead of failing with `No user exists for uid 0`; the new `just images-ssh-check` (run by CI after the release build) fails when ssh cannot run in either image. `aegis bootstrap` gains `--ssh-key-dir`, which mounts a deploy key directory read-only into the agent and controller, and `--operators`, which sets `AEGIS_OPERATORS`, so a private repository needs no hand edit of the rendered files (#125, #PR)
+- The controller and agent images carry a user database (root, home `/var/lib/aegis/home`), so `ssh` and git over ssh work inside them instead of failing with `No user exists for uid 0`; the new `just images-ssh-check` (run by CI after the release build) fails when ssh cannot run in either image. `aegis bootstrap` gains `--ssh-key-dir`, which mounts a deploy key directory read-only into the agent and controller, and `--operators`, which sets `AEGIS_OPERATORS`, so a private repository needs no hand edit of the rendered files (#125, #128)
 
 ## [0.1.0-rc.2] - 2026-11-28
 
