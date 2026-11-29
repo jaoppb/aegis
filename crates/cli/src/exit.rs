@@ -78,6 +78,15 @@ impl Output {
         }
     }
 
+    /// This output with `notice` on standard error, for a command that completed with a warning.
+    #[must_use]
+    pub fn with_notice(self, notice: impl Into<String>) -> Self {
+        Self {
+            err: notice.into(),
+            ..self
+        }
+    }
+
     /// What goes to standard output.
     #[must_use]
     pub fn out(&self) -> &str {
@@ -118,6 +127,13 @@ mod tests {
     fn a_finding_maps_to_its_exit() {
         assert_eq!(Exit::from(Finding::Clean), Exit::Clean);
         assert_eq!(Exit::from(Finding::Found), Exit::Found);
+    }
+
+    #[test]
+    fn a_notice_goes_to_standard_error_beside_the_output() {
+        let output = Output::said("done").with_notice("careful");
+        assert_eq!((output.out(), output.err()), ("done", "careful"));
+        assert_eq!(output.exit(), Exit::Clean);
     }
 
     #[test]

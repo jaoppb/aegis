@@ -57,7 +57,12 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
 | `--ssh-key-dir` | A host directory holding the deploy key, `known_hosts` and ssh `config`, mounted read-only as `/var/lib/aegis/home/.ssh` in the agent and, with `--with-controller`, the controller. Absolute path. | no mount |
 | `--checkout` | Where the repository is cloned (`AEGIS_CHECKOUT` of the agent). | `/var/lib/aegis/repo` |
 | `--stacks` | Where the `aegis/` stack files are rendered. | `/var/lib/aegis/stacks` |
-| `--image-tag` | The tag of the `ghcr.io/jaoppb/aegis-agent` and `aegis-controller` images. | the version of `aegis` |
+| `--image-tag` | The tag of the `ghcr.io/jaoppb/aegis-agent` and `aegis-controller` images. Another tag than the version of `aegis` is refused, see below. | the version of `aegis` |
+| `--allow-image-tag-mismatch` | Needs `--image-tag`: go on with a tag that is not the version of `aegis`, with a warning on standard error. | refuse |
+
+### Image tag and the version of `aegis`
+
+`aegis version` prints the release of the binary. The files `bootstrap` renders (the compose file, its mounts and environment) are the layout of that release, so images of another release may expect a different one: an older binary renders no `--ssh-key-dir` mount or `AEGIS_OPERATORS` for newer images. When `--image-tag` is not the version of `aegis`, `bootstrap` exits `2` before it touches the host and names both versions. Install the `aegis` of the release you want, or pass `--allow-image-tag-mismatch` to go on with a warning. Without `--image-tag` the images are the binary's own release and nothing is checked. A flag this binary does not know is refused the same way (`unknown argument`), so an old binary never ignores a newer flag.
 
 ## What it does
 

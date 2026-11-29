@@ -4,6 +4,7 @@
 
 | Command | What it does |
 |---------|--------------|
+| `aegis version` (also `aegis --version`, `aegis -V`) | Prints `aegis <release>`, such as `aegis 0.1.0-rc.5`, the release this binary was built as. `aegis bootstrap` installs images of this same release unless told otherwise ([bootstrap.md](bootstrap.md#image-tag-and-the-version-of-aegis)). |
 | `aegis validate [path]` | Loads and validates the checkout at `path` (default: the current directory), offline. |
 | `aegis status` | Shows the commit the controller wants, what is wrong with it, and what each host reported. |
 | `aegis diff [path]` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
