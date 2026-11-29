@@ -34,7 +34,7 @@ The controller calls the agent's `POST /v1/reconciliations` ([agent.md](agent.md
 | `AEGIS_MINT_WINDOW_SECS` | no | The window the three limits count in, in seconds. Default `3600`, at least `60`. |
 | `AEGIS_AGENTS` | no | The agents, as comma-separated `host=url` pairs such as `jao-server=http://100.64.0.7:7480`. A URL with credentials is refused. A host of the repository without an entry is never told to reconcile. The name of a host is also the name its agent's node has on the tailnet, or `<host>-aegis-agent`, the name `aegis bootstrap` gives it (the first label of its MagicDNS name): the controller serves the routes of an agent only to a tagged node whose name is a host listed here in one of those forms ([Which host a caller is](#which-host-a-caller-is)). |
 
-Git authenticates with what it inherits from the controller's environment: a deploy key through the SSH agent or `~/.ssh/config`, or a git credential helper. Aegis never reads, stores or logs a token. Only the `https`, `ssh` and `file` transports are allowed. Write access is not needed.
+Git authenticates with what it inherits from the controller's environment: a deploy key through the SSH agent or `~/.ssh/config` (`aegis bootstrap --ssh-key-dir` mounts a key directory as the `.ssh` of `HOME`, see [bootstrap.md](bootstrap.md)), or a git credential helper. Aegis never reads, stores or logs a token. Only the `https`, `ssh` and `file` transports are allowed. Write access is not needed.
 
 ## What it does
 

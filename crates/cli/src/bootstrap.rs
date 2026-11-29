@@ -13,7 +13,7 @@ use aegis_application::{
     ControllerChoice, ControllerSetup, ControllerUrl, Enrollment, HostSide, ImageTag, Reason,
     RepoUrl, Sources, TailnetError,
 };
-use aegis_domain::{AegisRole, HostName, HostPath, TailnetTags, ValueError};
+use aegis_domain::{AegisRole, HostName, HostPath, Logins, TailnetTags, ValueError};
 
 use crate::args::{Flags, UsageError};
 
@@ -63,7 +63,19 @@ fn sources(flags: &Flags) -> Result<Sources, UsageError> {
     let controller = flags.required("--controller")?;
     let controller = parsed("--controller", ControllerUrl::new(controller))?;
     let checkout = path_of(flags, "--checkout", DEFAULT_CHECKOUT)?;
-    Ok(Sources::new(repo, controller, checkout))
+    let sources = Sources::new(repo, controller, checkout);
+    match flags.value("--ssh-key-dir") {
+        Some(directory) => {
+            Ok(sources.with_ssh_key_dir(parsed("--ssh-key-dir", HostPath::new(directory))?))
+        }
+        None => Ok(sources),
+    }
+}
+
+/// The logins of `--operators`, comma-separated, who may use `aegis status`, `diff` and `sync`.
+fn operators(flags: &Flags) -> Result<Logins, UsageError> {
+    let listed = flags.value("--operators").unwrap_or_default();
+    parsed("--operators", Logins::parse_list(listed))
 }
 
 /// The tags of `--enroll-tags`, comma-separated: the only tags a stack's node may carry, so none
@@ -87,12 +99,25 @@ fn agents(flags: &Flags) -> Result<AgentEndpoints, UsageError> {
     parsed("--agents", AgentEndpoints::parse_list(listed))
 }
 
+/// Without the controller, a flag that configures it has nothing to configure.
+fn without_controller(flags: &Flags) -> Result<ControllerChoice, UsageError> {
+    if flags.has("--operators") {
+        return Err(UsageError::Needs {
+            flag: "--operators",
+            other: "--with-controller",
+        });
+    }
+    Ok(ControllerChoice::Skip)
+}
+
 fn choice(flags: &Flags, oauth: &OAuthEnvironment) -> Result<ControllerChoice, UsageError> {
     if !flags.has("--with-controller") {
-        return Ok(ControllerChoice::Skip);
+        return without_controller(flags);
     }
     let setup = ControllerSetup::new(oauth.dotenv().clone(), enroll_tags(flags)?);
-    let setup = setup.with_agents(agents(flags)?);
+    let setup = setup
+        .with_agents(agents(flags)?)
+        .with_operators(operators(flags)?);
     Ok(ControllerChoice::Install(setup))
 }
 
@@ -134,6 +159,7 @@ pub async fn run(flags: &Flags) -> Result<BootstrapReport, BootstrapFailure> {
 mod tests {
     use super::*;
     use crate::args::{Invocation, parse};
+    use aegis_domain::Login;
 
     fn flags(line: &str) -> Flags {
         let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
@@ -146,6 +172,13 @@ mod tests {
     fn oauth() -> OAuthEnvironment {
         let client = Some("abc".to_owned());
         OAuthEnvironment::from_values(client, Some("def".to_owned())).unwrap()
+    }
+
+    fn installed(plan: &BootstrapPlan) -> &ControllerSetup {
+        match plan.controller() {
+            ControllerChoice::Install(setup) => setup,
+            ControllerChoice::Skip => panic!("the controller is not installed"),
+        }
     }
 
     const REQUIRED: &str =
@@ -169,6 +202,69 @@ mod tests {
         };
         assert_eq!(setup.credentials(), oauth().dotenv());
         assert_eq!(setup.enroll_tags(), "tag:app,tag:db");
+    }
+
+    #[test]
+    fn the_ssh_key_directory_and_the_operators_reach_the_plan() {
+        let line = format!(
+            "{REQUIRED} --ssh-key-dir /var/lib/aegis/ssh --with-controller --enroll-tags tag:app \
+             --operators Ada@Example.com,bob@example.com"
+        );
+        let plan = plan(&flags(&line), &oauth()).unwrap();
+        let directory = plan.sources().ssh_key_dir().unwrap();
+        assert_eq!(directory.as_str(), "/var/lib/aegis/ssh");
+        let setup = installed(&plan);
+        let logins: Vec<&str> = setup.operators().iter().map(Login::as_str).collect();
+        assert_eq!(logins, ["ada@example.com", "bob@example.com"]);
+    }
+
+    #[test]
+    fn without_the_new_flags_there_are_no_keys_and_no_operators() {
+        let line = format!("{REQUIRED} --with-controller --enroll-tags tag:app");
+        let plan = plan(&flags(&line), &oauth()).unwrap();
+        assert_eq!(plan.sources().ssh_key_dir(), None);
+        let setup = installed(&plan);
+        assert!(setup.operators().is_empty());
+    }
+
+    #[test]
+    fn a_relative_ssh_key_directory_is_refused() {
+        let line = format!("{REQUIRED} --ssh-key-dir keys");
+        let error = plan(&flags(&line), &oauth()).unwrap_err();
+        assert!(matches!(
+            error,
+            UsageError::Invalid {
+                flag: "--ssh-key-dir",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn operators_need_the_controller() {
+        let line = format!("{REQUIRED} --operators ada@example.com");
+        let error = plan(&flags(&line), &oauth()).unwrap_err();
+        assert_eq!(
+            error,
+            UsageError::Needs {
+                flag: "--operators",
+                other: "--with-controller"
+            }
+        );
+    }
+
+    #[test]
+    fn an_invalid_operator_login_names_its_flag() {
+        let line =
+            format!("{REQUIRED} --with-controller --enroll-tags tag:app --operators a\u{e9}b");
+        let error = plan(&flags(&line), &oauth()).unwrap_err();
+        assert!(matches!(
+            error,
+            UsageError::Invalid {
+                flag: "--operators",
+                ..
+            }
+        ));
     }
 
     #[test]
