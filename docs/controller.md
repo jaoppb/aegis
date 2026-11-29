@@ -110,3 +110,7 @@ A host that could not be synced has `"report": null` and a `failure` (the agent 
 | `409` | No commit has loaded yet, or the newest commit cannot be read. |
 | `502` | The repository cannot be fetched. |
 | `503` | The whois lookup failed. |
+
+## Sidecar restarts
+
+The controller shares the network namespace of its tailscale sidecar. It looks every 5 seconds for the `tailscale0` interface (once it has seen it) and exits when it is gone, so its restart policy starts it again on the sidecar's new namespace; see [bootstrap.md](bootstrap.md#limits).

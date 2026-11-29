@@ -19,7 +19,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
 use super::server::{
-    Guard, LISTEN_VAR, ListenAddress, Routes, ServeError, listen_from, serve_routes,
+    Guard, LISTEN_VAR, ListenAddress, Routes, ServeError, listen_from, serve_routes, tailnet_lost,
 };
 use super::wire::status_report;
 use super::{ApiClient, ControllerDesk};
@@ -287,7 +287,10 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
     let swept = TmpfsStore::from_environment().sweep().await;
     swept.map_err(ServeError::Sweep)?;
     let routes = reconcile_routes(settings.reconciler()?, controller);
-    serve_agent(listener, TailscaleWhois::new(), routes).await
+    tokio::select! {
+        done = serve_agent(listener, TailscaleWhois::new(), routes) => done,
+        lost = tailnet_lost() => Err(lost),
+    }
 }
 
 /// Run an agent on its own runtime until it fails.

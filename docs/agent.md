@@ -76,3 +76,7 @@ Removal is declarative and never deletes data on its own.
 - **Reporting.** `orphaned` and `purged` are stack states in the status report, carried like `running`; `aegis status` and `aegis diff` ([cli.md](cli.md)) show them.
 
 The controller needs the `devices:core` scope on its Tailscale OAuth client for the node delete.
+
+## Sidecar restarts
+
+The agent shares the network namespace of its tailscale sidecar. It looks every 5 seconds for the `tailscale0` interface (once it has seen it) and exits when it is gone, so its restart policy starts it again on the sidecar's new namespace; see [bootstrap.md](bootstrap.md#limits).

@@ -14,6 +14,7 @@ use super::controller::{AgentAddress, Hub};
 use super::enroll::{EnrollDesks, enroll_desks_from_env};
 use super::server::{
     LISTEN_VAR, ListenAddress, Operated, ServeError, listen_from, serve_controller_for,
+    tailnet_lost,
 };
 use crate::git::Remote;
 use crate::http::BaseUrl;
@@ -225,6 +226,7 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
     tokio::select! {
         done = served => done,
         never = hub.run(&poller, settings.watch.interval) => match never {},
+        lost = tailnet_lost() => Err(lost),
     }
 }
 
