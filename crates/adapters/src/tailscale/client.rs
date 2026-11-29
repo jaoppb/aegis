@@ -7,7 +7,8 @@ use aegis_domain::{HostName, TailnetName, TailnetTags};
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
-use super::credentials::OAuthCredentials;
+use super::credentials::{ClientSecret, OAuthCredentials};
+use super::refusal::Refusal;
 use super::wire::{DeviceList, KeyReply, KeyRequest, TokenReply};
 use crate::http::BaseUrl;
 
@@ -92,7 +93,7 @@ impl TailscaleApi {
             ("scope", scope.name()),
         ];
         let request = self.http.post(self.base.join(TOKEN_PATH)).form(&form);
-        let reply: TokenReply = fetch(request).await?;
+        let reply: TokenReply = fetch(request, self.credentials.secret()).await?;
         Ok(reply.into_token())
     }
 
@@ -110,12 +111,20 @@ impl TailscaleApi {
 
     async fn devices(&self, token: &str) -> Result<DeviceList, TailnetError> {
         let url = self.base.join(DEVICES_PATH);
-        fetch(self.http.get(url).bearer_auth(token)).await
+        fetch(
+            self.http.get(url).bearer_auth(token),
+            self.credentials.secret(),
+        )
+        .await
     }
 
     async fn delete_device(&self, device: &DeviceId, token: String) -> Result<(), TailnetError> {
         let url = self.base.join(&format!("/api/v2/device/{device}"));
-        delete(self.http.delete(url).bearer_auth(token)).await
+        delete(
+            self.http.delete(url).bearer_auth(token),
+            self.credentials.secret(),
+        )
+        .await
     }
 }
 
@@ -158,7 +167,7 @@ impl KeyMinter for TailscaleApi {
         let url = self.base.join(KEYS_PATH);
         let body = KeyRequest::single_use(tags);
         let request = self.http.post(url).bearer_auth(token).json(&body);
-        let reply: KeyReply = fetch(request).await?;
+        let reply: KeyReply = fetch(request, self.credentials.secret()).await?;
         Ok(AuthKey::new(reply.into_key()))
     }
 }
@@ -190,26 +199,33 @@ async fn transmit(request: RequestBuilder) -> Result<Response, TailnetError> {
     sent.map_err(|failure| unavailable(&failure.without_url()))
 }
 
-/// Accept only a success answer.
-fn accept(response: Response) -> Result<Response, TailnetError> {
+/// Accept only a success answer. A refusal carries the API's message, bounded and without
+/// secrets.
+async fn accept(response: Response, secret: &ClientSecret) -> Result<Response, TailnetError> {
     let status = response.status();
-    status
-        .is_success()
-        .then_some(response)
-        .ok_or_else(|| TailnetError::Rejected(Reason::new(&status)))
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = read_bytes(response).await.unwrap_or_default();
+    Err(TailnetError::Rejected(
+        Refusal::new(status, secret).reason(&body),
+    ))
 }
 
 /// Send `request` and read a success answer as `Reply`.
-async fn fetch<Reply: DeserializeOwned>(request: RequestBuilder) -> Result<Reply, TailnetError> {
-    read(accept(transmit(request).await?)?).await
+async fn fetch<Reply: DeserializeOwned>(
+    request: RequestBuilder,
+    secret: &ClientSecret,
+) -> Result<Reply, TailnetError> {
+    read(accept(transmit(request).await?, secret).await?).await
 }
 
 /// Delete a device. A `404` means it is already gone.
-async fn delete(request: RequestBuilder) -> Result<(), TailnetError> {
+async fn delete(request: RequestBuilder, secret: &ClientSecret) -> Result<(), TailnetError> {
     let response = transmit(request).await?;
     match response.status() {
         StatusCode::NOT_FOUND => Err(TailnetError::NoSuchDevice),
-        _ => accept(response).map(drop),
+        _ => accept(response, secret).await.map(drop),
     }
 }
 
@@ -220,13 +236,19 @@ fn append(body: &mut Vec<u8>, chunk: &[u8]) -> Result<(), TailnetError> {
         .ok_or_else(|| unavailable(&"the answer is too large"))
 }
 
-/// Read the answer as `Reply`, refusing one that is too large. The failure text is fixed, so an
-/// answer that echoes a secret back cannot put it in an error.
-async fn read<Reply: DeserializeOwned>(mut answer: Response) -> Result<Reply, TailnetError> {
+/// The bytes of the answer, refusing one that is too large.
+async fn read_bytes(mut answer: Response) -> Result<Vec<u8>, TailnetError> {
     let mut body = Vec::new();
     while let Some(chunk) = answer.chunk().await.map_err(|_| unreadable())? {
         append(&mut body, &chunk)?;
     }
+    Ok(body)
+}
+
+/// Read the answer as `Reply`, refusing one that is too large. The failure text is fixed, so an
+/// answer that echoes a secret back cannot put it in an error.
+async fn read<Reply: DeserializeOwned>(answer: Response) -> Result<Reply, TailnetError> {
+    let body = read_bytes(answer).await?;
     serde_json::from_slice(&body).map_err(|_| unreadable())
 }
 

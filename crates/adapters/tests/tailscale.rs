@@ -31,6 +31,10 @@ mod cases {
         Normal,
         /// Every call except the token exchange answers this status.
         Status(StatusCode),
+        /// Every call except the token exchange answers 400 with this body.
+        Refuse(Value),
+        /// The token exchange answers 400 with this body.
+        RefuseToken(Value),
         /// Every answer has the right fields with the wrong types, holding the secret.
         Malformed,
         /// Every answer is larger than the client accepts.
@@ -77,10 +81,15 @@ mod cases {
         match (&fake.behavior, authorized(headers)) {
             (_, false) => StatusCode::UNAUTHORIZED.into_response(),
             (Behavior::Status(code), _) => (*code, Json(json!({}))).into_response(),
+            (Behavior::Refuse(body), _) => refusal(body),
             (Behavior::Malformed, _) => Json(wrong).into_response(),
             (Behavior::Oversized, _) => Json(json!({ "key": "k".repeat(2 << 20) })).into_response(),
             _ => Json(answer).into_response(),
         }
+    }
+
+    fn refusal(body: &Value) -> Response {
+        (StatusCode::BAD_REQUEST, Json(body)).into_response()
     }
 
     fn redirect(url: &str) -> Response {
@@ -94,6 +103,7 @@ mod cases {
         let wrong = json!({ "access_token": [CLIENT_SECRET] });
         match (&fake.behavior, valid) {
             (Behavior::Redirect(url), _) => redirect(url),
+            (Behavior::RefuseToken(body), _) => refusal(body),
             (_, false) => StatusCode::UNAUTHORIZED.into_response(),
             (Behavior::Malformed, _) => Json(wrong).into_response(),
             _ => Json(granted).into_response(),
@@ -287,6 +297,88 @@ mod cases {
         assert!(matches!(minted, Err(TailnetError::Rejected(_))));
         assert!(matches!(by_id, Err(TailnetError::Rejected(_))));
         assert!(matches!(named, Err(TailnetError::Rejected(_))));
+    }
+
+    fn refusal_of(body: Value) -> String {
+        let runtime = runtime();
+        let harness = runtime.block_on(harness_with(Behavior::Refuse(body), CLIENT_SECRET));
+        let error = runtime.block_on(harness.api.mint(&app_tags())).unwrap_err();
+        assert!(matches!(error, TailnetError::Rejected(_)));
+        error.to_string()
+    }
+
+    #[test]
+    fn a_refusal_reports_the_message_of_the_api() {
+        let message = "requested tags [tag:aegis-controller] are invalid or not permitted";
+        let shown = refusal_of(json!({ "message": message }));
+        assert!(shown.contains("400 Bad Request"), "{shown}");
+        assert!(shown.contains(message), "{shown}");
+    }
+
+    #[test]
+    fn a_refusal_of_the_token_exchange_reports_the_message_too() {
+        let runtime = runtime();
+        let body = json!({ "message": "invalid client" });
+        let harness = runtime.block_on(harness_with(Behavior::RefuseToken(body), CLIENT_SECRET));
+        let error = runtime.block_on(harness.api.mint(&app_tags())).unwrap_err();
+        assert!(error.to_string().contains("invalid client"), "{error}");
+    }
+
+    #[test]
+    fn a_long_message_is_cut_to_two_hundred_characters() {
+        let shown = refusal_of(json!({ "message": "é".repeat(5000) }));
+        let message = shown
+            .split_once(": ")
+            .unwrap()
+            .1
+            .split_once(": ")
+            .unwrap()
+            .1;
+        assert_eq!(message.chars().count(), 201, "{shown}");
+        assert!(message.ends_with('…'));
+    }
+
+    #[test]
+    fn a_message_that_echoes_the_secret_is_withheld() {
+        let shown = refusal_of(json!({ "message": format!("bad {CLIENT_SECRET} here") }));
+        assert!(!leaks(&shown), "{shown}");
+        assert!(shown.contains("withheld"), "{shown}");
+    }
+
+    #[test]
+    fn a_message_that_holds_a_key_is_withheld() {
+        let shown = refusal_of(json!({ "message": format!("key {MINTED_KEY} was refused") }));
+        assert!(!shown.contains(MINTED_KEY), "{shown}");
+        assert!(shown.contains("withheld"), "{shown}");
+    }
+
+    #[test]
+    fn a_secret_cut_by_the_bound_is_still_withheld() {
+        let padding = "x".repeat(190);
+        let shown = refusal_of(json!({ "message": format!("{padding}{CLIENT_SECRET}") }));
+        assert!(!shown.contains("tskey-"), "{shown}");
+        assert!(shown.contains("withheld"), "{shown}");
+    }
+
+    #[test]
+    fn a_body_without_a_message_keeps_the_status_only() {
+        assert_eq!(
+            refusal_of(json!({ "detail": "x" })),
+            "tailscale refused the request: 400 Bad Request"
+        );
+        assert_eq!(
+            refusal_of(json!({ "message": 7 })),
+            "tailscale refused the request: 400 Bad Request"
+        );
+    }
+
+    #[test]
+    fn control_characters_in_a_message_cannot_forge_a_log_line() {
+        let shown = refusal_of(json!({ "message": "first\nsecond\u{1b}[31m" }));
+        assert!(
+            !shown.contains('\n') && !shown.contains('\u{1b}'),
+            "{shown:?}"
+        );
     }
 
     #[test]

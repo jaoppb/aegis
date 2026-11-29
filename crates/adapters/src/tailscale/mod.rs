@@ -3,6 +3,7 @@
 
 mod client;
 mod credentials;
+mod refusal;
 mod wire;
 
 pub use client::{StackNodes, TailscaleApi};
