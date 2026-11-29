@@ -6,11 +6,14 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- The tailscale sidecar runs kernel networking (`TS_USERSPACE: "false"`) instead of the image's userspace default, so the namespace it shares has a `tailscale0` interface and a node's joined `services` (kernel NFS and SMB) can bind and be reached on the tailnet address; routes-only nodes keep serving HTTPS through Caddy. Every existing sidecar is recreated once on the next deploy, and its Caddy and joined services restart with it (#140, #146)
+
 ## [0.1.0-rc.4] - 2026-11-29
 
 ### Fixed
 
-- The tailscale sidecar runs kernel networking (`TS_USERSPACE: "false"`) instead of the image's userspace default, so the namespace it shares has a `tailscale0` interface and a node's joined `services` (kernel NFS and SMB) can bind and be reached on the tailnet address; routes-only nodes keep serving HTTPS through Caddy. Every existing sidecar is recreated once on the next deploy, and its Caddy and joined services restart with it (#140, #146)
 - The tailscale sidecar's container hostname is its service name, `tailscale-<node>`, instead of the node name, so a node named like the service it routes to (`vaultwarden` routing to `vaultwarden`) no longer resolves that service to the sidecar and answers a redirect loop. `TS_HOSTNAME` still names the tailnet node and the state volume keeps its identity; every existing sidecar is recreated once on the next deploy, and its Caddy and joined services restart with it, while the node and its tailnet device stay the same (#137, #138)
 
 ## [0.1.0-rc.3] - 2026-11-29
