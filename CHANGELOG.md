@@ -6,6 +6,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+## [0.1.0-rc.3] - 2026-11-29
+
 ### Fixed
 
 - A refused Tailscale request reports the API's `message` after the status (for example `400 Bad Request: requested tags [tag:aegis-controller] are invalid or not permitted`), cut to 200 characters, stripped of control characters and replaced whole when it holds a `tskey-` value or the OAuth client secret, instead of the bare status line (#127, #131)
@@ -54,6 +56,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The controller and agent HTTP API is resource-oriented, renamed in place before any release: no path has a verb and the method states the action. The agent's status report is a `PUT` to the status of its host, the controller's status is the `/v1/fleet` resource, and an agent's path host must be the host the caller serves. Every caller-role, host-binding and mint-limit rule is unchanged. `AGENTS.md` gains the rule and `docs/controller.md` lists every route with its statuses (#76, #80)
 - Release tags are protected: the `tags-create` and `tags-immutable` rulesets on `refs/tags/v*` let only the release GitHub App create them and let nobody update or delete them, `release.yml` is only called by `tag-release.yml`, `tag-release.yml` pushes the tag with that App's token, and `just ruleset-check` and `just ruleset-apply` handle every file in `.github/rulesets/` (#49, #52)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.2...HEAD
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.3...HEAD
+[0.1.0-rc.3]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.2...v0.1.0-rc.3
 [0.1.0-rc.2]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.1...v0.1.0-rc.2
 [0.1.0-rc.1]: https://github.com/jaoppb/aegis/releases/tag/v0.1.0-rc.1

@@ -19,7 +19,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aegis"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "aegis-adapters",
  "aegis-api",
@@ -32,7 +32,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-adapters"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "aegis-api",
  "aegis-application",
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-agent"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "aegis-adapters",
  "aegis-api",
@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-api"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -67,7 +67,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-application"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "aegis-domain",
  "tokio",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-architecture-tests"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "arch-lint",
  "proc-macro2",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-controller"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "aegis-adapters",
  "aegis-api",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-domain"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 
 [[package]]
 name = "aho-corasick"
