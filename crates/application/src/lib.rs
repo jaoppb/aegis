@@ -14,6 +14,7 @@ pub mod placement;
 pub mod poll;
 pub mod purge;
 pub mod reconcile;
+pub mod rejoin;
 pub mod removal;
 pub mod render;
 pub mod secrets;
@@ -45,12 +46,13 @@ pub use placement::{Misplaced, check_enrollment, knows_stack, node_count, purges
 pub use poll::Poller;
 pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};
 pub use reconcile::{Reconcile, ReconcileError, ReconcilePorts, Reconciler, Repository};
+pub use rejoin::Rejoin;
 pub use removal::{NodeDeleter, Projects, Purger, Refusal, SafePath, Teardown};
 pub use secrets::{DecryptError, SecretDecryptor, SecretStore, Slot, StoreError};
 pub use sidecar::{
     Caddyfile, Exposure, KEY_VARIABLE, KeyUse, OverrideYaml, PINNED_IMAGES, RenderedSidecar,
     STATE_DIRECTORY, STATE_FILE, STATE_VOLUME, SidecarSpec, TAILSCALE_IMAGE, TaggedNode,
-    is_sidecar_service, is_sidecar_volume, key_variable_of, state_volume_of,
+    is_sidecar_service, is_sidecar_volume, key_variable_of, state_volume_of, tailscale_service_of,
 };
 pub use source::{DirEntry, EntryKind, EntryName, Reason, RepoSource, SourceError};
 pub use tailnet::{

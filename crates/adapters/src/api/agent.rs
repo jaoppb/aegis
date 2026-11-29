@@ -25,18 +25,22 @@ use super::wire::status_report;
 use super::{ApiClient, ControllerDesk};
 use crate::http::BaseUrl;
 use crate::{
-    DecryptingCompose, DockerCompose, DockerProjects, DockerPurger, DockerStateProbe, FsRepo,
-    GitCheckout, SecretPorts, SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck,
-    SopsDecrypt, TailscaleWhois, TmpfsStore,
+    DecryptingCompose, DockerCompose, DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe,
+    FsRepo, GitCheckout, RejoiningCompose, SecretPorts, SerdeStackParser, SidecarCompose,
+    SidecarPorts, SopsCheck, SopsDecrypt, TailscaleWhois, TmpfsStore,
 };
 
 /// The compose runner of the agent: `docker compose` behind the per-host SOPS decryption, with the
-/// tailscale sidecar added to the stacks that expose a service.
-type Compose = SidecarCompose<
-    DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
-    DockerStateProbe,
-    ControllerDesk,
-    TmpfsStore,
+/// tailscale sidecar added to the stacks that expose a service, and the services that share a
+/// sidecar's namespace restarted when the sidecar restarted outside Compose.
+type Compose = RejoiningCompose<
+    SidecarCompose<
+        DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
+        DockerStateProbe,
+        ControllerDesk,
+        TmpfsStore,
+    >,
+    DockerRejoin,
 >;
 
 /// What the agent removes with: it takes removed stacks down and carries out tombstones.
@@ -223,7 +227,8 @@ impl Settings {
             desk,
             TmpfsStore::from_environment(),
         );
-        Ok(SidecarCompose::new(decrypting, ports))
+        let sidecar = SidecarCompose::new(decrypting, ports);
+        Ok(RejoiningCompose::new(sidecar, DockerRejoin::default()))
     }
 
     fn removal(&self) -> Result<Removal, ServeError> {
