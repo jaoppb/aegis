@@ -78,11 +78,12 @@ impl Output {
         }
     }
 
-    /// This output with `notice` on standard error, for a command that completed with a warning.
+    /// This output with `notice` before whatever it already has on standard error, for a command
+    /// that ran with a warning.
     #[must_use]
-    pub fn with_notice(self, notice: impl Into<String>) -> Self {
+    pub fn with_notice(self, notice: &str) -> Self {
         Self {
-            err: notice.into(),
+            err: format!("{notice}{}", self.err),
             ..self
         }
     }
@@ -134,6 +135,13 @@ mod tests {
         let output = Output::said("done").with_notice("careful");
         assert_eq!((output.out(), output.err()), ("done", "careful"));
         assert_eq!(output.exit(), Exit::Clean);
+    }
+
+    #[test]
+    fn a_notice_keeps_the_reason_of_a_failure() {
+        let output = Output::failed("nope\n").with_notice("careful\n");
+        assert_eq!(output.err(), "careful\nnope\n");
+        assert_eq!(output.exit(), Exit::Failed);
     }
 
     #[test]

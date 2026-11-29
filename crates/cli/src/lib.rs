@@ -39,7 +39,7 @@ exit codes: 0 clean, 1 a check found something, 2 the command could not complete
 
 fn bootstrap(flags: &args::Flags) -> Output {
     match bootstrap::image_tag_notice(flags, VERSION) {
-        Ok(Some(notice)) => installed(flags).with_notice(notice),
+        Ok(Some(notice)) => installed(flags).with_notice(&notice),
         Ok(None) => installed(flags),
         Err(failure) => Output::failed(format!("aegis: {failure}\n")),
     }

@@ -126,7 +126,14 @@ fn choice(flags: &Flags, oauth: &OAuthEnvironment) -> Result<ControllerChoice, U
 ///
 /// Returns [`UsageError::ImageTagMismatch`] for another tag without the override.
 pub fn image_tag_notice(flags: &Flags, version: &str) -> Result<Option<String>, UsageError> {
-    let Some(tag) = flags.value("--image-tag").filter(|tag| *tag != version) else {
+    let given = flags.value("--image-tag");
+    if flags.has("--allow-image-tag-mismatch") && given.is_none() {
+        return Err(UsageError::Needs {
+            flag: "--allow-image-tag-mismatch",
+            other: "--image-tag",
+        });
+    }
+    let Some(tag) = given.filter(|tag| *tag != version) else {
         return Ok(None);
     };
     if flags.has("--allow-image-tag-mismatch") {
@@ -358,6 +365,19 @@ mod tests {
         let notice = image_tag_notice(&flags(&line), "0.1.0-rc.5").unwrap();
         let text = notice.unwrap();
         assert!(text.starts_with("aegis: warning:") && text.contains("9.9.9"));
+    }
+
+    #[test]
+    fn the_override_needs_an_image_tag() {
+        let line = format!("{REQUIRED} --allow-image-tag-mismatch");
+        let error = image_tag_notice(&flags(&line), "0.1.0-rc.5").unwrap_err();
+        assert_eq!(
+            error,
+            UsageError::Needs {
+                flag: "--allow-image-tag-mismatch",
+                other: "--image-tag"
+            }
+        );
     }
 
     #[test]
