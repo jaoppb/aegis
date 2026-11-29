@@ -149,7 +149,11 @@ For each node the agent adds a compose override (merged after the stack's own `c
   }
   ```
 
-- for each service of `join`, `network_mode: service:tailscale-<hostname>` and `depends_on` the sidecar.
+- for each service of `join`, `network_mode: service:tailscale-<hostname>` and `depends_on` the sidecar with `restart: true`, so Compose restarts the service when it restarts the sidecar (Caddy has the same); `restart` under `depends_on` needs Docker Compose 2.17 or later.
+
+### A sidecar that restarts outside Compose
+
+A container that shares a sidecar's network namespace keeps the namespace the sidecar had when it started. When the sidecar restarts outside Compose (a crash that its `restart: unless-stopped` policy recovers, or a `docker restart`), it gets a new namespace and the containers that joined the old one stay "running" with no `tailscale0` and no listeners. `restart: true` does not cover this, and a later `docker compose up -d` leaves those containers alone. So after every deploy of a stack with nodes, the agent finds the running containers of the stack's project whose network mode names the running sidecar (`container:<sidecar id>`) and that started before the sidecar's latest start, and restarts only those. It never touches a container that does not join an Aegis sidecar of that project, and a repair that fails fails the stack's deploy with the node's name. The repair runs on each reconcile, so a recovery takes at most one poll interval. A sidecar that keeps crashing makes the agent restart its services on every reconcile.
 
 `aegis diff` shows the override of every node.
 

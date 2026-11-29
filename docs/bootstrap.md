@@ -91,6 +91,12 @@ the agent or controller that shares its network. The node keeps its identity thr
 `up` fails after a key was minted, that unused single-use key stays valid until it expires, and the rerun
 mints another.
 
+The agent and controller share their own sidecar's network namespace, so the agent cannot repair them
+when that sidecar restarts outside Compose (a crash, or `docker restart`): they stay running with no
+network until restarted. Until [#147](https://github.com/jaoppb/aegis/issues/147) makes them recover,
+run `docker restart` on both, then `aegis sync`. The services of a stack's own tailnet nodes are not
+affected: the agent restarts those itself (`docs/exposure.md`).
+
 ## Secrets
 
 The controller's long-lived OAuth credentials are written to `aegis/controller/controller.env`, encrypted

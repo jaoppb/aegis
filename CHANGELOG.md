@@ -8,6 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
+- A sidecar restarted outside Compose (a crash or `docker restart`) no longer leaves the services that share its network on a dead namespace: Caddy and every joined service `depends_on` the sidecar with `restart: true`, and after each deploy the agent restarts the containers of the stack's project that joined a sidecar before its latest start, and only those. The bootstrap agent and controller are not covered, see #147. (#141, #149)
 - The tailscale sidecar runs kernel networking (`TS_USERSPACE: "false"`) instead of the image's userspace default, so the namespace it shares has a `tailscale0` interface and a node's joined `services` (kernel NFS and SMB) can bind and be reached on the tailnet address; routes-only nodes keep serving HTTPS through Caddy. Every existing sidecar is recreated once on the next deploy, and its Caddy and joined services restart with it (#140, #146)
 
 ## [0.1.0-rc.4] - 2026-11-29

@@ -217,7 +217,7 @@ fn every_service_of_a_node_joins_the_network_namespace_of_its_sidecar() {
     let yaml = yaml.compose().as_str();
     let joins = |name: &&str| {
         let joined = format!(
-            "  {name}:\n    network_mode: service:tailscale-sharefile\n    depends_on:\n      - tailscale-sharefile\n"
+            "  {name}:\n    network_mode: service:tailscale-sharefile\n    depends_on:\n      tailscale-sharefile:\n        condition: service_started\n        restart: true\n"
         );
         yaml.contains(&joined)
     };
@@ -328,4 +328,12 @@ fn the_sidecar_of_a_node_with_only_routes_runs_kernel_networking() {
     let yaml = spec(&web("vaultwarden")).render(KeyUse::Reused);
     let yaml = yaml.compose().as_str();
     assert!(yaml.contains("      TS_USERSPACE: \"false\"\n"), "{yaml}");
+}
+
+#[test]
+fn caddy_follows_a_restart_of_its_sidecar() {
+    let yaml = spec(&web("vaultwarden")).render(KeyUse::Reused);
+    let yaml = yaml.compose().as_str();
+    let follows = "    depends_on:\n      tailscale-vaultwarden:\n        condition: service_started\n        restart: true\n";
+    assert!(yaml.contains(follows), "{yaml}");
 }

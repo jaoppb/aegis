@@ -348,13 +348,17 @@ fn caddyfile_of(address: &str, routes: &Routes) -> Option<Caddyfile> {
     Some(Caddyfile(format!("{address} {{\n{blocks}{fallback}}}\n")))
 }
 
-/// A service that joins the network namespace of the sidecar `sidecar`.
+/// A service that joins the network namespace of the sidecar `sidecar`. `restart: true` makes
+/// Compose restart it when Compose restarts the sidecar; a sidecar restarted outside Compose is
+/// the [`Rejoin`](crate::Rejoin) port's business.
 fn joined_service(service: &ServiceName, sidecar: &str) -> String {
     format!(
         "  {service}:
     network_mode: service:{sidecar}
     depends_on:
-      - {sidecar}
+      {sidecar}:
+        condition: service_started
+        restart: true
 "
     )
 }
@@ -449,7 +453,9 @@ fn caddy_service(node: &NodeLabel) -> String {
     restart: unless-stopped
     network_mode: service:{sidecar}
     depends_on:
-      - {sidecar}
+      {sidecar}:
+        condition: service_started
+        restart: true
     volumes:
       - {}:{SOCKET_DIRECTORY}:ro
     configs:
