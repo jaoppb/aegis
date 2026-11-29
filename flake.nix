@@ -90,8 +90,15 @@
           inherit name;
           tag = workspaceVersion;
           contents = [ binary pkgs.cacert ] ++ runtimeClis pkgs;
-          # sops and compose write temporary files.
-          extraCommands = "mkdir -m 1777 tmp; mkdir -p -m 0700 var/lib/aegis/home";
+          # sops and compose write temporary files. OpenSSH looks its own uid up before anything
+          # else, so the image needs a user database: root, with the HOME the daemons run in.
+          extraCommands = ''
+            mkdir -m 1777 tmp
+            mkdir -p -m 0700 var/lib/aegis/home
+            mkdir -p etc
+            echo 'root:x:0:0:root:/var/lib/aegis/home:/sbin/nologin' > etc/passwd
+            echo 'root:x:0:' > etc/group
+          '';
           config = {
             Entrypoint = [ "/bin/${name}" ];
             Env = [

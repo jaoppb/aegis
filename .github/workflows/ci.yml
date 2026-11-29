@@ -101,6 +101,10 @@ jobs:
       - name: Build the musl binaries and the images
         run: nix develop --command just build-release
 
+      # The images are already in the Nix store from the step above, so this only loads them.
+      - name: Run ssh inside the images
+        run: nix develop --command just images-ssh-check
+
   issues-check:
     name: Audit Issue Workflow Rules
     runs-on: ubuntu-latest

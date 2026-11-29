@@ -73,6 +73,10 @@ actions-check:
 images-check:
     cargo nextest run -p aegis-adapters --test pinned_images --run-ignored only
 
+# Fail when ssh cannot run inside the controller or agent image (builds and loads both: needs nix and a Docker daemon; after `build-release` the builds are cache hits).
+images-ssh-check:
+    cargo nextest run -p aegis-adapters --test image_ssh --run-ignored only
+
 # Run every check: `check-offline` plus the audits that need network.
 check: check-offline actions-check deny-advisories images-check
 
