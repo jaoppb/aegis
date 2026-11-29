@@ -455,7 +455,10 @@ mod cases {
     #[test]
     fn an_oversized_refusal_keeps_the_status_only() {
         assert_eq!(
-            text_refusal_of("x".repeat(2 << 20)),
+            text_refusal_of(format!(
+                r#"{{"message":"visible","pad":"{}"}}"#,
+                "x".repeat(2 << 20)
+            )),
             "tailscale refused the request: 400 Bad Request"
         );
     }

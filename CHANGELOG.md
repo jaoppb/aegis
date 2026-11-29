@@ -8,7 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
-- A refused Tailscale request reports the API's `message` after the status (for example `400 Bad Request: requested tags [tag:aegis-controller] are invalid or not permitted`), cut to 200 characters, stripped of control characters and replaced whole when it holds a `tskey-` value or the OAuth client secret, instead of the bare status line (#127, #PR)
+- A refused Tailscale request reports the API's `message` after the status (for example `400 Bad Request: requested tags [tag:aegis-controller] are invalid or not permitted`), cut to 200 characters, stripped of control characters and replaced whole when it holds a `tskey-` value or the OAuth client secret, instead of the bare status line (#127, #131)
 - The controller and agent images carry a user database (root, home `/var/lib/aegis/home`), so `ssh` and git over ssh work inside them instead of failing with `No user exists for uid 0`; the new `just images-ssh-check` (run by CI after the release build) fails when ssh cannot run in either image. `aegis bootstrap` gains `--ssh-key-dir`, which mounts a deploy key directory read-only into the agent and controller, and `--operators`, which sets `AEGIS_OPERATORS`, so a private repository needs no hand edit of the rendered files (#125, #128)
 
 ## [0.1.0-rc.2] - 2026-11-28

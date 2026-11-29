@@ -27,7 +27,7 @@ impl<'secret> Refusal<'secret> {
     }
 
     /// The status, then the `message` of the answer `body` when it has one. The message is
-    /// replaced whole when it holds a secret, and is cut and cleaned of control characters.
+    /// replaced whole when it holds a secret, and is cut and cleaned of unprintable characters.
     pub(super) fn reason(&self, body: &[u8]) -> Reason {
         let reply = serde_json::from_slice::<ErrorReply>(body).ok();
         reply.and_then(ErrorReply::into_message).map_or_else(
@@ -47,8 +47,8 @@ impl<'secret> Refusal<'secret> {
     }
 }
 
-/// `message` cut to the limit, with an ellipsis when it was cut, and each other character
-/// than a printable one turned into a space.
+/// `message` cut to the limit, with an ellipsis when it was cut, and each unprintable
+/// character turned into a space.
 fn bounded(message: &str) -> String {
     let cut = message.chars().nth(MAX_MESSAGE_CHARS).is_some();
     let kept = message.chars().take(MAX_MESSAGE_CHARS).map(printable);
