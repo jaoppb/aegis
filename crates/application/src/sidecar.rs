@@ -318,7 +318,7 @@ impl SidecarSpec {
         format!(
             "  {service}:
     image: {TAILSCALE_IMAGE}
-    hostname: {node}
+    hostname: {service}
     restart: unless-stopped
     environment:
       TS_HOSTNAME: {node}

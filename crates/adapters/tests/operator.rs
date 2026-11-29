@@ -201,7 +201,7 @@ fn a_stack_that_exposes_a_service_shows_its_override_without_a_key() {
         done.text()
             .contains("TS_AUTHKEY: \"${AEGIS_TS_AUTHKEY_WEB}\"")
     );
-    assert!(done.text().contains("hostname: web"));
+    assert!(done.text().contains("hostname: tailscale-web"));
 }
 
 #[test]
