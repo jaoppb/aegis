@@ -381,7 +381,8 @@ mod cases {
     fn an_ssh_key_directory_cannot_break_the_volume_mapping() {
         let (files, runner) = (Files::default(), Runner::default());
         let plan = ssh_plan("/var/lib/aegis/a:b", ControllerChoice::Skip);
-        assert!(run_plan(&files, &runner, &plan).is_err());
+        let error = run_plan(&files, &runner, &plan).unwrap_err();
+        assert!(matches!(error, BootstrapError::Invalid(_)), "{error}");
         assert!(files.paths().is_empty());
     }
 
@@ -398,6 +399,15 @@ mod cases {
                 .text_of("aegis/agent/compose.yaml")
                 .contains("AEGIS_OPERATORS")
         );
+    }
+
+    #[test]
+    fn an_empty_operator_list_sets_nothing() {
+        let (files, runner) = (Files::default(), Runner::default());
+        let choice = operators(" , ");
+        run(&files, &runner, Scenario::new(Some(AUTH_KEY), choice));
+        let controller = files.text_of("aegis/controller/compose.yaml");
+        assert!(!controller.contains("AEGIS_OPERATORS"), "{controller}");
     }
 
     #[test]

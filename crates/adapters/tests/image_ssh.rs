@@ -37,19 +37,25 @@ fn ssh_in(package: &str) -> Result<(), String> {
 
 /// Builds the image, streams it into the Docker daemon and returns its `name:tag`.
 fn load(package: &str) -> Result<String, String> {
-    let built = run(Command::new("nix").args([
-        "build",
-        &format!(".#{package}"),
-        "--no-link",
-        "--print-out-paths",
-    ]))?;
-    let stream = Command::new(built.trim())
+    let built = run(Command::new("nix")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .args([
+            "build",
+            &format!(".#{package}"),
+            "--no-link",
+            "--print-out-paths",
+        ]))?;
+    let mut stream = Command::new(built.trim())
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|error| format!("cannot stream the image: {error}"))?;
-    let loaded = run(Command::new("docker")
-        .arg("load")
-        .stdin(stream.stdout.ok_or("no image stream")?))?;
+    let pipe = stream.stdout.take().ok_or("no image stream")?;
+    let loaded = run(Command::new("docker").arg("load").stdin(pipe));
+    let streamed = stream.wait().map_err(|error| error.to_string())?;
+    let loaded = loaded?;
+    if !streamed.success() {
+        return Err(format!("the image stream failed: {streamed}"));
+    }
     let (_, reference) = loaded
         .trim()
         .rsplit_once("Loaded image: ")

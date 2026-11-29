@@ -79,7 +79,7 @@ const AGENT: &str = r#"  agent:
       - "@@CHECKOUT@@:@@CHECKOUT@@"
       - "@@KEY@@:@@KEY_IN_CONTAINER@@:ro"
       - "@@RUNTIME@@:@@RUNTIME@@"
-      - "socket:/var/run/tailscale"
+      - "socket:/var/run/tailscale"@@SSH_MOUNT@@
 "#;
 
 const CONTROLLER: &str = r#"  controller:
@@ -98,7 +98,7 @@ const CONTROLLER: &str = r#"  controller:
       AEGIS_WORKDIR: "@@WORKDIR@@"
       AEGIS_AGENTS: "@@AGENTS@@"@@OPERATORS@@
     volumes:
-      - "socket:/var/run/tailscale"
+      - "socket:/var/run/tailscale"@@SSH_MOUNT@@
 "#;
 
 /// Where the containers that fetch the repository find the ssh keys: `HOME` is
@@ -240,6 +240,11 @@ impl Template {
     fn with(self, name: &str, value: &str) -> Self {
         Self(self.0.replace(&format!("@@{name}@@"), &escaped(value)))
     }
+
+    /// Fill `name` with a `fragment` that is already valid YAML (and escaped), possibly empty.
+    fn with_fragment(self, name: &str, fragment: &str) -> Self {
+        Self(self.0.replace(&format!("@@{name}@@"), fragment))
+    }
 }
 
 /// A host path that Compose's short volume syntax cannot misread.
@@ -253,7 +258,8 @@ fn mountable(path: &HostPath) -> Result<&str, ValueError> {
     })
 }
 
-/// The mount of the ssh key directory, as a last item of a `volumes:` list, or nothing.
+/// The mount of the ssh key directory, as an item of a `volumes:` list preceded by a newline, or
+/// nothing.
 fn ssh_mount(sources: &Sources) -> Result<String, ValueError> {
     let Some(directory) = sources.ssh_key_dir() else {
         return Ok(String::new());
@@ -316,8 +322,9 @@ fn agent_text(plan: &BootstrapPlan, key: &HostKey) -> Result<String, ValueError>
         .with("RESERVED", reserved)
         .with("KEY", mountable(key.path())?)
         .with("KEY_IN_CONTAINER", KEY_IN_CONTAINER)
-        .with("RUNTIME", RUNTIME_DIRECTORY);
-    Ok(format!("{}{}", filled.0, ssh_mount(sources)?))
+        .with("RUNTIME", RUNTIME_DIRECTORY)
+        .with_fragment("SSH_MOUNT", &ssh_mount(sources)?);
+    Ok(filled.0)
 }
 
 fn agent_document(
@@ -354,10 +361,10 @@ fn controller_document(
         .with("REPO", plan.sources().repo().as_str())
         .with("WORKDIR", CONTROLLER_WORKDIR)
         .with("AGENTS", &agents_of(plan, setup)?)
-        .with("LISTEN", LISTEN);
-    // The line is already escaped, so it does not go through `Template::with`.
-    let text = filled.0.replace("@@OPERATORS@@", &operators_line(setup));
-    let text = format!("{text}{}", ssh_mount(plan.sources())?);
+        .with("LISTEN", LISTEN)
+        .with_fragment("OPERATORS", &operators_line(setup))
+        .with_fragment("SSH_MOUNT", &ssh_mount(plan.sources())?);
+    let text = filled.0;
     let head = format!("services:\n{}{}", sidecar(node), text);
     Ok(format!("{head}{}", volumes()))
 }

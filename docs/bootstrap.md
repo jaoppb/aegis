@@ -18,7 +18,7 @@ HTTPS URL, or an SSH remote together with `--ssh-key-dir`. For a private reposit
 host that holds a read-only deploy key, a `known_hosts` with the remote's host key and an ssh `config` that names
 the key (`IdentityFile /var/lib/aegis/home/.ssh/<key>`), and pass it as `--ssh-key-dir`: bootstrap mounts it
 read-only as `/var/lib/aegis/home/.ssh` (the `.ssh` of `HOME` in the images) in the agent and, with
-`--with-controller`, the controller, so no file needs a hand edit. The mount is read-only, so ssh cannot add a
+`--with-controller`, the controller, so no file needs a hand edit. The containers run as root, and ssh refuses a `config` or key that another user owns or that others can write: `chown -R root:root` the directory, `chmod 600` the key and `chmod 644` or stricter the `config`. The user database has no usable shell, so `ProxyCommand` and `LocalCommand` in that `config` do not work. The mount is read-only, so ssh cannot add a
 host to `known_hosts` itself: the file must already list the remote. Other mounts (an SSH agent socket, a
 credential helper) are still yours to add to the compose files and commit. A URL with credentials in it (`https://token@host/...`) is refused.
 
@@ -50,8 +50,8 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
 | `--with-controller` | Also install the controller on this host. | agent only |
 | `--agents` | With `--with-controller`: the agents of other hosts, comma-separated `host=url` pairs (`AEGIS_AGENTS` of the controller). The agent installed here is always listed first, at `http://<host>-aegis-agent:7480`. No credentials in a URL. | this host only |
 | `--enroll-tags` | With `--with-controller`: the ACL tags a stack's node may carry, comma-separated (`AEGIS_ENROLL_TAGS` of the controller). Never an Aegis role tag. | required with the controller |
-| `--operators` | With `--with-controller`: the Tailscale logins, comma-separated, of the people who may use `aegis status`, `diff` and `sync` (`AEGIS_OPERATORS` of the controller, see [controller.md](controller.md)), such as `ada@example.com`. | nobody |
-| `--ssh-key-dir` | A host directory holding the deploy key, `known_hosts` and ssh `config`, mounted read-only as `/var/lib/aegis/home/.ssh` in the agent and the controller. Absolute path. | no mount |
+| `--operators` | With `--with-controller`: the Tailscale logins, comma-separated, of the people who may use `aegis status`, `diff` and `sync` (`AEGIS_OPERATORS` of the controller, see [controller.md](controller.md)), such as `ada@example.com`. Needs `--with-controller`; the same login rules as `AEGIS_OPERATORS`; written in plaintext to the rendered compose file (a login is not a secret). | nobody |
+| `--ssh-key-dir` | A host directory holding the deploy key, `known_hosts` and ssh `config`, mounted read-only as `/var/lib/aegis/home/.ssh` in the agent and, with `--with-controller`, the controller. Absolute path. | no mount |
 | `--checkout` | Where the repository is cloned (`AEGIS_CHECKOUT` of the agent). | `/var/lib/aegis/repo` |
 | `--stacks` | Where the `aegis/` stack files are rendered. | `/var/lib/aegis/stacks` |
 | `--image-tag` | The tag of the `ghcr.io/jaoppb/aegis-agent` and `aegis-controller` images. | the version of `aegis` |
@@ -122,7 +122,7 @@ agent redeploys the committed files, which still name the old tag. The `aegis/co
 the variables the controller requires to start (`docs/controller.md`): `AEGIS_TS_CLIENT_ID` and
 `AEGIS_TS_CLIENT_SECRET` (the encrypted `controller.env`), `AEGIS_ENROLL_TAGS` (from `--enroll-tags`),
 `AEGIS_REPO_URL` (from `--repo`), `AEGIS_WORKDIR` (a disposable checkout inside the container, empty on
-every new container) and `AEGIS_LISTEN`, plus `AEGIS_AGENTS` so it tells the agents to reconcile. The
+every new container) and `AEGIS_LISTEN`, plus `AEGIS_AGENTS` so it tells the agents to reconcile, and `AEGIS_OPERATORS` (from `--operators`, when given). With `--ssh-key-dir`, the agent and the controller also mount that directory read-only as `/var/lib/aegis/home/.ssh`. The
 branch (`main`) and the poll interval (60 seconds) keep the controller's defaults.
 
 To move existing hand-written Compose stacks into the repository, see [migrating-from-compose.md](migrating-from-compose.md).
