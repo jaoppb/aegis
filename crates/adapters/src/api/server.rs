@@ -7,9 +7,10 @@ use std::env::VarError;
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use aegis_api::version_1::{HEALTH_PATH, Health, Role};
-use aegis_application::{AccessError, Admit, Authorizer, PeerAddress, WhoIs};
+use aegis_application::{AccessError, Admit, Authorizer, LinkWatch, PeerAddress, WhoIs};
 use aegis_domain::{AegisRole, Logins, PeerIdentity, ValueError};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
@@ -48,6 +49,11 @@ pub enum ServeError {
     /// The required ACL tag is not valid.
     #[error("invalid ACL tag: {0}")]
     Tag(#[from] ValueError),
+    /// The tailnet interface of the sidecar this process shares is gone: the sidecar restarted.
+    #[error(
+        "the tailnet interface is gone, so the sidecar restarted: exiting to rejoin its namespace"
+    )]
+    LinkLost,
     /// Decrypted files left by an earlier run could not be removed.
     #[error("cannot remove stale decrypted files: {0}")]
     Sweep(aegis_application::StoreError),
@@ -83,6 +89,17 @@ impl FromStr for ListenAddress {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         text.parse().map(Self)
     }
+}
+
+/// How often a process looks for the tailnet interface of its sidecar.
+const LINK_PERIOD: Duration = Duration::from_secs(5);
+
+/// Resolve with [`ServeError::LinkLost`] once the namespace of this process lost its tailnet
+/// interface, which only a restart of the process on the sidecar's new namespace repairs.
+pub(super) async fn tailnet_lost() -> ServeError {
+    let watch = LinkWatch::new(crate::SysfsLink::default());
+    crate::until_lost(watch, LINK_PERIOD).await;
+    ServeError::LinkLost
 }
 
 const fn role_of(role: Role) -> AegisRole {

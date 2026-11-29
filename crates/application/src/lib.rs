@@ -6,6 +6,7 @@ pub mod bootstrap;
 pub mod deploy;
 pub mod enroll;
 pub mod fleet;
+pub mod link;
 pub mod loader;
 pub mod mint_limit;
 pub mod outcome;
@@ -38,6 +39,7 @@ pub use enroll::{
     Enroller, EnrollmentRequest, Grant, SidecarEnroller, SidecarIdentity, StateProbe, TailnetNames,
 };
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order};
+pub use link::{LinkWatch, Presence, TailnetLink};
 pub use loader::load_desired_state;
 pub use mint_limit::{Allowance, Exceeded, MintLimiter, MintLimits, Minting, Scope};
 pub use outcome::Outcome;

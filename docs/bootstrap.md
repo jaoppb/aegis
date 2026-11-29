@@ -122,6 +122,24 @@ a re-pushed tag runs on the host.
 
 ## Limits
 
+**The sidecar restarting.** The agent and the controller share the namespace of their own tailscale sidecar
+(`network_mode: service:tailscale`). When that sidecar restarts outside Compose (a crash, `docker restart`),
+Docker gives it a new namespace and leaves them on the dead one, which Docker never restarts for them. Each
+of them therefore looks every 5 seconds for the `tailscale0` interface in its own namespace and, once it has
+seen it and it is gone, exits with `the tailnet interface is gone, so the sidecar restarted`; the
+`restart: unless-stopped` policy then starts it again on the sidecar's new namespace, so no manual restart is
+needed (a few seconds without serving, while it restarts). A namespace that never had `tailscale0` (userspace
+networking) is never watched. The stacks' own joined services are restarted by the agent's reconcile (#141).
+On a host running an image older than this watchdog, recover with `docker restart` of the `agent` and
+`controller` containers after the sidecar is healthy.
+
+**Why the sidecars restarted on jao-server (#147).** The `aegis/agent` and `aegis/controller` sidecars showed a
+restart count of 11 with exit code 0, 11 minutes after the first start: the container's `tailscale up` timed
+out ("context deadline exceeded", 60 seconds each) while the host could not yet reach the Tailscale control
+plane (DERP lookups failed with "network is unreachable"), the container stopped `tailscaled` and exited, and
+the restart policy retried until the network was up. Every one of those restarts gave the sidecar a new
+namespace, which left the agent and the controller started on the first one without a network.
+
 The agent also reconciles its own `aegis/agent` stack once it is committed. If that stack changes (a new
 image tag), the agent recreates itself in the middle of a reconcile; the first reconcile of the committed
 `aegis/agent` does the same once, as described above. The safe handoff is #26 (v0.2.0).
