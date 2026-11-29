@@ -2,7 +2,7 @@
 //! `docker` that records how it was run, and the rendered stacks checked by the real validator.
 
 use std::future::{Future, ready};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -10,7 +10,7 @@ use aegis_adapters::bootstrap::{ComposeStacks, Layout, LocalHost, SopsEncrypt};
 use aegis_adapters::{FsRepo, SerdeStackParser, SopsCheck};
 use aegis_application::{
     AuthKey, Bootstrap, BootstrapError, BootstrapPlan, ControllerChoice, ControllerSetup,
-    ControllerUrl, Existing, FileText, HostFiles, HostKey, HostSide, ImageTag, NodeKeys,
+    ControllerUrl, Existing, FileText, HostFiles, HostKey, HostSide, ImageTag, NodeKeys, OwnerId,
     RenderedFile, RepoUrl, SecretEncryptor, Sources, StackRunner, Written, load_desired_state,
     validate_desired_state,
 };
@@ -155,6 +155,19 @@ mod files {
     }
 
     #[test]
+    fn the_owner_of_an_existing_checkout_is_its_uid_and_a_missing_one_has_none() {
+        let root = scratch("owner");
+        let host = host_in(&root);
+        assert_eq!(block_on(host.checkout_owner()).unwrap(), None);
+        block_on(tokio::fs::create_dir_all(root.join("repo"))).unwrap();
+        let expected = block_on(tokio::fs::metadata(root.join("repo")))
+            .unwrap()
+            .uid();
+        let owner = block_on(host.checkout_owner()).unwrap();
+        assert_eq!(owner, Some(OwnerId::new(expected)));
+    }
+
+    #[test]
     fn a_failing_clone_names_git_and_not_the_url() {
         let root = scratch("badclone");
         let host = host_in(&root);
@@ -294,6 +307,12 @@ struct Disk {
 impl HostFiles for Disk {
     fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send {
         ready(Ok(self.key.clone()))
+    }
+
+    fn checkout_owner(
+        &self,
+    ) -> impl Future<Output = Result<Option<OwnerId>, BootstrapError>> + Send {
+        self.host.checkout_owner()
     }
 
     fn ensure_checkout(

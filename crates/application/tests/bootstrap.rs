@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use aegis_application::{
     AegisNodes, AgeRecipient, AgentEndpoints, AuthKey, Bootstrap, BootstrapError, BootstrapPlan,
     ControllerChoice, ControllerSetup, ControllerUrl, Enrollment, Existing, FileText, HostFiles,
-    HostKey, HostSide, ImageTag, KeyMinter, NodeKeys, Reason, RenderedFile, RepoUrl,
+    HostKey, HostSide, ImageTag, KeyMinter, NodeKeys, OwnerId, Reason, RenderedFile, RepoUrl,
     SecretEncryptor, Sources, StackRunner, StateProbe, StateVolume, TailnetError, Written,
 };
 use aegis_domain::{
@@ -29,6 +29,7 @@ struct Files {
     existing: Mutex<Vec<Existing>>,
     outcome: Option<Written>,
     checkout_error: Option<BootstrapError>,
+    owner: Option<u32>,
 }
 
 #[cfg(test)]
@@ -60,6 +61,12 @@ impl HostFiles for &Files {
             HostPath::new("/root/.config/sops/age/keys.txt").unwrap(),
         );
         ready(Ok(key))
+    }
+
+    fn checkout_owner(
+        &self,
+    ) -> impl Future<Output = Result<Option<OwnerId>, BootstrapError>> + Send {
+        ready(Ok(self.owner.map(OwnerId::new)))
     }
 
     fn ensure_checkout(
@@ -524,6 +531,33 @@ mod cases {
         assert_eq!(result.unwrap_err(), failure);
         assert!(files.paths().is_empty());
         assert!(runner.started.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_checkout_owned_by_another_user_is_refused_before_anything_is_written() {
+        let files = Files {
+            owner: Some(1000),
+            ..Files::default()
+        };
+        let runner = Runner::default();
+        let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("uid 1000"), "{message}");
+        assert!(message.contains("uid 0"), "{message}");
+        assert!(message.contains("chown"), "{message}");
+        assert!(files.paths().is_empty());
+        assert!(runner.started.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_checkout_owned_by_the_agent_user_is_accepted() {
+        let files = Files {
+            owner: Some(0),
+            ..Files::default()
+        };
+        let runner = Runner::default();
+        let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
+        assert!(result.is_ok());
     }
 
     #[test]

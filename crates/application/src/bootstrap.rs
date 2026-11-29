@@ -12,6 +12,7 @@ use aegis_domain::{
 };
 
 use crate::enroll::StateProbe;
+use crate::owner::OwnerId;
 use crate::render::{self, Content, PlannedFile, RenderedStack, Stacks};
 use crate::sidecar::STATE_VOLUME;
 use crate::source::Reason;
@@ -565,6 +566,9 @@ impl Written {
     }
 }
 
+/// The user the rendered agent runs as: the images set none, so it is root.
+const AGENT_USER: OwnerId = OwnerId::new(0);
+
 /// A step of the bootstrap failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BootstrapError {
@@ -574,6 +578,8 @@ pub enum BootstrapError {
     AgeKey(Reason),
     /// The repository could not be cloned or updated.
     Checkout(Reason),
+    /// The checkout belongs to a user other than the one the rendered agent runs as.
+    CheckoutOwner(OwnerId, HostPath),
     /// A stack file could not be written.
     Write(Reason),
     /// The OAuth credentials could not be encrypted.
@@ -592,6 +598,12 @@ impl fmt::Display for BootstrapError {
             Self::Invalid(error) => write!(formatter, "invalid value: {error}"),
             Self::AgeKey(reason) => write!(formatter, "age key: {reason}"),
             Self::Checkout(reason) => write!(formatter, "checkout: {reason}"),
+            Self::CheckoutOwner(owner, path) => write!(
+                formatter,
+                "checkout: {path} is owned by {owner} but the agent runs as {AGENT_USER}, so git \
+                 would refuse it as dubious ownership; run `chown -R 0:0 {path}` or \
+                 bootstrap as that user",
+            ),
             Self::Write(reason) => write!(formatter, "writing a stack file: {reason}"),
             Self::Encrypt(reason) => write!(formatter, "encrypting the credentials: {reason}"),
             Self::State(reason) => write!(formatter, "reading the sidecar state: {reason}"),
@@ -617,6 +629,15 @@ pub trait HostFiles {
     ///
     /// Returns [`BootstrapError::AgeKey`] when the key cannot be read or generated.
     fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send;
+
+    /// The user that owns the checkout, or none when it does not exist yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BootstrapError::Checkout`] when the checkout cannot be inspected.
+    fn checkout_owner(
+        &self,
+    ) -> impl Future<Output = Result<Option<OwnerId>, BootstrapError>> + Send;
 
     /// Clone the repository, or fetch it when it is already cloned. The checkout is read-only:
     /// nothing is ever pushed.
@@ -888,6 +909,7 @@ where
     /// Returns the [`BootstrapError`] of the first step that fails.
     pub async fn run(&self, plan: &BootstrapPlan) -> Result<BootstrapReport, BootstrapError> {
         let key = self.host.files.ensure_age_key().await?;
+        self.check_owner(plan).await?;
         self.host
             .files
             .ensure_checkout(plan.sources().repo())
@@ -895,6 +917,17 @@ where
         let stacks = render::stacks(plan, &key)?;
         let outcomes = install_all(self, stacks, &key).await?;
         Ok(BootstrapReport::new(key.recipient().clone(), outcomes))
+    }
+
+    /// Refuse an existing checkout the rendered agent could not use.
+    async fn check_owner(&self, plan: &BootstrapPlan) -> Result<(), BootstrapError> {
+        match self.host.files.checkout_owner().await? {
+            Some(owner) if owner != AGENT_USER => Err(BootstrapError::CheckoutOwner(
+                owner,
+                plan.sources().checkout().clone(),
+            )),
+            _ => Ok(()),
+        }
     }
 
     async fn install(

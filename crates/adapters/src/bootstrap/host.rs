@@ -1,12 +1,13 @@
 //! The host's own files for bootstrap: the age key made by `age-keygen`, the read-only git
 //! checkout and the stack files below the bootstrap directory.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aegis_application::{
-    AgeRecipient, BootstrapError, Existing, FileText, HostFiles, HostKey, Reason, RenderedFile,
-    RepoUrl, Written,
+    AgeRecipient, BootstrapError, Existing, FileText, HostFiles, HostKey, OwnerId, Reason,
+    RenderedFile, RepoUrl, Written,
 };
 use aegis_domain::HostPath;
 use tokio::io::AsyncWriteExt;
@@ -149,6 +150,14 @@ async fn checkout(repo: &RepoUrl, directory: &Path) -> Result<(), Reason> {
     cli::succeeded(&output, "git")
 }
 
+async fn owner_of(directory: &Path) -> Result<Option<OwnerId>, Reason> {
+    match tokio::fs::metadata(directory).await {
+        Ok(metadata) => Ok(Some(OwnerId::new(metadata.uid()))),
+        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(failure) => Err(Reason::new(&failure.kind())),
+    }
+}
+
 async fn current(path: &Path) -> Result<Option<String>, Reason> {
     match tokio::fs::read_to_string(path).await {
         Ok(text) => Ok(Some(text)),
@@ -194,6 +203,11 @@ impl HostFiles for LocalHost {
         let recipient = recipient_of(path).await.map_err(BootstrapError::AgeKey)?;
         let location = HostPath::new(path.to_string_lossy())?;
         Ok(HostKey::new(recipient, location))
+    }
+
+    async fn checkout_owner(&self) -> Result<Option<OwnerId>, BootstrapError> {
+        let owner = owner_of(&self.layout.checkout).await;
+        owner.map_err(BootstrapError::Checkout)
     }
 
     async fn ensure_checkout(&self, repo: &RepoUrl) -> Result<(), BootstrapError> {
