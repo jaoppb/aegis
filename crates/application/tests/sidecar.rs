@@ -188,11 +188,23 @@ fn a_node_with_only_services_runs_no_caddy_and_has_no_caddyfile() {
 }
 
 #[test]
+fn a_node_named_like_its_routed_service_does_not_take_the_service_name_as_hostname() {
+    let yaml = spec(&web("vaultwarden")).render(KeyUse::Reused);
+    let yaml = yaml.compose().as_str();
+    assert!(yaml.contains("TS_HOSTNAME: vaultwarden\n"), "{yaml}");
+    assert!(
+        yaml.contains("    hostname: tailscale-vaultwarden\n"),
+        "{yaml}"
+    );
+    assert!(!yaml.contains("    hostname: vaultwarden\n"), "{yaml}");
+}
+
+#[test]
 fn a_raw_node_keeps_its_hostname_and_its_state_in_a_volume() {
     let yaml = spec(&raw("sharefile", &["nfs"])).render(KeyUse::Reused);
     let yaml = yaml.compose().as_str();
     assert!(yaml.contains("TS_HOSTNAME: sharefile\n"), "{yaml}");
-    assert!(yaml.contains("hostname: sharefile\n"), "{yaml}");
+    assert!(yaml.contains("hostname: tailscale-sharefile\n"), "{yaml}");
     assert!(yaml.contains("- tailscale-state-sharefile:/var/lib/tailscale\n"));
     assert!(yaml.contains("/dev/net/tun:/dev/net/tun"));
     assert!(!yaml.contains("TS_AUTHKEY"));

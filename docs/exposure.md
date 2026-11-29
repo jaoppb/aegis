@@ -129,7 +129,7 @@ The hostname used to be the service's name; it is now the key, so write the old 
 
 For each node the agent adds a compose override (merged after the stack's own `compose.yaml`, one file per node) with:
 
-- a `tailscale-<hostname>` service: the hostname and `TS_HOSTNAME` are the node's, the node identity lives in the named volume `tailscale-state-<hostname>` (`aegis-<stack>_tailscale-state-<hostname>`). It needs `/dev/net/tun` and `NET_ADMIN`; #70 revisits both.
+- a `tailscale-<hostname>` service: `TS_HOSTNAME` is the node's hostname, while the container's own hostname is the service name `tailscale-<hostname>`, so a node named like a service of the stack (`vaultwarden` routing to `vaultwarden`) never shadows it for Caddy and the joined services, which share the sidecar's hostname, the node identity lives in the named volume `tailscale-state-<hostname>` (`aegis-<stack>_tailscale-state-<hostname>`). It needs `/dev/net/tun` and `NET_ADMIN`; #70 revisits both.
 - for a node with `routes`, a `caddy-<hostname>` service with `network_mode: service:tailscale-<hostname>`, the socket volume `tailscale-socket-<hostname>` shared read-only with it and a generated Caddyfile (an inline compose `config` named `aegis-caddyfile-<hostname>`, which needs Docker Compose 2.24.4 or later, as for the rest of the generated overrides). Caddy fetches the ts.net certificate through the socket. For `monitoring` above it is:
 
   ```text

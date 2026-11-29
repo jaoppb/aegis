@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- The tailscale sidecar's container hostname is its service name, `tailscale-<node>`, instead of the node name, so a node named like the service it routes to (`vaultwarden` routing to `vaultwarden`) no longer resolves that service to the sidecar and answers a redirect loop. `TS_HOSTNAME` still names the tailnet node and the state volume keeps its identity; every existing sidecar is recreated once on the next deploy (#137, #PR)
+
 ## [0.1.0-rc.3] - 2026-11-29
 
 ### Fixed

@@ -573,6 +573,16 @@ fn a_stack_with_nodes_may_not_define_the_services_aegis_injects_for_them() {
 }
 
 #[test]
+fn a_route_to_an_injected_sidecar_is_a_violation() {
+    let policy = with_nodes(vec![routed("web", &[("/", "tailscale-web")])]);
+    let found = problems_of(policy, plain(&["web"]), &[]);
+    assert!(matches!(
+        found.as_slice(),
+        [Problem::UnknownNodeService { service, .. }] if service.as_str() == "tailscale-web"
+    ));
+}
+
+#[test]
 fn a_service_named_tailscale_is_free_when_no_node_owns_the_name() {
     let policy = with_nodes(vec![routed("web", &[("/", "web")])]);
     let services = plain(&["web", "tailscale", "caddy", "tailscale-other"]);
