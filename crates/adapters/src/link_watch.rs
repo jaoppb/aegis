@@ -36,8 +36,9 @@ impl SysfsLink {
 impl TailnetLink for SysfsLink {
     async fn presence(&self) -> Presence {
         match tokio::fs::try_exists(&self.interface).await {
-            Ok(true) => Presence::Present,
-            Ok(false) | Err(_) => Presence::Absent,
+            Ok(false) => Presence::Absent,
+            // An unreadable sysfs is not proof that the interface is gone.
+            Ok(true) | Err(_) => Presence::Present,
         }
     }
 }

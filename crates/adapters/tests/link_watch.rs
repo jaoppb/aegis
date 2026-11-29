@@ -14,7 +14,7 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-/// A fresh interface directory that holds `tailscale0` when `listed`.
+/// A fresh interface directory that holds `interface` when one is given.
 #[cfg(test)]
 async fn interfaces(name: &str, interface: Option<&str>) -> PathBuf {
     let directory = std::env::temp_dir().join(format!("aegis-link-{}-{name}", std::process::id()));
