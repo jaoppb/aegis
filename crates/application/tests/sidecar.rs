@@ -315,3 +315,17 @@ fn routes_with_paths_of_the_same_length_keep_the_order_they_were_listed_in() {
     let first = text.find("first:1").unwrap();
     assert!(second < first, "{text}");
 }
+
+#[test]
+fn the_sidecar_of_a_node_with_joined_services_runs_kernel_networking() {
+    let yaml = spec(&raw("sharefile", &["nfs"])).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(yaml.contains("      TS_USERSPACE: \"false\"\n"), "{yaml}");
+}
+
+#[test]
+fn the_sidecar_of_a_node_with_only_routes_runs_kernel_networking() {
+    let yaml = spec(&web("vaultwarden")).render(KeyUse::Reused);
+    let yaml = yaml.compose().as_str();
+    assert!(yaml.contains("      TS_USERSPACE: \"false\"\n"), "{yaml}");
+}

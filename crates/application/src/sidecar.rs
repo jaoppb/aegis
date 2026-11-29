@@ -323,6 +323,7 @@ impl SidecarSpec {
     environment:
       TS_HOSTNAME: {node}
       TS_STATE_DIR: {STATE_DIRECTORY}
+      TS_USERSPACE: \"false\"
 {}{key_line}    volumes:
       - {state}:{STATE_DIRECTORY}
 {}{TUN_ACCESS}",
@@ -429,9 +430,10 @@ impl Socket {
     }
 }
 
-/// Caddy listens on the tailnet address, so the sidecar needs the TUN device and `NET_ADMIN`
-/// (the incumbent hand-written sidecar does too). The override is generated from typed values and
-/// is not checked by the compose allowlist, which excludes `devices`; revisiting both is #70.
+/// The sidecar runs kernel networking (`TS_USERSPACE: "false"`), so it needs the TUN device and
+/// `NET_ADMIN`, and the services that join it get a `tailscale0` interface to bind on. The
+/// override is generated from typed values and is not checked by the compose allowlist, which
+/// excludes `devices`; revisiting both is #70.
 const TUN_ACCESS: &str = "    devices:
       - /dev/net/tun:/dev/net/tun
     cap_add:
