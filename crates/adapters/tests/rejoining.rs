@@ -126,3 +126,15 @@ fn runtime() -> tokio::runtime::Runtime {
         .build()
         .unwrap()
 }
+
+#[test]
+fn the_first_failing_node_stops_the_repair() {
+    runtime().block_on(async {
+        let (compose, seen) = compose(None, Some("docker broke"));
+        compose
+            .converge(&request(&["nfs", "web"]))
+            .await
+            .unwrap_err();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    });
+}

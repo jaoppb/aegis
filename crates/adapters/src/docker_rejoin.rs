@@ -18,7 +18,7 @@ use crate::cli;
 const DOCKER_TIMEOUT: Duration = Duration::from_mins(2);
 
 /// What `docker inspect` prints for each container, one line each.
-const FORMAT: &str = "{{.Id}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{.HostConfig.NetworkMode}}|{{.State.Running}}|{{.State.StartedAt}}";
+const FORMAT: &str = "{{.Id}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{.HostConfig.NetworkMode}}|{{.State.StartedAt}}";
 
 /// Restarts the containers that joined a stale namespace of a sidecar, with the local Docker
 /// daemon, rootless or rootful: the socket comes from the inherited `DOCKER_HOST`.
@@ -53,7 +53,7 @@ impl DockerRejoin {
 
     async fn members(&self, project: &ProjectName) -> Result<Vec<Member>, Reason> {
         let label = format!("label=com.docker.compose.project={project}");
-        let listed = self.docker(&["ps", "-aq", "--filter", &label]).await?;
+        let listed = self.docker(&["ps", "-q", "--filter", &label]).await?;
         let identifiers: Vec<&str> = listed.split_whitespace().collect();
         match identifiers.as_slice() {
             [] => Ok(Vec::new()),
@@ -86,7 +86,7 @@ impl Rejoin for DockerRejoin {
     }
 }
 
-/// One running container of the project, as `docker inspect` describes it.
+/// One running container of the project (`docker ps -q` lists only those), as `docker inspect` describes it.
 struct Member {
     identifier: String,
     service: String,
@@ -95,13 +95,11 @@ struct Member {
 }
 
 impl Member {
-    /// The container a line describes, or `None` when the line is malformed or the container is
-    /// not running.
+    /// The container a line describes, or `None` when the line is malformed.
     fn parse(line: &str) -> Option<Self> {
         let fields: Vec<&str> = line.split('|').collect();
-        let [identifier, service, network, running, started] =
-            <[&str; 5]>::try_from(fields).ok()?;
-        (running == "true").then(|| Self {
+        let [identifier, service, network, started] = <[&str; 4]>::try_from(fields).ok()?;
+        Some(Self {
             identifier: identifier.to_owned(),
             service: service.to_owned(),
             network: network.to_owned(),
@@ -120,13 +118,11 @@ fn sortable(started: &str) -> String {
 
 /// The identifiers of the containers that joined the sidecar `service` before it last started.
 fn stale_identifiers<'members>(members: &'members [Member], service: &str) -> Vec<&'members str> {
-    let sidecar = members.iter().find(|member| member.service == service);
-    let stale = |sidecar: &Member| {
-        let joined = format!("container:{}", sidecar.identifier);
-        let behind =
-            |member: &&Member| member.network == joined && member.started < sidecar.started;
-        let found = members.iter().filter(behind);
-        found.map(|member| member.identifier.as_str()).collect()
+    let Some(sidecar) = members.iter().find(|member| member.service == service) else {
+        return Vec::new();
     };
-    sidecar.map_or_else(Vec::new, stale)
+    let joined = format!("container:{}", sidecar.identifier);
+    let behind = |member: &&Member| member.network == joined && member.started < sidecar.started;
+    let found = members.iter().filter(behind);
+    found.map(|member| member.identifier.as_str()).collect()
 }

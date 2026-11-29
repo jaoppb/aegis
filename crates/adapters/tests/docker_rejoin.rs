@@ -39,7 +39,7 @@ async fn fake(name: &str, lines: &[String]) -> (PathBuf, PathBuf) {
 #[cfg(test)]
 fn line(fields: [&str; 4]) -> String {
     let [identifier, service, network, started] = fields;
-    format!("{identifier}|{service}|{network}|true|{started}")
+    format!("{identifier}|{service}|{network}|{started}")
 }
 
 #[cfg(test)]
@@ -88,11 +88,58 @@ fn a_service_started_after_its_sidecar_is_left_alone() {
 }
 
 #[test]
-fn an_unpadded_fraction_compares_by_value_not_by_text() {
+fn a_start_with_a_fraction_is_later_than_the_same_second_without_one() {
     runtime().block_on(async {
-        let sidecar = sidecar("2026-11-29T21:00:00.5Z");
-        let joined = line(["bbbb", "nfs", "container:aaaa", "2026-11-29T21:00:00.25Z"]);
+        let sidecar = sidecar("2026-11-29T21:00:00Z");
+        let joined = line(["bbbb", "nfs", "container:aaaa", "2026-11-29T21:00:00.5Z"]);
         let ran = rejoin("fraction", &[sidecar, joined]).await;
+        assert!(!ran.contains("restart"), "{ran}");
+    });
+}
+
+#[test]
+fn a_shorter_fraction_is_compared_by_value_not_by_text() {
+    runtime().block_on(async {
+        let sidecar = sidecar("2026-11-29T21:00:00.12Z");
+        let joined = line(["bbbb", "nfs", "container:aaaa", "2026-11-29T21:00:00.1Z"]);
+        let ran = rejoin("shorter", &[sidecar, joined]).await;
+        assert!(ran.contains("restart bbbb"), "{ran}");
+    });
+}
+
+#[test]
+fn a_service_that_started_at_the_same_instant_as_its_sidecar_is_left_alone() {
+    runtime().block_on(async {
+        let joined = line(["bbbb", "nfs", "container:aaaa", NEW]);
+        let ran = rejoin("equal", &[sidecar(NEW), joined]).await;
+        assert!(!ran.contains("restart"), "{ran}");
+    });
+}
+
+#[test]
+fn every_stale_service_is_restarted_in_one_call() {
+    runtime().block_on(async {
+        let first = line(["bbbb", "nfs", "container:aaaa", OLD]);
+        let second = line(["cccc", "timemachine", "container:aaaa", OLD]);
+        let ran = rejoin("several", &[sidecar(NEW), first, second]).await;
+        assert!(ran.contains("restart bbbb cccc"), "{ran}");
+    });
+}
+
+#[test]
+fn a_project_without_the_sidecar_restarts_nothing() {
+    runtime().block_on(async {
+        let joined = line(["bbbb", "nfs", "container:aaaa", OLD]);
+        let ran = rejoin("missing", &[joined]).await;
+        assert!(!ran.contains("restart"), "{ran}");
+    });
+}
+
+#[test]
+fn a_malformed_line_is_skipped() {
+    runtime().block_on(async {
+        let joined = line(["bbbb", "nfs", "container:aaaa", OLD]);
+        let ran = rejoin("malformed", &[sidecar(NEW), "garbage".to_owned(), joined]).await;
         assert!(ran.contains("restart bbbb"), "{ran}");
     });
 }
@@ -103,16 +150,6 @@ fn a_container_that_joins_something_else_is_never_restarted() {
         let other = line(["bbbb", "web", "container:cccc", OLD]);
         let bridged = line(["dddd", "db", "bridge", OLD]);
         let ran = rejoin("other", &[sidecar(NEW), other, bridged]).await;
-        assert!(!ran.contains("restart"), "{ran}");
-    });
-}
-
-#[test]
-fn nothing_is_restarted_when_the_sidecar_is_not_running() {
-    runtime().block_on(async {
-        let stopped = format!("{SIDECAR}|tailscale-sharefile|bridge|false|{NEW}");
-        let joined = line(["bbbb", "nfs", "container:aaaa", OLD]);
-        let ran = rejoin("stopped", &[stopped, joined]).await;
         assert!(!ran.contains("restart"), "{ran}");
     });
 }
