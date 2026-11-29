@@ -30,8 +30,7 @@ fails with `requested tags [...] are invalid or not permitted`. `docs/tailscale-
 the reason. With `--with-controller` the same client becomes the controller's:
 it also needs the `devices:core` scope (the controller reads the tailnet's name and deletes nodes) and
 every tag you pass to `--enroll-tags` declared in `tagOwners` and either selected on it or owned by
-`tag:aegis-controller`, or the controller's first
-enrolment fails (`docs/exposure.md` has the controller settings). An agent-only bootstrap needs only
+`tag:aegis-controller`, or the controller's first enrolment fails (`docs/exposure.md` has the controller settings). An agent-only bootstrap needs only
 `auth_keys` and the two role tags. Every bootstrap needs it in the environment, including an
 agent-only one, so it spreads that client's credentials across the hosts you bootstrap.
 
