@@ -217,3 +217,24 @@ fn sync_exits_two_for_a_bad_host_before_calling_anything() {
     assert_eq!(output.exit(), Exit::Failed);
     assert!(output.err().contains("--host"));
 }
+
+#[test]
+fn the_version_commands_print_the_release_of_the_binary() {
+    for line in ["version", "--version", "-V"] {
+        let output = run(&words(line));
+        assert_eq!(
+            output.out(),
+            format!("aegis {}\n", aegis::VERSION),
+            "{line}"
+        );
+        assert_eq!(output.exit(), Exit::Clean, "{line}");
+    }
+}
+
+#[test]
+fn bootstrap_refuses_an_image_tag_that_is_not_the_version_of_the_binary() {
+    let line = "bootstrap --repo r --host h --controller http://c --image-tag 9.9.9";
+    let output = run(&words(line));
+    assert_eq!(output.exit(), Exit::Failed);
+    assert!(output.err().contains("--allow-image-tag-mismatch"));
+}

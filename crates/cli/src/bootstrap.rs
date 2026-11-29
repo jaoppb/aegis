@@ -15,6 +15,7 @@ use aegis_application::{
 };
 use aegis_domain::{AegisRole, HostName, HostPath, Logins, TailnetTags, ValueError};
 
+use crate::VERSION;
 use crate::args::{Flags, UsageError};
 
 /// Where the repository is cloned, unless `--checkout` says otherwise.
@@ -22,9 +23,6 @@ const DEFAULT_CHECKOUT: &str = "/var/lib/aegis/repo";
 
 /// Where the stack files are rendered, unless `--stacks` says otherwise.
 const DEFAULT_STACKS: &str = "/var/lib/aegis/stacks";
-
-/// The tag of the images: the version of this binary, unless `--image-tag` says otherwise.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Something went wrong while bootstrapping.
 #[derive(Debug, thiserror::Error)]
@@ -119,6 +117,36 @@ fn choice(flags: &Flags, oauth: &OAuthEnvironment) -> Result<ControllerChoice, U
         .with_agents(agents(flags)?)
         .with_operators(operators(flags)?);
     Ok(ControllerChoice::Install(setup))
+}
+
+/// What to say about an `--image-tag` that is not `version`, the release of this binary: nothing
+/// when the tag is the version or absent, a warning when `--allow-image-tag-mismatch` is given.
+///
+/// # Errors
+///
+/// Returns [`UsageError::ImageTagMismatch`] for another tag without the override.
+/// Returns [`UsageError::Needs`] for `--allow-image-tag-mismatch` without `--image-tag`.
+pub fn image_tag_notice(flags: &Flags, version: &str) -> Result<Option<String>, UsageError> {
+    let given = flags.value("--image-tag");
+    if flags.has("--allow-image-tag-mismatch") && given.is_none() {
+        return Err(UsageError::Needs {
+            flag: "--allow-image-tag-mismatch",
+            other: "--image-tag",
+        });
+    }
+    let Some(tag) = given.filter(|tag| *tag != version) else {
+        return Ok(None);
+    };
+    if flags.has("--allow-image-tag-mismatch") {
+        return Ok(Some(format!(
+            "aegis: warning: --image-tag {tag} is not this binary's version {version}; the \
+             files rendered are the layout of {version}\n"
+        )));
+    }
+    Err(UsageError::ImageTagMismatch {
+        tag: tag.to_owned(),
+        version: version.to_owned(),
+    })
 }
 
 /// The plan the flags and the credentials ask for.
@@ -307,6 +335,57 @@ mod tests {
     fn a_flag_of_another_command_is_not_accepted_by_bootstrap() {
         let words: Vec<String> = ["bootstrap", "--force"].map(str::to_owned).to_vec();
         assert!(parse(&words).is_err());
+    }
+
+    #[test]
+    fn an_image_tag_of_another_release_is_refused() {
+        let flags = flags(&format!("{REQUIRED} --image-tag 9.9.9"));
+        let error = image_tag_notice(&flags, "0.1.0-rc.5").unwrap_err();
+        assert_eq!(
+            error,
+            UsageError::ImageTagMismatch {
+                tag: "9.9.9".to_owned(),
+                version: "0.1.0-rc.5".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn the_refusal_names_both_versions_and_the_override() {
+        let flags = flags(&format!("{REQUIRED} --image-tag 9.9.9"));
+        let message = image_tag_notice(&flags, "0.1.0-rc.5")
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("9.9.9") && message.contains("0.1.0-rc.5"));
+        assert!(message.contains("--allow-image-tag-mismatch"));
+    }
+
+    #[test]
+    fn the_override_turns_the_refusal_into_a_warning() {
+        let line = format!("{REQUIRED} --image-tag 9.9.9 --allow-image-tag-mismatch");
+        let notice = image_tag_notice(&flags(&line), "0.1.0-rc.5").unwrap();
+        let text = notice.unwrap();
+        assert!(text.starts_with("aegis: warning:") && text.contains("9.9.9"));
+    }
+
+    #[test]
+    fn the_override_needs_an_image_tag() {
+        let line = format!("{REQUIRED} --allow-image-tag-mismatch");
+        let error = image_tag_notice(&flags(&line), "0.1.0-rc.5").unwrap_err();
+        assert_eq!(
+            error,
+            UsageError::Needs {
+                flag: "--allow-image-tag-mismatch",
+                other: "--image-tag"
+            }
+        );
+    }
+
+    #[test]
+    fn the_binary_own_version_and_no_tag_pass_without_a_notice() {
+        let own = flags(&format!("{REQUIRED} --image-tag 0.1.0-rc.5"));
+        assert_eq!(image_tag_notice(&own, "0.1.0-rc.5"), Ok(None));
+        assert_eq!(image_tag_notice(&flags(REQUIRED), "0.1.0-rc.5"), Ok(None));
     }
 
     #[test]

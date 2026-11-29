@@ -60,7 +60,7 @@ const SYNC: Spec = Spec {
 
 /// The flags of `aegis bootstrap`.
 const BOOTSTRAP: Spec = Spec {
-    switches: &["--with-controller"],
+    switches: &["--with-controller", "--allow-image-tag-mismatch"],
     first: First::Flag,
     valued: &[
         "--repo",
@@ -101,6 +101,18 @@ pub enum UsageError {
         flag: &'static str,
         /// The flag it depends on.
         other: &'static str,
+    },
+    /// The image tag is not the version of this binary, which renders the layout of its own release.
+    #[error(
+        "--image-tag {tag} is not this binary's version {version}: the files it renders are the \
+         layout of {version}, which the {tag} images may not expect; install the matching aegis, \
+         or pass --allow-image-tag-mismatch to go on anyway"
+    )]
+    ImageTagMismatch {
+        /// The tag that was asked for.
+        tag: String,
+        /// The version of this binary.
+        version: String,
     },
     /// A flag holds a value that is not valid.
     #[error("{flag}: {cause}")]
@@ -163,6 +175,8 @@ pub enum Invocation {
     Diff(Flags),
     /// `aegis sync`.
     Sync(Flags),
+    /// Print the version of this binary.
+    Version,
     /// Print the usage.
     Help,
 }
@@ -223,6 +237,13 @@ const COMMANDS: [Command; 5] = [
     },
 ];
 
+fn version(rest: &[String]) -> Result<Invocation, UsageError> {
+    match rest {
+        [] => Ok(Invocation::Version),
+        [other, ..] => Err(UsageError::UnknownArgument(other.clone())),
+    }
+}
+
 /// Read the command line, without the program name.
 ///
 /// # Errors
@@ -236,6 +257,7 @@ pub fn parse(arguments: &[String]) -> Result<Invocation, UsageError> {
     match known {
         Some(found) => collect(rest, &found.spec, Flags::default()).map(found.invoke),
         None if matches!(command.as_str(), "help" | "--help" | "-h") => Ok(Invocation::Help),
+        None if matches!(command.as_str(), "version" | "--version" | "-V") => version(rest),
         None => Err(UsageError::UnknownCommand(command.clone())),
     }
 }
@@ -326,6 +348,28 @@ mod tests {
         assert_eq!(
             parse(&words("bootstrap --force")),
             Err(UsageError::UnknownArgument("--force".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_version_is_asked_by_a_command_or_a_flag() {
+        let asked = ["version", "--version", "-V"].map(|line| parse(&words(line)));
+        assert!(asked.iter().all(|each| *each == Ok(Invocation::Version)));
+    }
+
+    #[test]
+    fn the_version_command_takes_no_argument() {
+        assert_eq!(
+            parse(&words("version now")),
+            Err(UsageError::UnknownArgument("now".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_bootstrap_flag_of_a_newer_binary_is_refused() {
+        assert_eq!(
+            parse(&words("bootstrap --repo r --host-network on")),
+            Err(UsageError::UnknownArgument("--host-network".to_owned()))
         );
     }
 

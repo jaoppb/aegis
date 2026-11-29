@@ -11,9 +11,13 @@ use std::process::ExitCode;
 use args::Invocation;
 use exit::Output;
 
+/// The release of this binary: the tag of the images `aegis bootstrap` installs by default.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 const USAGE: &str = "usage: aegis <command>
 
 commands:
+  version                                          print the release of this aegis (also --version, -V)
   validate [path]                                  check a checkout of the repository, offline
   status [--controller <url>]                      the commit, hosts and stacks the controller knows
   diff [path] [--controller <url>]                 the checkout against what the hosts run
@@ -22,7 +26,8 @@ commands:
   bootstrap --repo <git url> --host <name> --controller <url>
             [--with-controller --enroll-tags <tag,...> [--agents <host=url,...>]
              [--operators <login,...>]]
-            [--ssh-key-dir <dir>] [--checkout <dir>] [--stacks <dir>] [--image-tag <tag>]
+            [--ssh-key-dir <dir>] [--checkout <dir>] [--stacks <dir>] [--image-tag <tag>
+             [--allow-image-tag-mismatch]]
                                                    install Aegis on this host
 
 status, diff and sync need the controller URL from --controller or AEGIS_CONTROLLER, and call it
@@ -33,6 +38,14 @@ exit codes: 0 clean, 1 a check found something, 2 the command could not complete
 ";
 
 fn bootstrap(flags: &args::Flags) -> Output {
+    match bootstrap::image_tag_notice(flags, VERSION) {
+        Ok(Some(notice)) => installed(flags).with_notice(&notice),
+        Ok(None) => installed(flags),
+        Err(failure) => Output::failed(format!("aegis: {failure}\n")),
+    }
+}
+
+fn installed(flags: &args::Flags) -> Output {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build();
@@ -63,6 +76,7 @@ pub fn run(arguments: &[String]) -> Output {
         Ok(Invocation::Status(flags)) => operated(operate::status(&flags)),
         Ok(Invocation::Diff(flags)) => operated(operate::diff(&flags)),
         Ok(Invocation::Sync(flags)) => operated(operate::sync(&flags)),
+        Ok(Invocation::Version) => Output::said(format!("aegis {VERSION}\n")),
         Ok(Invocation::Help) => Output::said(USAGE),
         Err(failure) => Output::failed(format!("aegis: {failure}\n{USAGE}")),
     }
