@@ -4,7 +4,8 @@
 # Usage: bump-version.sh <major|minor|patch|X.Y.Z|X.Y.Z-rc.N> --issue <n> [--dry-run]
 #
 # Also rotates the CHANGELOG "Unreleased" section into the new version (see
-# rotate-changelog.sh); the bump fails while it is empty.
+# rotate-changelog.sh); the bump fails while it is empty, except for a final X.Y.Z whose
+# changelog has X.Y.Z-rc.N sections: those merge into the new section. --dry-run prints it.
 #
 # Runs `just check` and `just issues-check` on the bump commit, then pushes with
 # --no-verify: the pre-push hook would repeat those checks while git holds the remote
@@ -173,6 +174,12 @@ if [ "$DRY_RUN" = "1" ]; then
     echo "Branch:  $BUMP_BRANCH"
     echo "Commit:  $TITLE"
     printf 'PR title: %s\nPR body:\n%s\n' "$TITLE" "$BODY"
+    echo "Release notes of $TAG (the CHANGELOG section after the rotation):"
+    awk -v heading="## [$NEW_VERSION] - $RELEASE_DATE" '
+        $0 == heading { inside = 1 }
+        inside && $0 != heading && (/^## \[/ || /^\[[^]]+\]: /) { exit }
+        inside { print }
+    ' "$ROTATION_PREVIEW"
     exit 0
 fi
 

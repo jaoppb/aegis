@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
+
 ## [0.1.0-rc.6] - 2026-11-30
 
 ### Added

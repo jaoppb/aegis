@@ -110,6 +110,36 @@ refused "a lower release candidate of a release candidate is refused" "must be g
 refused "a lower version is refused" "must be greater" 0.2.0 0.1.0
 refused "the final release below a later release candidate is refused" "must be greater" 0.2.0-rc.1 0.1.0
 
+# The final release after its candidates: an empty Unreleased is fine and the dry-run shows the merge.
+cases=$((cases + 1))
+setup 0.1.0-rc.2
+printf '# Changelog\n\n## [Unreleased]\n\n## [0.1.0-rc.2] - 2026-11-02\n\n### Fixed\n\n- fix two (#2)\n\n## [0.1.0-rc.1] - 2026-11-01\n\n### Added\n\n- add one (#1)\n\n[Unreleased]: https://example.com/compare/v0.1.0-rc.2...HEAD\n[0.1.0-rc.2]: https://example.com/compare/v0.1.0-rc.1...v0.1.0-rc.2\n[0.1.0-rc.1]: https://example.com/releases/tag/v0.1.0-rc.1\n' >CHANGELOG.md
+git commit --quiet -am "changelog with candidates"
+git push --quiet origin HEAD:main
+status=0
+out="$("${SCRIPT}" 0.1.0 --issue 1 --dry-run 2>&1)" || status=$?
+if [[ ${status} -eq 0 && ${out} == *"- add one (#1)"* && ${out} == *"- fix two (#2)"* && "${out#*Release notes of}" != *"0.1.0-rc"* ]]; then
+  echo "ok   the final release after candidates succeeds and shows the merged notes"
+else
+  echo "FAIL the final release after candidates succeeds and shows the merged notes (status ${status}): ${out}"
+  failures=$((failures + 1))
+fi
+
+# A plain release with an empty Unreleased and no candidates is still refused.
+cases=$((cases + 1))
+setup 0.1.0 v0.1.0
+printf '# Changelog\n\n## [Unreleased]\n\n[Unreleased]: https://example.com/compare/v0.1.0...HEAD\n' >CHANGELOG.md
+git commit --quiet -am "empty changelog"
+git push --quiet origin HEAD:main
+status=0
+out="$("${SCRIPT}" 0.2.0 --issue 1 --dry-run 2>&1)" || status=$?
+if [[ ${status} -ne 0 && ${out} == *"Unreleased is empty"* ]]; then
+  echo "ok   a plain release with an empty Unreleased is refused"
+else
+  echo "FAIL a plain release with an empty Unreleased is refused (status ${status}): ${out}"
+  failures=$((failures + 1))
+fi
+
 # An unreachable origin must abort instead of letting the release candidate through.
 cases=$((cases + 1))
 setup 0.1.0
