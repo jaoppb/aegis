@@ -154,6 +154,43 @@ setup_rcs "<!-- TODO(bump): resolve -->
 run 0.3.0 2026-11-09 "${file}"
 check "a TODO(bump) still blocks the merge" "$([[ ${status} -ne 0 && ${output} == *TODO* ]] && echo yes || echo no)"
 
+setup_rcs "- loose (#9)"
+run 0.3.0 2026-11-09 "${file}"
+check "keeps the title of the file" "$([[ "$(head -n 1 "${file}")" == '# Changelog' ]] && echo yes || echo no)"
+check "puts a bullet without a heading first" "$([[ "$(section '## [0.3.0] - 2026-11-09')" == '- loose (#9)|### Added|'* ]] && echo yes || echo no)"
+
+# Candidates sort by number, not by text, and other versions' candidates stay.
+setup_rcs ""
+sed -i 's/^## \[0.2.0\] - 2026-11-06/## [0.3.0-rc.10] - 2026-11-08\n\n### Added\n\n- add ten (#10)\n\n## [0.4.0-rc.1] - 2026-11-05\n\n- other (#11)\n\n&/' "${file}"
+run 0.3.0 2026-11-09 "${file}"
+check "sorts candidates by number" "$([[ "$(section '## [0.3.0] - 2026-11-09')" == '### Added|- add one (#3)|- add two (#5)|- add ten (#10)|'* ]] && echo yes || echo no)"
+check "also merges a candidate that follows another section" "$(has '- add ten (#10)')"
+check "keeps the candidates of another version" "$(has '## [0.4.0-rc.1] - 2026-11-05')"
+
+# A bullet keeps its blank lines and fences.
+setup_rcs '### Changed
+
+- first paragraph
+
+  second paragraph
+- fenced
+
+  ```text
+  ### not a heading
+
+  still code
+  ```'
+run 0.3.0 2026-11-09 "${file}"
+check "keeps a blank line inside a bullet" "$(grep -qxF '  second paragraph' "${file}" && [[ "$(grep -A1 -xF -- '- first paragraph' "${file}" | tail -n 1)" == '' ]] && echo yes || echo no)"
+check "keeps a fence as written" "$(has '  ### not a heading')"
+check "keeps the blank line inside a fence" "$([[ "$(grep -A1 -xF -- '  ### not a heading' "${file}" | tail -n 1)" == '' ]] && echo yes || echo no)"
+
+setup_rcs ""
+awk '/^### /{skip=1} /^## \[0.2.0\]/{skip=0} !skip' "${file}" >"${file}.tmp" && mv "${file}.tmp" "${file}"
+before="$(cat "${file}")"
+run 0.3.0 2026-11-09 "${file}"
+check "fails when the candidates and Unreleased hold no entries" "$([[ ${status} -ne 0 && ${output} == *nothing* && "$(cat "${file}")" == "${before}" ]] && echo yes || echo no)"
+
 run 0.3.0 2026-11-09 "${ROOT}/missing.md"
 check "fails on a missing file" "$([[ ${status} -ne 0 ]] && echo yes || echo no)"
 

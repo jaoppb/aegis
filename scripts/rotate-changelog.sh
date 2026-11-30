@@ -43,7 +43,8 @@ if grep -qF "TODO(bump)" <<<"$body"; then
 fi
 # A final release after its candidates merges their sections into its own.
 MERGE=0
-if [[ "$VERSION" != *-rc.* ]] && grep -qE "^## \\[$VERSION-rc\\.[0-9]+\\]" "$FILE"; then
+VERSION_RE="${VERSION//./\\.}"
+if [[ "$VERSION" != *-rc.* ]] && grep -qE "^## \\[$VERSION_RE-rc\\.[0-9]+\\]" "$FILE"; then
     MERGE=1
 fi
 # Content is anything but blank lines and one-line HTML comments.
@@ -60,22 +61,23 @@ repo_url="$(sed -nE 's|^\[Unreleased\]: (.*)/(compare/.*\|commits/main)$|\1|p' "
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 if [ "$MERGE" = "1" ]; then
-    # One read: the candidate sections and Unreleased fill buckets (by candidate number, Unreleased
-    # last), and the merged section is written when the first other section or the links begin.
-    awk -v version="$VERSION" -v date="$DATE" -v url="$repo_url" '
+    # One read: the candidate sections (wherever they sit) and Unreleased fill buckets by candidate
+    # number, Unreleased last; every other line is kept, and the merged section is written in place of
+    # Unreleased at the end. Blank lines inside a bucket are kept, so a bullet stays as written.
+    merge_status=0
+    VERSION_RE="$VERSION_RE" awk -v version="$VERSION" -v date="$DATE" -v url="$repo_url" '
         function bucket(h) {
             if (!(h in known)) { known[h] = 1; heads[++nheads] = h }
         }
-        function emit(h,    o, i, text, kept) {
-            kept = 0
+        function emit(h,    o, text, kept) {
             for (o = 1; o <= norders; o++) {
                 text = body[order[o], h]
                 if (text == "") continue
-                if (!kept && h != "") { print "### " h; print "" }
+                if (!kept && h != "") { merged = merged "### " h "\n\n" }
                 kept = 1
-                printf "%s", text
+                merged = merged text
             }
-            if (kept) print ""
+            if (kept) merged = merged "\n"
         }
         function sort_orders(    i, j, tmp) {
             for (i = 2; i <= norders; i++)
@@ -83,11 +85,9 @@ if [ "$MERGE" = "1" ]; then
                     tmp = order[j]; order[j] = order[j - 1]; order[j - 1] = tmp
                 }
         }
-        function flush(    i, j, std) {
+        function build(    i, j, std) {
             sort_orders()
             split("Added Changed Deprecated Removed Fixed Security", std, " ")
-            print "## [Unreleased]"; print ""
-            print "## [" version "] - " date; print ""
             emit("")
             for (i = 1; i <= 6; i++) if (std[i] in known) emit(std[i])
             for (j = 1; j <= nheads; j++) {
@@ -95,35 +95,49 @@ if [ "$MERGE" = "1" ]; then
                 if (i > 6) emit(heads[j])
             }
         }
-        BEGIN { rc = "^## \\[" version "-rc\\.[0-9]+\\]" }
-        /^## \[Unreleased\]$/ { cur = "sect"; n = 1000000; head = ""; seen = 1; next }
+        function keep(text) { lines[++count] = text }
+        function add(text) {
+            if (!((n) in seenorder)) { seenorder[n] = 1; order[++norders] = n }
+            body[n, head] = body[n, head] pending text "\n"
+            pending = ""
+        }
+        function collect(    comment) {
+            comment = /^[[:space:]]*<!--.*-->[[:space:]]*$/
+            if (fenced) { fenced = ($0 !~ /^(```|~~~)/); add($0); return }
+            if (/^### /) { head = substr($0, 5); bucket(head); pending = ""; return }
+            if (comment) return
+            if (/^[[:space:]]*$/) { if (body[n, head] != "") pending = pending "\n"; return }
+            fenced = ($0 ~ /^(```|~~~)/)
+            add($0)
+        }
+        BEGIN { rc = "^## \\[" ENVIRON["VERSION_RE"] "-rc\\.[0-9]+\\]" }
+        /^## \[Unreleased\]$/ { cur = "sect"; n = 1000000; head = ""; fenced = 0; pending = ""; keep("@@MERGED@@"); next }
         $0 ~ rc {
-            cur = "sect"; head = ""
+            cur = "sect"; head = ""; fenced = 0; pending = ""
             n = $0; sub(/^.*-rc\./, "", n); sub(/\].*$/, "", n); n += 0
             next
         }
-        /^## \[/ { if (!flushed) { flush(); flushed = 1 } cur = "other" }
-        /^\[[^]]+\]: / {
-            if (!flushed) { flush(); flushed = 1 }
-            cur = "links"
-        }
-        cur == "sect" {
-            if (/^### /) { head = substr($0, 5); bucket(head); next }
-            if (/^[[:space:]]*$/ || /^[[:space:]]*<!--.*-->[[:space:]]*$/) next
-            if (!((n) in seenorder)) { seenorder[n] = 1; order[++norders] = n }
-            body[n, head] = body[n, head] $0 "\n"
+        /^## \[/ { cur = "other" }
+        /^\[[^]]+\]: / { cur = "links" }
+        cur == "sect" { collect(); next }
+        $0 ~ "^\\[" ENVIRON["VERSION_RE"] "-rc\\.[0-9]+\\]: " { next }
+        /^\[Unreleased\]: / {
+            keep("[Unreleased]: " url "/compare/v" version "...HEAD")
+            keep("[" version "]: " url "/releases/tag/v" version)
             next
         }
-        cur == "links" {
-            if ($0 ~ /^\[Unreleased\]: /) {
-                print "[Unreleased]: " url "/compare/v" version "...HEAD"
-                print "[" version "]: " url "/releases/tag/v" version
-                next
+        { keep($0) }
+        END {
+            build()
+            if (merged == "") exit 3
+            for (i = 1; i <= count; i++) {
+                if (lines[i] != "@@MERGED@@") { print lines[i]; continue }
+                print "## [Unreleased]\n\n## [" version "] - " date "\n"
+                printf "%s", merged
             }
-            if ($0 ~ "^\\[" version "-rc\\.[0-9]+\\]: ") next
         }
-        cur == "other" || cur == "links" { print }
-    ' "$FILE" >"$tmp"
+    ' "$FILE" >"$tmp" || merge_status=$?
+    [ "$merge_status" = "0" ] || die "The release candidate sections and Unreleased of $FILE hold no entries: nothing to release."
     cat "$tmp" >"$FILE"
     exit 0
 fi

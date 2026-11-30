@@ -118,7 +118,7 @@ git commit --quiet -am "changelog with candidates"
 git push --quiet origin HEAD:main
 status=0
 out="$("${SCRIPT}" 0.1.0 --issue 1 --dry-run 2>&1)" || status=$?
-if [[ ${status} -eq 0 && ${out} == *"- add one (#1)"* && ${out} == *"- fix two (#2)"* ]]; then
+if [[ ${status} -eq 0 && ${out} == *"- add one (#1)"* && ${out} == *"- fix two (#2)"* && "${out#*Release notes of}" != *"0.1.0-rc"* ]]; then
   echo "ok   the final release after candidates succeeds and shows the merged notes"
 else
   echo "FAIL the final release after candidates succeeds and shows the merged notes (status ${status}): ${out}"
