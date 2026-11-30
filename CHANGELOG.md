@@ -12,7 +12,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
-- `aegis bootstrap` refuses an existing checkout owned by a user other than root, the user the rendered agent runs as, before it creates the age key, clones or writes anything, naming both uids and the `chown` that fixes it, so the agent no longer meets git's "dubious ownership" refusal after a bootstrap run by another user. (#136, #PR)
+- `aegis bootstrap` refuses an existing checkout owned by a user other than root, the user the rendered agent runs as, before it creates the age key, clones or writes anything, naming both uids and the `chown` that fixes it, so the agent no longer meets git's "dubious ownership" refusal after a bootstrap run by another user. (#136, #156)
 - The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
 
 ## [0.1.0-rc.5] - 2026-11-29
