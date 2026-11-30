@@ -97,6 +97,63 @@ check "rotates the first release" "$([[ ${status} -eq 0 ]] && echo yes || echo n
 check "moves the Unreleased link to compare" "$(has '[Unreleased]: https://example.com/r/compare/v0.1.0...HEAD')"
 check "links the first tag" "$(has '[0.1.0]: https://example.com/r/releases/tag/v0.1.0')"
 
+# A final release after its release candidates: the rc sections merge into it by heading.
+setup_rcs() {
+  cases=$((cases + 1))
+  file="${ROOT}/case${cases}.md"
+  {
+    printf '# Changelog\n\n## [Unreleased]\n\n%s\n\n' "$1"
+    printf '## [0.3.0-rc.2] - 2026-11-08\n\n### Fixed\n\n- fix two (#6)\n\n### Added\n\n- add two (#5)\n\n'
+    printf '## [0.3.0-rc.1] - 2026-11-07\n\n### Added\n\n- add one (#3)\n\n### Fixed\n\n- fix one (#4)\n\n'
+    printf '## [0.2.0] - 2026-11-06\n\n- old (#1)\n\n'
+    printf '[Unreleased]: https://example.com/r/compare/v0.3.0-rc.2...HEAD\n'
+    printf '[0.3.0-rc.2]: https://example.com/r/compare/v0.3.0-rc.1...v0.3.0-rc.2\n'
+    printf '[0.3.0-rc.1]: https://example.com/r/compare/v0.2.0...v0.3.0-rc.1\n'
+    printf '[0.2.0]: https://example.com/r/compare/v0.1.0...v0.2.0\n'
+  } >"${file}"
+}
+# The lines of the section headed $1 (up to the next version heading or the links), joined by "|".
+section() {
+  awk -v head="$1" '
+    $0 == head { inside = 1; next }
+    inside && (/^## \[/ || /^\[[^]]+\]: /) { exit }
+    inside && NF { printf "%s%s", sep, $0; sep = "|" }
+  ' "${file}"
+}
+
+setup_rcs ""
+run 0.3.0 2026-11-09 "${file}"
+check "releases after candidates with an empty Unreleased" "$([[ ${status} -eq 0 ]] && echo yes || echo no)"
+check "merges the candidates by heading, oldest first" "$([[ "$(section '## [0.3.0] - 2026-11-09')" == '### Added|- add one (#3)|- add two (#5)|### Fixed|- fix one (#4)|- fix two (#6)' ]] && echo yes || echo no)"
+check "removes the candidate sections" "$(grep -qF '0.3.0-rc' "${file}" && echo no || echo yes)"
+check "keeps older sections after a final release" "$(has '## [0.2.0] - 2026-11-06')"
+check "links the final release to its tag" "$(has '[0.3.0]: https://example.com/r/releases/tag/v0.3.0')"
+check "moves the Unreleased link after a final release" "$(has '[Unreleased]: https://example.com/r/compare/v0.3.0...HEAD')"
+check "keeps the older links after a final release" "$(has '[0.2.0]: https://example.com/r/compare/v0.1.0...v0.2.0')"
+
+setup_rcs "### Changed
+
+- change three (#7)
+
+### Added
+
+- add three (#8)"
+run 0.3.0 2026-11-09 "${file}"
+check "merges Unreleased last and orders headings" "$([[ "$(section '## [0.3.0] - 2026-11-09')" == '### Added|- add one (#3)|- add two (#5)|- add three (#8)|### Changed|- change three (#7)|### Fixed|- fix one (#4)|- fix two (#6)' ]] && echo yes || echo no)"
+
+setup_rcs ""
+run 0.3.0-rc.3 2026-11-09 "${file}"
+check "an empty Unreleased still blocks a candidate" "$([[ ${status} -ne 0 && ${output} == *empty* ]] && echo yes || echo no)"
+
+setup_rcs ""
+run 0.4.0 2026-11-09 "${file}"
+check "an empty Unreleased still blocks a version without candidates" "$([[ ${status} -ne 0 && ${output} == *empty* ]] && echo yes || echo no)"
+
+setup_rcs "<!-- TODO(bump): resolve -->
+- entry (#2)"
+run 0.3.0 2026-11-09 "${file}"
+check "a TODO(bump) still blocks the merge" "$([[ ${status} -ne 0 && ${output} == *TODO* ]] && echo yes || echo no)"
+
 run 0.3.0 2026-11-09 "${ROOT}/missing.md"
 check "fails on a missing file" "$([[ ${status} -ne 0 ]] && echo yes || echo no)"
 
