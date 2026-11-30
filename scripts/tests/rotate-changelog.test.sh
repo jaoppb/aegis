@@ -185,6 +185,25 @@ check "keeps a blank line inside a bullet" "$(grep -qxF '  second paragraph' "${
 check "keeps a fence as written" "$(has '  ### not a heading')"
 check "keeps the blank line inside a fence" "$([[ "$(grep -A1 -xF -- '  ### not a heading' "${file}" | tail -n 1)" == '' ]] && echo yes || echo no)"
 
+# An unindented fence hides a column-0 heading; blank lines between bullets stay; dots are literal.
+setup_rcs '### Changed
+
+```text
+### not a heading
+
+code
+```
+
+- after the fence (#7)
+
+- after a blank line (#8)'
+sed -i 's/^## \[0.2.0\] - 2026-11-06/## [0.3x0-rc.1] - 2026-11-05\n\n- lookalike (#12)\n\n&/' "${file}"
+run 0.3.0 2026-11-09 "${file}"
+check "keeps a column-0 heading inside a fence" "$([[ "$(grep -A3 -xF '```text' "${file}" | sed -n '2,4p' | tr '\n' '|')" == '### not a heading||code|' ]] && echo yes || echo no)"
+check "does not turn a fenced heading into a bucket" "$([[ "$(grep -cxF '### not a heading' "${file}")" == 1 && "$(grep -c '^### Changed$' "${file}")" == 1 ]] && echo yes || echo no)"
+check "keeps a blank line between bullets" "$([[ "$(grep -A1 -xF -- '- after the fence (#7)' "${file}" | tail -n 1)" == '' ]] && echo yes || echo no)"
+check "treats the dots of the version literally" "$(has '## [0.3x0-rc.1] - 2026-11-05')"
+
 setup_rcs ""
 awk '/^### /{skip=1} /^## \[0.2.0\]/{skip=0} !skip' "${file}" >"${file}.tmp" && mv "${file}.tmp" "${file}"
 before="$(cat "${file}")"

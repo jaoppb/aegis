@@ -103,11 +103,11 @@ if [ "$MERGE" = "1" ]; then
         }
         function collect(    comment) {
             comment = /^[[:space:]]*<!--.*-->[[:space:]]*$/
-            if (fenced) { fenced = ($0 !~ /^(```|~~~)/); add($0); return }
+            if (fenced) { fenced = ($0 !~ /^[[:space:]]*(```|~~~)/); add($0); return }
             if (/^### /) { head = substr($0, 5); bucket(head); pending = ""; return }
             if (comment) return
             if (/^[[:space:]]*$/) { if (body[n, head] != "") pending = pending "\n"; return }
-            fenced = ($0 ~ /^(```|~~~)/)
+            fenced = ($0 ~ /^[[:space:]]*(```|~~~)/)
             add($0)
         }
         BEGIN { rc = "^## \\[" ENVIRON["VERSION_RE"] "-rc\\.[0-9]+\\]" }
