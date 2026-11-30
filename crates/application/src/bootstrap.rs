@@ -566,9 +566,6 @@ impl Written {
     }
 }
 
-/// The user the rendered agent runs as: the images set none, so it is root.
-const AGENT_USER: OwnerId = OwnerId::new(0);
-
 /// A step of the bootstrap failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BootstrapError {
@@ -600,9 +597,11 @@ impl fmt::Display for BootstrapError {
             Self::Checkout(reason) => write!(formatter, "checkout: {reason}"),
             Self::CheckoutOwner(owner, path) => write!(
                 formatter,
-                "checkout: {path} is owned by {owner} but the agent runs as {AGENT_USER}, so git \
-                 would refuse it as dubious ownership; run `chown -R 0:0 {path}` or \
-                 bootstrap as that user",
+                "checkout: {path} is owned by {owner} but the agent runs as {agent}, so git \
+                 would refuse it as dubious ownership; run `chown -R {target} '{path}'` (root \
+                 means rootful Docker) or remove it so bootstrap clones it as root",
+                agent = OwnerId::agent(),
+                target = OwnerId::agent().chown_target(),
             ),
             Self::Write(reason) => write!(formatter, "writing a stack file: {reason}"),
             Self::Encrypt(reason) => write!(formatter, "encrypting the credentials: {reason}"),
@@ -908,8 +907,8 @@ where
     ///
     /// Returns the [`BootstrapError`] of the first step that fails.
     pub async fn run(&self, plan: &BootstrapPlan) -> Result<BootstrapReport, BootstrapError> {
-        let key = self.host.files.ensure_age_key().await?;
         self.check_owner(plan).await?;
+        let key = self.host.files.ensure_age_key().await?;
         self.host
             .files
             .ensure_checkout(plan.sources().repo())
@@ -922,7 +921,7 @@ where
     /// Refuse an existing checkout the rendered agent could not use.
     async fn check_owner(&self, plan: &BootstrapPlan) -> Result<(), BootstrapError> {
         match self.host.files.checkout_owner().await? {
-            Some(owner) if owner != AGENT_USER => Err(BootstrapError::CheckoutOwner(
+            Some(owner) if !owner.is_agent() => Err(BootstrapError::CheckoutOwner(
                 owner,
                 plan.sources().checkout().clone(),
             )),

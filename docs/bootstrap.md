@@ -14,9 +14,11 @@ the key ends up before you rely on the path.
 
 The agent runs as root in its container, so the checkout must be owned by root: git refuses a repository
 owned by another uid as "dubious ownership", and Aegis never sets `safe.directory`. Bootstrap checks the
-owner of an existing `--checkout` first and, when it is not uid 0, exits before writing or starting
-anything, naming the owner and the fix: `chown -R 0:0 <checkout>`, or remove the directory so bootstrap
-clones it again as root. A checkout that does not exist yet is cloned as the user running bootstrap, so
+owner of an existing `--checkout` directory first and, when it is not uid 0, exits before it creates the
+age key, clones, writes or starts anything, naming the owner and the fix: `chown -R 0:0 '<checkout>'`, or
+remove the directory so bootstrap clones it again as root. It assumes rootful Docker, where the agent is
+uid 0 on the host, and it checks the directory only, not the files inside (a `.git` owned by another uid
+still fails in the agent). A checkout that does not exist yet is cloned as the user running bootstrap, so
 run it as root (`sudo` is enough) when `--checkout` is the default.
 
 The agent container fetches the repository itself on every reconcile, and so does the controller with

@@ -30,6 +30,8 @@ struct Files {
     outcome: Option<Written>,
     checkout_error: Option<BootstrapError>,
     owner: Option<u32>,
+    owner_error: Option<BootstrapError>,
+    calls: Mutex<Vec<&'static str>>,
 }
 
 #[cfg(test)]
@@ -56,6 +58,7 @@ impl Files {
 #[cfg(test)]
 impl HostFiles for &Files {
     fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send {
+        self.calls.lock().unwrap().push("age key");
         let key = HostKey::new(
             AgeRecipient::new(RECIPIENT).unwrap(),
             HostPath::new("/root/.config/sops/age/keys.txt").unwrap(),
@@ -66,13 +69,15 @@ impl HostFiles for &Files {
     fn checkout_owner(
         &self,
     ) -> impl Future<Output = Result<Option<OwnerId>, BootstrapError>> + Send {
-        ready(Ok(self.owner.map(OwnerId::new)))
+        let owner = self.owner.map(OwnerId::new);
+        ready(self.owner_error.clone().map_or(Ok(owner), Err))
     }
 
     fn ensure_checkout(
         &self,
         _repo: &RepoUrl,
     ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+        self.calls.lock().unwrap().push("checkout");
         ready(self.checkout_error.clone().map_or(Ok(()), Err))
     }
 
@@ -546,7 +551,21 @@ mod cases {
         assert!(message.contains("uid 0"), "{message}");
         assert!(message.contains("chown"), "{message}");
         assert!(files.paths().is_empty());
+        assert!(files.calls.lock().unwrap().is_empty());
         assert!(runner.started.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_checkout_that_cannot_be_inspected_stops_the_bootstrap() {
+        let failure = BootstrapError::Checkout(Reason::new(&"permission denied"));
+        let files = Files {
+            owner_error: Some(failure.clone()),
+            ..Files::default()
+        };
+        let runner = Runner::default();
+        let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
+        assert_eq!(result.unwrap_err(), failure);
+        assert!(files.calls.lock().unwrap().is_empty());
     }
 
     #[test]
