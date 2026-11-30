@@ -137,7 +137,8 @@ if [ "$MERGE" = "1" ]; then
             }
         }
     ' "$FILE" >"$tmp" || merge_status=$?
-    [ "$merge_status" = "0" ] || die "The release candidate sections and Unreleased of $FILE hold no entries: nothing to release."
+    [ "$merge_status" != "3" ] || die "The release candidate sections and Unreleased of $FILE hold no entries: nothing to release."
+    [ "$merge_status" = "0" ] || die "Merging the release candidate sections of $FILE failed (awk exited with status $merge_status)."
     cat "$tmp" >"$FILE"
     exit 0
 fi
