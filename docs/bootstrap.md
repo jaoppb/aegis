@@ -91,7 +91,8 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
 
 Copy the rendered `aegis/` directory into your repository and commit it. Aegis never commits for you.
 Until then the agent reconciles no `aegis/` stack, and the `up` that bootstrap ran is all that keeps them
-running. A `--repo` repository that does not hold `aegis/` yet is fine.
+running. A `--repo` repository that does not hold `aegis/` yet is fine. To move to a new release later, see
+[Upgrading](#upgrading).
 
 Rerunning it creates nothing twice: the age key and the encrypted credentials are reused, no key is
 minted while a sidecar's state volume holds a node, and the files are left alone when they have not
@@ -154,16 +155,49 @@ plane (DERP lookups failed with "network is unreachable"), the container stopped
 the restart policy retried until the network was up. Every one of those restarts gave the sidecar a new
 namespace, which left the agent and the controller started on the first one without a network.
 
-The agent also reconciles its own `aegis/agent` stack once it is committed. If that stack changes (a new
-image tag), the agent recreates itself in the middle of a reconcile; the first reconcile of the committed
-`aegis/agent` does the same once, as described above. The safe handoff is #26 (v0.2.0).
-Until then, to upgrade, re-render with `aegis bootstrap --image-tag <tag>` on the host, copy the new
-`aegis/` files into the repository and commit them: running bootstrap alone is not enough, because the
-agent redeploys the committed files, which still name the old tag. The `aegis/controller` stack stays on
-the variables the controller requires to start (`docs/controller.md`): `AEGIS_TS_CLIENT_ID` and
+**The agent reconciles its own stack.** Once `aegis/agent` is committed, the agent redeploys it on every
+reconcile; if that stack changes (a new image tag), the agent recreates itself in the middle of the
+reconcile, and the first reconcile of the committed `aegis/agent` does the same once, as described under
+[What it does](#what-it-does). The safe handoff is #26 (v0.2.0), which removes the hazard. Until then, follow the order below.
+
+The `aegis/controller` stack sets the variables the controller requires to start (`docs/controller.md`): `AEGIS_TS_CLIENT_ID` and
 `AEGIS_TS_CLIENT_SECRET` (the encrypted `controller.env`), `AEGIS_ENROLL_TAGS` (from `--enroll-tags`),
 `AEGIS_REPO_URL` (from `--repo`), `AEGIS_WORKDIR` (a disposable checkout inside the container, empty on
 every new container) and `AEGIS_LISTEN`, plus `AEGIS_AGENTS` so it tells the agents to reconcile, and `AEGIS_OPERATORS` (from `--operators`, when given). With `--ssh-key-dir`, the agent and the controller also mount that directory read-only as `/var/lib/aegis/home/.ssh`. The
 branch (`main`) and the poll interval (60 seconds) keep the controller's defaults.
+
+## Upgrading
+
+`aegis bootstrap` cannot do this for you. It renders into `--stacks` and compares only with its own earlier
+render there, never with the `aegis/` committed in the repository, and it cannot know whether the agent is
+running or whether your pull request is merged. It also always runs `docker compose up -d`, so there is no
+render-only run. The repository therefore has to lead, with the agent stopped while `main` changes:
+
+1. Install the `aegis` binary of the new release (check it against the sha256 the release publishes) and confirm it with `aegis --version`.
+2. `docker stop` the agent container. Nothing reconciles from here on, so `main` can change without the
+   agent redeploying itself. Leave the controller up: its pushes to this host fail until step 4, which is expected, and step 4 recreates it if its tag changed.
+3. Merge the pull request that moves the reserved `aegis/agent` and `aegis/controller` stacks to the new
+   release: the new `--image-tag` in both compose files, and whatever else the release notes say the new
+   layout renders. Editing the tag is enough when the notes name no other change.
+4. Run `aegis bootstrap --image-tag <tag>` with the flags of the first install, including `--with-controller` and `--operators` when you used them (the OAuth
+   credentials must be in the environment, as in every run). Keep the `--agents` entries of other hosts, but do not
+   repeat this host: the agent installed here is always listed, so repeating it duplicates `AEGIS_AGENTS`.
+   Bootstrap rewrites the files in `--stacks`, runs `up -d`, and starts the new agent, whose first reconcile
+   sees a `main` that already names the new release.
+5. Verify: `docker ps` shows the new image tags, and `aegis sync` prints `running` on every stack line (it
+   answers 409 until the controller has loaded a commit, so retry after a moment). After that first reconcile,
+   `diff -r <stacks>/aegis <checkout>/aegis` is empty; a difference means step 3 missed a change (bootstrap only
+   fetches the checkout, so run the diff after the reconcile, not before): commit it, and the running agent
+   reconciles it.
+
+At each step the reconciles are: none while the agent is stopped (2 and 3), one at step 4 against the merged
+files, and then the ordinary ones.
+
+**Recovering from the race.** Running bootstrap first, and merging afterwards, starts the new agent against a
+`main` that still names the old files. It reconciles them, recreates itself and is killed (exit 137),
+leaving an old-tag container in `Created` state (seen on jao-server during rc.3). Recover with the same
+steps: `docker stop` the agent (and `docker rm` that leftover `Created` container, which a daemon restart could
+start later), merge the pull request of step 3, rerun bootstrap as in step 4 and verify as in
+step 5.
 
 To move existing hand-written Compose stacks into the repository, see [migrating-from-compose.md](migrating-from-compose.md).

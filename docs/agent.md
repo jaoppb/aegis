@@ -80,3 +80,5 @@ The controller needs the `devices:core` scope on its Tailscale OAuth client for 
 ## Sidecar restarts
 
 The agent shares the network namespace of its tailscale sidecar. It looks every 5 seconds for the `tailscale0` interface (once it has seen it) and exits when it is gone, so its restart policy starts it again on the sidecar's new namespace; see [bootstrap.md](bootstrap.md#limits).
+
+The agent reconciles its own `aegis/agent` stack too, and recreates itself when it changes; stop it before merging a release bump, as [bootstrap.md](bootstrap.md#upgrading) describes.
