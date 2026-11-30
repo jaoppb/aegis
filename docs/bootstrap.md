@@ -12,6 +12,15 @@ the `PATH`. Run it as root, or as a user who can reach the Docker socket and own
 `/root/.config/sops/age/keys.txt` for root. Under `sudo`, `HOME` may still be the caller's, so check where
 the key ends up before you rely on the path.
 
+The agent runs as root in its container, so the checkout must be owned by root: git refuses a repository
+owned by another uid as "dubious ownership", and Aegis never sets `safe.directory`. Bootstrap checks the
+owner of an existing `--checkout` directory first and, when it is not uid 0, exits before it creates the
+age key, clones, writes or starts anything, naming the owner and the fix: `chown -R 0:0 '<checkout>'`, or
+remove the directory so bootstrap clones it again as root. It assumes rootful Docker, where the agent is
+uid 0 on the host, and it checks the directory only, not the files inside (a `.git` owned by another uid
+still fails in the agent). A checkout that does not exist yet is cloned as the user running bootstrap, so
+run it as root (`sudo` is enough) when `--checkout` is the default.
+
 The agent container fetches the repository itself on every reconcile, and so does the controller with
 `--with-controller`. `--repo` is either a remote the containers can read without credentials, such as a public
 HTTPS URL, or an SSH remote together with `--ssh-key-dir`. For a private repository, create a directory on the
