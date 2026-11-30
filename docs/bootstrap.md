@@ -157,11 +157,10 @@ namespace, which left the agent and the controller started on the first one with
 
 **The agent reconciles its own stack.** Once `aegis/agent` is committed, the agent redeploys it on every
 reconcile; if that stack changes (a new image tag), the agent recreates itself in the middle of the
-reconcile, and the first reconcile of the committed `aegis/agent` does the same once, as described under "What it does". The
-safe handoff is #26 (v0.2.0), which removes the hazard. Until then, follow the order below.
+reconcile, and the first reconcile of the committed `aegis/agent` does the same once, as described under
+[What it does](#what-it-does). The safe handoff is #26 (v0.2.0), which removes the hazard. Until then, follow the order below.
 
-The `aegis/controller` stack sets
-the variables the controller requires to start (`docs/controller.md`): `AEGIS_TS_CLIENT_ID` and
+The `aegis/controller` stack sets the variables the controller requires to start (`docs/controller.md`): `AEGIS_TS_CLIENT_ID` and
 `AEGIS_TS_CLIENT_SECRET` (the encrypted `controller.env`), `AEGIS_ENROLL_TAGS` (from `--enroll-tags`),
 `AEGIS_REPO_URL` (from `--repo`), `AEGIS_WORKDIR` (a disposable checkout inside the container, empty on
 every new container) and `AEGIS_LISTEN`, plus `AEGIS_AGENTS` so it tells the agents to reconcile, and `AEGIS_OPERATORS` (from `--operators`, when given). With `--ssh-key-dir`, the agent and the controller also mount that directory read-only as `/var/lib/aegis/home/.ssh`. The
