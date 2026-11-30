@@ -6,48 +6,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
-### Fixed
-
-- `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
-
-## [0.1.0-rc.6] - 2026-11-30
-
-### Added
-
-- `aegis version` (also `--version` and `-V`) prints the release of the binary, and `aegis bootstrap` refuses an `--image-tag` that is not that version, naming both, unless `--allow-image-tag-mismatch` turns the refusal into a warning, so an older binary no longer renders its layout for newer images silently. (#134, #153)
-
-### Fixed
-
-- `aegis bootstrap` refuses an existing checkout owned by a user other than root, the user the rendered agent runs as, before it creates the age key, clones or writes anything, naming both uids and the `chown` that fixes it, so the agent no longer meets git's "dubious ownership" refusal after a bootstrap run by another user. (#136, #156)
-- The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
-
-## [0.1.0-rc.5] - 2026-11-29
-
-### Fixed
-
-- A sidecar restarted outside Compose (a crash or `docker restart`) no longer leaves the services that share its network on a dead namespace: Caddy and every joined service `depends_on` the sidecar with `restart: true`, and after each deploy the agent restarts the containers of the stack's project that joined a sidecar before its latest start, and only those. The bootstrap agent and controller are not covered, see #147. (#141, #149)
-- The tailscale sidecar runs kernel networking (`TS_USERSPACE: "false"`) instead of the image's userspace default, so the namespace it shares has a `tailscale0` interface and a node's joined `services` (kernel NFS and SMB) can bind and be reached on the tailnet address; routes-only nodes keep serving HTTPS through Caddy. Every existing sidecar is recreated once on the next deploy, and its Caddy and joined services restart with it (#140, #146)
-
-## [0.1.0-rc.4] - 2026-11-29
-
-### Fixed
-
-- The tailscale sidecar's container hostname is its service name, `tailscale-<node>`, instead of the node name, so a node named like the service it routes to (`vaultwarden` routing to `vaultwarden`) no longer resolves that service to the sidecar and answers a redirect loop. `TS_HOSTNAME` still names the tailnet node and the state volume keeps its identity; every existing sidecar is recreated once on the next deploy, and its Caddy and joined services restart with it, while the node and its tailnet device stay the same (#137, #138)
-
-## [0.1.0-rc.3] - 2026-11-29
-
-### Fixed
-
-- A refused Tailscale request reports the API's `message` after the status (for example `400 Bad Request: requested tags [tag:aegis-controller] are invalid or not permitted`), cut to 200 characters, stripped of control characters and replaced whole when it holds a `tskey-` value or the OAuth client secret, instead of the bare status line (#127, #131)
-- The controller and agent images carry a user database (root, home `/var/lib/aegis/home`), so `ssh` and git over ssh work inside them instead of failing with `No user exists for uid 0`; the new `just images-ssh-check` (run by CI after the release build) fails when ssh cannot run in either image. `aegis bootstrap` gains `--ssh-key-dir`, which mounts a deploy key directory read-only into the agent and controller, and `--operators`, which sets `AEGIS_OPERATORS`, so a private repository needs no hand edit of the rendered files (#125, #128)
-
-## [0.1.0-rc.2] - 2026-11-28
-
-### Fixed
-
-- The sidecar images are the latest stable releases, `tailscale/tailscale:v1.104.7` and `caddy:2.11.9`: `v0.1.0-rc.1` pinned `tailscale/tailscale:v1.80.2`, a tag that does not exist on Docker Hub, so no sidecar could start. The new `just images-check` (part of `just check` and CI) fails when a pinned image does not resolve on its registry (#119, #121)
-
-## [0.1.0-rc.1] - 2026-11-28
+## [0.1.0] - 2026-11-30
 
 ### Added
 
@@ -70,13 +29,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - Tailscale sidecar and Caddy injected from `expose`: for a stack with `expose = { service, port }` the agent renders a compose override with a `tailscale` service (hostname the exposed service's name, node identity in a named volume, socket volume shared with Caddy, `/dev/net/tun` and `NET_ADMIN`, revisited in #70) and a `caddy` service with `network_mode: service:tailscale` and a generated Caddyfile serving `https://<hostname>.<tailnet>.ts.net`. The agent checks the state volume and asks the new controller endpoint `POST /v1/enrollments` (agents only), which discovers the tailnet name through the Tailscale API and mints a single-use key only for a node without state, for the tags in `AEGIS_ENROLL_TAGS`; the key reaches Compose in `AEGIS_TS_AUTHKEY` and never in a file, and a redeploy keeps the same node. A stack that exposes a service must define it and may not define `tailscale`, `caddy` or the volumes `tailscale-state` and `tailscale-socket`. The controller reads `AEGIS_TS_CLIENT_ID`, `AEGIS_TS_CLIENT_SECRET` and `AEGIS_ENROLL_TAGS`; the controller now refuses to start without those three variables; see `docs/exposure.md` (#19, #72)
 - Stack removal and the `state = "purged"` tombstone: deleting a stack directory from git takes the stack down (`compose down`, never `-v`) and reports it `orphaned` with the volumes it kept, found from Docker labels so an agent restart forgets nothing. A stack with `state = "purged"` is taken down, its tailnet node is deleted through the new controller route `DELETE /v1/nodes/{hostname}` (agents only), its project-labelled named volumes and its read-write absolute host paths are deleted, and it reports `purged`. Data is deleted only through a tombstone, paths too shallow or shared with another stack are refused, and any failure stops the purge and is retried on the next reconcile. The status report gains the `orphaned` and `purged` states; upgrade the controller before the agents, because an older controller rejects a report with the new states; see `docs/agent.md` (#20, #77)
 - `aegis validate [path]`, `status`, `diff [path]` and `sync [--host] [--stack]`: `validate` runs the loader, the validation rules and the compose allowlist on a checkout, offline; `status` shows the target commit, the hosts and their stacks, including `orphaned` and `purged` ones; `diff` compares the checkout with what the agents last reported and prints the override Aegis renders for each exposed stack; `sync` makes the agents converge now. They exit `0` clean, `1` when a check found something and `2` when the command could not complete. The controller recognises an operator by Tailscale login instead of a tag (a tagged personal device becomes a shared device): `AEGIS_OPERATORS` lists the logins, only an untagged node of one of them is admitted, and only to `GET /v1/fleet`, `GET /v1/health` and the new `POST /v1/syncs` and `POST /v1/hosts/{host}/syncs` (an optional `stack` limits the reconcile to one stack, and `POST /v1/reconciliations` accepts it too); without `AEGIS_OPERATORS` no operator is admitted. Each controller route now declares who may call it, and a new route is agents-only by default. The failure exit code of `aegis bootstrap` is now `2`; see `docs/cli.md` (#21, #78)
-
-### Fixed
-
-- Validation rejects a stack with `expose` or `node` and no `tailnet_tags`, and one that lists the reserved `tag:aegis-controller` or `tag:aegis-agent`: `aegis validate` and the controller's load now report it, instead of the stack deploying without its tailnet node and failing at enrollment (#94, #97)
-- The controller binds each agent request to the host the agent serves and to the desired state: the host is the agent's tailnet node name (`<host>` or `<host>-aegis-agent`, as `aegis bootstrap` names it) and must be listed in `AEGIS_AGENTS`, a caller that is no agent of a host gets `403` on `PUT /v1/hosts/{host}/status` and `GET /v1/fleet`, `POST /v1/enrollments` and `DELETE /v1/nodes/{hostname}`, and an agent reports and reads only its own host (operators still read the whole fleet). `POST /v1/enrollments` now takes the `stack` and mints only for an active stack of the caller's host that exposes the hostname with exactly the stack's tags, at most 3 keys per stack of a host, 20 per host and 50 in total per hour (`AEGIS_MINT_PER_STACK`, `AEGIS_MINT_PER_HOST`, `AEGIS_MINT_TOTAL`, `AEGIS_MINT_WINDOW_SECS`; `429` with `Retry-After`), and `GET /v1/fleet` lists the refusals as `refusals`; `DELETE /v1/nodes/{hostname}` deletes only the node of a stack marked `purged` on the caller's host, and never a name another stack or a rejected stack may still use. The controller reads at most 1 MiB of an agent's reconcile answer and of a status report. Upgrade the controller and the agents together, because an older agent sends no `stack` (#75, #79)
-- The process runner no longer fails with `broken pipe` when a command (`docker`, `git`, `sops`) exits before reading its stdin: it pipes no stdin when there is no input, and otherwise judges the run by the exit status (#22, #73)
-- The static musl binaries build again: `nix build .#aegis-controller` crashed with SIGSEGV in a build script (first seen as `icu_normalizer_data`), on every machine, because `pkgsStatic` leaked `-static` into the glibc compiler that links the build scripts. The flake now unsets it for the build, and CI builds the binaries and images for amd64 and arm64 on every pull request (`just build-release`, the `Release Build` job) instead of only at release (#66, #71)
+- `aegis version` (also `--version` and `-V`) prints the release of the binary, and `aegis bootstrap` refuses an `--image-tag` that is not that version, naming both, unless `--allow-image-tag-mismatch` turns the refusal into a warning, so an older binary no longer renders its layout for newer images silently. (#134, #153)
 
 ### Changed
 
@@ -84,10 +37,21 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The controller and agent HTTP API is resource-oriented, renamed in place before any release: no path has a verb and the method states the action. The agent's status report is a `PUT` to the status of its host, the controller's status is the `/v1/fleet` resource, and an agent's path host must be the host the caller serves. Every caller-role, host-binding and mint-limit rule is unchanged. `AGENTS.md` gains the rule and `docs/controller.md` lists every route with its statuses (#76, #80)
 - Release tags are protected: the `tags-create` and `tags-immutable` rulesets on `refs/tags/v*` let only the release GitHub App create them and let nobody update or delete them, `release.yml` is only called by `tag-release.yml`, `tag-release.yml` pushes the tag with that App's token, and `just ruleset-check` and `just ruleset-apply` handle every file in `.github/rulesets/` (#49, #52)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.6...HEAD
-[0.1.0-rc.6]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.5...v0.1.0-rc.6
-[0.1.0-rc.5]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.4...v0.1.0-rc.5
-[0.1.0-rc.4]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.3...v0.1.0-rc.4
-[0.1.0-rc.3]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.2...v0.1.0-rc.3
-[0.1.0-rc.2]: https://github.com/jaoppb/aegis/compare/v0.1.0-rc.1...v0.1.0-rc.2
-[0.1.0-rc.1]: https://github.com/jaoppb/aegis/releases/tag/v0.1.0-rc.1
+### Fixed
+
+- Validation rejects a stack with `expose` or `node` and no `tailnet_tags`, and one that lists the reserved `tag:aegis-controller` or `tag:aegis-agent`: `aegis validate` and the controller's load now report it, instead of the stack deploying without its tailnet node and failing at enrollment (#94, #97)
+- The controller binds each agent request to the host the agent serves and to the desired state: the host is the agent's tailnet node name (`<host>` or `<host>-aegis-agent`, as `aegis bootstrap` names it) and must be listed in `AEGIS_AGENTS`, a caller that is no agent of a host gets `403` on `PUT /v1/hosts/{host}/status` and `GET /v1/fleet`, `POST /v1/enrollments` and `DELETE /v1/nodes/{hostname}`, and an agent reports and reads only its own host (operators still read the whole fleet). `POST /v1/enrollments` now takes the `stack` and mints only for an active stack of the caller's host that exposes the hostname with exactly the stack's tags, at most 3 keys per stack of a host, 20 per host and 50 in total per hour (`AEGIS_MINT_PER_STACK`, `AEGIS_MINT_PER_HOST`, `AEGIS_MINT_TOTAL`, `AEGIS_MINT_WINDOW_SECS`; `429` with `Retry-After`), and `GET /v1/fleet` lists the refusals as `refusals`; `DELETE /v1/nodes/{hostname}` deletes only the node of a stack marked `purged` on the caller's host, and never a name another stack or a rejected stack may still use. The controller reads at most 1 MiB of an agent's reconcile answer and of a status report. Upgrade the controller and the agents together, because an older agent sends no `stack` (#75, #79)
+- The process runner no longer fails with `broken pipe` when a command (`docker`, `git`, `sops`) exits before reading its stdin: it pipes no stdin when there is no input, and otherwise judges the run by the exit status (#22, #73)
+- The static musl binaries build again: `nix build .#aegis-controller` crashed with SIGSEGV in a build script (first seen as `icu_normalizer_data`), on every machine, because `pkgsStatic` leaked `-static` into the glibc compiler that links the build scripts. The flake now unsets it for the build, and CI builds the binaries and images for amd64 and arm64 on every pull request (`just build-release`, the `Release Build` job) instead of only at release (#66, #71)
+- The sidecar images are the latest stable releases, `tailscale/tailscale:v1.104.7` and `caddy:2.11.9`: `v0.1.0-rc.1` pinned `tailscale/tailscale:v1.80.2`, a tag that does not exist on Docker Hub, so no sidecar could start. The new `just images-check` (part of `just check` and CI) fails when a pinned image does not resolve on its registry (#119, #121)
+- A refused Tailscale request reports the API's `message` after the status (for example `400 Bad Request: requested tags [tag:aegis-controller] are invalid or not permitted`), cut to 200 characters, stripped of control characters and replaced whole when it holds a `tskey-` value or the OAuth client secret, instead of the bare status line (#127, #131)
+- The controller and agent images carry a user database (root, home `/var/lib/aegis/home`), so `ssh` and git over ssh work inside them instead of failing with `No user exists for uid 0`; the new `just images-ssh-check` (run by CI after the release build) fails when ssh cannot run in either image. `aegis bootstrap` gains `--ssh-key-dir`, which mounts a deploy key directory read-only into the agent and controller, and `--operators`, which sets `AEGIS_OPERATORS`, so a private repository needs no hand edit of the rendered files (#125, #128)
+- The tailscale sidecar's container hostname is its service name, `tailscale-<node>`, instead of the node name, so a node named like the service it routes to (`vaultwarden` routing to `vaultwarden`) no longer resolves that service to the sidecar and answers a redirect loop. `TS_HOSTNAME` still names the tailnet node and the state volume keeps its identity; every existing sidecar is recreated once on the next deploy, and its Caddy and joined services restart with it, while the node and its tailnet device stay the same (#137, #138)
+- A sidecar restarted outside Compose (a crash or `docker restart`) no longer leaves the services that share its network on a dead namespace: Caddy and every joined service `depends_on` the sidecar with `restart: true`, and after each deploy the agent restarts the containers of the stack's project that joined a sidecar before its latest start, and only those. The bootstrap agent and controller are not covered, see #147. (#141, #149)
+- The tailscale sidecar runs kernel networking (`TS_USERSPACE: "false"`) instead of the image's userspace default, so the namespace it shares has a `tailscale0` interface and a node's joined `services` (kernel NFS and SMB) can bind and be reached on the tailnet address; routes-only nodes keep serving HTTPS through Caddy. Every existing sidecar is recreated once on the next deploy, and its Caddy and joined services restart with it (#140, #146)
+- `aegis bootstrap` refuses an existing checkout owned by a user other than root, the user the rendered agent runs as, before it creates the age key, clones or writes anything, naming both uids and the `chown` that fixes it, so the agent no longer meets git's "dubious ownership" refusal after a bootstrap run by another user. (#136, #156)
+- The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
+- `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
+
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jaoppb/aegis/releases/tag/v0.1.0
