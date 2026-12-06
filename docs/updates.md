@@ -40,7 +40,7 @@ The newest such tag is the finding.
 
 ## What the controller finds
 
-For each service of each stack of each host (the controller does not look at Aegis's own `aegis/` stacks or at the sidecar images it injects), the finding is one of:
+For each service of each stack of each host (the controller does not look at Aegis's own `aegis/` stacks or at the sidecar images it injects, which an operator pins and bumps by hand, see [exposure.md](exposure.md#the-sidecar-images)), the finding is one of:
 
 | Kind | Meaning |
 |------|---------|
