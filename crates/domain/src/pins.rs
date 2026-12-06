@@ -21,6 +21,12 @@ impl ImagePins {
         }
     }
 
+    /// Pins that pin `tailscale` and `caddy`, each when it is given.
+    #[must_use]
+    pub const fn pinning(tailscale: Option<ImageRef>, caddy: Option<ImageRef>) -> Self {
+        Self { tailscale, caddy }
+    }
+
     /// The same pins that also pin the tailscale sidecar to `image`.
     #[must_use]
     pub fn with_tailscale(self, image: ImageRef) -> Self {
@@ -61,7 +67,10 @@ impl ImagePins {
     #[must_use]
     pub fn or(&self, fallback: &Self) -> Self {
         Self {
-            tailscale: self.tailscale.clone().or_else(|| fallback.tailscale.clone()),
+            tailscale: self
+                .tailscale
+                .clone()
+                .or_else(|| fallback.tailscale.clone()),
             caddy: self.caddy.clone().or_else(|| fallback.caddy.clone()),
         }
     }
@@ -109,7 +118,10 @@ mod tests {
             .with_tailscale(image("tailscale/tailscale:v1.0.0"));
         let merged = pins.or(&fallback);
         assert_eq!(merged.caddy(), Some(&image("caddy:2.12.0")));
-        assert_eq!(merged.tailscale(), Some(&image("tailscale/tailscale:v1.0.0")));
+        assert_eq!(
+            merged.tailscale(),
+            Some(&image("tailscale/tailscale:v1.0.0"))
+        );
     }
 
     #[test]

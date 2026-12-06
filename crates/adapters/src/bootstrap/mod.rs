@@ -6,6 +6,7 @@
 mod credentials;
 mod docker;
 mod encrypt;
+mod fleet;
 mod host;
 mod progress;
 

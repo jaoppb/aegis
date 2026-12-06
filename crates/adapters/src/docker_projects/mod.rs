@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use aegis_application::{
     Execute, ProcessOutput, ProcessRequest, Program, Projects, Purger, Reason, SafePath,
-    Surroundings, TAILSCALE_IMAGE,
+    SidecarImages, Surroundings,
 };
 use aegis_domain::{Detail, Leftover, Leftovers, ProjectName, Remains, Tombstone};
 
@@ -329,12 +329,13 @@ impl<Run: Execute> Purger for DockerPurger<Run> {
         self.remove_named(&names).await
     }
 
-    async fn remove_path(&self, _tombstone: &Tombstone, path: &SafePath) -> Result<(), Reason> {
+    async fn remove_path(&self, tombstone: &Tombstone, path: &SafePath) -> Result<(), Reason> {
         let host = format!("/:{HOST_ROOT}");
         let sandbox = ["run", "--rm", "--network", "none", "--entrypoint", "sh"];
         let request = self.docker.request(sandbox).arguments(["-v", &host]);
+        let images = SidecarImages::of(tombstone.images().clone());
         let request = request
-            .argument(TAILSCALE_IMAGE)
+            .argument(images.tailscale())
             .arguments(["-c", REMOVE_SCRIPT]);
         let request = request.arguments(["sh", path.path().as_str(), HOST_ROOT]);
         self.docker.succeed(request).await.map(drop)

@@ -1,6 +1,6 @@
 //! The port that turns file contents into domain types, so wire formats stay in the adapters.
 
-use aegis_domain::{ComposeSummary, KeyPath, Line, StackPolicy};
+use aegis_domain::{ComposeSummary, ImagePins, KeyPath, Line, StackPolicy};
 
 /// A file's contents could not be turned into domain types.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -48,7 +48,7 @@ pub enum ParseError {
     },
 }
 
-/// Parses the two files of a stack directory.
+/// Parses the two files of a stack directory and the fleet file.
 pub trait StackParser {
     /// Summarise the services and volumes of a `compose.yaml`.
     ///
@@ -64,4 +64,12 @@ pub trait StackParser {
     /// Returns [`ParseError::Renamed`] for a key the format has renamed and
     /// [`ParseError::Invalid`] for an unknown key or any other malformed content.
     fn parse_policy(&self, text: &str) -> Result<StackPolicy, ParseError>;
+
+    /// Read the sidecar image pins of the fleet file `aegis/aegis.toml`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ParseError`] for malformed content, a key outside the format or an image that
+    /// is not a tagged reference.
+    fn parse_fleet(&self, text: &str) -> Result<ImagePins, ParseError>;
 }

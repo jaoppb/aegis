@@ -7,13 +7,13 @@ use std::sync::{Arc, Mutex};
 use aegis_application::{
     AegisNodes, AgeRecipient, AgentEndpoints, AuthKey, Bootstrap, BootstrapError, BootstrapPlan,
     ControllerChoice, ControllerSetup, ControllerUrl, Enrollment, Existing, FileText, HostFiles,
-    HostKey, HostSide, ImageTag, KeyMinter, NodeKeys, OwnerId, Reason, RenderedFile, RepoUrl,
-    SecretEncryptor, Sources, StackRunner, StateProbe, StateVolume, TailnetError, Written,
-    sidecar_privileges,
+    HostKey, HostSide, ImageTag, KeyMinter, NodeKeys, NodeSeat, OwnerId, Reason, RenderedFile,
+    RepoUrl, SecretEncryptor, SidecarImages, Sources, StackRunner, StateLocation, StateProbe,
+    StateVolume, TailnetError, Written, sidecar_privileges,
 };
 use aegis_domain::{
-    AegisRole, HostName, HostPath, Logins, ProjectName, Secret, StackName, TailnetTag, TailnetTags,
-    VolumeName,
+    AegisRole, HostName, HostPath, ImagePins, Logins, ProjectName, Secret, StackName, TailnetTag,
+    TailnetTags,
 };
 
 #[cfg(test)]
@@ -63,6 +63,7 @@ struct Files {
     checkout_error: Option<BootstrapError>,
     owner: Option<u32>,
     owner_error: Option<BootstrapError>,
+    fleet: ImagePins,
     calls: Mutex<Vec<&'static str>>,
 }
 
@@ -115,6 +116,10 @@ impl HostFiles for &Files {
         watched(witness, result)
     }
 
+    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, BootstrapError>> + Send {
+        ready(Ok(self.fleet.clone()))
+    }
+
     fn write(
         &self,
         file: &RenderedFile,
@@ -151,10 +156,9 @@ struct PerRole;
 impl NodeKeys for PerRole {
     fn key_for(
         &self,
-        _project: &ProjectName,
-        role: AegisRole,
+        seat: &NodeSeat,
     ) -> impl Future<Output = Result<Option<AuthKey>, BootstrapError>> + Send {
-        ready(Ok(Some(AuthKey::new(format!("key-for-{role:?}")))))
+        ready(Ok(Some(AuthKey::new(format!("key-for-{:?}", seat.role())))))
     }
 }
 
@@ -162,8 +166,7 @@ impl NodeKeys for PerRole {
 impl NodeKeys for Keys {
     fn key_for(
         &self,
-        _project: &ProjectName,
-        _role: AegisRole,
+        _seat: &NodeSeat,
     ) -> impl Future<Output = Result<Option<AuthKey>, BootstrapError>> + Send {
         ready(Ok(self.0.map(AuthKey::new)))
     }
@@ -322,6 +325,45 @@ fn agent_compose() -> String {
 #[cfg(test)]
 mod cases {
     use super::*;
+    use aegis_application::TAILSCALE_IMAGE;
+    use aegis_domain::ImageRef;
+
+    fn pinned_tailscale() -> ImagePins {
+        let image = ImageRef::new("registry.local/tailscale:v9.9.9").unwrap();
+        ImagePins::none().with_tailscale(image)
+    }
+
+    #[test]
+    fn without_a_fleet_file_every_sidecar_runs_the_built_in_image() {
+        let (files, runner) = (Files::default(), Runner::default());
+        run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
+        let built_in = format!("image: \"{TAILSCALE_IMAGE}\"");
+        assert!(
+            files
+                .text_of("aegis/agent/compose.yaml")
+                .contains(&built_in)
+        );
+        assert!(
+            files
+                .text_of("aegis/controller/compose.yaml")
+                .contains(&built_in)
+        );
+    }
+
+    #[test]
+    fn a_pin_of_the_fleet_file_reaches_the_sidecar_of_the_agent_and_of_the_controller() {
+        let files = Files {
+            fleet: pinned_tailscale(),
+            ..Files::default()
+        };
+        let scenario = Scenario::new(Some(AUTH_KEY), install());
+        run(&files, &Runner::default(), scenario);
+        let pinned = "image: \"registry.local/tailscale:v9.9.9\"";
+        let agent = files.text_of("aegis/agent/compose.yaml");
+        let controller = files.text_of("aegis/controller/compose.yaml");
+        assert!(agent.contains(pinned) && controller.contains(pinned));
+        assert!(!agent.contains(TAILSCALE_IMAGE) && !controller.contains(TAILSCALE_IMAGE));
+    }
 
     #[test]
     fn the_agent_stack_takes_the_host_values_from_the_environment_of_compose() {
@@ -832,8 +874,7 @@ struct Volume(StateVolume);
 impl StateProbe for Volume {
     fn probe(
         &self,
-        _project: &ProjectName,
-        _volume: &VolumeName,
+        _location: &StateLocation,
     ) -> impl Future<Output = Result<StateVolume, Reason>> + Send {
         ready(Ok(self.0))
     }
@@ -846,8 +887,7 @@ struct Broken(Result<StateVolume, Reason>);
 impl StateProbe for Broken {
     fn probe(
         &self,
-        _project: &ProjectName,
-        _volume: &VolumeName,
+        _location: &StateLocation,
     ) -> impl Future<Output = Result<StateVolume, Reason>> + Send {
         ready(self.0.clone())
     }
@@ -890,6 +930,10 @@ impl KeyMinter for &Minter {
 mod joining {
     use super::*;
 
+    fn seat(role: AegisRole) -> NodeSeat {
+        NodeSeat::new(node(), role, SidecarImages::default())
+    }
+
     fn node() -> ProjectName {
         ProjectName::of(&StackName::new("agent").unwrap()).unwrap()
     }
@@ -898,7 +942,7 @@ mod joining {
     fn a_populated_sidecar_mints_nothing() {
         let minter = Minter::default();
         let joiner = AegisNodes::new(Volume(StateVolume::Populated), Enrollment::new(&minter));
-        let key = block_on(joiner.key_for(&node(), AegisRole::Agent)).unwrap();
+        let key = block_on(joiner.key_for(&seat(AegisRole::Agent))).unwrap();
         assert!(key.is_none());
         assert_eq!(minter.mints.load(Ordering::SeqCst), 0);
     }
@@ -907,7 +951,7 @@ mod joining {
     fn an_agent_key_is_tagged_as_an_agent() {
         let minter = Minter::default();
         let joiner = AegisNodes::new(Volume(StateVolume::Empty), Enrollment::new(&minter));
-        block_on(joiner.key_for(&node(), AegisRole::Agent)).unwrap();
+        block_on(joiner.key_for(&seat(AegisRole::Agent))).unwrap();
         assert_eq!(*minter.tags.lock().unwrap(), ["tag:aegis-agent"]);
     }
 
@@ -916,7 +960,7 @@ mod joining {
         let minter = Minter::default();
         let broken = Err(Reason::new(&"docker down"));
         let joiner = AegisNodes::new(Broken(broken), Enrollment::new(&minter));
-        let failure = block_on(joiner.key_for(&node(), AegisRole::Agent)).unwrap_err();
+        let failure = block_on(joiner.key_for(&seat(AegisRole::Agent))).unwrap_err();
         assert!(matches!(failure, BootstrapError::State(_)));
         assert_eq!(minter.mints.load(Ordering::SeqCst), 0);
     }
@@ -924,7 +968,7 @@ mod joining {
     #[test]
     fn a_refused_mint_is_reported_as_a_mint_failure() {
         let joiner = AegisNodes::new(Volume(StateVolume::Empty), Enrollment::new(Refusing));
-        let failure = block_on(joiner.key_for(&node(), AegisRole::Agent)).unwrap_err();
+        let failure = block_on(joiner.key_for(&seat(AegisRole::Agent))).unwrap_err();
         assert!(matches!(failure, BootstrapError::Mint(_)));
     }
 
@@ -932,7 +976,7 @@ mod joining {
     fn an_empty_sidecar_mints_one_key_tagged_with_its_role() {
         let minter = Minter::default();
         let joiner = AegisNodes::new(Volume(StateVolume::Empty), Enrollment::new(&minter));
-        let key = block_on(joiner.key_for(&node(), AegisRole::Controller)).unwrap();
+        let key = block_on(joiner.key_for(&seat(AegisRole::Controller))).unwrap();
         assert!(key.is_some());
         assert_eq!(*minter.tags.lock().unwrap(), ["tag:aegis-controller"]);
     }

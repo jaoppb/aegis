@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use aegis_adapters::{DockerCompose, DockerProjects, DockerPurger};
 use aegis_application::{Projects, Purger, SafePath, Teardown};
 use aegis_domain::{
-    ComposeSource, ComposeSummary, HostPath, HostPaths, ProjectName, RepoPath, Stack,
-    StackDefinition, StackIdentity, StackKind, StackName, StackPolicy, StackState, TailnetNodes,
-    TailnetTags, Tombstone,
+    ComposeSource, ComposeSummary, HostPath, HostPaths, ImagePins, ImageRef, ProjectName, RepoPath,
+    Stack, StackDefinition, StackIdentity, StackKind, StackName, StackPolicy, StackState,
+    TailnetNodes, TailnetTags, Tombstone,
 };
 
 /// A scratch directory holding a fake `docker`. It answers `ps` and `volume ls` from fixed text.
@@ -60,11 +60,17 @@ fn runtime() -> tokio::runtime::Runtime {
 
 #[cfg(test)]
 fn tombstone() -> Tombstone {
+    tombstone_pinned(ImagePins::none())
+}
+
+#[cfg(test)]
+fn tombstone_pinned(images: ImagePins) -> Tombstone {
     let policy = StackPolicy::new(
         TailnetNodes::default(),
         TailnetTags::default(),
         StackState::Purged,
-    );
+    )
+    .with_images(images);
     let identity = StackIdentity::new(StackName::new("old").unwrap(), StackKind::Host);
     let source = ComposeSource::new("services: {}\n");
     let definition = StackDefinition::new(policy, source, ComposeSummary::default());
@@ -172,5 +178,45 @@ fn a_path_is_deleted_in_a_container_that_walks_it_segment_by_segment() {
         assert!(calls[0].contains("-v /:/host"), "{}", calls[0]);
         assert!(calls[0].contains("--network none"));
         assert!(calls[0].ends_with("sh /srv/data/web /host"), "{}", calls[0]);
+    });
+}
+
+#[test]
+fn the_deleting_container_runs_the_tailscale_image_the_stack_is_pinned_to() {
+    runtime().block_on(async {
+        let sandbox = Sandbox::new("pinned-path", "", "").await;
+        let path = HostPath::new("/srv/data/web").unwrap();
+        let safe = SafePath::check(&path, &HostPaths::default()).unwrap();
+        let image = ImageRef::new("registry.local/tailscale:v9.9.9").unwrap();
+        let tombstone = tombstone_pinned(ImagePins::none().with_tailscale(image));
+        DockerPurger::with_program(sandbox.program())
+            .remove_path(&tombstone, &safe)
+            .await
+            .unwrap();
+        let calls = sandbox.calls().await;
+        assert!(
+            calls[0].contains("registry.local/tailscale:v9.9.9"),
+            "{}",
+            calls[0]
+        );
+    });
+}
+
+#[test]
+fn the_deleting_container_runs_the_built_in_image_when_nothing_is_pinned() {
+    runtime().block_on(async {
+        let sandbox = Sandbox::new("default-path", "", "").await;
+        let path = HostPath::new("/srv/data/web").unwrap();
+        let safe = SafePath::check(&path, &HostPaths::default()).unwrap();
+        DockerPurger::with_program(sandbox.program())
+            .remove_path(&tombstone(), &safe)
+            .await
+            .unwrap();
+        let calls = sandbox.calls().await;
+        assert!(
+            calls[0].contains(aegis_application::TAILSCALE_IMAGE),
+            "{}",
+            calls[0]
+        );
     });
 }

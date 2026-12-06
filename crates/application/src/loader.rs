@@ -1,9 +1,9 @@
 //! Turns a repository checkout into the typed desired state.
 
 use aegis_domain::{
-    ComposeSource, ComposeSummary, DesiredState, Host, HostName, Hosts, Location, Problem,
-    Rejection, Rejections, RepoPath, Stack, StackDefinition, StackIdentity, StackKind, StackName,
-    StackPolicy, Stacks, ValueError, Violation, Violations,
+    ComposeSource, ComposeSummary, DesiredState, Host, HostName, Hosts, ImagePins, Location,
+    Problem, Rejection, Rejections, RepoPath, Stack, StackDefinition, StackIdentity, StackKind,
+    StackName, StackPolicy, Stacks, ValueError, Violation, Violations,
 };
 
 use crate::outcome::Outcome;
@@ -13,11 +13,46 @@ use crate::source::{DirEntry, EntryName, RepoSource, SourceError};
 const COMPOSE_FILE: &str = "compose.yaml";
 pub(crate) const POLICY_FILE: &str = "aegis.toml";
 
-/// The two ports every loading step needs.
+/// The two ports every loading step needs, and the fleet file that every stack reads its default
+/// sidecar images from.
 #[derive(Clone, Copy)]
 struct Ports<'ports> {
     source: &'ports dyn RepoSource,
     parser: &'ports dyn StackParser,
+    fleet: &'ports Fleet,
+}
+
+/// What the fleet file `aegis/aegis.toml` says: the sidecar images of the whole fleet, or why it
+/// cannot be read. A broken fleet file never falls back to the built-in images in silence: a
+/// stack that runs a sidecar is rejected while it is broken.
+enum Fleet {
+    Pins(ImagePins),
+    Broken(Violation),
+}
+
+impl Fleet {
+    fn pins(&self) -> ImagePins {
+        match self {
+            Self::Pins(pins) => pins.clone(),
+            Self::Broken(_) => ImagePins::none(),
+        }
+    }
+
+    const fn violation(&self) -> Option<&Violation> {
+        match self {
+            Self::Broken(violation) => Some(violation),
+            Self::Pins(_) => None,
+        }
+    }
+
+    /// The pins of `policy`, with the fleet's for every image it leaves unpinned.
+    fn applied_to(&self, policy: &StackPolicy) -> Result<StackPolicy, Violation> {
+        let blocked = self.violation().filter(|_| !policy.nodes().is_empty());
+        blocked.map_or_else(
+            || Ok(policy.clone().with_images(policy.images().or(&self.pins()))),
+            |violation| Err(violation.clone()),
+        )
+    }
 }
 
 /// A directory of stacks and what kind of stacks it holds.
@@ -80,14 +115,51 @@ struct ComposeFile {
 /// A problem in one stack rejects that stack only: the others are loaded.
 #[must_use]
 pub fn load_desired_state(source: &dyn RepoSource, parser: &dyn StackParser) -> Outcome {
-    let ports = Ports { source, parser };
+    let fleet = read_fleet(source, parser);
+    let ports = Ports {
+        source,
+        parser,
+        fleet: &fleet,
+    };
     let hosts = load_hosts(ports);
     let reserved = load_reserved(ports);
+    let broken = broken_fleet(&fleet);
     let rejected = hosts.rejected.into_iter().chain(reserved.rejected);
-    Outcome::new(
-        DesiredState::new(hosts.loaded, reserved.loaded),
-        rejected.collect(),
-    )
+    let state = DesiredState::new(hosts.loaded, reserved.loaded).with_fleet_images(fleet.pins());
+    Outcome::new(state, rejected.chain(broken).collect())
+}
+
+/// The rejection of the reserved directory that a broken fleet file causes.
+fn broken_fleet(fleet: &Fleet) -> Option<Rejection> {
+    let Fleet::Broken(violation) = fleet else {
+        return None;
+    };
+    Some(rejection(
+        &RepoPath::reserved_root(),
+        vec![violation.clone()],
+    ))
+}
+
+fn read_fleet(source: &dyn RepoSource, parser: &dyn StackParser) -> Fleet {
+    let ports = Ports {
+        source,
+        parser,
+        fleet: &Fleet::Pins(ImagePins::none()),
+    };
+    let located = match read_optional(ports, &RepoPath::reserved_root(), POLICY_FILE) {
+        Ok(Some(located)) => located,
+        Ok(None) => return Fleet::Pins(ImagePins::none()),
+        Err(violations) => return broken(violations),
+    };
+    match parser.parse_fleet(located.text.as_str()) {
+        Ok(pins) => Fleet::Pins(pins),
+        Err(error) => Fleet::Broken(policy_violation(&located, &error)),
+    }
+}
+
+fn broken(violations: Vec<Violation>) -> Fleet {
+    let first = violations.into_iter().next();
+    first.map_or_else(|| Fleet::Pins(ImagePins::none()), Fleet::Broken)
 }
 
 fn here(file: &RepoPath, problem: Problem) -> Violation {
@@ -260,13 +332,17 @@ fn read_compose(ports: Ports<'_>, dir: &RepoPath) -> Result<ComposeFile, Vec<Vio
 }
 
 fn read_policy(ports: Ports<'_>, dir: &RepoPath) -> Result<StackPolicy, Vec<Violation>> {
-    match read_optional(ports, dir, POLICY_FILE)? {
-        None => Ok(StackPolicy::default()),
+    let policy = match read_optional(ports, dir, POLICY_FILE)? {
+        None => StackPolicy::default(),
         Some(located) => ports
             .parser
             .parse_policy(located.text.as_str())
-            .map_err(|error| vec![policy_violation(&located, &error)]),
-    }
+            .map_err(|error| vec![policy_violation(&located, &error)])?,
+    };
+    ports
+        .fleet
+        .applied_to(&policy)
+        .map_err(|violation| vec![violation])
 }
 
 fn parse_location(located: &Located, error: &ParseError) -> Location {
