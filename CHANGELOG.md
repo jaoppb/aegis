@@ -23,6 +23,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
+- An `aegis bootstrap` rerun after a failed recreate no longer fails on the stale `Created` containers Compose leaves behind (`<id>_aegis-agent-agent-1`): before `compose up` it removes the never-started containers of the stack's project, never a running, exited or paused one, and when it cannot it fails with the `docker rm` command that does (#189, #203)
 - A keyless, unchanged `aegis bootstrap` rerun no longer recreates the agent's tailscale sidecar and the agent: when a stack's files are unchanged, no node key is minted and every service of its Compose project is running (and healthy), bootstrap skips `docker compose up` for it, so a rerun is no longer an outage (#188, #199)
 - The repository loader no longer follows a symlink in any path component, so a committed symlinked directory cannot point existence checks or SOPS reads outside the checkout; `contains`, `list_dir` and `read_file` fail on a symlink anywhere below the root (#60, #167)
 - SOPS format check: a plaintext value added to an otherwise sealed dotenv, YAML, JSON or INI file is now rejected, as every entry must be `ENC[...]` unless the file's `unencrypted_*` or `encrypted_*` metadata frees its key (#59, #168)

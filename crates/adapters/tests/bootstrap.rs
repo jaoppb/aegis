@@ -317,6 +317,51 @@ mod compose {
         assert!(!block_on(missing.is_running(&agent())).unwrap());
     }
 
+    /// A fake `docker` that lists the leftover `Created` container of a failed recreate for the
+    /// project label filter and everything else as empty, and logs every call.
+    fn leftover(ids: &str, remove: &str) -> String {
+        format!(
+            "case \" $* \" in\n*\" compose \"*) exit 0;;\n*\" ps \"*) printf '%s' '{ids}';;\n*\" rm \"*) {remove};;\nesac"
+        )
+    }
+
+    #[test]
+    fn the_created_containers_of_a_failed_recreate_are_removed() {
+        let (fake, runner) = stacks(&leftover("3f2a9c\nb71d04\n", "exit 0"));
+        block_on(runner.clear_stale(&agent())).unwrap();
+        let logged = fake.logged();
+        assert!(logged.contains("label=com.docker.compose.project=aegis-agent"));
+        assert!(logged.contains("status=created"));
+        assert!(logged.contains("ARGS:rm 3f2a9c b71d04"), "{logged}");
+    }
+
+    #[test]
+    fn a_stack_without_leftovers_removes_nothing() {
+        let (fake, runner) = stacks(&leftover("", "exit 0"));
+        block_on(runner.clear_stale(&agent())).unwrap();
+        assert!(!fake.logged().contains("ARGS:rm"));
+    }
+
+    #[test]
+    fn only_created_containers_are_ever_selected() {
+        let (fake, runner) = stacks(&leftover("3f2a9c\n", "exit 0"));
+        block_on(runner.clear_stale(&agent())).unwrap();
+        let logged = fake.logged();
+        assert!(!logged.contains("status=running"));
+        assert!(!logged.contains("status=exited"));
+        assert!(!logged.contains("rm -f"));
+    }
+
+    #[test]
+    fn a_failed_removal_names_the_command_that_fixes_it() {
+        let (_fake, runner) = stacks(&leftover("3f2a9c\n", "exit 1"));
+        let failure = block_on(runner.clear_stale(&agent()))
+            .unwrap_err()
+            .to_string();
+        assert!(failure.contains("docker rm"), "{failure}");
+        assert!(failure.contains("aegis-agent"), "{failure}");
+    }
+
     #[test]
     fn a_compose_failure_never_leaks_the_key() {
         let (_fake, runner) = stacks("echo \"boom $AEGIS_TS_AUTHKEY\" >&2\nexit 1");
@@ -389,6 +434,13 @@ impl StackRunner for &Started {
         _stack: &StackName,
     ) -> impl Future<Output = Result<bool, BootstrapError>> + Send {
         ready(Ok(false))
+    }
+
+    fn clear_stale(
+        &self,
+        _stack: &StackName,
+    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+        ready(Ok(()))
     }
 
     fn start(

@@ -82,14 +82,22 @@ impl ComposeStacks {
     /// Run `docker compose` for `stack` with `arguments` after `-p <project> -f compose.yaml`, and
     /// return its output, or `None` when it does not succeed.
     async fn listed(&self, stack: &StackName, arguments: &[&str]) -> Option<String> {
-        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
-        let request = ProcessRequest::new(Program::new(&self.program), surroundings);
         let project = format!("aegis-{stack}");
         let directory = self.directory.join("aegis").join(stack.as_str());
-        let request = request
+        let request = self
+            .docker()
             .in_directory(directory)
             .arguments(["compose", "-p", &project, "-f", "compose.yaml"])
             .arguments(arguments.iter().copied());
+        Self::output_of(request).await
+    }
+
+    fn docker(&self) -> ProcessRequest {
+        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
+        ProcessRequest::new(Program::new(&self.program), surroundings)
+    }
+
+    async fn output_of(request: ProcessRequest) -> Option<String> {
         let output = TokioRunner::default()
             .execute(&request, LIST_TIMEOUT)
             .await
@@ -141,7 +149,57 @@ impl ComposeStacks {
     }
 }
 
+/// The container ids of `listing`, one per line.
+fn ids_of(listing: &str) -> Vec<&str> {
+    listing
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// The command that removes by hand what [`ComposeStacks::clear_stale`] could not.
+fn fix_command(project: &str) -> String {
+    format!(
+        "docker ps -a --filter label=com.docker.compose.project={project} --filter status=created -q | xargs -r docker rm"
+    )
+}
+
+fn unremoved(project: &str) -> String {
+    let fix = fix_command(project);
+    format!("could not remove the stale containers of {project}; run `{fix}` and rerun bootstrap")
+}
+
+impl ComposeStacks {
+    async fn remove(&self, project: &str) -> Option<()> {
+        let label = format!("label=com.docker.compose.project={project}");
+        let listing = self
+            .docker()
+            .arguments(["ps", "-a", "--filter", &label, "--filter", "status=created"])
+            .arguments(["--format", "{{.ID}}"]);
+        let listing = Self::output_of(listing).await?;
+        self.delete(ids_of(&listing)).await
+    }
+
+    async fn delete(&self, ids: Vec<&str>) -> Option<()> {
+        let removal = self
+            .docker()
+            .arguments(["rm"])
+            .arguments(ids.iter().copied());
+        match ids.as_slice() {
+            [] => Some(()),
+            _ => Self::output_of(removal).await.map(drop),
+        }
+    }
+}
+
 impl StackRunner for ComposeStacks {
+    async fn clear_stale(&self, stack: &StackName) -> Result<(), BootstrapError> {
+        let project = format!("aegis-{stack}");
+        let removed = self.remove(&project).await;
+        removed.ok_or_else(|| BootstrapError::Run(Reason::new(&unremoved(&project))))
+    }
+
     async fn is_running(&self, stack: &StackName) -> Result<bool, BootstrapError> {
         let snapshot = self.snapshot(stack).await;
         Ok(snapshot.is_some_and(|found| found.all_running()))
@@ -158,5 +216,16 @@ impl StackRunner for ComposeStacks {
         let compose = DecryptingCompose::new(docker, secrets, &self.directory);
         let done = compose.converge(&deploy).await;
         done.map_err(|failure| BootstrapError::Run(failure.reason().clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ids_of;
+
+    #[test]
+    fn blank_lines_and_padding_are_not_container_ids() {
+        assert_eq!(ids_of("3f2a9c\n\n  b71d04 \n"), ["3f2a9c", "b71d04"]);
+        assert!(ids_of("").is_empty());
     }
 }
