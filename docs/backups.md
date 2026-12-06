@@ -78,9 +78,41 @@ When the agent runs in a container, `destination` must be mounted into it at the
 
 `last success` is the time of the oldest of the volumes' newest archives, in seconds since the Unix epoch (`date -d @1765000000`), or `never` while a volume has none. A backup is **overdue** when a volume's newest archive is older than two intervals. A failed attempt shows its reason, such as `pre-command: docker exited with 1` or `copying `data`: docker exited with 125` (never the output of the command). Overdue and failed backups are findings, so `aegis status` exits non-zero. The status updates when a round of backups changes the standing, and with every reconcile report.
 
-## Restoring
+## Restoring with `aegis restore`
 
-Restore is a manual procedure. You need the archive and an `age` identity (private key) for one of the `recipients`: keep that key offline, on a workstation, and not on the host.
+`aegis restore` does the procedure below for you, from your workstation:
+
+```sh
+aegis restore --host jao-server --stack vaultwarden --volume data --list
+aegis restore --host jao-server --stack vaultwarden --volume data \
+  --identity ~/backup.key [--archive 1765000000] [--wait-timeout 300] [--yes]
+```
+
+| Flag | Meaning |
+|------|---------|
+| `--list` | Lists the archives of the volume, newest first, and says whether the volume holds data. |
+| `--archive` | The archive to restore, by its time in Unix seconds or its file name. Default: the newest. |
+| `--identity` | The age identity file (plain `AGE-SECRET-KEY-` lines) that decrypts the archive; default `AEGIS_AGE_IDENTITY`. Passphrase and plugin identities are refused. |
+| `--wait-timeout` | Seconds the restored stack may take to be healthy, default 300, at most 1800. |
+| `--yes` | Overwrite a volume that holds data without asking. Without it the command asks on a terminal and refuses (exit 2) when there is none. |
+
+The command goes through the controller (your login must be in `AEGIS_OPERATORS`), which carries each call to the agent of the host. The archive is downloaded still encrypted and **decrypted on your machine**: the identity is never sent, logged or stored, and the agent receives the plain tar archive of the volume, which it spools to a file in the stack's backup folder that only it can read and deletes afterwards. The data crosses the tailnet, which WireGuard already encrypts.
+
+The stack must be declared on that host with the volume listed under `[backup]`; otherwise the controller answers `404` before anything is stopped. The agent holds the same lock as a reconcile and a backup, so a restore waits behind neither: it answers `409` and asks you to retry while one runs. The sequence is:
+
+1. The spooled archive is checked with `tar -t`: a truncated or corrupt one changes nothing.
+2. The stack is stopped, and the volume is copied into the safety volume `aegis-<stack>_<volume>-pre-restore`.
+3. The volume is emptied and the archive unpacked into it.
+4. The stack is started and the agent waits until every container runs, and is healthy where it has a health check (a container without a health check passes as soon as it runs).
+5. Healthy: the safety volume is deleted. Not healthy, or not starting: the stack is stopped, the old data is put back and the stack is started on it again, and the command says `rolled back` and exits `1`.
+
+A step that fails leaves the stack started again, and the answer says exactly what state the volume and the stack are in. When even the rollback fails, the old data stays in the safety volume, whose name is in the message and which blocks the next restore (`409`) until you have looked at it and removed it. A restore costs the disk of one extra copy of the volume while it runs.
+
+The routes behind it, all for operators on the controller and for the controller alone on the agent, are `GET /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives`, `GET .../archives/{archive}` (the encrypted archive) and `POST .../restorations` (body: the plain tar archive, header `x-aegis-wait-seconds`; `200` with the outcome `restored`, `rolled_back` or `failed`). Statuses: `400` malformed name or wait or an archive that stops early, `403` not an operator, `404` unknown host, undeclared stack or volume, or no such archive, `409` a safety volume is still there or the agent is busy, `502` the agent cannot be reached.
+
+## Restoring by hand
+
+You can also restore without the command. You need the archive and an `age` identity (private key) for one of the `recipients`: keep that key offline, on a workstation, and not on the host.
 
 1. Stop the stack so nothing writes to the volume, and so the next reconcile does not start it half-restored. Keep the volume: never `down -v`.
 
@@ -104,7 +136,7 @@ Restore is a manual procedure. You need the archive and an `age` identity (priva
 
 5. Check the data in the app, then `aegis status`.
 
-`crates/adapters/tests/docker_backup.rs` runs this round trip with the real `tar` and `age`: it backs a volume up, decrypts the archive with a generated key and compares the restored files with the originals. An `aegis restore` command is tracked in [#194](https://github.com/jaoppb/aegis/issues/194).
+`crates/adapters/tests/docker_backup.rs` runs this round trip with the real `tar` and `age`: it backs a volume up, decrypts the archive with a generated key and compares the restored files with the originals. `crates/adapters/tests/restore_api.rs` runs `aegis restore` end to end (controller, agent and a fake `docker`) with encrypted archives, including the rollback.
 
 ## Limits
 
