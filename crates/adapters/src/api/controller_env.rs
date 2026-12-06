@@ -1,11 +1,12 @@
 //! Wires a full controller from its environment.
 
+use std::convert::Infallible;
 use std::num::NonZeroU32;
 use std::path::{Component, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use aegis_application::{Allowance, MintLimits, Poller, Repository};
+use aegis_application::{Allowance, MintLimits, Poller, Repository, UpdateScan};
 use aegis_domain::{HostName, Logins};
 use tokio::net::TcpListener;
 
@@ -18,7 +19,7 @@ use super::server::{
 };
 use crate::git::Remote;
 use crate::http::BaseUrl;
-use crate::{FsRepo, GitFollower, SerdeStackParser, SopsCheck, TailscaleWhois};
+use crate::{FsRepo, GitFollower, OciRegistry, SerdeStackParser, SopsCheck, TailscaleWhois};
 
 const REPO_URL_VAR: &str = "AEGIS_REPO_URL";
 const REPO_BRANCH_VAR: &str = "AEGIS_REPO_BRANCH";
@@ -30,6 +31,7 @@ const MINT_PER_STACK_VAR: &str = "AEGIS_MINT_PER_STACK";
 const MINT_PER_HOST_VAR: &str = "AEGIS_MINT_PER_HOST";
 const MINT_TOTAL_VAR: &str = "AEGIS_MINT_TOTAL";
 const MINT_WINDOW_VAR: &str = "AEGIS_MINT_WINDOW_SECS";
+const UPDATE_CHECK_VAR: &str = "AEGIS_UPDATE_CHECK_SECS";
 
 /// The fewest seconds of the mint window, so the limits cannot be made meaningless.
 const MIN_MINT_WINDOW_SECS: u64 = 60;
@@ -47,6 +49,12 @@ const DEFAULT_POLL_SECS: u64 = 60;
 /// The fewest seconds between two looks, so the remote is not hammered.
 const MIN_POLL_SECS: u64 = 5;
 
+/// The seconds between two looks at the registries when `AEGIS_UPDATE_CHECK_SECS` is not set.
+const DEFAULT_UPDATE_CHECK_SECS: u64 = 6 * 60 * 60;
+
+/// The fewest seconds between two looks at the registries, so they are not hammered.
+const MIN_UPDATE_CHECK_SECS: u64 = 60;
+
 /// The controller's settings, read from its environment.
 struct Settings {
     serving: Serving,
@@ -60,6 +68,7 @@ struct Settings {
 struct Serving {
     listen: ListenAddress,
     enroll: EnrollDesks,
+    update_check: Option<Duration>,
 }
 
 /// How often to look, which agents to tell, which people may operate the controller and how many
@@ -164,6 +173,28 @@ fn interval_from(variable: Option<&str>) -> Result<Duration, ServeError> {
     Ok(Duration::from_secs(seconds))
 }
 
+/// `AEGIS_UPDATE_CHECK_SECS`: the seconds between two looks at the registries, `0` for never, the
+/// default when unset; anything between 1 and 59 is refused.
+fn update_check_from(variable: Option<&str>) -> Result<Option<Duration>, ServeError> {
+    let seconds = match variable {
+        None => DEFAULT_UPDATE_CHECK_SECS,
+        Some(text) => text
+            .trim()
+            .parse()
+            .map_err(|error| invalid(UPDATE_CHECK_VAR, &error))?,
+    };
+    if seconds == 0 {
+        return Ok(None);
+    }
+    if seconds < MIN_UPDATE_CHECK_SECS {
+        return Err(invalid(
+            UPDATE_CHECK_VAR,
+            &"must be 0 or at least 60 seconds",
+        ));
+    }
+    Ok(Some(Duration::from_secs(seconds)))
+}
+
 /// `AEGIS_WORKDIR`, which is wiped and rebuilt as needed, so it must be absolute.
 fn workdir_from(value: &str) -> Result<PathBuf, ServeError> {
     let path = PathBuf::from(value);
@@ -192,6 +223,7 @@ impl Settings {
         let serving = Serving {
             listen,
             enroll: enroll_desks_from_env()?,
+            update_check: update_check_from(std::env::var(UPDATE_CHECK_VAR).ok().as_deref())?,
         };
         Ok(Self {
             serving,
@@ -212,6 +244,18 @@ impl Settings {
     }
 }
 
+/// Look at the registries every `interval`, or never when there is none.
+async fn watch_registries(
+    hub: &Hub,
+    scan: &UpdateScan<OciRegistry>,
+    interval: Option<Duration>,
+) -> Infallible {
+    match interval {
+        Some(every) => hub.watch_updates(scan, every).await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn run(settings: Settings) -> Result<(), ServeError> {
     let address = settings.serving.listen.socket();
     let listener = TcpListener::bind(address)
@@ -227,9 +271,12 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
         Operated::new(TailscaleWhois::new(), operators),
         routes,
     );
+    let scan = UpdateScan::new(OciRegistry::new()?);
+    let checks = watch_registries(&hub, &scan, settings.serving.update_check);
     tokio::select! {
         done = served => done,
         never = hub.run(&poller, settings.watch.interval) => match never {},
+        never = checks => match never {},
         lost = tailnet_lost() => Err(lost),
     }
 }
@@ -274,6 +321,19 @@ mod tests {
             interval_from(Some("soon")),
             Err(ServeError::Invalid { .. })
         ));
+    }
+
+    #[test]
+    fn the_update_check_defaults_to_six_hours_and_zero_turns_it_off() {
+        assert_eq!(
+            update_check_from(None).unwrap(),
+            Some(Duration::from_hours(6))
+        );
+        assert_eq!(update_check_from(Some("0")).unwrap(), None);
+        let minute = update_check_from(Some("60")).unwrap();
+        assert_eq!(minute, Some(Duration::from_mins(1)));
+        assert!(update_check_from(Some("59")).is_err());
+        assert!(update_check_from(Some("daily")).is_err());
     }
 
     #[test]

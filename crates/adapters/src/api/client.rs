@@ -3,7 +3,8 @@
 use aegis_api::version_1::{
     ControllerStatus, ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, FLEET_PATH, HEALTH_PATH,
     Health, MAX_REPLY_BYTES, NODE_GONE, RECONCILIATIONS_PATH, ReconcileRequest, SYNCS_PATH,
-    StatusReport, SyncRequest, SyncResponse, host_status_path, host_syncs_path, node_path,
+    StatusReport, SyncRequest, SyncResponse, UPDATES_PATH, UpdatesStatus, host_status_path,
+    host_syncs_path, node_path,
 };
 use std::time::Duration;
 
@@ -66,6 +67,17 @@ impl ApiClient {
     /// The same as [`ApiClient::health`].
     pub async fn controller_status(&self) -> Result<ControllerStatus, ClientError> {
         let response = self.http.get(self.base.join(FLEET_PATH)).send().await?;
+        Ok(accepted(response)?.json().await?)
+    }
+
+    /// Ask the controller what its last look at the registries found.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`ApiClient::health`]; the controller answers `403` to a caller that is no
+    /// operator.
+    pub async fn updates(&self) -> Result<UpdatesStatus, ClientError> {
+        let response = self.http.get(self.base.join(UPDATES_PATH)).send().await?;
         Ok(accepted(response)?.json().await?)
     }
 

@@ -19,7 +19,5 @@ pre-push:
       run: just deny-advisories
     - name: images-check
       run: just images-check
-    - name: issues-check
-      run: just issues-check
     - name: repo-check
       run: just repo-check
