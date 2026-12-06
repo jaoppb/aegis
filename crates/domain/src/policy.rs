@@ -1,5 +1,6 @@
 //! The per-stack policy declared in an optional `aegis.toml`.
 
+use crate::backup::BackupPolicy;
 use crate::updates::UpdatePolicy;
 use crate::value::{
     NodeLabel, Place, Port, RoutePath, ServiceName, TailnetTag, ValueError, collection,
@@ -239,9 +240,16 @@ collection!(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackPolicy {
     nodes: TailnetNodes,
-    update: UpdatePolicy,
+    upkeep: Upkeep,
     tags: TailnetTags,
     state: StackState,
+}
+
+/// What keeps a running stack in shape: its image updates and its backups.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Upkeep {
+    update: UpdatePolicy,
+    backup: Option<BackupPolicy>,
 }
 
 impl StackPolicy {
@@ -250,7 +258,7 @@ impl StackPolicy {
     pub fn new(nodes: TailnetNodes, tags: TailnetTags, state: StackState) -> Self {
         Self {
             nodes,
-            update: UpdatePolicy::default(),
+            upkeep: Upkeep::default(),
             tags,
             state,
         }
@@ -259,7 +267,27 @@ impl StackPolicy {
     /// The same policy with `update` as its update policy.
     #[must_use]
     pub fn with_update(self, update: UpdatePolicy) -> Self {
-        Self { update, ..self }
+        let upkeep = Upkeep {
+            update,
+            ..self.upkeep
+        };
+        Self { upkeep, ..self }
+    }
+
+    /// The same policy that backs up volumes as `backup` says.
+    #[must_use]
+    pub fn with_backup(self, backup: BackupPolicy) -> Self {
+        let upkeep = Upkeep {
+            backup: Some(backup),
+            ..self.upkeep
+        };
+        Self { upkeep, ..self }
+    }
+
+    /// The scheduled backups of the stack's named volumes, when it declares any.
+    #[must_use]
+    pub const fn backup(&self) -> Option<&BackupPolicy> {
+        self.upkeep.backup.as_ref()
     }
 
     /// The tailnet nodes the stack runs, each with its own hostname.
@@ -271,7 +299,7 @@ impl StackPolicy {
     /// How image updates are applied.
     #[must_use]
     pub const fn update(&self) -> &UpdatePolicy {
-        &self.update
+        &self.upkeep.update
     }
 
     /// The default ACL tags of the stack's nodes, which a node's own `tags` replace.

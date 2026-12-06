@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 
 use aegis_application::ParseError;
 use aegis_domain::{
-    CommitMode, KeyPath, Line, NodeLabel, PathHandling, Place, Port, Route, RoutePath, Routes,
-    Selection, ServiceName, ServiceNames, ServiceRule, ServiceRules, StackPolicy, StackState,
-    TagPattern, TailnetNode, TailnetNodes, TailnetTag, TailnetTags, UpdateLevel, UpdatePolicy,
-    UpdateRule, ValueError, VersionRange,
+    ArgWord, Argv, BackupPolicy, CommitMode, Consistency, HostPath, Interval, Keep, KeyPath, Line,
+    NodeLabel, PathHandling, Place, Port, PreCommand, Recipient, Recipients, Route, RoutePath,
+    Routes, Schedule, Selection, ServiceName, ServiceNames, ServiceRule, ServiceRules, StackPolicy,
+    StackState, Stopping, TagPattern, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
+    UpdateLevel, UpdatePolicy, UpdateRule, ValueError, VersionRange, VolumeName, VolumeNames,
 };
 use serde::Deserialize;
 use serde_path_to_error::Segment;
@@ -59,6 +60,26 @@ struct RawPolicy {
     nodes: Option<BTreeMap<String, RawNode>>,
     lifecycle: Option<RawLifecycle>,
     updates: Option<RawUpdates>,
+    backup: Option<RawBackup>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBackup {
+    destination: Spanned<String>,
+    every: Spanned<String>,
+    keep: Spanned<usize>,
+    recipients: Vec<Spanned<String>>,
+    volumes: Vec<Spanned<String>>,
+    stop: Option<bool>,
+    pre_command: Option<RawPreCommand>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPreCommand {
+    service: Spanned<String>,
+    command: Vec<Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -319,7 +340,110 @@ impl Reader<'_> {
             .map(|(hostname, node)| self.node(&hostname, node))
             .collect::<Result<TailnetNodes, _>>()?;
         let policy = StackPolicy::new(nodes, tags, state.map_or(StackState::Active, self::state));
-        Ok(policy.with_update(update))
+        let policy = policy.with_update(update);
+        match raw.backup {
+            Some(backup) => Ok(policy.with_backup(self.backup(backup)?)),
+            None => Ok(policy),
+        }
+    }
+
+    fn backup(&self, raw: RawBackup) -> Result<BackupPolicy, ParseError> {
+        let path = KeyPath::root().key("backup");
+        let site = Site::of(path.key("destination"), &raw.destination);
+        let destination = self.check(&site, HostPath::new(raw.destination.get_ref().as_str()))?;
+        let schedule = self.schedule(&path, raw.every, raw.keep)?;
+        let recipients = self.recipients(&path.key("recipients"), raw.recipients)?;
+        let volumes = self.volumes(&path.key("volumes"), raw.volumes)?;
+        let policy = BackupPolicy::new(destination, schedule, recipients, volumes);
+        let consistency = self.consistency(&path, raw.stop, raw.pre_command)?;
+        Ok(policy.with_consistency(consistency))
+    }
+
+    fn schedule(
+        &self,
+        path: &KeyPath,
+        every: Spanned<String>,
+        keep: Spanned<usize>,
+    ) -> Result<Schedule, ParseError> {
+        let site = Site::of(path.key("every"), &every);
+        let interval = self.check(&site, Interval::parse(every.get_ref()))?;
+        let site = Site::of(path.key("keep"), &keep);
+        let keep = self.check(&site, Keep::new(keep.into_inner()))?;
+        Ok(Schedule::new(interval, keep))
+    }
+
+    fn recipients(
+        &self,
+        path: &KeyPath,
+        names: Vec<Spanned<String>>,
+    ) -> Result<Recipients, ParseError> {
+        let listed = names.into_iter().enumerate();
+        let keys: Result<Vec<Recipient>, ParseError> = listed
+            .map(|(position, name)| {
+                let site = Site::of(path.index(position), &name);
+                self.check(&site, Recipient::new(name.into_inner()))
+            })
+            .collect();
+        self.non_empty(path, keys?).map(Recipients::new)
+    }
+
+    fn volumes(
+        &self,
+        path: &KeyPath,
+        names: Vec<Spanned<String>>,
+    ) -> Result<VolumeNames, ParseError> {
+        let listed = names.into_iter().enumerate();
+        let volumes: Result<Vec<VolumeName>, ParseError> = listed
+            .map(|(position, name)| {
+                let site = Site::of(path.index(position), &name);
+                self.check(&site, VolumeName::new(name.into_inner()))
+            })
+            .collect();
+        self.non_empty(path, volumes?).map(VolumeNames::new)
+    }
+
+    /// A list that must name at least one item.
+    fn non_empty<T>(&self, path: &KeyPath, items: Vec<T>) -> Result<Vec<T>, ParseError> {
+        if items.is_empty() {
+            return Err(ParseError::InvalidValue {
+                path: path.clone(),
+                reason: ValueError::Empty.to_string(),
+                line: None,
+            });
+        }
+        Ok(items)
+    }
+
+    fn consistency(
+        &self,
+        path: &KeyPath,
+        stop: Option<bool>,
+        pre: Option<RawPreCommand>,
+    ) -> Result<Consistency, ParseError> {
+        let stopping = if stop == Some(true) {
+            Stopping::Briefly
+        } else {
+            Stopping::Never
+        };
+        let consistency = Consistency::default().stopping(stopping);
+        match pre {
+            Some(command) => Ok(consistency.running(self.pre_command(path, command)?)),
+            None => Ok(consistency),
+        }
+    }
+
+    fn pre_command(&self, path: &KeyPath, raw: RawPreCommand) -> Result<PreCommand, ParseError> {
+        let path = path.key("pre_command");
+        let service = self.service(path.key("service"), raw.service)?;
+        let words = raw.command.into_iter().enumerate();
+        let argv: Result<Vec<ArgWord>, ParseError> = words
+            .map(|(position, word)| {
+                let site = Site::of(path.key("command").index(position), &word);
+                self.check(&site, ArgWord::new(word.into_inner()))
+            })
+            .collect();
+        let argv = self.non_empty(&path.key("command"), argv?)?;
+        Ok(PreCommand::new(service, Argv::new(argv)))
     }
 
     fn updates(&self, raw: RawUpdates, commit: StackCommit) -> Result<UpdatePolicy, ParseError> {
