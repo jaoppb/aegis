@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 
 /// A refused request: a status and a short plain-text reason that holds no secrets, and, for a
 /// request that may be repeated later, how long to wait.
+#[derive(Debug)]
 pub(super) struct Refusal {
     status: StatusCode,
     reason: String,

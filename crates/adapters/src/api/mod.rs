@@ -12,10 +12,11 @@ mod restoring;
 mod server;
 mod upkeep;
 mod volume_address;
+mod volume_route;
 mod wire;
 
 pub use agent::{reconcile_routes, serve_agent, serve_agent_from_env};
-pub use client::{ApiClient, ClientError};
+pub use client::{ApiClient, ClientError, Upload};
 pub use controller::{AgentAddress, Binding, Hub, Upkeep};
 pub use controller_env::{REPOSITORY_REQUIRED, serve_controller_from_env};
 pub use enroll::{
@@ -25,3 +26,4 @@ pub use nodes::node_routes;
 pub use server::{
     ListenAddress, Operated, Routes, ServeError, serve, serve_controller, serve_controller_for,
 };
+pub use volume_route::VolumeRoute;

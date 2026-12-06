@@ -5,6 +5,7 @@
 //! again and tells every agent again, and a reconcile is idempotent.
 
 mod binding;
+mod restore;
 mod sync;
 mod updates;
 mod vigil;
@@ -277,7 +278,9 @@ fn judge(
 /// Why a call failed, without the agent's URL: the status is readable by every agent.
 fn describe(error: &ClientError) -> String {
     match error {
-        ClientError::Rejected(status) => format!("the agent answered {status}"),
+        ClientError::Rejected(status) | ClientError::Refused(status, _) => {
+            format!("the agent answered {status}")
+        }
         ClientError::Transport(cause) if cause.is_timeout() => "the agent timed out".to_owned(),
         ClientError::Transport(cause) if cause.is_connect() => {
             "the agent is unreachable".to_owned()
@@ -478,7 +481,11 @@ impl Hub {
         Routes::default()
             .tagged(self.report_routes().merge(agents))
             .either(self.read_routes())
-            .operators(self.sync_routes(poller).merge(self.update_routes()))
+            .operators(
+                self.sync_routes(poller)
+                    .merge(self.update_routes())
+                    .merge(self.restore_routes()),
+            )
     }
 
     /// The sync routes, which look at the repository with `poller` when asked and make the agents
@@ -490,6 +497,14 @@ impl Hub {
         Up: Upstream + Send + Sync + 'static,
     {
         sync::routes(Arc::clone(&self.shared), poller)
+    }
+
+    /// The restore routes, which carry an operator's calls to the agent of the host: the archives
+    /// of a volume, one archive streamed back still encrypted, and a restoration whose body is
+    /// the plain archive. They are to be served behind the operator check; the answers are listed
+    /// with [`aegis_api::version_1::ARCHIVES_PATH`] and its neighbours.
+    pub fn restore_routes(&self) -> Router {
+        restore::routes(Arc::clone(&self.shared))
     }
 
     /// `GET /v1/updates`, which answers the [`aegis_api::version_1::UpdatesStatus`] of the last

@@ -40,6 +40,9 @@ pub enum Failure {
 fn describe(error: &ClientError) -> String {
     match error {
         ClientError::Rejected(status) => refusal(status.as_u16()),
+        ClientError::Refused(status, reason) => {
+            format!("the controller answered {status}: {reason}")
+        }
         ClientError::Transport(cause) if cause.is_timeout() => {
             "the controller did not answer in time".to_owned()
         }

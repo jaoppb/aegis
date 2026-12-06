@@ -1,10 +1,10 @@
 //! The client side of the `/v1` API.
 
 use aegis_api::version_1::{
-    ControllerStatus, ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, FLEET_PATH, HEALTH_PATH,
-    Health, MAX_REPLY_BYTES, NODE_GONE, RECONCILIATIONS_PATH, ReconcileRequest, SYNCS_PATH,
-    StatusReport, SyncRequest, SyncResponse, UPDATES_PATH, UpdatesStatus, host_status_path,
-    host_syncs_path, node_path,
+    ArchiveListing, ControllerStatus, ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, FLEET_PATH,
+    HEALTH_PATH, Health, MAX_REPLY_BYTES, NODE_GONE, RECONCILIATIONS_PATH, ReconcileRequest,
+    Restoration, SYNCS_PATH, StatusReport, SyncRequest, SyncResponse, UPDATES_PATH, UpdatesStatus,
+    WAIT_HEADER, host_status_path, host_syncs_path, node_path,
 };
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 
 use aegis_domain::{HostName, NodeLabel};
 
+use super::volume_route::VolumeRoute;
 use crate::http::BaseUrl;
 
 /// How long a reconcile may take: pulling images and starting stacks takes far longer than the
@@ -24,6 +25,12 @@ const RECONCILE_TIMEOUT: Duration = Duration::from_secs(600);
 /// reconcile, plus the time to fetch the repository.
 const SYNC_TIMEOUT: Duration = Duration::from_mins(11);
 
+/// How long a restore or the download of an archive may take: the volume can be large.
+const TRANSFER_TIMEOUT: Duration = Duration::from_hours(4);
+
+/// The most bytes of a refusal's reason that are kept.
+const MAX_REASON_BYTES: usize = 1024;
+
 /// A call to the API failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -33,6 +40,9 @@ pub enum ClientError {
     /// The server refused the request, for example because the caller lacks the ACL tag.
     #[error("the server answered {0}")]
     Rejected(StatusCode),
+    /// The server refused a request and said why, in a reason that holds no secrets.
+    #[error("the server answered {0}: {1}")]
+    Refused(StatusCode, String),
     /// The answer is larger than the client reads, so it was dropped unread.
     #[error("the answer is larger than {MAX_REPLY_BYTES} bytes")]
     TooLarge,
@@ -164,6 +174,48 @@ impl ApiClient {
         }
     }
 
+    /// List the archives of a volume, newest first, and say whether the volume holds data.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`ApiClient::health`]; a refusal carries the reason the server gave.
+    pub async fn archives(&self, route: &VolumeRoute) -> Result<ArchiveListing, ClientError> {
+        let response = self
+            .http
+            .get(self.base.join(&route.archives()))
+            .send()
+            .await?;
+        Ok(explained(response).await?.json().await?)
+    }
+
+    /// Start the download of the archive `name` of a volume, still encrypted; the caller reads the
+    /// body in chunks.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`ApiClient::archives`].
+    pub async fn archive(&self, route: &VolumeRoute, name: &str) -> Result<Response, ClientError> {
+        let call = self.http.get(self.base.join(&route.archive(name)));
+        explained(call.timeout(TRANSFER_TIMEOUT).send().await?).await
+    }
+
+    /// Restore a volume from the plain archive in `upload` and say how it went.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`ApiClient::archives`].
+    pub async fn restore(
+        &self,
+        route: &VolumeRoute,
+        upload: Upload,
+    ) -> Result<Restoration, ClientError> {
+        let call = self.http.post(self.base.join(&route.restorations()));
+        let call = call.header(WAIT_HEADER, upload.wait_seconds.to_string());
+        let call = call.body(upload.body).timeout(TRANSFER_TIMEOUT);
+        let response = explained(call.send().await?).await?;
+        capped_json(response).await
+    }
+
     async fn post<Body: Serialize + Sync>(
         &self,
         path: &str,
@@ -206,6 +258,39 @@ async fn gone(response: Response) -> Result<(), ClientError> {
     (body == NODE_GONE)
         .then_some(())
         .ok_or(ClientError::Rejected(status))
+}
+
+/// The archive of a volume as it is uploaded to be restored, and how long the restored stack may
+/// take to be healthy.
+#[derive(Debug)]
+pub struct Upload {
+    body: reqwest::Body,
+    wait_seconds: u64,
+}
+
+impl Upload {
+    /// Upload `body`, then wait `wait_seconds` for the stack to be healthy.
+    #[must_use]
+    pub const fn new(body: reqwest::Body, wait_seconds: u64) -> Self {
+        Self { body, wait_seconds }
+    }
+}
+
+/// `response`, or the refusal with the reason it gave, cut to a short length.
+async fn explained(response: Response) -> Result<Response, ClientError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let reason = reason_of(response).await;
+    Err(ClientError::Refused(status, reason))
+}
+
+async fn reason_of(mut response: Response) -> String {
+    let first = response.chunk().await.ok().flatten().unwrap_or_default();
+    let mut text = first.to_vec();
+    text.truncate(MAX_REASON_BYTES);
+    String::from_utf8_lossy(&text).into_owned()
 }
 
 fn accepted(response: Response) -> Result<Response, ClientError> {

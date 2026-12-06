@@ -5,8 +5,12 @@
 //! [`load_checkout`], so every command is tested on values.
 
 mod checkout;
+mod decrypting;
 mod diff;
+mod identity;
 mod page;
+mod restore;
+mod restore_error;
 mod stacks;
 mod status;
 mod sync;
@@ -15,7 +19,10 @@ mod validate;
 
 pub use checkout::{CheckoutError, load_checkout, load_checkout_with};
 pub use diff::diff;
+pub use identity::{Identity, IdentityError};
 pub use page::{Finding, Rendered};
+pub use restore::{Answer, Asker, Consent, Plan, Terms, Wanted, list, restore};
+pub use restore_error::RestoreError;
 pub use status::status;
 pub use sync::sync;
 pub use updates::updates;

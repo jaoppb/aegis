@@ -124,7 +124,9 @@ impl ControllerDesk {
 
 fn reason_of(error: &ClientError) -> aegis_application::Reason {
     match error {
-        ClientError::Rejected(status) => aegis_application::Reason::new(status),
+        ClientError::Rejected(status) | ClientError::Refused(status, _) => {
+            aegis_application::Reason::new(status)
+        }
         ClientError::Transport(_) | ClientError::TooLarge | ClientError::Undecodable => {
             aegis_application::Reason::new(&"the call failed")
         }

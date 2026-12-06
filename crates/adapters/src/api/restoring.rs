@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aegis_api::version_1::{
-    ARCHIVE_PATH, ARCHIVES_PATH, ArchiveListing, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, Occupancy,
-    RESTORATIONS_PATH, Restoration, RestoreOutcome, WAIT_HEADER,
+    ARCHIVE_PATH, ARCHIVES_PATH, ArchiveListing, Occupancy, RESTORATIONS_PATH, Restoration,
+    RestoreOutcome,
 };
 use aegis_application::{
     Content, Listing, Patience, RestoreError, RestorePorts, RestoreTarget, RestoreTicket,
@@ -30,7 +30,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard, TryLockError};
 use tokio::task::JoinHandle;
 
 use super::refusal::Refusal;
-use super::volume_address::{ArchiveAddress, VolumeAddress};
+use super::volume_address::{ArchiveAddress, VolumeAddress, wait_seconds};
 use crate::{DockerBackup, FsVault, SystemCalendar};
 
 /// The restorer of the agent: Docker drives the volumes, the filesystem keeps the archives.
@@ -203,23 +203,7 @@ async fn spool(ticket: &RestoreTicket, body: Body) -> Result<Spool, Refusal> {
 }
 
 fn patience_of(headers: &HeaderMap) -> Result<Patience, Refusal> {
-    let Some(given) = headers.get(WAIT_HEADER) else {
-        return Ok(Patience::new(Duration::from_secs(DEFAULT_WAIT_SECONDS)));
-    };
-    let seconds = given
-        .to_str()
-        .ok()
-        .and_then(|text| text.parse::<u64>().ok());
-    let seconds = seconds.filter(|count| *count > 0);
-    let seconds = seconds.ok_or_else(|| {
-        Refusal::new(
-            StatusCode::BAD_REQUEST,
-            &"the wait is a number of seconds above zero",
-        )
-    })?;
-    Ok(Patience::new(Duration::from_secs(
-        seconds.min(MAX_WAIT_SECONDS),
-    )))
+    Ok(Patience::new(Duration::from_secs(wait_seconds(headers)?)))
 }
 
 fn restoration_of(verdict: &RestoreVerdict) -> Restoration {
@@ -307,31 +291,10 @@ pub(super) const fn restorer(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::fs_vault::SPOOL_PREFIX;
+    use crate::SPOOL_PREFIX;
 
     #[test]
-    fn the_wait_defaults_and_is_capped() {
-        let none = HeaderMap::new();
-        let default = patience_of(&none).unwrap();
-        assert_eq!(default.length(), Duration::from_secs(DEFAULT_WAIT_SECONDS));
-        let mut huge = HeaderMap::new();
-        huge.insert(WAIT_HEADER, "999999".parse().unwrap());
-        let capped = patience_of(&huge).unwrap();
-        assert_eq!(capped.length(), Duration::from_secs(MAX_WAIT_SECONDS));
-    }
-
-    #[test]
-    fn a_wait_that_is_not_a_positive_number_is_refused() {
-        for bad in ["0", "soon", "-1", ""] {
-            let mut headers = HeaderMap::new();
-            headers.insert(WAIT_HEADER, bad.parse().unwrap());
-            assert!(patience_of(&headers).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_spool_prefix_is_what_the_vault_sweeps() {
+    fn the_spool_file_is_swept_like_a_half_written_archive() {
         assert!(".restore-5.tar".starts_with(SPOOL_PREFIX));
     }
 }
