@@ -14,6 +14,7 @@ The API is resource-oriented: resources are plural nouns, no path has a verb, an
 | `POST /v1/enrollments` | agent | `200`, `400`, `403`, `429`, `502` |
 | `DELETE /v1/nodes/{hostname}` | agent | `204`, `400`, `403`, `404`, `409`, `502` |
 | `GET /v1/updates` | operator | `200` |
+| `POST /v1/webhooks` | signed (the webhook listener only) | `200`, `202`, `400`, `401`, `413` |
 | `POST /v1/syncs` | operator | `200`, `400`, `409`, `502` |
 | `POST /v1/hosts/{host}/syncs` | operator | `200`, `400`, `404`, `409`, `502` |
 
@@ -28,6 +29,8 @@ The controller calls the agent's `POST /v1/reconciliations` ([agent.md](agent.md
 | `AEGIS_WORKDIR` | yes | An absolute path for the disposable checkout. It is rebuilt when missing or damaged, and everything in it that the commit does not hold is deleted, so give it a directory of its own: a non-empty directory, or a git repository the controller did not create (it marks its own with `.git/aegis-managed`), is refused. |
 | `AEGIS_REPO_BRANCH` | no | The branch to follow. Default `main`. |
 | `AEGIS_POLL_SECS` | no | Seconds between two looks at the repository. Default `60`, at least `5`. |
+| `AEGIS_WEBHOOK_LISTEN` | with `AEGIS_WEBHOOK_SECRET` | The socket address of a second listener that serves only `POST /v1/webhooks` ([webhooks.md](webhooks.md)) and wakes the poll loop; set it with the secret, or neither. |
+| `AEGIS_WEBHOOK_SECRET` (or `AEGIS_WEBHOOK_SECRET_FILE`) | with `AEGIS_WEBHOOK_LISTEN` | The shared secret of the HMAC-SHA256 signature of a webhook, in the variable or in the file its `_FILE` variable names; never both, never logged. |
 | `AEGIS_UPDATE_CHECK_SECS` | no | Seconds between two looks at the registries for newer images ([updates.md](updates.md)). Default `21600` (six hours); `0` turns the look off; otherwise at least `60`. |
 | `AEGIS_PUSH_URL` | no | A remote the controller may write, to put newer images into pull requests ([updates.md](updates.md#committing-a-bump)): a `github.com` repository (`git@github.com:owner/name.git` or `https://github.com/owner/name.git`), usually the same repository as `AEGIS_REPO_URL` with a deploy key that can write. Credentials in the URL are refused. Set it together with `AEGIS_PUSH_WORKDIR` and `AEGIS_GITHUB_TOKEN_FILE`, or none of them. |
 | `AEGIS_PUSH_WORKDIR` | with `AEGIS_PUSH_URL` | An absolute path for the scratch clone the bump commits are made in, different from `AEGIS_WORKDIR`. It is rebuilt when missing or damaged under the same rules as `AEGIS_WORKDIR`. |
@@ -47,7 +50,7 @@ With `AEGIS_PUSH_URL`, `AEGIS_PUSH_WORKDIR` and `AEGIS_GITHUB_TOKEN_FILE` set, t
 
 ## What it does
 
-Every poll interval the controller fetches the branch and loads the newest commit:
+Every poll interval, or as soon as a signed webhook asks ([webhooks.md](webhooks.md)), the controller fetches the branch and loads the newest commit:
 
 - A commit that loads becomes the target, even if some stacks in it are rejected: the rejected stacks are listed in the status, and the agents skip them and report them `invalid`.
 - A commit whose tree cannot be read at all (the `hosts/` or `aegis/` directory is unreadable) is reported as `invalid` in the status, and the last good commit stays the target.

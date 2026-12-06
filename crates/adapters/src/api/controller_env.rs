@@ -1,6 +1,7 @@
 //! Wires a full controller from its environment.
 
 use std::convert::Infallible;
+use std::future::Future;
 use std::num::NonZeroU32;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -19,6 +20,7 @@ use super::server::{
     LISTEN_VAR, ListenAddress, Operated, ServeError, listen_from, serve_controller_for,
     tailnet_lost,
 };
+use crate::SecretVariable;
 use crate::git::Remote;
 use crate::http::BaseUrl;
 use crate::{
@@ -40,6 +42,9 @@ const UPDATE_CHECK_VAR: &str = "AEGIS_UPDATE_CHECK_SECS";
 const PUSH_URL_VAR: &str = "AEGIS_PUSH_URL";
 const PUSH_WORKDIR_VAR: &str = "AEGIS_PUSH_WORKDIR";
 const TOKEN_FILE_VAR: &str = "AEGIS_GITHUB_TOKEN_FILE";
+const WEBHOOK_LISTEN_VAR: &str = "AEGIS_WEBHOOK_LISTEN";
+const WEBHOOK_SECRET_VAR: &str = "AEGIS_WEBHOOK_SECRET";
+const WEBHOOK_SECRET_FILE_VAR: &str = "AEGIS_WEBHOOK_SECRET_FILE";
 
 /// The fewest seconds of the mint window, so the limits cannot be made meaningless.
 const MIN_MINT_WINDOW_SECS: u64 = 60;
@@ -74,10 +79,22 @@ struct Settings {
 /// Where the controller listens and the Tailscale side of the `POST /v1/enrollments` and
 /// `DELETE /v1/nodes/{hostname}` routes it serves beside the status.
 struct Serving {
-    listen: ListenAddress,
+    listening: Listening,
     enroll: EnrollDesks,
     update_check: Option<Duration>,
     publishing: Option<Publishing>,
+}
+
+/// The tailnet address of the API and, when webhooks are on, the address that takes them.
+struct Listening {
+    listen: ListenAddress,
+    webhook: Option<Hooking>,
+}
+
+/// The listener of `POST /v1/webhooks` and the secret that admits a request to it.
+struct Hooking {
+    listen: ListenAddress,
+    secret: Secret,
 }
 
 /// Where and how the controller puts newer images into git: the remote it may write, the
@@ -239,7 +256,10 @@ impl Settings {
             limits: limits_from_env()?,
         };
         let serving = Serving {
-            listen,
+            listening: Listening {
+                listen,
+                webhook: hooking_from_env()?,
+            },
             enroll: enroll_desks_from_env()?,
             update_check: update_check_from(std::env::var(UPDATE_CHECK_VAR).ok().as_deref())?,
             publishing: publishing_from_env(&branch)?,
@@ -363,26 +383,92 @@ const fn never_returns(never: Infallible) -> Result<(), ServeError> {
     match never {}
 }
 
-/// What the controller needs before it serves: the socket and what looks at the registries.
+/// `AEGIS_WEBHOOK_LISTEN` with the secret of `AEGIS_WEBHOOK_SECRET` or its `_FILE` variable, which
+/// are set together or not at all: without them the controller takes no webhook.
+fn hooking_from_env() -> Result<Option<Hooking>, ServeError> {
+    let secret = SecretVariable::new(WEBHOOK_SECRET_VAR, WEBHOOK_SECRET_FILE_VAR);
+    let named = [
+        WEBHOOK_LISTEN_VAR,
+        WEBHOOK_SECRET_VAR,
+        WEBHOOK_SECRET_FILE_VAR,
+    ];
+    if named.iter().all(|name| std::env::var_os(name).is_none()) {
+        return Ok(None);
+    }
+    let listen = listen_from(std::env::var(WEBHOOK_LISTEN_VAR)).map_err(|_| {
+        invalid(
+            WEBHOOK_LISTEN_VAR,
+            &"must be set to a socket address with the secret",
+        )
+    })?;
+    let secret = Secret::new(secret.in_environment()?);
+    Ok(Some(Hooking { listen, secret }))
+}
+
+/// The bound webhook listener and the secret that admits a request to it.
+struct Heard {
+    listener: TcpListener,
+    secret: Secret,
+}
+
+/// What the controller needs before it serves: the sockets and what looks at the registries.
 struct Ready {
     listener: TcpListener,
+    heard: Option<Heard>,
     looking: Looking,
 }
 
 async fn prepare(settings: &Settings) -> Result<Ready, ServeError> {
-    let listener = bind(settings).await?;
+    let listener = bind(settings.serving.listening.listen).await?;
+    let heard = match &settings.serving.listening.webhook {
+        Some(hooking) => Some(Heard {
+            listener: bind(hooking.listen).await?,
+            secret: hooking.secret.clone(),
+        }),
+        None => None,
+    };
     let looking = settings.looking().await?;
-    Ok(Ready { listener, looking })
+    Ok(Ready {
+        listener,
+        heard,
+        looking,
+    })
 }
 
-async fn bind(settings: &Settings) -> Result<TcpListener, ServeError> {
-    let address = settings.serving.listen.socket();
+async fn bind(listen: ListenAddress) -> Result<TcpListener, ServeError> {
+    let address = listen.socket();
     let listener = TcpListener::bind(address).await;
     listener.map_err(|cause| ServeError::Bind { address, cause })
 }
 
+/// Serve the webhook route on its listener, or never when webhooks are off.
+async fn hear(hub: &Hub, heard: Option<Heard>, branch: &str) -> Result<(), ServeError> {
+    let Some(Heard { listener, secret }) = heard else {
+        return std::future::pending().await;
+    };
+    let routes = hub.webhook_routes(secret, branch);
+    axum::serve(listener, routes)
+        .await
+        .map_err(ServeError::Serve)
+}
+
+/// The registry checks and the webhook listener, which run until one of them fails.
+async fn beside(
+    checks: impl Future<Output = Infallible>,
+    hears: impl Future<Output = Result<(), ServeError>>,
+) -> Result<(), ServeError> {
+    tokio::select! {
+        never = checks => never_returns(never),
+        done = hears => done,
+    }
+}
+
 async fn run(settings: Settings) -> Result<(), ServeError> {
-    let Ready { listener, looking } = prepare(&settings).await?;
+    let Ready {
+        listener,
+        heard,
+        looking,
+    } = prepare(&settings).await?;
     let hub = Hub::limited(&settings.watch.agents, settings.watch.limits)?;
     let poller = settings.poller();
     let enroll = settings.serving.enroll.routes(&hub.binding());
@@ -394,10 +480,11 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
         routes,
     );
     let checks = looking.watch(&hub, settings.serving.update_check);
+    let beside = beside(checks, hear(&hub, heard, settings.remote.branch()));
     tokio::select! {
         done = served => done,
         never = hub.run(&poller, settings.watch.interval) => never_returns(never),
-        never = checks => never_returns(never),
+        done = beside => done,
         lost = tailnet_lost() => Err(lost),
     }
 }

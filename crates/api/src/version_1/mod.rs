@@ -7,6 +7,7 @@ mod reconcile;
 mod status;
 mod sync;
 mod updates;
+mod webhook;
 
 pub use enroll::{ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, SidecarVolume};
 pub use health::{HEALTH_PATH, Health, Role, VERSION};
@@ -24,3 +25,4 @@ pub use updates::{
     BumpKind, ServiceUpdate, StackBumped, UPDATES_PATH, UpdateKind, UpdateOutcome, UpdateSite,
     UpdatesStatus,
 };
+pub use webhook::{EVENT_HEADER, MAX_WEBHOOK_BYTES, SIGNATURE_HEADER, WEBHOOKS_PATH};
