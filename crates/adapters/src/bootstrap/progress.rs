@@ -1,5 +1,6 @@
 //! The progress of `aegis bootstrap` as plain lines, so a slow step is visible while it runs.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -10,7 +11,7 @@ use aegis_application::{Progress, Step};
 #[derive(Debug)]
 pub struct LineProgress<Output> {
     output: Mutex<Output>,
-    began: Mutex<Option<Instant>>,
+    began: Mutex<HashMap<String, Instant>>,
 }
 
 impl LineProgress<std::io::Stderr> {
@@ -24,10 +25,10 @@ impl LineProgress<std::io::Stderr> {
 impl<Output: Write> LineProgress<Output> {
     /// Write the lines to `output`.
     #[must_use]
-    pub const fn new(output: Output) -> Self {
+    pub fn new(output: Output) -> Self {
         Self {
             output: Mutex::new(output),
-            began: Mutex::new(None),
+            began: Mutex::new(HashMap::new()),
         }
     }
 
@@ -42,23 +43,30 @@ impl<Output: Write> LineProgress<Output> {
         locked.and_then(|mut output| writeln!(output, "aegis: {line}").ok());
     }
 
-    fn mark(&self, now: Option<Instant>) -> Option<Instant> {
+    fn start(&self, step: &str) {
         let locked = self.began.lock().ok();
-        locked.and_then(|mut began| std::mem::replace(&mut *began, now))
+        locked.and_then(|mut began| began.insert(step.to_owned(), Instant::now()));
+    }
+
+    fn finish(&self, step: &str) -> Option<Instant> {
+        let locked = self.began.lock().ok();
+        locked.and_then(|mut began| began.remove(step))
     }
 }
 
 impl<Output: Write> Progress for LineProgress<Output> {
     fn begin(&self, step: &Step) {
-        self.mark(Some(Instant::now()));
-        self.say(&format!("{step} ..."));
+        let name = step.to_string();
+        self.start(&name);
+        self.say(&format!("{name} ..."));
     }
 
     fn end(&self, step: &Step) {
+        let name = step.to_string();
         let seconds = self
-            .mark(None)
+            .finish(&name)
             .map_or(0.0, |began| began.elapsed().as_secs_f64());
-        self.say(&format!("{step} done in {seconds:.1}s"));
+        self.say(&format!("{name} done in {seconds:.1}s"));
     }
 }
 
@@ -83,5 +91,26 @@ mod tests {
         let last = lines.last().unwrap();
         assert!(last.starts_with("aegis: docker compose up of agent done in "));
         assert!(last.ends_with('s'));
+    }
+
+    #[test]
+    fn steps_that_overlap_each_keep_their_own_time() {
+        let progress = LineProgress::new(Vec::new());
+        let agent = Step::Start(StackName::new("agent").unwrap());
+        let controller = Step::Start(StackName::new("controller").unwrap());
+        progress.begin(&agent);
+        progress.begin(&controller);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        progress.end(&controller);
+        progress.end(&agent);
+        let text = String::from_utf8(progress.into_output().unwrap()).unwrap();
+        let ended: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("done in"))
+            .collect();
+        assert!(
+            ended.iter().all(|line| !line.contains("done in 0.0s")),
+            "{ended:?}"
+        );
     }
 }
