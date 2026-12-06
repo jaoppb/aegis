@@ -50,7 +50,7 @@ pub fn completions(flags: &Flags) -> Result<String, UsageError> {
     Ok(String::from_utf8_lossy(&script).into_owned())
 }
 
-/// Write one man page per command, `aegis.1` and `aegis-<command>.1`, into the directory of
+/// Write one man page per command, `aegis.1` and `aegis-<command>.1`, into the existing directory of
 /// `--dir`, and say which directory.
 ///
 /// # Errors
@@ -59,7 +59,6 @@ pub fn completions(flags: &Flags) -> Result<String, UsageError> {
 /// cannot be written.
 pub fn man_pages(flags: &Flags) -> Result<String, ArtefactError> {
     let directory = flags.required("--dir")?;
-    std::fs::create_dir_all(directory).map_err(|cause| write_failure(directory, cause))?;
     clap_mangen::generate_to(command(), Path::new(directory))
         .map_err(|cause| write_failure(directory, cause))?;
     Ok(format!("wrote the man pages into {directory}\n"))

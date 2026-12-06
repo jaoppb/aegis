@@ -298,6 +298,7 @@ fn page_lacking_a_title(directory: &std::path::Path) -> Vec<String> {
 #[test]
 fn man_writes_a_page_for_aegis_and_for_every_command() {
     let directory = std::env::temp_dir().join(format!("aegis-man-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
     let output = run(&words(&format!("man --dir {}", directory.display())));
     assert_eq!(output.exit(), Exit::Clean);
     assert_eq!(page_lacking_a_title(&directory), Vec::<String>::new());

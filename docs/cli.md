@@ -10,7 +10,7 @@
 | `aegis diff [path]` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
 | `aegis sync [--host <name>] [--stack <name>]` | Fetches the repository and makes the agents converge now, instead of at the next poll. |
 | `aegis completions <bash\|zsh\|fish>` | Writes the completion script of that shell to the standard output. An unknown shell exits `2`. |
-| `aegis man --dir <dir>` | Writes one man page per command into `dir`: `aegis.1`, `aegis-sync.1`, and so on. |
+| `aegis man --dir <dir>` | Writes one man page per command into the existing directory `dir`: `aegis.1`, `aegis-sync.1`, and so on. |
 
 The command line is declared once, in `crates/cli/src/args.rs`, and `clap` parses it, prints `--help` and the usage errors, and is what the completions and the man pages are generated from, so none of them is checked in and none can drift from the flags.
 
@@ -31,7 +31,7 @@ A packager that builds `aegis` itself runs the built binary to write the same fi
 aegis completions bash > aegis
 aegis completions zsh > _aegis
 aegis completions fish > aegis.fish
-aegis man --dir man1
+mkdir man1 && aegis man --dir man1
 ```
 
 ## Exit codes
