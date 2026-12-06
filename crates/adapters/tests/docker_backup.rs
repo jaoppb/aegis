@@ -297,17 +297,45 @@ async fn restores_the_files(identity: &Path, sealed: &Path, into: &Path) -> bool
     extracted && rows == b"vault rows" && attached == b"a file"
 }
 
+/// A volume backed up to a sealed archive, and the key that opens it.
 #[cfg(test)]
-async fn round_trip() {
-    let world = setup("roundtrip").await;
+struct Archived {
+    world: Setup,
+    identity: PathBuf,
+    sealed: PathBuf,
+}
+
+#[cfg(test)]
+async fn archived(name: &str) -> Archived {
+    let world = setup(name).await;
     fill_volume(&world).await;
     let (identity, public) = keygen(&world.root);
     let folder = world.root.join("backups/vault");
     tokio::fs::create_dir_all(&folder).await.unwrap();
     let sealed = publish_one(&world, &folder, &public).await;
-    assert!(!leaks(&read(sealed.clone()).await));
-    let restored = world.root.join("restored");
-    assert!(restores_the_files(&identity, &sealed, &restored).await);
+    Archived {
+        world,
+        identity,
+        sealed,
+    }
+}
+
+#[cfg(test)]
+async fn round_trip() {
+    let done = archived("roundtrip").await;
+    let restored = done.world.root.join("restored");
+    assert!(restores_the_files(&done.identity, &done.sealed, &restored).await);
+}
+
+#[cfg(test)]
+async fn sealed_archive() {
+    let done = archived("sealed").await;
+    assert!(!leaks(&read(done.sealed).await));
+}
+
+#[test]
+fn an_archive_does_not_hold_the_volume_in_plain_text() {
+    runtime().block_on(sealed_archive());
 }
 
 #[test]
