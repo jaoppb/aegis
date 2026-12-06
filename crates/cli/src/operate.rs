@@ -1,5 +1,5 @@
-//! The commands of an operator: `validate` on a checkout, and `status`, `diff` and `sync` against
-//! the controller.
+//! The commands of an operator: `validate` on a checkout, and `status`, `diff`, `sync` and
+//! `updates` against the controller.
 
 use std::future::Future;
 use std::path::Path;
@@ -132,6 +132,17 @@ pub fn diff(flags: &Flags) -> Result<Rendered, Failure> {
     Ok(aegis_adapters::operator::diff(&outcome, &status))
 }
 
+/// `aegis updates`: the newer images the controller found at its last look at the registries.
+///
+/// # Errors
+///
+/// Returns a [`Failure`] for a missing or invalid controller URL or a call that fails.
+pub fn updates(flags: &Flags) -> Result<Rendered, Failure> {
+    let controller = client(flags)?;
+    let found = block_on(controller.updates())?.map_err(Failure::Controller)?;
+    Ok(aegis_adapters::operator::updates(&found))
+}
+
 /// The host `--host` names, if it was given.
 fn host_of(flags: &Flags) -> Result<Option<HostName>, UsageError> {
     let named = flags.value("--host").map(HostName::new);
@@ -179,6 +190,7 @@ mod tests {
             Ok(
                 Invocation::Status(flags)
                 | Invocation::Sync(flags)
+                | Invocation::Updates(flags)
                 | Invocation::Diff(flags)
                 | Invocation::Validate(flags),
             ) => flags,

@@ -6,6 +6,7 @@ mod nodes;
 mod reconcile;
 mod status;
 mod sync;
+mod updates;
 
 pub use enroll::{ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, SidecarVolume};
 pub use health::{HEALTH_PATH, Health, Role, VERSION};
@@ -19,3 +20,6 @@ pub use status::{
     RefusalReason, Refused, TargetStatus,
 };
 pub use sync::{HOST_SYNCS_PATH, HostSync, SYNCS_PATH, SyncRequest, SyncResponse, host_syncs_path};
+pub use updates::{
+    ServiceUpdate, UPDATES_PATH, UpdateKind, UpdateOutcome, UpdateSite, UpdatesStatus,
+};

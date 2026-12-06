@@ -61,6 +61,7 @@ pub fn run(arguments: &[String]) -> Output {
         Ok(Invocation::Status(flags)) => operated(operate::status(&flags)),
         Ok(Invocation::Diff(flags)) => operated(operate::diff(&flags)),
         Ok(Invocation::Sync(flags)) => operated(operate::sync(&flags)),
+        Ok(Invocation::Updates(flags)) => operated(operate::updates(&flags)),
         Ok(Invocation::Version) => Output::said(format!("aegis {VERSION}\n")),
         Ok(Invocation::Completions(flags)) => artefact(artefacts::completions(&flags)),
         Ok(Invocation::Man(flags)) => artefact(artefacts::man_pages(&flags)),

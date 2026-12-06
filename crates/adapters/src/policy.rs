@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use aegis_application::ParseError;
 use aegis_domain::{
-    KeyPath, Line, NodeLabel, PathHandling, Place, Port, Route, RoutePath, Routes, ServiceName,
-    ServiceNames, StackPolicy, StackState, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
-    UpdatePolicy, ValueError,
+    KeyPath, Line, NodeLabel, PathHandling, Place, Port, Route, RoutePath, Routes, Selection,
+    ServiceName, ServiceNames, ServiceRule, ServiceRules, StackPolicy, StackState, TagPattern,
+    TailnetNode, TailnetNodes, TailnetTag, TailnetTags, UpdateLevel, UpdatePolicy, UpdateRule,
+    ValueError, VersionRange,
 };
 use serde::Deserialize;
 use serde_path_to_error::Segment;
@@ -83,16 +84,31 @@ struct RawLifecycle {
     state: Option<RawState>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct RawUpdates {
     policy: Option<RawUpdate>,
+    range: Option<Spanned<String>>,
+    tag_pattern: Option<Spanned<String>>,
+    services: Option<BTreeMap<Spanned<String>, RawRule>>,
 }
 
-#[derive(Deserialize, Clone, Copy)]
+/// What a service says about its updates, which replaces the stack's rule for it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRule {
+    policy: Option<RawUpdate>,
+    range: Option<Spanned<String>>,
+    tag_pattern: Option<Spanned<String>>,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum RawUpdate {
     Manual,
+    Patch,
+    Minor,
+    Major,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -275,13 +291,84 @@ impl Reader<'_> {
         let root = KeyPath::root();
         let tags = self.tags(&root.key("tags"), raw.tags.unwrap_or_default())?;
         let state = raw.lifecycle.and_then(|lifecycle| lifecycle.state);
-        let update = raw.updates.and_then(|updates| updates.policy);
+        let update = self.updates(raw.updates.unwrap_or_default())?;
         let nodes = raw.nodes.unwrap_or_default().into_iter();
         let nodes = nodes
             .map(|(hostname, node)| self.node(&hostname, node))
             .collect::<Result<TailnetNodes, _>>()?;
         let policy = StackPolicy::new(nodes, tags, state.map_or(StackState::Active, self::state));
-        Ok(policy.with_update(update.map_or(UpdatePolicy::Manual, self::update)))
+        Ok(policy.with_update(update))
+    }
+
+    fn updates(&self, raw: RawUpdates) -> Result<UpdatePolicy, ParseError> {
+        let path = KeyPath::root().key("updates");
+        let stack = RawRule {
+            policy: raw.policy,
+            range: raw.range,
+            tag_pattern: raw.tag_pattern,
+        };
+        let stack = self.rule(&path, stack)?;
+        let own = raw.services.unwrap_or_default().into_iter();
+        let services = own
+            .map(|(name, rule)| self.service_rule(name, rule))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(UpdatePolicy::new(stack).with_services(ServiceRules::new(services)))
+    }
+
+    fn service_rule(&self, name: Spanned<String>, raw: RawRule) -> Result<ServiceRule, ParseError> {
+        let path = KeyPath::root().key("updates").key("services");
+        let path = path.key(name.get_ref());
+        let site = Site::of(path.clone(), &name);
+        let service = self.check(&site, ServiceName::new(name.into_inner()))?;
+        Ok(ServiceRule::new(service, self.rule(&path, raw)?))
+    }
+
+    /// The rule a table writes: a `range`, or else a `policy`, and an optional `tag_pattern`.
+    fn rule(&self, path: &KeyPath, raw: RawRule) -> Result<UpdateRule, ParseError> {
+        let rule = UpdateRule::new(self.selection(path, &raw)?);
+        let pattern = raw
+            .tag_pattern
+            .map(|written| self.pattern(path, &written))
+            .transpose()?;
+        Ok(match pattern {
+            Some(found) => rule.matching(found),
+            None => rule,
+        })
+    }
+
+    fn pattern(&self, path: &KeyPath, written: &Spanned<String>) -> Result<TagPattern, ParseError> {
+        let site = Site::of(path.key("tag_pattern"), written);
+        self.check(&site, TagPattern::new(written.get_ref()))
+    }
+
+    fn selection(&self, path: &KeyPath, raw: &RawRule) -> Result<Selection, ParseError> {
+        self.exclusive(path, raw)?;
+        raw.range.as_ref().map_or_else(
+            || Ok(raw.policy.map_or(Selection::Manual, selection)),
+            |written| self.range(path, written),
+        )
+    }
+
+    /// A `range` cannot be combined with a `policy` other than `manual`.
+    fn exclusive(&self, path: &KeyPath, raw: &RawRule) -> Result<(), ParseError> {
+        let level = raw.policy.filter(|each| *each != RawUpdate::Manual);
+        let clash = raw.range.as_ref().filter(|_| level.is_some());
+        clash.map_or(Ok(()), |written| Err(self.clash(path, written)))
+    }
+
+    fn clash(&self, path: &KeyPath, written: &Spanned<String>) -> ParseError {
+        let site = Site::of(path.key("range"), written);
+        ParseError::InvalidValue {
+            path: site.path,
+            reason: "`range` cannot be combined with a `policy` other than \"manual\"".to_owned(),
+            line: line_at(self.text, site.start),
+        }
+    }
+
+    fn range(&self, path: &KeyPath, written: &Spanned<String>) -> Result<Selection, ParseError> {
+        let site = Site::of(path.key("range"), written);
+        let range = self.check(&site, VersionRange::new(written.get_ref()))?;
+        Ok(Selection::Range(range))
     }
 
     fn tags(&self, path: &KeyPath, names: Vec<Spanned<String>>) -> Result<TailnetTags, ParseError> {
@@ -372,9 +459,12 @@ impl Reader<'_> {
     }
 }
 
-const fn update(raw: RawUpdate) -> UpdatePolicy {
+const fn selection(raw: RawUpdate) -> Selection {
     match raw {
-        RawUpdate::Manual => UpdatePolicy::Manual,
+        RawUpdate::Manual => Selection::Manual,
+        RawUpdate::Patch => Selection::Level(UpdateLevel::Patch),
+        RawUpdate::Minor => Selection::Level(UpdateLevel::Minor),
+        RawUpdate::Major => Selection::Level(UpdateLevel::Major),
     }
 }
 

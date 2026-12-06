@@ -1,6 +1,6 @@
 # Running the controller
 
-The controller polls the GitOps repository, loads and validates each new commit, tells every agent to converge to it, serves the status of the fleet and enrols the Tailscale sidecars of the nodes of stacks (`POST /v1/enrollments`, see [exposure.md](exposure.md)) and deletes the node of a purged stack (`DELETE /v1/nodes/{hostname}`, see [agent.md](agent.md)). One router serves `/v1/fleet`, `/v1/hosts/{host}/status`, `/v1/enrollments`, `/v1/nodes/{hostname}` and the sync routes. Every route is behind the tag check that admits only `tag:aegis-agent` peers, and every agent route but `GET /v1/health` is bound to the host the caller serves ([Which host a caller is](#which-host-a-caller-is)), with two differences for operators (see `AEGIS_OPERATORS`): `GET /v1/fleet` and `GET /v1/health` also admit an operator, and the sync routes admit operators only (an agent gets `403`). It keeps no state on disk: a restart looks at the repository again and tells the agents again, and a reconcile is idempotent.
+The controller polls the GitOps repository, loads and validates each new commit, tells every agent to converge to it, serves the status of the fleet and enrols the Tailscale sidecars of the nodes of stacks (`POST /v1/enrollments`, see [exposure.md](exposure.md)) and deletes the node of a purged stack (`DELETE /v1/nodes/{hostname}`, see [agent.md](agent.md)). One router serves `/v1/fleet`, `/v1/hosts/{host}/status`, `/v1/enrollments`, `/v1/nodes/{hostname}`, `/v1/updates` and the sync routes. Every route is behind the tag check that admits only `tag:aegis-agent` peers, and every agent route but `GET /v1/health` is bound to the host the caller serves ([Which host a caller is](#which-host-a-caller-is)), with two differences for operators (see `AEGIS_OPERATORS`): `GET /v1/fleet` and `GET /v1/health` also admit an operator, and `GET /v1/updates` and the sync routes admit operators only (an agent gets `403`). It keeps no state on disk: a restart looks at the repository again and tells the agents again, and a reconcile is idempotent.
 
 ## Routes
 
@@ -13,6 +13,7 @@ The API is resource-oriented: resources are plural nouns, no path has a verb, an
 | `PUT /v1/hosts/{host}/status` | the agent of `{host}` | `204`, `400`, `403`, `413` |
 | `POST /v1/enrollments` | agent | `200`, `400`, `403`, `429`, `502` |
 | `DELETE /v1/nodes/{hostname}` | agent | `204`, `400`, `403`, `404`, `409`, `502` |
+| `GET /v1/updates` | operator | `200` |
 | `POST /v1/syncs` | operator | `200`, `400`, `409`, `502` |
 | `POST /v1/hosts/{host}/syncs` | operator | `200`, `400`, `404`, `409`, `502` |
 
@@ -27,6 +28,7 @@ The controller calls the agent's `POST /v1/reconciliations` ([agent.md](agent.md
 | `AEGIS_WORKDIR` | yes | An absolute path for the disposable checkout. It is rebuilt when missing or damaged, and everything in it that the commit does not hold is deleted, so give it a directory of its own: a non-empty directory, or a git repository the controller did not create (it marks its own with `.git/aegis-managed`), is refused. |
 | `AEGIS_REPO_BRANCH` | no | The branch to follow. Default `main`. |
 | `AEGIS_POLL_SECS` | no | Seconds between two looks at the repository. Default `60`, at least `5`. |
+| `AEGIS_UPDATE_CHECK_SECS` | no | Seconds between two looks at the registries for newer images ([updates.md](updates.md)). Default `21600` (six hours); `0` turns the look off; otherwise at least `60`. |
 | `AEGIS_TS_CLIENT_ID`, `AEGIS_TS_CLIENT_SECRET` | yes | The Tailscale OAuth client the controller mints sidecar keys with for `POST /v1/enrollments` ([exposure.md](exposure.md)). The controller does not start without them. |
 | `AEGIS_ENROLL_TAGS` | yes | Comma-separated ACL tags a stack's node may carry, such as `tag:app` ([exposure.md](exposure.md)). The controller does not start without it. |
 | `AEGIS_OPERATORS` | no | Comma-separated Tailscale logins, such as `ada@example.com`, of the people who may use `aegis status`, `diff` and `sync` ([cli.md](cli.md)). Only an untagged node owned by one of them is an operator; unset or empty admits nobody. Logins must be printable ASCII without spaces or commas (otherwise the controller does not start) and compare without regard to ASCII case. |
@@ -85,6 +87,25 @@ An agent is the node it joined the tailnet as, and the controller binds each req
 - `refusals` lists the requests for a node the controller refused, one entry per host, stack and `reason` with how many times (`count`) and how long ago the last one was (`seconds_ago`), at most 10 per host and 50 in all, forgotten when the controller restarts. `stack` is `null` for `not_purged`, and for a request that named a stack the host does not have. A `reason` is `rate_limited` (too many keys, see [exposure.md](exposure.md)), `not_placed` (the desired state does not place that stack, or a node of that hostname, on the host), `wrong_tags` (the tags are not the node's effective tags: its own `tags`, else the stack's) or `not_purged` (a node delete the desired state does not allow: no purged stack of the host declares a node of that hostname, or another stack, a reserved `aegis/` stack or a rejected stack still holds the name). A status without the field (from an older controller) reads as having none.
 
 An agent reads a smaller `GET /v1/fleet`: the target with only the rejected stacks of its own host, its own host and its own refusals. It never sees `invalid` or `fetch_error` (they are `null`), the other hosts or their refusals.
+
+## `GET /v1/updates`
+
+`GET /v1/updates` is callable by an operator only. It answers what the last look at the registries found ([updates.md](updates.md)); before the first look (no commit has loaded yet, or the first look has not ended), `seconds_ago` is `null` and `services` is empty:
+
+```json
+{
+  "seconds_ago": 120,
+  "services": [
+    {
+      "site": { "host": "jao-server", "stack": "web", "service": "app" },
+      "image": "nginx:1.27.0",
+      "outcome": { "kind": "newer_tag", "detail": "1.28.0" }
+    }
+  ]
+}
+```
+
+`kind` is `newer_tag`, `digest_changed`, `unpinned`, `up_to_date`, `manual`, `built`, `skipped` or `failed`; `detail` is the tag, the digest or the reason, and `null` when the kind has none. The services come in host, stack and service order. The result lives in the controller's memory and is replaced by each look.
 
 ## `POST /v1/syncs` and `POST /v1/hosts/{host}/syncs`
 
