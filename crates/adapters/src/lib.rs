@@ -25,6 +25,7 @@ mod parser;
 pub mod policy;
 pub mod registry;
 mod rejoining_compose;
+mod secret_variable;
 mod sidecar_compose;
 pub mod sidecar_guard;
 pub mod sops;

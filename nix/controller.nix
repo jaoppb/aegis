@@ -14,7 +14,19 @@ let
     AEGIS_OPERATORS = cfg.settings.operators;
     AEGIS_AGENTS = lib.mapAttrsToList (host: url: "${host}=${url}") cfg.settings.agents;
     AEGIS_TS_CLIENT_ID = cfg.settings.tailscaleClientId;
-  } // cfg.extraEnvironment;
+  } // lib.optionalAttrs (cfg.mode == "container") (
+    lib.mapAttrs' (name: _: lib.nameValuePair (credentialVariable name) "${helpers.containerCredentials}/${name}") credentials
+  ) // cfg.extraEnvironment;
+
+  # The Tailscale OAuth client files, each a systemd credential read through its `_FILE` variable.
+  credentials = lib.filterAttrs (_: path: path != null) {
+    aegis-ts-client-id = cfg.tailscaleClientIdFile;
+    aegis-ts-client-secret = cfg.tailscaleClientSecretFile;
+  };
+  credentialVariable = name: {
+    aegis-ts-client-id = "AEGIS_TS_CLIENT_ID_FILE";
+    aegis-ts-client-secret = "AEGIS_TS_CLIENT_SECRET_FILE";
+  }.${name};
 
   cliPath = with pkgs; [ git openssh tailscale ];
   image = cfg.image;
@@ -35,6 +47,18 @@ in
       type = lib.types.str;
       default = "aegis-controller";
       description = "The directory under `/var/lib` that holds the disposable checkout; `settings.workdir` lives in it.";
+    };
+    tailscaleClientIdFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      example = "/run/secrets/aegis-ts-client-id";
+      description = "A file with the Tailscale OAuth client id, outside the Nix store. systemd loads it as the credential `aegis-ts-client-id`; use it instead of `settings.tailscaleClientId`.";
+    };
+    tailscaleClientSecretFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      example = "/run/secrets/aegis-ts-client-secret";
+      description = "A file with the Tailscale OAuth client secret, outside the Nix store. systemd loads it as the credential `aegis-ts-client-secret`, so the unit environment never holds it.";
     };
     settings = {
       listen = mkSetting lib.types.str "`AEGIS_LISTEN`: the socket address to serve on, normally the tailnet address.";
@@ -77,6 +101,10 @@ in
           assertion = cfg.mode != "container" || config.virtualisation.oci-containers.backend == "docker";
           message = "services.aegis-controller.mode = \"container\" needs virtualisation.oci-containers.backend = \"docker\".";
         }
+        {
+          assertion = cfg.settings.tailscaleClientId == null || cfg.tailscaleClientIdFile == null;
+          message = "services.aegis-controller: set only one of settings.tailscaleClientId and tailscaleClientIdFile.";
+        }
       ];
       networking.firewall.allowedTCPPorts = lib.optional (cfg.openFirewall && cfg.settings.listen != null)
         (helpers.portOf cfg.settings.listen);
@@ -104,11 +132,14 @@ in
           StateDirectory = cfg.stateDirectory;
           ReadOnlyPaths = [ "-/var/run/tailscale" ];
           EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
+          LoadCredential = helpers.loadCredential credentials;
+          Environment = lib.mapAttrsToList (name: _: "${credentialVariable name}=%d/${name}") credentials;
         };
       };
     })
 
     (lib.mkIf (cfg.mode == "container") {
+      systemd.services.docker-aegis-controller.serviceConfig.LoadCredential = helpers.loadCredential credentials;
       virtualisation.docker.enable = lib.mkDefault true;
       virtualisation.oci-containers.containers.aegis-controller = {
         image = "${image.imageName}:${image.imageTag}";
@@ -119,7 +150,8 @@ in
         volumes = [
           "/var/run/tailscale:/var/run/tailscale:ro"
           "/var/lib/${cfg.stateDirectory}:/var/lib/aegis-controller"
-        ];
+        ] ++ lib.optional (credentials != { })
+          "/run/credentials/docker-aegis-controller.service:${helpers.containerCredentials}:ro";
       };
     })
   ]);

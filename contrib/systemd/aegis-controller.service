@@ -10,6 +10,10 @@ ConditionPathExists=/etc/aegis/controller.env
 Type=simple
 EnvironmentFile=/etc/aegis/controller.env
 ExecStartPre=-/usr/bin/docker rm --force aegis-controller
+# Secrets come from systemd credentials, not the environment: the credentials directory is mounted
+# read-only and the binary reads the files named by the _FILE variables.
+LoadCredential=aegis-ts-client-id:/etc/aegis/credentials/aegis-ts-client-id
+LoadCredential=aegis-ts-client-secret:/etc/aegis/credentials/aegis-ts-client-secret
 ExecStart=/usr/bin/docker run --rm --name aegis-controller \
     --network host \
     --read-only \
@@ -17,6 +21,9 @@ ExecStart=/usr/bin/docker run --rm --name aegis-controller \
     --cap-drop ALL \
     --security-opt no-new-privileges \
     --env-file /etc/aegis/controller.env \
+    --env AEGIS_TS_CLIENT_ID_FILE=/run/credentials/aegis-ts-client-id \
+    --env AEGIS_TS_CLIENT_SECRET_FILE=/run/credentials/aegis-ts-client-secret \
+    --volume %d:/run/credentials:ro \
     --volume /var/run/tailscale:/var/run/tailscale:ro \
     --volume /var/lib/aegis-controller:/var/lib/aegis-controller \
     ghcr.io/jaoppb/aegis-controller:${AEGIS_IMAGE_TAG}

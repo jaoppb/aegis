@@ -11,7 +11,7 @@ let
     AEGIS_CHECKOUT = cfg.settings.checkout;
     AEGIS_CONTROLLER = cfg.settings.controller;
     AEGIS_RESERVED = cfg.settings.reserved;
-    SOPS_AGE_KEY_FILE = if cfg.mode == "container" then "/etc/aegis/age/keys.txt" else cfg.ageKeyFile;
+    SOPS_AGE_KEY_FILE = if cfg.mode == "container" && cfg.ageKeyFile != null then "${helpers.containerCredentials}/age-key" else null;
   } // cfg.extraEnvironment;
 
   # The CLIs the agent shells out to: the versions nixpkgs pins, like the image's `runtimeClis`.
@@ -21,6 +21,7 @@ let
     cliPluginsExtraDirs = [ "${pkgs.docker-compose}/libexec/docker/cli-plugins" ];
   });
   image = cfg.image;
+  credentials = lib.optionalAttrs (cfg.ageKeyFile != null) { age-key = cfg.ageKeyFile; };
 in
 {
   options.services.aegis-agent = helpers.commonOptions { role = "agent"; inherit pkgs; } // {
@@ -43,7 +44,7 @@ in
       type = lib.types.nullOr lib.types.path;
       default = null;
       example = "/etc/aegis/age/keys.txt";
-      description = "The agent's age key (see docs/sops.md), as a path outside the Nix store. Container mode mounts it read-only.";
+      description = "The agent's age key (see docs/sops.md), as a path outside the Nix store. systemd loads it as the credential `age-key` (`LoadCredential=`), so the unit environment never holds it.";
     };
     settings = {
       listen = mkSetting lib.types.str "`AEGIS_LISTEN`: the socket address to serve on, normally the node's tailnet address.";
@@ -115,11 +116,14 @@ in
           ReadWritePaths = [ cfg.stateDirectory "/run/aegis-agent" ];
           ReadOnlyPaths = [ "-/var/run/tailscale" ];
           EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
+          LoadCredential = helpers.loadCredential credentials;
+          Environment = lib.optional (cfg.ageKeyFile != null) "SOPS_AGE_KEY_FILE=%d/age-key";
         };
       };
     })
 
     (lib.mkIf (cfg.mode == "container") {
+      systemd.services.docker-aegis-agent.serviceConfig.LoadCredential = helpers.loadCredential credentials;
       virtualisation.oci-containers.containers.aegis-agent = {
         image = "${image.imageName}:${image.imageTag}";
         imageStream = image;
@@ -130,7 +134,8 @@ in
           "/var/run/docker.sock:/var/run/docker.sock"
           "/var/run/tailscale:/var/run/tailscale:ro"
           "${cfg.stateDirectory}:/var/lib/aegis"
-        ] ++ lib.optional (cfg.ageKeyFile != null) "${cfg.ageKeyFile}:/etc/aegis/age/keys.txt:ro";
+        ] ++ lib.optional (cfg.ageKeyFile != null)
+          "/run/credentials/docker-aegis-agent.service:${helpers.containerCredentials}:ro";
       };
     })
   ]);
