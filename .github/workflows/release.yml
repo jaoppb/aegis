@@ -236,3 +236,49 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: nix develop -c scripts/publish-crates.sh "${RELEASE_TAG}"
+
+  # After the release and binaries: `just arch-update` reads the published archives and their
+  # .sha256 files. A release candidate has no PKGBUILD. The pull request is opened with the
+  # release App token, not GITHUB_TOKEN, so the required checks run on it (a pull request opened
+  # with GITHUB_TOKEN triggers no workflow). The App secrets live in the `release` environment.
+  arch-pkgbuilds:
+    name: Update Arch PKGBUILDs
+    needs: [validate-version, create-release, binaries]
+    if: needs.validate-version.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Create the release App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # The pull request is based on main, not on the tag: the PKGBUILDs change on main.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          github_access_token: ${{ github.token }}
+
+      - name: Update the PKGBUILDs
+        run: nix develop -c just arch-update "${RELEASE_TAG#v}"
+
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          nix develop -c scripts/open-arch-pr.sh "${RELEASE_TAG#v}"
