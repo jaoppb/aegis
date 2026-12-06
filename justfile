@@ -122,12 +122,12 @@ repo-sync:
     tools repo sync
 
 # Print the planned Project Status moves without writing (exits 1 when there are any).
-project-check:
-    tools project check
+project-cards-check:
+    tools project cards check
 
 # Write the planned Project Status moves (needs a token with Projects write).
-project-sync:
-    tools project sync
+project-cards-sync:
+    tools project cards sync
 
 # Fail when a live ruleset differs from its file under .github/rulesets/ (needs `gh` auth with admin read).
 ruleset-check:
