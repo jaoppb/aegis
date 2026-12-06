@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- The repository loader no longer follows a symlink in any path component, so a committed symlinked directory cannot point existence checks or SOPS reads outside the checkout; `contains`, `list_dir` and `read_file` fail on a symlink anywhere below the root (#60, #PR)
+
 ## [0.1.0] - 2026-11-30
 
 ### Added
