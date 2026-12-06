@@ -94,7 +94,7 @@ Restore is a manual procedure. You need the archive and an `age` identity (priva
 
    The `find` empties the volume first, so the result is the archive and nothing else.
 
-4. Start the stack: `aegis sync <host> --stack vaultwarden` (or push a commit), or `docker compose -p aegis-vaultwarden start`. When the pre-command wrote `db.backup.sqlite3`, move it over `db.sqlite3` while the stack is stopped to use the consistent copy.
+4. Start the stack: `aegis sync --host jao-server --stack vaultwarden` (or push a commit), or `docker compose -p aegis-vaultwarden start`. When the pre-command wrote `db.backup.sqlite3`, move it over `db.sqlite3` while the stack is stopped to use the consistent copy.
 
 5. Check the data in the app, then `aegis status`.
 
