@@ -37,13 +37,13 @@ mkdir man1 && aegis man --dir man1
 
 ## Installing with cargo-binstall
 
-Each release publishes static musl archives for amd64 and arm64, and the `aegis`, `aegis-controller` and `aegis-agent` crates carry `[package.metadata.binstall]` pointing at them, so `cargo binstall` downloads the binary instead of compiling it. The crates are not on crates.io, so name the repository:
+Each release publishes static musl archives for amd64 and arm64, and the `aegis-gitops`, `aegis-gitops-controller` and `aegis-gitops-agent` crates carry `[package.metadata.binstall]` pointing at them, so `cargo binstall` downloads the binary instead of compiling it:
 
 ```sh
-cargo binstall --git https://github.com/jaoppb/aegis aegis
+cargo binstall aegis-gitops
 ```
 
-Replace `aegis` with `aegis-controller` or `aegis-agent` for those binaries. The archive names are fixed by `scripts/package-binaries.sh`.
+The package is `aegis-gitops` and installs the `aegis` binary (the plain `aegis` crate on crates.io is another project). Use `aegis-gitops-controller` or `aegis-gitops-agent` for those binaries, and `cargo install` takes the same names. Before the first crates.io release, name the repository: `cargo binstall --git https://github.com/jaoppb/aegis aegis-gitops`. The archive names are fixed by `scripts/package-binaries.sh`.
 
 ## Exit codes
 

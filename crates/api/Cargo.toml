@@ -1,14 +1,17 @@
 [package]
-name = "aegis-api"
+name = "aegis-gitops-api"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description.workspace = true
+description = "HTTP wire types of the Aegis controller and agent API"
 readme.workspace = true
-keywords.workspace = true
-categories.workspace = true
+keywords = ["gitops", "docker-compose", "api"]
+categories = ["api-bindings"]
 publish.workspace = true
+
+[lib]
+name = "aegis_api"
 
 [lints]
 workspace = true

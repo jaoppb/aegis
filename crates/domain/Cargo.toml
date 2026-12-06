@@ -1,14 +1,17 @@
 [package]
-name = "aegis-domain"
+name = "aegis-gitops-domain"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description.workspace = true
+description = "Aegis domain model: validated value objects for GitOps over Docker Compose stacks"
 readme.workspace = true
 keywords.workspace = true
-categories.workspace = true
+categories = ["data-structures"]
 publish.workspace = true
+
+[lib]
+name = "aegis_domain"
 
 [lints]
 workspace = true
