@@ -9,17 +9,18 @@ use std::future::Future;
 use futures_util::future::{join, join_all};
 
 use aegis_domain::{
-    HostName, HostPath, Logins, RepoPath, Secret, StackName, TailnetTags, ValueError,
+    HostName, HostPath, ImagePins, Logins, RepoPath, Secret, StackName, TailnetTags, ValueError,
 };
 
 mod report;
 
 pub use report::{BootstrapReport, Joined, Outcomes, StackOutcome};
 
-use crate::nodes::NodeKeys;
+use crate::nodes::{NodeKeys, NodeSeat};
 use crate::owner::OwnerId;
 use crate::progress::{Progress, Silent, Step, announced};
 use crate::render::{self, Content, PlannedFile, RenderedStack, Stacks};
+use crate::sidecar::SidecarImages;
 use crate::source::Reason;
 use crate::tailnet::{AuthKey, TailnetError};
 
@@ -592,6 +593,9 @@ pub enum BootstrapError {
         target = OwnerId::agent().chown_target(),
     )]
     CheckoutOwner(OwnerId, HostPath),
+    /// The fleet file `aegis/aegis.toml` of the checkout could not be read.
+    #[error("fleet file: {0}")]
+    Fleet(Reason),
     /// A stack file could not be written.
     #[error("writing a stack file: {0}")]
     Write(Reason),
@@ -643,6 +647,14 @@ pub trait HostFiles {
         &self,
         repo: &RepoUrl,
     ) -> impl Future<Output = Result<(), BootstrapError>> + Send;
+
+    /// The sidecar images the fleet file `aegis/aegis.toml` of the checkout pins, none when the
+    /// checkout holds no such file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BootstrapError::Fleet`] when the file cannot be read or is not valid.
+    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, BootstrapError>> + Send;
 
     /// Write `file` below the bootstrap directory.
     ///
@@ -773,6 +785,10 @@ where
     /// Install what `plan` asks for. Running it again changes nothing that already exists: the age
     /// key, the sidecar's node and the encrypted credentials are reused.
     ///
+    /// The sidecars run the images the fleet file `aegis/aegis.toml` of the checkout pins, read as
+    /// the checkout stands when the bootstrap starts: a host that has no checkout yet renders the
+    /// built-in images, so the fetch below never waits for the rendering.
+    ///
     /// The slow, independent steps overlap: the checkout is fetched while every stack writes its
     /// files, reads its node and checks whether it is running. The stacks that need it are started
     /// afterwards, one at a time in stack order, and only once the checkout succeeded.
@@ -789,7 +805,8 @@ where
             self.host.files.ensure_age_key(),
         )
         .await?;
-        let stacks = render::stacks(plan, &key)?;
+        let images = SidecarImages::of(self.host.files.fleet_images().await?);
+        let stacks = render::stacks(plan, &images, &key)?;
         let fetching = self.host.files.ensure_checkout(plan.sources().repo());
         let checkout = announced(&self.progress, Step::Checkout, fetching);
         let (fetched, prepared) = join(checkout, prepare_all(self, stacks, &key)).await;
@@ -818,7 +835,12 @@ where
         let name = stack.name();
         let writing = write_files(&self.host, stack, key);
         let files = announced(&self.progress, Step::Files(name.clone()), writing).await?;
-        let minting = self.keys.key_for(stack.project(), stack.role());
+        let seat = NodeSeat::new(
+            stack.project().clone(),
+            stack.role(),
+            stack.images().clone(),
+        );
+        let minting = self.keys.key_for(&seat);
         let node = announced(&self.progress, Step::NodeKey(name.clone()), minting).await?;
         let joined = node
             .as_ref()

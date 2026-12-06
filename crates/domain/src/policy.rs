@@ -1,6 +1,7 @@
 //! The per-stack policy declared in an optional `aegis.toml`.
 
 use crate::backup::BackupPolicy;
+use crate::pins::ImagePins;
 use crate::updates::UpdatePolicy;
 use crate::value::{
     NodeLabel, Place, Port, RoutePath, ServiceName, TailnetTag, ValueError, collection,
@@ -250,6 +251,7 @@ pub struct StackPolicy {
 struct Upkeep {
     update: UpdatePolicy,
     backup: Option<BackupPolicy>,
+    images: ImagePins,
 }
 
 impl StackPolicy {
@@ -282,6 +284,22 @@ impl StackPolicy {
             ..self.upkeep
         };
         Self { upkeep, ..self }
+    }
+
+    /// The same policy with the sidecar images `images` pins.
+    #[must_use]
+    pub fn with_images(self, images: ImagePins) -> Self {
+        let upkeep = Upkeep {
+            images,
+            ..self.upkeep
+        };
+        Self { upkeep, ..self }
+    }
+
+    /// The sidecar images the stack pins.
+    #[must_use]
+    pub const fn images(&self) -> &ImagePins {
+        &self.upkeep.images
     }
 
     /// The scheduled backups of the stack's named volumes, when it declares any.

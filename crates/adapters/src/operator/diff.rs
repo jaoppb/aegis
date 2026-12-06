@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use aegis_api::version_1::{
     ControllerStatus, HostStatus, StackState as Reported, StackStatus, StatusReport, TargetStatus,
 };
-use aegis_application::{KeyUse, Outcome, SidecarSpec};
-use aegis_domain::{Host, Stack, StackState, TailnetName, TailnetNode, ValueError};
+use aegis_application::{Exposure, KeyUse, Outcome, SidecarSpec, TaggedNode};
+use aegis_domain::{Host, Stack, StackState, TailnetName, ValueError};
 
 use super::page::{Page, Rendered};
 use super::stacks::{is_problem, word};
@@ -214,14 +214,17 @@ fn overrides(page: &mut Page, outcome: &Outcome) {
 }
 
 fn override_of(page: &mut Page, directory: &str, stack: &Stack) {
-    for node in stack.policy().nodes() {
-        node_override(page, directory, node);
+    let Some(exposure) = Exposure::of(stack.policy()) else {
+        return;
+    };
+    for asked in exposure.each() {
+        node_override(page, directory, &asked);
     }
 }
 
-fn node_override(page: &mut Page, directory: &str, node: &TailnetNode) {
-    let hostname = node.hostname();
-    match rendered(node) {
+fn node_override(page: &mut Page, directory: &str, asked: &TaggedNode) {
+    let hostname = asked.node().hostname();
+    match rendered(asked) {
         Ok(text) => {
             page.line(format!(
                 "override of {directory}, node {hostname} (the tailnet name is a placeholder):"
@@ -232,8 +235,8 @@ fn node_override(page: &mut Page, directory: &str, node: &TailnetNode) {
     }
 }
 
-fn rendered(node: &TailnetNode) -> Result<String, ValueError> {
+fn rendered(asked: &TaggedNode) -> Result<String, ValueError> {
     let tailnet = TailnetName::new(PLACEHOLDER_TAILNET)?;
-    let spec = SidecarSpec::new(node, tailnet);
+    let spec = SidecarSpec::new(asked.node(), tailnet).with_images(asked.images().clone());
     Ok(spec.render(KeyUse::Fresh).compose().as_str().to_owned())
 }

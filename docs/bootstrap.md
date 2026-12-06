@@ -90,6 +90,10 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
 5. Sets `AEGIS_RESERVED` on the agent to the stacks it installed, so the agent keeps deploying them from
    the repository.
 
+### Sidecar images
+
+The sidecars of the agent and the controller run the images the fleet file `aegis/aegis.toml` pins ([exposure.md](exposure.md#the-sidecar-images)), so a rerun never puts the built-in images back over a pin you committed. Bootstrap reads the file from the checkout as it stands when it starts, which keeps the fetch of the checkout overlapping the rest: a host with no checkout yet renders the built-in images, so after the agent has cloned the repository, rerun `aegis bootstrap` to render the pinned ones (or edit the two compose files). A fleet file that cannot be read or has an invalid `[images]` stops bootstrap before it touches a stack. The compose files bootstrap renders are literal, so after you bump a pin, rerun bootstrap and commit the rendered `aegis/` again to keep `aegis/agent` and `aegis/controller` in git on the same image.
+
 Copy the rendered `aegis/` directory into your repository and commit it. Aegis never commits for you.
 Until then the agent reconciles no `aegis/` stack, and the `up` that bootstrap ran is all that keeps them
 running. A `--repo` repository that does not hold `aegis/` yet is fine. To move to a new release later, see

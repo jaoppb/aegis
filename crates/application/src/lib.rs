@@ -57,7 +57,8 @@ pub use deploy::{
 };
 pub use edit::{EditError, ImageEdit};
 pub use enroll::{
-    Enroller, EnrollmentRequest, Grant, SidecarEnroller, SidecarIdentity, StateProbe, TailnetNames,
+    Enroller, EnrollmentRequest, Grant, SidecarEnroller, SidecarIdentity, StateLocation,
+    StateProbe, TailnetNames,
 };
 pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order};
@@ -72,7 +73,7 @@ pub use handoff::{
 pub use link::{LinkWatch, Presence, TailnetLink};
 pub use loader::load_desired_state;
 pub use mint_limit::{Allowance, Exceeded, MintLimiter, MintLimits, Minting, Scope};
-pub use nodes::{AegisNodes, NodeKeys};
+pub use nodes::{AegisNodes, NodeKeys, NodeSeat};
 pub use outcome::Outcome;
 pub use owner::OwnerId;
 pub use parse::{ParseError, StackParser};
@@ -87,9 +88,9 @@ pub use removal::{NodeDeleter, Projects, Purger, Refusal, SafePath, Teardown};
 pub use secrets::{DecryptError, SecretDecryptor, SecretStore, Slot, StoreError};
 pub use sidecar::{
     Caddyfile, Exposure, KEY_VARIABLE, KeyUse, OverrideYaml, PINNED_IMAGES, RenderedSidecar,
-    SIDECAR_CAPABILITY, STATE_DIRECTORY, STATE_FILE, STATE_VOLUME, SidecarSpec, TAILSCALE_IMAGE,
-    TUN_DEVICE, TaggedNode, is_sidecar_service, is_sidecar_volume, key_variable_of,
-    sidecar_privileges, state_volume_of, tailscale_service_of,
+    SIDECAR_CAPABILITY, STATE_DIRECTORY, STATE_FILE, STATE_VOLUME, SidecarImages, SidecarSpec,
+    TAILSCALE_IMAGE, TUN_DEVICE, TaggedNode, is_sidecar_service, is_sidecar_volume,
+    key_variable_of, sidecar_privileges, state_volume_of, tailscale_service_of,
 };
 pub use source::{DirEntry, EntryKind, EntryName, Reason, RepoSource, SourceError};
 pub use tailnet::{

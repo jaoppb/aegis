@@ -7,8 +7,9 @@ use aegis_application::{
     StackParser, load_desired_state,
 };
 use aegis_domain::{
-    ComposeSummary, DesiredState, KeyPath, Line, Problem, RepoPath, StackKind, StackPolicy,
-    StackState, Stacks, TailnetNodes, TailnetTags, UpdatePolicy, ValueError,
+    ComposeSummary, DesiredState, ImagePins, ImageRef, KeyPath, Line, NodeLabel, Problem, RepoPath,
+    StackKind, StackPolicy, StackState, Stacks, TailnetNode, TailnetNodes, TailnetTags,
+    UpdatePolicy, ValueError,
 };
 
 struct MemoryRepo {
@@ -81,6 +82,7 @@ fn fake_policy(text: &str) -> Result<StackPolicy, ParseError> {
             line: Line::new(4),
         }),
         "garbage" => Err(ParseError::Invalid("bad toml".to_owned())),
+        "own-caddy" | "node" => Ok(fake_exposed(text)),
         "purged" => Ok(StackPolicy::new(
             TailnetNodes::default(),
             TailnetTags::default(),
@@ -97,6 +99,32 @@ fn fake_compose(text: &str) -> Result<ComposeSummary, ParseError> {
         .map_or_else(|| Ok(ComposeSummary::default()), Err)
 }
 
+const FLEET_TAILSCALE: &str = "tailscale/tailscale:v9.9.9";
+const FLEET_CADDY: &str = "caddy:9.9.9";
+const OWN_CADDY: &str = "caddy:1.0.0";
+
+#[cfg(test)]
+fn pins(tailscale: Option<&str>, caddy: Option<&str>) -> ImagePins {
+    let image = |text: &str| ImageRef::new(text).unwrap();
+    ImagePins::pinning(tailscale.map(image), caddy.map(image))
+}
+
+/// `own-caddy` pins an image of its own; `node` runs a sidecar.
+#[cfg(test)]
+fn fake_exposed(text: &str) -> StackPolicy {
+    let nodes = [TailnetNode::new(NodeLabel::new("web").unwrap())];
+    let nodes = TailnetNodes::new(nodes.into_iter().filter(|_| text == "node").collect());
+    let policy = StackPolicy::new(nodes, TailnetTags::default(), StackState::Active);
+    policy.with_images(pins(None, (text == "own-caddy").then_some(OWN_CADDY)))
+}
+
+fn fake_fleet(text: &str) -> Result<ImagePins, ParseError> {
+    match text {
+        "fleet" => Ok(pins(Some(FLEET_TAILSCALE), Some(FLEET_CADDY))),
+        _ => Err(ParseError::Invalid("bad fleet".to_owned())),
+    }
+}
+
 impl StackParser for FakeParser {
     fn parse_compose(&self, text: &str) -> Result<ComposeSummary, ParseError> {
         fake_compose(text)
@@ -104,6 +132,10 @@ impl StackParser for FakeParser {
 
     fn parse_policy(&self, text: &str) -> Result<StackPolicy, ParseError> {
         fake_policy(text)
+    }
+
+    fn parse_fleet(&self, text: &str) -> Result<ImagePins, ParseError> {
+        fake_fleet(text)
     }
 }
 
@@ -423,4 +455,73 @@ fn an_invalid_host_name_is_a_typed_violation() {
         }],
     )];
     assert_eq!(problems(&outcome), expected);
+}
+
+#[cfg(test)]
+fn only_stack(state: &DesiredState) -> &aegis_domain::Stack {
+    let host = state.hosts().iter().next().unwrap();
+    host.stacks().iter().next().unwrap()
+}
+
+#[test]
+fn nothing_is_pinned_when_there_is_no_fleet_file() {
+    let state = loaded(&[("hosts/host/stack/compose.yaml", "")]);
+    assert!(state.fleet_images().is_empty());
+    assert!(only_stack(&state).policy().images().is_empty());
+}
+
+#[test]
+fn a_stack_takes_the_images_of_the_fleet_file() {
+    let files = [
+        ("aegis/aegis.toml", "fleet"),
+        ("hosts/host/stack/compose.yaml", ""),
+    ];
+    let state = loaded(&files);
+    let expected = pins(Some(FLEET_TAILSCALE), Some(FLEET_CADDY));
+    assert_eq!(state.fleet_images(), &expected);
+    assert_eq!(only_stack(&state).policy().images(), &expected);
+}
+
+#[test]
+fn the_images_a_stack_pins_win_over_the_fleet_file() {
+    let files = [
+        ("aegis/aegis.toml", "fleet"),
+        ("hosts/host/stack/compose.yaml", ""),
+        ("hosts/host/stack/aegis.toml", "own-caddy"),
+    ];
+    let state = loaded(&files);
+    let expected = pins(Some(FLEET_TAILSCALE), Some(OWN_CADDY));
+    assert_eq!(only_stack(&state).policy().images(), &expected);
+}
+
+#[test]
+fn a_reserved_stack_takes_the_images_of_the_fleet_file() {
+    let files = [
+        ("aegis/aegis.toml", "fleet"),
+        ("aegis/agent/compose.yaml", ""),
+    ];
+    let state = loaded(&files);
+    let expected = pins(Some(FLEET_TAILSCALE), Some(FLEET_CADDY));
+    assert_eq!(state.reserved().as_slice()[0].policy().images(), &expected);
+}
+
+#[test]
+fn a_broken_fleet_file_is_reported_and_rejects_the_stacks_that_run_a_sidecar() {
+    let files = [
+        ("aegis/aegis.toml", "garbage"),
+        ("hosts/host/plain/compose.yaml", ""),
+        ("hosts/host/exposed/compose.yaml", ""),
+        ("hosts/host/exposed/aegis.toml", "node"),
+    ];
+    let outcome = load(&files);
+    let rejected = problems(&outcome);
+    let directories: Vec<&str> = rejected.iter().map(|(dir, _)| dir.as_str()).collect();
+    assert_eq!(directories, ["hosts/host/exposed", "aegis"]);
+    let reason = "bad fleet".to_owned();
+    let expected = vec![Problem::InvalidPolicy { reason }];
+    assert!(rejected.iter().all(|(_, found)| *found == expected));
+    assert_eq!(
+        stack_names(outcome.state().hosts().as_slice()[0].stacks()),
+        ["plain"]
+    );
 }

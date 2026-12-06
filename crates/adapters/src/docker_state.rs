@@ -4,10 +4,9 @@
 use std::time::Duration;
 
 use aegis_application::{
-    Execute, ProcessRequest, Program, Reason, STATE_DIRECTORY, STATE_FILE, StateProbe, StateVolume,
-    Surroundings, TAILSCALE_IMAGE,
+    Execute, ProcessRequest, Program, Reason, STATE_DIRECTORY, STATE_FILE, StateLocation,
+    StateProbe, StateVolume, Surroundings,
 };
-use aegis_domain::{ProjectName, VolumeName};
 
 use crate::cli;
 use crate::tokio_runtime::TokioRunner;
@@ -50,25 +49,26 @@ impl<Run> DockerStateProbe<Run> {
         }
     }
 
-    fn request(&self, project: &ProjectName, volume: &VolumeName) -> ProcessRequest {
+    fn request(&self, location: &StateLocation) -> ProcessRequest {
+        let (project, volume) = (location.project(), location.volume());
         let volume = format!("{project}_{volume}:{STATE_DIRECTORY}:ro");
         let file = format!("{STATE_DIRECTORY}/{STATE_FILE}");
         let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
         let request = ProcessRequest::new(Program::new(&self.program), surroundings);
         let arguments = ["run", "--rm", "--network", "none", "--entrypoint", "test"];
-        request
-            .arguments(arguments)
-            .arguments(["-v", &volume, TAILSCALE_IMAGE, "-s", &file])
+        request.arguments(arguments).arguments([
+            "-v",
+            &volume,
+            location.images().tailscale(),
+            "-s",
+            &file,
+        ])
     }
 }
 
 impl<Run: Execute> StateProbe for DockerStateProbe<Run> {
-    async fn probe(
-        &self,
-        project: &ProjectName,
-        volume: &VolumeName,
-    ) -> Result<StateVolume, Reason> {
-        let request = self.request(project, volume);
+    async fn probe(&self, location: &StateLocation) -> Result<StateVolume, Reason> {
+        let request = self.request(location);
         let output = self.runner.execute(&request, PROBE_TIMEOUT).await?;
         match output.exit().exit_code() {
             Some(0) => Ok(StateVolume::Populated),

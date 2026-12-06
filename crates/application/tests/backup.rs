@@ -12,9 +12,9 @@ use aegis_application::{
 };
 use aegis_domain::{
     Archive, Archives, ArgWord, Argv, BackupPolicy, ComposeSummary, Consistency, Detail, HostName,
-    HostPath, Interval, Keep, Moment, PreCommand, ProjectName, Punctuality, Recipient, Recipients,
-    RepoPath, Schedule, ServiceName, Services, StackName, StackPolicy, Stopping, VolumeName,
-    VolumeNames, Volumes,
+    HostPath, ImagePins, Interval, Keep, Moment, PreCommand, ProjectName, Punctuality, Recipient,
+    Recipients, RepoPath, Schedule, ServiceName, Services, StackName, StackPolicy, Stopping,
+    VolumeName, VolumeNames, Volumes,
 };
 
 /// The files of the backup folder and the calls Docker received, in order.
@@ -493,6 +493,10 @@ impl StackParser for Declares {
             "backup" => Ok(declared_policy()),
             _ => Ok(StackPolicy::default()),
         }
+    }
+
+    fn parse_fleet(&self, _text: &str) -> Result<ImagePins, ParseError> {
+        Ok(ImagePins::none())
     }
 }
 

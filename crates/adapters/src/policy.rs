@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 
 use aegis_application::ParseError;
 use aegis_domain::{
-    ArgWord, Argv, BackupPolicy, CommitMode, Consistency, HostPath, Interval, Keep, KeyPath, Line,
-    NodeLabel, PathHandling, Place, Port, PreCommand, Recipient, Recipients, Route, RoutePath,
-    Routes, Schedule, Selection, ServiceName, ServiceNames, ServiceRule, ServiceRules, StackPolicy,
-    StackState, Stopping, TagPattern, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
-    UpdateLevel, UpdatePolicy, UpdateRule, ValueError, VersionRange, VolumeName, VolumeNames,
+    ArgWord, Argv, BackupPolicy, CommitMode, Consistency, HostPath, ImagePins, ImageRef, Interval,
+    Keep, KeyPath, Line, NodeLabel, PathHandling, Place, Port, PreCommand, Recipient, Recipients,
+    Route, RoutePath, Routes, Schedule, Selection, ServiceName, ServiceNames, ServiceRule,
+    ServiceRules, StackPolicy, StackState, Stopping, TagPattern, TailnetNode, TailnetNodes,
+    TailnetTag, TailnetTags, UpdateLevel, UpdatePolicy, UpdateRule, ValueError, VersionRange,
+    VolumeName, VolumeNames, pinned_image,
 };
 use serde::Deserialize;
 use serde_path_to_error::Segment;
@@ -60,6 +61,21 @@ struct RawPolicy {
     nodes: Option<BTreeMap<String, RawNode>>,
     lifecycle: Option<RawLifecycle>,
     updates: Option<RawUpdates>,
+}
+
+/// The `[images]` table: the sidecar images, each a tagged reference.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawImages {
+    tailscale: Option<Spanned<String>>,
+    caddy: Option<Spanned<String>>,
+}
+
+/// The fleet file `aegis/aegis.toml`, which holds only the `[images]` table.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFleet {
+    images: Option<RawImages>,
 }
 
 #[derive(Deserialize)]
@@ -193,15 +209,50 @@ pub fn parse(text: &str) -> Result<StackPolicy, ParseError> {
     check_version(text, document.get_mut())?;
     let commit = take_commit(document.get_mut());
     let backup = take_backup(text, document.get_mut())?;
+    let images = take_images(text, document.get_mut())?;
     let starts = node_starts(document.get_ref());
     let raw: RawPolicy = serde_path_to_error::deserialize(Deserializer::from(document))
         .map_err(|error| shaped(text, &error, KeyPath::root()))?;
     let reader = Reader { text, starts };
     let policy = reader.policy(raw, commit)?;
+    let policy = match images {
+        Some(declared) => policy.with_images(reader.images(&declared)?),
+        None => policy,
+    };
     match backup {
         Some(declared) => Ok(policy.with_backup(reader.backup(declared)?)),
         None => Ok(policy),
     }
+}
+
+/// Read `text` as the fleet file `aegis/aegis.toml`: an `[images]` table and nothing else.
+///
+/// # Errors
+///
+/// Returns [`ParseError::Invalid`], [`ParseError::InvalidAt`] or [`ParseError::InvalidValue`] for
+/// malformed TOML, a key outside the schema or an image that is not a tagged reference.
+pub fn parse_fleet(text: &str) -> Result<ImagePins, ParseError> {
+    let document = DeTable::parse(text).map_err(|error| located(text, &error))?;
+    let raw: RawFleet = serde_path_to_error::deserialize(Deserializer::from(document))
+        .map_err(|error| shaped(text, &error, KeyPath::root()))?;
+    let reader = Reader {
+        text,
+        starts: BTreeMap::new(),
+    };
+    raw.images
+        .map_or_else(|| Ok(ImagePins::none()), |images| reader.images(&images))
+}
+
+/// Take the `images` table out of the document and read it on its own, so the top-level struct
+/// stays small; its errors are blamed on the keys under `images`.
+fn take_images(text: &str, top: &mut DeTable<'_>) -> Result<Option<RawImages>, ParseError> {
+    let Some((_, value)) = top.remove_entry("images") else {
+        return Ok(None);
+    };
+    let base = KeyPath::root().key("images");
+    serde_path_to_error::deserialize(ValueDeserializer::from(value))
+        .map(Some)
+        .map_err(|error| shaped(text, &error, base))
 }
 
 /// Take the `backup` table out of the document and read it on its own, so the top-level struct
@@ -380,6 +431,23 @@ impl Reader<'_> {
             .collect::<Result<TailnetNodes, _>>()?;
         let policy = StackPolicy::new(nodes, tags, state.map_or(StackState::Active, self::state));
         Ok(policy.with_update(update))
+    }
+
+    fn images(&self, raw: &RawImages) -> Result<ImagePins, ParseError> {
+        let path = KeyPath::root().key("images");
+        let tailscale = self.pin(path.key("tailscale"), raw.tailscale.as_ref())?;
+        let caddy = self.pin(path.key("caddy"), raw.caddy.as_ref())?;
+        Ok(ImagePins::pinning(tailscale, caddy))
+    }
+
+    fn pin(
+        &self,
+        path: KeyPath,
+        written: Option<&Spanned<String>>,
+    ) -> Result<Option<ImageRef>, ParseError> {
+        let pinned =
+            written.map(|value| self.check(&Site::of(path, value), pinned_image(value.get_ref())));
+        pinned.transpose()
     }
 
     fn backup(&self, raw: RawBackup) -> Result<BackupPolicy, ParseError> {

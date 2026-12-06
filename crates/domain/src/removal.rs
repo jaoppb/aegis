@@ -3,6 +3,7 @@
 
 use crate::compose::{Access, Mount};
 use crate::deployment::{Detail, ProjectName};
+use crate::pins::ImagePins;
 use crate::policy::StackState;
 use crate::state::{Stack, StackKind};
 use crate::value::{HostPath, NodeLabel, RepoPath, ValueError, collection};
@@ -144,6 +145,12 @@ impl Tombstone {
     #[must_use]
     pub const fn nodes(&self) -> &NodeLabels {
         &self.nodes
+    }
+
+    /// The sidecar images the stack pins, which the helper containers of its purge run.
+    #[must_use]
+    pub const fn images(&self) -> &ImagePins {
+        self.stack.policy().images()
     }
 
     /// The absolute host paths the stack mounts read-write, once each.
