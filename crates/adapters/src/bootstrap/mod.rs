@@ -7,8 +7,10 @@ mod credentials;
 mod docker;
 mod encrypt;
 mod host;
+mod progress;
 
 pub use credentials::{CredentialsError, OAuthEnvironment};
 pub use docker::ComposeStacks;
 pub use encrypt::SopsEncrypt;
 pub use host::{Layout, LocalHost};
+pub use progress::LineProgress;

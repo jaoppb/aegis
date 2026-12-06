@@ -35,6 +35,16 @@ aegis completions fish > aegis.fish
 mkdir man1 && aegis man --dir man1
 ```
 
+## Installing with cargo-binstall
+
+Each release publishes static musl archives for amd64 and arm64, and the `aegis`, `aegis-controller` and `aegis-agent` crates carry `[package.metadata.binstall]` pointing at them, so `cargo binstall` downloads the binary instead of compiling it. The crates are not on crates.io, so name the repository:
+
+```sh
+cargo binstall --git https://github.com/jaoppb/aegis aegis
+```
+
+Replace `aegis` with `aegis-controller` or `aegis-agent` for those binaries. The archive names are fixed by `scripts/package-binaries.sh`.
+
 ## Exit codes
 
 Every command ends with one of three codes, so a script or a pre-push hook can tell a finding from a failure:

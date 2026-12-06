@@ -26,3 +26,8 @@ tokio.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/aegis-v{ version }-{ target }.tar.gz"
+pkg-fmt = "tgz"
+bin-dir = "aegis-v{ version }-{ target }/{ bin }{ binary-ext }"

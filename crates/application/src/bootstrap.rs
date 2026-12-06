@@ -7,16 +7,15 @@ use std::fmt;
 use std::future::Future;
 
 use aegis_domain::{
-    AegisRole, HostName, HostPath, Logins, ProjectName, RepoPath, Secret, StackName, TailnetTags,
-    ValueError, VolumeName,
+    HostName, HostPath, Logins, RepoPath, Secret, StackName, TailnetTags, ValueError,
 };
 
-use crate::enroll::StateProbe;
+use crate::nodes::NodeKeys;
 use crate::owner::OwnerId;
+use crate::progress::{Progress, Silent, Step, announced};
 use crate::render::{self, Content, PlannedFile, RenderedStack, Stacks};
-use crate::sidecar::STATE_VOLUME;
 use crate::source::Reason;
-use crate::tailnet::{AuthKey, Enrolled, Enrollment, KeyMinter, TailnetError};
+use crate::tailnet::{AuthKey, TailnetError};
 
 /// Define a validated text value: private field, validating constructor, `as_str`.
 macro_rules! text_value {
@@ -665,59 +664,6 @@ pub trait SecretEncryptor {
     ) -> impl Future<Output = Result<FileText, BootstrapError>> + Send;
 }
 
-/// Gives a node the key it joins the tailnet with.
-pub trait NodeKeys {
-    /// A key for the node of the stack `project` in `role`, or `None` when its sidecar already
-    /// has state.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`BootstrapError::State`] when the state cannot be read and
-    /// [`BootstrapError::Mint`] when no key can be minted.
-    fn key_for(
-        &self,
-        project: &ProjectName,
-        role: AegisRole,
-    ) -> impl Future<Output = Result<Option<AuthKey>, BootstrapError>> + Send;
-}
-
-/// The nodes of Aegis itself: a key is minted for one only while its sidecar has no state.
-///
-/// An Aegis node carries its role tag, which a stack's own enrolment refuses, so this goes
-/// around that tag check and nothing else: the minting path is the one [`Enrollment`] has, so a
-/// rerun never creates a second node.
-#[derive(Debug)]
-pub struct AegisNodes<Probe, Minter> {
-    probe: Probe,
-    enrollment: Enrollment<Minter>,
-}
-
-impl<Probe, Minter> AegisNodes<Probe, Minter> {
-    /// Read sidecar state with `probe` and mint through `enrollment`.
-    #[must_use]
-    pub const fn new(probe: Probe, enrollment: Enrollment<Minter>) -> Self {
-        Self { probe, enrollment }
-    }
-}
-
-impl<Probe: StateProbe + Sync, Minter: KeyMinter + Sync> NodeKeys for AegisNodes<Probe, Minter> {
-    async fn key_for(
-        &self,
-        project: &ProjectName,
-        role: AegisRole,
-    ) -> Result<Option<AuthKey>, BootstrapError> {
-        let volume = VolumeName::new(STATE_VOLUME)?;
-        let state = self.probe.probe(project, &volume).await;
-        let state = state.map_err(BootstrapError::State)?;
-        let tags = TailnetTags::new(vec![role.tag()?]);
-        let enrolled = self.enrollment.enroll_tagged(&tags, state).await;
-        Ok(match enrolled.map_err(BootstrapError::Mint)? {
-            Enrolled::Minted(key) => Some(key),
-            Enrolled::AlreadyEnrolled => None,
-        })
-    }
-}
-
 /// Brings a stack of the bootstrap directory up.
 pub trait StackRunner {
     /// `docker compose up -d` for the stack `stack`, with `key` as `TS_AUTHKEY` in the process
@@ -869,26 +815,49 @@ impl<Files, Cipher> HostSide<Files, Cipher> {
 
 /// The use case: install the agent, and the controller when asked, from the images.
 #[derive(Debug)]
-pub struct Bootstrap<Files, Cipher, Keys, Runner> {
+pub struct Bootstrap<Files, Cipher, Keys, Runner, Reporter = Silent> {
     host: HostSide<Files, Cipher>,
     keys: Keys,
     runner: Runner,
+    progress: Reporter,
 }
 
 impl<Files, Cipher, Keys, Runner> Bootstrap<Files, Cipher, Keys, Runner> {
-    /// A bootstrap built on the given ports.
+    /// A bootstrap built on the given ports, which says nothing about its steps.
     #[must_use]
     pub const fn new(host: HostSide<Files, Cipher>, keys: Keys, runner: Runner) -> Self {
-        Self { host, keys, runner }
+        Self {
+            host,
+            keys,
+            runner,
+            progress: Silent,
+        }
     }
 }
 
-impl<Files, Cipher, Keys, Runner> Bootstrap<Files, Cipher, Keys, Runner>
+impl<Files, Cipher, Keys, Runner> Bootstrap<Files, Cipher, Keys, Runner, Silent> {
+    /// Tell `progress` when each step begins and ends.
+    #[must_use]
+    pub fn with_progress<Reporter: Progress>(
+        self,
+        progress: Reporter,
+    ) -> Bootstrap<Files, Cipher, Keys, Runner, Reporter> {
+        Bootstrap {
+            host: self.host,
+            keys: self.keys,
+            runner: self.runner,
+            progress,
+        }
+    }
+}
+
+impl<Files, Cipher, Keys, Runner, Reporter> Bootstrap<Files, Cipher, Keys, Runner, Reporter>
 where
     Files: HostFiles + Sync,
     Cipher: SecretEncryptor + Sync,
     Keys: NodeKeys + Sync,
     Runner: StackRunner + Sync,
+    Reporter: Progress + Sync,
 {
     /// Install what `plan` asks for. Running it again changes nothing that already exists: the age
     /// key, the sidecar's node and the encrypted credentials are reused.
@@ -898,11 +867,14 @@ where
     /// Returns the [`BootstrapError`] of the first step that fails.
     pub async fn run(&self, plan: &BootstrapPlan) -> Result<BootstrapReport, BootstrapError> {
         self.check_owner(plan).await?;
-        let key = self.host.files.ensure_age_key().await?;
-        self.host
-            .files
-            .ensure_checkout(plan.sources().repo())
-            .await?;
+        let key = announced(
+            &self.progress,
+            Step::AgeKey,
+            self.host.files.ensure_age_key(),
+        )
+        .await?;
+        let checkout = self.host.files.ensure_checkout(plan.sources().repo());
+        announced(&self.progress, Step::Checkout, checkout).await?;
         let stacks = render::stacks(plan, &key)?;
         let outcomes = install_all(self, stacks, &key).await?;
         Ok(BootstrapReport::new(key.recipient().clone(), outcomes))
@@ -924,18 +896,22 @@ where
         stack: &RenderedStack,
         key: &HostKey,
     ) -> Result<StackOutcome, BootstrapError> {
-        let files = write_files(&self.host, stack, key).await?;
-        let node = self.keys.key_for(stack.project(), stack.role()).await?;
+        let name = stack.name();
+        let writing = write_files(&self.host, stack, key);
+        let files = announced(&self.progress, Step::Files(name.clone()), writing).await?;
+        let minting = self.keys.key_for(stack.project(), stack.role());
+        let node = announced(&self.progress, Step::NodeKey(name.clone()), minting).await?;
         let joined = node
             .as_ref()
             .map_or(Joined::ExistingNode, |_| Joined::NewNode);
-        self.runner.start(stack.name(), node.as_ref()).await?;
+        let starting = self.runner.start(name, node.as_ref());
+        announced(&self.progress, Step::Start(name.clone()), starting).await?;
         Ok(StackOutcome::new(stack.name().clone(), joined, files))
     }
 }
 
-async fn install_all<Files, Cipher, Keys, Runner>(
-    bootstrap: &Bootstrap<Files, Cipher, Keys, Runner>,
+async fn install_all<Files, Cipher, Keys, Runner, Reporter>(
+    bootstrap: &Bootstrap<Files, Cipher, Keys, Runner, Reporter>,
     stacks: Stacks,
     key: &HostKey,
 ) -> Result<Outcomes, BootstrapError>
@@ -944,6 +920,7 @@ where
     Cipher: SecretEncryptor + Sync,
     Keys: NodeKeys + Sync,
     Runner: StackRunner + Sync,
+    Reporter: Progress + Sync,
 {
     let mut outcomes = Outcomes::default();
     for stack in stacks {
