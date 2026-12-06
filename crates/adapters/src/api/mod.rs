@@ -8,8 +8,10 @@ mod controller_env;
 mod enroll;
 mod nodes;
 mod refusal;
+mod restoring;
 mod server;
 mod upkeep;
+mod volume_address;
 mod wire;
 
 pub use agent::{reconcile_routes, serve_agent, serve_agent_from_env};

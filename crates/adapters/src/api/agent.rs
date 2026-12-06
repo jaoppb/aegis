@@ -18,6 +18,7 @@ use axum::{Json, Router};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
+use super::restoring;
 use super::server::{
     Guard, LISTEN_VAR, ListenAddress, Routes, ServeError, listen_from, serve_routes, tailnet_lost,
 };
@@ -71,7 +72,7 @@ const BACKUP_TICK: std::time::Duration = std::time::Duration::from_mins(1);
 struct Agent<Run> {
     reconciler: Run,
     controller: ApiClient,
-    turn: Mutex<()>,
+    turn: Arc<Mutex<()>>,
     upkeep: Option<Upkeep>,
 }
 
@@ -84,7 +85,7 @@ where
     let agent = Agent {
         reconciler,
         controller,
-        turn: Mutex::new(()),
+        turn: Arc::new(Mutex::new(())),
         upkeep: None,
     };
     agent_routes(Arc::new(agent))
@@ -296,6 +297,16 @@ impl Settings {
         Ok(Upkeep::new(duty.keeping_out_of(checkout)))
     }
 
+    /// The restore routes: they read the checkout like the backup duty and use the same image.
+    fn restore(&self, turn: Arc<Mutex<()>>) -> restoring::Restore {
+        let image = std::env::var(BACKUP_IMAGE_VAR).ok();
+        let named = image.filter(|name| !name.trim().is_empty());
+        let docker = DockerBackup::default().with_image_from(named);
+        let host = self.hosting.host.clone();
+        let restorer = restoring::restorer(host.clone(), self.repository(), docker);
+        restoring::Restore::new(host, restorer, turn)
+    }
+
     fn reconciler(&self) -> Result<Reconciler<GitCheckout, Compose, Removal>, ServeError> {
         let repository = self.repository();
         let git = GitCheckout::new(&self.checkout);
@@ -363,11 +374,12 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
     let agent = Arc::new(Agent {
         reconciler: settings.reconciler()?,
         controller,
-        turn: Mutex::new(()),
+        turn: Arc::new(Mutex::new(())),
         upkeep: Some(settings.upkeep()?),
     });
     tokio::spawn(keep_tending(Arc::clone(&agent)));
-    let routes = agent_routes(agent);
+    let restore = settings.restore(Arc::clone(&agent.turn));
+    let routes = agent_routes(agent).merge(restoring::routes(restore));
     tokio::select! {
         done = serve_agent(listener, TailscaleWhois::new(), routes) => done,
         lost = tailnet_lost() => Err(lost),

@@ -48,7 +48,7 @@ pub use docker_projects::{DockerProjects, DockerPurger};
 pub use docker_rejoin::DockerRejoin;
 pub use docker_state::DockerStateProbe;
 pub use filesystem::FsRepo;
-pub use fs_vault::{FsVault, SystemCalendar};
+pub use fs_vault::{FsVault, SPOOL_PREFIX, SystemCalendar};
 pub use git::{GitCheckout, GitFollower, Remote, RemoteError};
 pub use git_publish::GitPublisher;
 pub use github::{GithubForge, GithubRepo, NotGithub};
