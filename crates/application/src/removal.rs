@@ -5,7 +5,6 @@
 //! only stop containers and read, while every method of [`Purger`] takes a
 //! [`Tombstone`], which only a stack marked `state = "purged"` can produce.
 
-use std::fmt;
 use std::future::Future;
 
 use aegis_domain::{HostPath, HostPaths, Leftovers, NodeLabel, ProjectName, Tombstone};
@@ -73,30 +72,21 @@ pub trait Purger {
 const MIN_DEPTH: usize = 3;
 
 /// Why a path is not deleted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
     /// The path is too close to the root of the filesystem.
+    #[error("{0} is too close to the root")]
     TooShallow(HostPath),
     /// The path has a `.` or empty segment, or a character the delete cannot pass safely.
+    #[error("{0} is not a plain absolute path")]
     Unusable(HostPath),
     /// The path is, holds or lies inside a path another stack or Aegis itself uses.
+    #[error("{0} is shared with another stack")]
     Shared(HostPath),
     /// The path is a system location that no stack's data lives in.
+    #[error("{0} is a system location")]
     System(HostPath),
 }
-
-impl fmt::Display for Refusal {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooShallow(path) => write!(formatter, "{path} is too close to the root"),
-            Self::Unusable(path) => write!(formatter, "{path} is not a plain absolute path"),
-            Self::Shared(path) => write!(formatter, "{path} is shared with another stack"),
-            Self::System(path) => write!(formatter, "{path} is a system location"),
-        }
-    }
-}
-
-impl std::error::Error for Refusal {}
 
 /// An absolute path that may be deleted: deep enough, plain, and not shared.
 #[derive(Debug, Clone, PartialEq, Eq)]

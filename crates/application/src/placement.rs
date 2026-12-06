@@ -1,7 +1,6 @@
 //! Whether a request an agent makes for a tailnet node matches what the desired state says its
 //! host runs.
 
-use std::fmt;
 use std::num::NonZeroU32;
 
 use aegis_domain::{
@@ -13,25 +12,15 @@ use crate::enroll::EnrollmentRequest;
 use crate::outcome::Outcome;
 
 /// A request does not match the desired state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Misplaced {
     /// The stack is not an active stack of the host that declares a node with that hostname.
+    #[error("the desired state does not place a node of that name on this host")]
     NotPlaced,
     /// The tags asked for are not exactly the tags of the node.
+    #[error("the tags are not the tags of the node")]
     WrongTags,
 }
-
-impl fmt::Display for Misplaced {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotPlaced => formatter
-                .write_str("the desired state does not place a node of that name on this host"),
-            Self::WrongTags => formatter.write_str("the tags are not the tags of the node"),
-        }
-    }
-}
-
-impl std::error::Error for Misplaced {}
 
 fn same_tags(asked: &TailnetTags, declared: &TailnetTags) -> bool {
     let within = |tags: &TailnetTags, other: &TailnetTags| {

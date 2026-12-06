@@ -24,21 +24,12 @@ use crate::validate::{EncryptionCheck, validate_desired_state};
 
 /// The reconcile could not start: the checkout is not at the commit, so nothing is known about the
 /// stacks.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReconcileError {
     /// The checkout could not be moved to the commit.
-    Checkout(GitError),
+    #[error("{0}")]
+    Checkout(#[source] GitError),
 }
-
-impl fmt::Display for ReconcileError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Checkout(error) => error.fmt(formatter),
-        }
-    }
-}
-
-impl std::error::Error for ReconcileError {}
 
 /// The repository checkout as the loader and the validator read it.
 pub struct Repository {

@@ -1,13 +1,12 @@
 //! The port that turns file contents into domain types, so wire formats stay in the adapters.
 
-use std::fmt;
-
 use aegis_domain::{ComposeSummary, KeyPath, Line, StackPolicy};
 
 /// A file's contents could not be turned into domain types.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
     /// The file uses a key the format has renamed or dropped.
+    #[error("`{old}` is renamed to {new}")]
     Renamed {
         /// The old key as written.
         old: String,
@@ -17,6 +16,7 @@ pub enum ParseError {
         line: Option<Line>,
     },
     /// The file declares a `version` this build does not read.
+    #[error("unsupported version {found}: supported versions are {supported}")]
     UnsupportedVersion {
         /// The version as written.
         found: String,
@@ -26,6 +26,7 @@ pub enum ParseError {
         line: Option<Line>,
     },
     /// A value is rejected, with the key path it sits at and its line when known.
+    #[error("{path}: {reason}")]
     InvalidValue {
         /// The key path from the top of the file, such as `nodes.sharefile.join[0]`.
         path: KeyPath,
@@ -35,8 +36,10 @@ pub enum ParseError {
         line: Option<Line>,
     },
     /// The file is malformed or holds an invalid value.
+    #[error("{0}")]
     Invalid(String),
     /// The file is malformed at a known line.
+    #[error("{reason}")]
     InvalidAt {
         /// What was wrong.
         reason: String,
@@ -44,24 +47,6 @@ pub enum ParseError {
         line: Line,
     },
 }
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Renamed { old, new, .. } => write!(formatter, "`{old}` is renamed to {new}"),
-            Self::UnsupportedVersion {
-                found, supported, ..
-            } => write!(
-                formatter,
-                "unsupported version {found}: supported versions are {supported}"
-            ),
-            Self::InvalidValue { path, reason, .. } => write!(formatter, "{path}: {reason}"),
-            Self::Invalid(reason) | Self::InvalidAt { reason, .. } => formatter.write_str(reason),
-        }
-    }
-}
-
-impl std::error::Error for ParseError {}
 
 /// Parses the two files of a stack directory.
 pub trait StackParser {

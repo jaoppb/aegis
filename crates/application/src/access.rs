@@ -26,24 +26,15 @@ impl fmt::Display for PeerAddress {
 }
 
 /// A peer could not be resolved to an identity.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WhoIsError {
     /// The address belongs to no tailnet node.
+    #[error("the address is not a tailnet node")]
     Unknown,
     /// The lookup itself failed, for example because the Tailscale daemon is not reachable.
+    #[error("the whois lookup failed: {0}")]
     Unavailable(Reason),
 }
-
-impl fmt::Display for WhoIsError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unknown => formatter.write_str("the address is not a tailnet node"),
-            Self::Unavailable(reason) => write!(formatter, "the whois lookup failed: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for WhoIsError {}
 
 /// The Tailscale local API: resolves a peer address to the node that owns it.
 pub trait WhoIs {
@@ -60,24 +51,15 @@ pub trait WhoIs {
 }
 
 /// A request was not let through.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AccessError {
     /// The peer is not a tailnet node, or does not carry the required tag.
+    #[error("the peer does not carry the required tag")]
     Denied,
     /// The peer could not be checked, so it is refused: access fails closed.
+    #[error("cannot check the peer: {0}")]
     Unavailable(Reason),
 }
-
-impl fmt::Display for AccessError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Denied => formatter.write_str("the peer does not carry the required tag"),
-            Self::Unavailable(reason) => write!(formatter, "cannot check the peer: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for AccessError {}
 
 /// Who a route lets through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
