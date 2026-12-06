@@ -32,6 +32,10 @@ lint:
 test:
     cargo nextest run --workspace --all-features --no-tests=pass
 
+# Run the tests that need a Docker daemon: the agent's self-upgrade against real containers (ignored by `just test`).
+docker-test:
+    cargo nextest run -p aegis-adapters --all-features --run-ignored only -E 'binary(docker_upgrade)'
+
 # Fail if a crate breaks the layering in arch-lint.toml or a structural rule of AGENTS.md section 5.
 arch-check:
     cargo test -p aegis-architecture-tests

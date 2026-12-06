@@ -16,8 +16,8 @@ permissions:
 # Job names are required status checks in the ruleset (#7): do not rename them.
 # Every job runs in the flake devShell (.github/actions/nix-devshell), so CI uses the toolchain
 # pinned by flake.lock, as local runs do. `actions: write` lets the action purge superseded
-# Nix store caches. No Docker job yet: add one with the first test that needs a daemon (the
-# runner ships a rootful Docker).
+# Nix store caches. The `Docker Tests` job runs the tests that need a daemon (the runner ships a
+# rootful Docker).
 jobs:
   cargo:
     name: Workspace Check & Test
@@ -65,6 +65,33 @@ jobs:
 
       - name: Run nix flake check
         run: nix flake check
+
+  # Not a required check yet: the tests that need a Docker daemon (`just docker-test`). Making it
+  # required is a ruleset change (.github/rulesets/main.json), which the person applies.
+  docker:
+    name: Docker Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the flake devShell
+        uses: ./.github/actions/nix-devshell
+
+      # rust-cache keys on the runner's rustc, not the devShell's, so the key adds flake.lock.
+      - name: Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ hashFiles('flake.lock') }}
+
+      - name: Run the tests that need a Docker daemon
+        run: nix develop --command just docker-test
 
   # Not a required check (see AGENTS.md section 3): builds what release.yml builds, so a broken
   # musl binary or image fails the pull request instead of the release. Both architectures run on

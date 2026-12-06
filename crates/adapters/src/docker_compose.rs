@@ -20,7 +20,7 @@ use crate::tokio_runtime::TokioRunner;
 const COMPOSE_TIMEOUT: Duration = Duration::from_mins(30);
 
 /// The one compose file a stack is deployed from.
-const COMPOSE_FILE: &str = "compose.yaml";
+pub const COMPOSE_FILE: &str = "compose.yaml";
 
 /// Runs `docker compose` against the local Docker daemon, rootless or rootful: the socket comes
 /// from the inherited `DOCKER_HOST`.

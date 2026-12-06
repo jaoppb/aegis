@@ -59,6 +59,7 @@ version = "0.1.0"
 dependencies = [
  "aegis-adapters",
  "aegis-api",
+ "thiserror",
 ]
 
 [[package]]

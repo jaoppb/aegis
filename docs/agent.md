@@ -107,4 +107,4 @@ The controller needs the `devices:core` scope on its Tailscale OAuth client for 
 
 The agent shares the network namespace of its tailscale sidecar. It looks every 5 seconds for the `tailscale0` interface (once it has seen it) and exits when it is gone, so its restart policy starts it again on the sidecar's new namespace; see [bootstrap.md](bootstrap.md#limits).
 
-The agent reconciles its own `aegis/agent` stack too, and recreates itself when it changes; stop it before merging a release bump, as [bootstrap.md](bootstrap.md#upgrading) describes.
+The agent reconciles its own `aegis/agent` stack too, but never recreates itself: it hands the stack to a detached helper that brings it up, waits for it to be healthy and rolls it back when it is not, as [bootstrap.md](bootstrap.md#upgrading-through-git) describes. An agent older than v0.2.0 has no handoff: stop it before merging the release bump, as [bootstrap.md](bootstrap.md#upgrading) describes.

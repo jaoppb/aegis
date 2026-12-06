@@ -8,6 +8,7 @@ pub mod deploy;
 pub mod enroll;
 pub mod execute;
 pub mod fleet;
+pub mod handoff;
 pub mod link;
 pub mod loader;
 pub mod mint_limit;
@@ -48,6 +49,10 @@ pub use enroll::{
 };
 pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order};
+pub use handoff::{
+    Containers, HEALTHY_STREAK, Health, Hosting, ImageReference, Images, PROBE_ATTEMPTS,
+    PROBE_INTERVAL, ServiceImage, Upgrade, Upgraded,
+};
 pub use link::{LinkWatch, Presence, TailnetLink};
 pub use loader::load_desired_state;
 pub use mint_limit::{Allowance, Exceeded, MintLimiter, MintLimits, Minting, Scope};

@@ -1,0 +1,139 @@
+//! The containers adapter against a fake `docker` executable that lists and inspects fixed
+//! containers and records every call and every override it is given.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+
+use aegis_adapters::DockerContainers;
+use aegis_application::{
+    BuiltServices, Containers, DeployRequest, Health, ImageReference, Images, ServiceImage, Target,
+};
+use aegis_domain::{CommitSha, ProjectName, RepoPath, ServiceName, StackName};
+
+/// A fake `docker` that answers `ps` with one id, `inspect` with `lines`, and logs every call and
+/// the standard input of `compose`.
+#[cfg(test)]
+async fn fake(name: &str, lines: &[&str]) -> (PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("aegis-boxes-{}-{name}", std::process::id()));
+    tokio::fs::remove_dir_all(&root).await.ok();
+    tokio::fs::create_dir_all(root.join("stack")).await.unwrap();
+    let inspected = root.join("inspect");
+    tokio::fs::write(&inspected, lines.join("\n"))
+        .await
+        .unwrap();
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> {log}\ncase \"$1\" in\n  ps) echo aaaa ;;\n  inspect) cat {inspected} ;;\n  compose) cat >> {log} ;;\nesac\n",
+        log = root.join("log").display(),
+        inspected = inspected.display()
+    );
+    let program = root.join("docker");
+    tokio::fs::write(&program, script).await.unwrap();
+    let executable = std::fs::Permissions::from_mode(0o755);
+    tokio::fs::set_permissions(&program, executable)
+        .await
+        .unwrap();
+    (root, program)
+}
+
+#[cfg(test)]
+fn project() -> ProjectName {
+    ProjectName::of(&StackName::new("agent").unwrap()).unwrap()
+}
+
+#[cfg(test)]
+async fn health_of(name: &str, lines: &[&str]) -> Health {
+    let (root, program) = fake(name, lines).await;
+    let boxes = DockerContainers::with_runner(
+        program.to_string_lossy(),
+        &root,
+        aegis_adapters::TokioRunner::default(),
+    );
+    boxes.health(&project()).await.unwrap()
+}
+
+#[test]
+fn running_containers_with_passing_checks_are_healthy() {
+    block_on(async {
+        let lines = [
+            "tailscale|ts:1|running|healthy",
+            "agent|agent:2|running|none",
+        ];
+        assert_eq!(health_of("healthy", &lines).await, Health::Healthy);
+    });
+}
+
+#[test]
+fn a_container_still_starting_is_pending() {
+    block_on(async {
+        let lines = [
+            "tailscale|ts:1|running|starting",
+            "agent|agent:2|created|none",
+        ];
+        assert_eq!(health_of("pending", &lines).await, Health::Pending);
+    });
+}
+
+#[test]
+fn a_restarting_container_fails_the_upgrade() {
+    block_on(async {
+        let lines = ["agent|agent:2|restarting|none"];
+        assert!(matches!(
+            health_of("restarting", &lines).await,
+            Health::Failed(_)
+        ));
+    });
+}
+
+#[test]
+fn an_unhealthy_check_fails_the_upgrade() {
+    block_on(async {
+        let lines = ["tailscale|ts:1|running|unhealthy"];
+        assert!(matches!(
+            health_of("unhealthy", &lines).await,
+            Health::Failed(_)
+        ));
+    });
+}
+
+#[test]
+fn images_are_read_per_service() {
+    block_on(async {
+        let (root, program) = fake("images", &["agent|agent:2|running|none"]).await;
+        let runner = aegis_adapters::TokioRunner::default();
+        let boxes = DockerContainers::with_runner(program.to_string_lossy(), &root, runner);
+        let images = boxes.images(&project()).await.unwrap();
+        let service = ServiceName::new("agent").unwrap();
+        let expected = ServiceImage::new(service, ImageReference::new("agent:2"));
+        assert_eq!(images, Images::new(vec![expected]));
+    });
+}
+
+#[test]
+fn pinning_brings_the_stack_up_with_an_override_of_the_old_images() {
+    block_on(async {
+        let (root, program) = fake("pin", &[]).await;
+        let runner = aegis_adapters::TokioRunner::default();
+        let boxes = DockerContainers::with_runner(program.to_string_lossy(), &root, runner);
+        let target = Target::new(project(), RepoPath::new("stack").unwrap());
+        let commit = CommitSha::new("abcdef1").unwrap();
+        let request = DeployRequest::new(target, commit, BuiltServices::default());
+        let service = ServiceName::new("agent").unwrap();
+        let before = Images::new(vec![ServiceImage::new(
+            service,
+            ImageReference::new("agent:1"),
+        )]);
+        boxes.pin(&request, &before).await.unwrap();
+        let log = tokio::fs::read_to_string(root.join("log")).await.unwrap();
+        assert!(log.contains("compose -p aegis-agent -f compose.yaml -f - up -d"));
+        assert!(log.contains("services:\n  agent:\n    image: \"agent:1\""));
+    });
+}
+
+#[cfg(test)]
+fn block_on<Output>(future: impl std::future::Future<Output = Output>) -> Output {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(future)
+}
