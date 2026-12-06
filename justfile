@@ -48,20 +48,7 @@ workflows-check:
 
 # Verify the systemd units under contrib/systemd with `systemd-analyze verify`, in a scratch root that holds stand-ins for the programs and units they name.
 units-check:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    root="$(mktemp -d)"
-    trap 'rm -rf "$root"' EXIT
-    mkdir -p "$root/usr/bin" "$root/etc/systemd/system" "$root/etc/aegis"
-    for program in docker aegis-agent aegis-controller; do
-        printf '#!/bin/sh\n' > "$root/usr/bin/$program"
-        chmod +x "$root/usr/bin/$program"
-    done
-    for unit in docker tailscaled; do
-        printf '[Service]\nExecStart=/usr/bin/docker\n' > "$root/etc/systemd/system/$unit.service"
-    done
-    cp contrib/systemd/*.service "$root/etc/systemd/system/"
-    systemd-analyze verify --root="$root" --man=no "$root"/etc/systemd/system/aegis-*.service
+    scripts/units-check.sh contrib/systemd
 
 # Fail on a banned crate, a disallowed license, an unknown source or a duplicate crate version (deny.toml; no advisory database fetch).
 deny:
