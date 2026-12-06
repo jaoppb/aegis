@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Added
+
+- Shell completions and man pages: `aegis completions <bash|zsh|fish>` and `aegis man --dir <dir>` (one page per command) generate them from the command line's definition, the release archives and the flake's `aegis` package ship them in the `share/` layout packagers copy, and `just build-release` checks they are there. The command line is now parsed by `clap` (built from the same flag tables): the commands, flags and exit codes are unchanged, while `--help` and the usage errors are clap's (#113, #PR)
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

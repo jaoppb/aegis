@@ -9,6 +9,30 @@
 | `aegis status` | Shows the commit the controller wants, what is wrong with it, and what each host reported. |
 | `aegis diff [path]` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
 | `aegis sync [--host <name>] [--stack <name>]` | Fetches the repository and makes the agents converge now, instead of at the next poll. |
+| `aegis completions <bash\|zsh\|fish>` | Writes the completion script of that shell to the standard output. An unknown shell exits `2`. |
+| `aegis man --dir <dir>` | Writes one man page per command into `dir`: `aegis.1`, `aegis-sync.1`, and so on. |
+
+The command line is declared once, in `crates/cli/src/args.rs`, and `clap` parses it, prints `--help` and the usage errors, and is what the completions and the man pages are generated from, so none of them is checked in and none can drift from the flags.
+
+## Completions and man pages
+
+The release archives and the flake's `aegis` package carry them in the standard `share/` layout, so a package copies the tree as it is:
+
+| File | Install to |
+|------|------------|
+| `share/bash-completion/completions/aegis` | `/usr/share/bash-completion/completions/aegis` |
+| `share/zsh/site-functions/_aegis` | `/usr/share/zsh/site-functions/_aegis` |
+| `share/fish/vendor_completions.d/aegis.fish` | `/usr/share/fish/vendor_completions.d/aegis.fish` |
+| `share/man/man1/aegis*.1.gz` | `/usr/share/man/man1/` |
+
+A packager that builds `aegis` itself runs the built binary to write the same files:
+
+```sh
+aegis completions bash > aegis
+aegis completions zsh > _aegis
+aegis completions fish > aegis.fish
+aegis man --dir man1
+```
 
 ## Exit codes
 

@@ -1,6 +1,7 @@
 //! The `aegis` command line: argument parsing and the commands behind it.
 
 pub mod args;
+pub mod artefacts;
 pub mod bootstrap;
 pub mod exit;
 pub mod operate;
@@ -13,29 +14,6 @@ use exit::Output;
 
 /// The release of this binary: the tag of the images `aegis bootstrap` installs by default.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-const USAGE: &str = "usage: aegis <command>
-
-commands:
-  version                                          print the release of this aegis (also --version, -V)
-  validate [path]                                  check a checkout of the repository, offline
-  status [--controller <url>]                      the commit, hosts and stacks the controller knows
-  diff [path] [--controller <url>]                 the checkout against what the hosts run
-  sync [--host <name>] [--stack <name>] [--controller <url>]
-                                                   converge now, instead of at the next poll
-  bootstrap --repo <git url> --host <name> --controller <url>
-            [--with-controller --enroll-tags <tag,...> [--agents <host=url,...>]
-             [--operators <login,...>]]
-            [--ssh-key-dir <dir>] [--checkout <dir>] [--stacks <dir>] [--image-tag <tag>
-             [--allow-image-tag-mismatch]]
-                                                   install Aegis on this host
-
-status, diff and sync need the controller URL from --controller or AEGIS_CONTROLLER, and call it
-with your Tailscale identity: your login must be listed in AEGIS_OPERATORS on the controller.
-bootstrap reads AEGIS_TS_CLIENT_ID and AEGIS_TS_CLIENT_SECRET from the environment.
-
-exit codes: 0 clean, 1 a check found something, 2 the command could not complete
-";
 
 fn bootstrap(flags: &args::Flags) -> Output {
     match bootstrap::image_tag_notice(flags, VERSION) {
@@ -54,6 +32,13 @@ fn installed(flags: &args::Flags) -> Output {
     };
     match runtime.block_on(bootstrap::run(flags)) {
         Ok(done) => Output::said(done.to_string()),
+        Err(failure) => Output::failed(format!("aegis: {failure}\n")),
+    }
+}
+
+fn artefact<E: std::fmt::Display>(result: Result<String, E>) -> Output {
+    match result {
+        Ok(text) => Output::said(text),
         Err(failure) => Output::failed(format!("aegis: {failure}\n")),
     }
 }
@@ -77,8 +62,10 @@ pub fn run(arguments: &[String]) -> Output {
         Ok(Invocation::Diff(flags)) => operated(operate::diff(&flags)),
         Ok(Invocation::Sync(flags)) => operated(operate::sync(&flags)),
         Ok(Invocation::Version) => Output::said(format!("aegis {VERSION}\n")),
-        Ok(Invocation::Help) => Output::said(USAGE),
-        Err(failure) => Output::failed(format!("aegis: {failure}\n{USAGE}")),
+        Ok(Invocation::Completions(flags)) => artefact(artefacts::completions(&flags)),
+        Ok(Invocation::Man(flags)) => artefact(artefacts::man_pages(&flags)),
+        Ok(Invocation::Help(usage)) => Output::said(usage),
+        Err(failure) => Output::failed(format!("aegis: {failure}\n")),
     }
 }
 
