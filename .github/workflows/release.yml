@@ -26,17 +26,24 @@ jobs:
     name: Validate Release Version
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      prerelease: ${{ steps.check.outputs.prerelease }}
     steps:
-      # Full history: a stable tag must be an ancestor of origin/main.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
-          fetch-depth: 0
           persist-credentials: false
 
-      - name: Validate the tag version and, for a stable release, its main ancestry
-        run: scripts/release-tag.sh verify "${RELEASE_TAG}"
+      - name: Install tools
+        uses: jaoppb/tools/actions/setup@736a89b21beda09e3958fd6b5c7c60675e53f0e9 # v0.4.0
+        with:
+          version: v0.4.0
+
+      # Fails unless the tag is the release tag of the workspace version at the tagged commit.
+      - name: Validate the tag against the workspace version
+        id: check
+        run: tools release check --tag "${RELEASE_TAG}"
 
   create-release:
     name: Create GitHub Release
@@ -52,21 +59,23 @@ jobs:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
 
-      # A release page resolves relative links against /releases/tag/, so point them at the tag.
-      - name: Make CHANGELOG links absolute for the release notes
-        env:
-          REPO: ${{ github.repository }}
-        run: |
-          scripts/release-notes-links.sh "${RELEASE_TAG}" "${REPO}" <CHANGELOG.md >"${RUNNER_TEMP}/CHANGELOG.md"
-          mv "${RUNNER_TEMP}/CHANGELOG.md" CHANGELOG.md
-
-      # Marks a version with a pre-release part (-rc.N) as a prerelease.
-      - name: Create GitHub Release
-        uses: taiki-e/create-gh-release-action@045e5c0ed9c50cc1f96de7e891a09ad3daea245f # v1.12.0
+      - name: Install tools
+        uses: jaoppb/tools/actions/setup@736a89b21beda09e3958fd6b5c7c60675e53f0e9 # v0.4.0
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
-          changelog: CHANGELOG.md
-          token: ${{ secrets.GITHUB_TOKEN }}
+          version: v0.4.0
+
+      # A release page resolves relative links against /releases/tag/, so the notes point them at the tag.
+      - name: Write the release notes
+        run: tools release notes "${RELEASE_TAG}" --output "${RUNNER_TEMP}/release-notes.md"
+
+      # A release candidate is a prerelease and never the latest release.
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRERELEASE: ${{ needs.validate-version.outputs.prerelease }}
+        run: |
+          if [ "${PRERELEASE}" = true ]; then flags=(--prerelease --latest=false); else flags=(--latest); fi
+          gh release create "${RELEASE_TAG}" --verify-tag --title "${RELEASE_TAG}" --notes-file "${RUNNER_TEMP}/release-notes.md" "${flags[@]}"
 
   binaries:
     name: Build Binaries (${{ matrix.target }})

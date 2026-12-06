@@ -1,9 +1,9 @@
 name: Tag Release
 
-# A merged version bump (see scripts/bump-version.sh) changes the workspace version on
-# main. This workflow tags that commit and publishes the release. scripts/release-tag.sh
-# tags only when the push itself changed [workspace.package].version, so a later unrelated
-# Cargo.toml change never releases under a version an earlier commit bumped.
+# A merged version bump (`just release-bump`) changes the workspace version on main. This
+# workflow tags that commit and publishes the release. `tools release tag` tags only when
+# the push itself changed [workspace.package].version, so a later unrelated Cargo.toml
+# change never releases under a version an earlier commit bumped.
 # workflow_dispatch is the recovery path: it tags and releases exactly the requested ref.
 # release.yml has no push trigger and is called directly, so a tag is released exactly once.
 
@@ -43,7 +43,7 @@ jobs:
     concurrency:
       group: tag-release
     outputs:
-      tag: ${{ steps.push.outputs.tag || steps.dispatch.outputs.tag }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       # The `tags-create` ruleset (.github/rulesets/tags-create.json) only lets the release GitHub App create
       # `v*` tags, so the tag is pushed with a short-lived token of that App, not GITHUB_TOKEN.
@@ -63,22 +63,14 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
-      - name: Tag a version bump pushed to main
-        id: push
-        if: github.event_name == 'push'
-        env:
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.sha }}
-        run: scripts/release-tag.sh push "${BEFORE}" "${AFTER}"
-
-      - name: Tag or verify the requested release
-        id: dispatch
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          TAG: ${{ inputs.tag }}
-          REF: ${{ inputs.ref }}
-          DEFAULT_REF: ${{ github.sha }}
-        run: scripts/release-tag.sh dispatch "${TAG}" "${REF}" "${DEFAULT_REF}"
+      - name: Tag the release
+        id: tag
+        uses: jaoppb/tools/actions/release-tag@736a89b21beda09e3958fd6b5c7c60675e53f0e9 # v0.4.0
+        with:
+          version: v0.4.0
+          mode: ${{ github.event_name == 'push' && 'push' || 'dispatch' }}
+          tag: ${{ inputs.tag }}
+          ref: ${{ inputs.ref }}
 
   release:
     name: Release
