@@ -8,6 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Added
 
+- `aegis bootstrap` prints a line to stderr when each step begins and another with its duration when it ends (age key, checkout, then per stack its files, sidecar state and `docker compose up`), so a slow rerun shows where it waits; stdout still holds only the report (#152, #183)
 - Shell completions and man pages: `aegis completions <bash|zsh|fish>` and `aegis man --dir <dir>` (one page per command) generate them from the command line's definition, the release archives and the flake's `aegis` package ship them in the `share/` layout packagers copy, and `just build-release` checks they are there. The command line is now parsed by `clap` (built from the same flag tables): the commands, flags and exit codes are unchanged, while `--help` and the usage errors are clap's (#113, #171)
 
 ### Fixed

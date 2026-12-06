@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use aegis_adapters::DockerStateProbe;
 use aegis_adapters::bootstrap::{
-    ComposeStacks, CredentialsError, Layout, LocalHost, OAuthEnvironment, SopsEncrypt,
+    ComposeStacks, CredentialsError, Layout, LineProgress, LocalHost, OAuthEnvironment, SopsEncrypt,
 };
 use aegis_adapters::tailscale::TailscaleApi;
 use aegis_application::{
@@ -179,7 +179,8 @@ pub async fn run(flags: &Flags) -> Result<BootstrapReport, BootstrapFailure> {
         SopsEncrypt::new(),
     );
     let keys = AegisNodes::new(DockerStateProbe::default(), Enrollment::new(api));
-    let bootstrap = Bootstrap::new(host, keys, ComposeStacks::new(stacks));
+    let bootstrap = Bootstrap::new(host, keys, ComposeStacks::new(stacks))
+        .with_progress(LineProgress::stderr());
     Ok(bootstrap.run(&plan).await?)
 }
 

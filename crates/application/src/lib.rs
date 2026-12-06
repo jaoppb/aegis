@@ -11,12 +11,14 @@ pub mod fleet;
 pub mod link;
 pub mod loader;
 pub mod mint_limit;
+pub mod nodes;
 pub mod outcome;
 pub mod owner;
 pub mod parse;
 pub mod placement;
 pub mod poll;
 pub mod process;
+pub mod progress;
 pub mod purge;
 pub mod reconcile;
 pub mod rejoin;
@@ -30,10 +32,10 @@ pub mod validate;
 
 pub use access::{AccessError, Admit, Authorizer, Caller, PeerAddress, WhoIs, WhoIsError};
 pub use bootstrap::{
-    AegisNodes, AgeRecipient, AgentEndpoint, AgentEndpoints, AgentUrl, Bootstrap, BootstrapError,
+    AgeRecipient, AgentEndpoint, AgentEndpoints, AgentUrl, Bootstrap, BootstrapError,
     BootstrapPlan, BootstrapReport, ControllerChoice, ControllerSetup, ControllerUrl, Existing,
-    FileText, HostFiles, HostKey, HostSide, ImageTag, Joined, NodeKeys, Outcomes, RenderedFile,
-    RepoUrl, SecretEncryptor, Sources, StackOutcome, StackRunner, Written,
+    FileText, HostFiles, HostKey, HostSide, ImageTag, Joined, Outcomes, RenderedFile, RepoUrl,
+    SecretEncryptor, Sources, StackOutcome, StackRunner, Written,
 };
 pub use clock::{Clock, Elapsed};
 pub use deploy::{
@@ -48,12 +50,14 @@ pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order};
 pub use link::{LinkWatch, Presence, TailnetLink};
 pub use loader::load_desired_state;
 pub use mint_limit::{Allowance, Exceeded, MintLimiter, MintLimits, Minting, Scope};
+pub use nodes::{AegisNodes, NodeKeys};
 pub use outcome::Outcome;
 pub use owner::OwnerId;
 pub use parse::{ParseError, StackParser};
 pub use placement::{Misplaced, check_enrollment, knows_stack, node_count, purges_node};
 pub use poll::Poller;
 pub use process::{Exit, Process, ProcessOutput, ProcessRequest, Program, Surroundings};
+pub use progress::{Progress, Silent, Step};
 pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};
 pub use reconcile::{Reconcile, ReconcileError, ReconcilePorts, Reconciler, Repository};
 pub use rejoin::Rejoin;
