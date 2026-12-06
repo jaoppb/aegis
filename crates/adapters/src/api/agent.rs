@@ -25,22 +25,27 @@ use super::wire::status_report;
 use super::{ApiClient, ControllerDesk};
 use crate::http::BaseUrl;
 use crate::{
-    DecryptingCompose, DockerCompose, DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe,
-    FsRepo, GitCheckout, HostValues, RejoiningCompose, SecretPorts, SerdeStackParser,
-    SidecarCompose, SidecarPorts, SopsCheck, SopsDecrypt, TailscaleWhois, TmpfsStore,
+    DecryptingCompose, DockerCompose, DockerHosting, DockerProjects, DockerPurger, DockerRejoin,
+    DockerStateProbe, FsRepo, GitCheckout, HandingOffCompose, HostValues, RejoiningCompose,
+    SecretPorts, SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck, SopsDecrypt,
+    TailscaleWhois, TmpfsStore,
 };
 
 /// The compose runner of the agent: `docker compose` behind the per-host SOPS decryption, with the
 /// tailscale sidecar added to the stacks that expose a service, and the services that share a
-/// sidecar's namespace restarted when the sidecar restarted outside Compose.
-type Compose = RejoiningCompose<
-    SidecarCompose<
-        DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
-        DockerStateProbe,
-        ControllerDesk,
-        TmpfsStore,
+/// sidecar's namespace restarted when the sidecar restarted outside Compose. The agent's own stack
+/// is handed to a detached helper instead of being recreated in the middle of a reconcile.
+type Compose = HandingOffCompose<
+    RejoiningCompose<
+        SidecarCompose<
+            DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
+            DockerStateProbe,
+            ControllerDesk,
+            TmpfsStore,
+        >,
+        DockerRejoin,
     >,
-    DockerRejoin,
+    DockerHosting,
 >;
 
 /// What the agent removes with: it takes removed stacks down and carries out tombstones.
@@ -232,7 +237,9 @@ impl Settings {
             TmpfsStore::from_environment(),
         );
         let sidecar = SidecarCompose::new(decrypting, ports);
-        Ok(RejoiningCompose::new(sidecar, DockerRejoin::default()))
+        let rejoining = RejoiningCompose::new(sidecar, DockerRejoin::default());
+        let host = DockerHosting::new(&self.checkout);
+        Ok(HandingOffCompose::new(rejoining, host, &self.checkout))
     }
 
     fn removal(&self) -> Result<Removal, ServeError> {

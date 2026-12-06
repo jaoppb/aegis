@@ -57,7 +57,7 @@ The tailscale sidecar and Caddy boilerplate that each stack used to hand-write i
 - **Mounts:** persistent data uses **named volumes or absolute host paths only**. A relative bind mount is valid only if the path exists in the repo and is mounted `:ro` (config files). Anything else fails validation at sync time.
 - **Builds:** compose `build:` is supported. The agent builds from the checked-out repo and tags the image with the commit SHA.
 - **Removal:** deleting a stack from git runs `compose down`. Volumes and data are kept and shown as orphaned. A full wipe is declarative: set `state = "purged"` under `[lifecycle]` in `aegis.toml`, a tombstone kept in git. Aegis then runs down, deletes the named volumes and declared absolute paths, and removes the tailnet node.
-- **Bootstrap:** Aegis runs as containers. `aegis bootstrap` installs it once under a reserved `aegis/` directory in the repo, and from then on upgrades are git commits. The agent never recreates itself in the middle of a reconcile; it hands off to a detached process and rolls back on a failed health check. The safe handoff ships in v0.2.0.
+- **Bootstrap:** Aegis runs as containers. `aegis bootstrap` installs it once under a reserved `aegis/` directory in the repo, and from then on upgrades are git commits. The agent never recreates itself in the middle of a reconcile; it hands off to a detached process and rolls back on a failed health check. The safe handoff ships in v0.2.0; an older agent has none.
 - **Sync trigger:** v0.1.0 polls git. Webhooks come later.
 
 ### Non-goals

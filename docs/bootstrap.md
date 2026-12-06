@@ -161,15 +161,39 @@ the restart policy retried until the network was up. Every one of those restarts
 namespace, which left the agent and the controller started on the first one without a network.
 
 **The agent reconciles its own stack.** Once `aegis/agent` is committed, the agent redeploys it on every
-reconcile; if that stack changes (a new image tag), the agent recreates itself in the middle of the
-reconcile, and the first reconcile of the committed `aegis/agent` does the same once, as described under
-[What it does](#what-it-does). The safe handoff is #26 (v0.2.0), which removes the hazard. Until then, follow the order below.
+reconcile, and the first reconcile of the committed `aegis/agent` does so once, as described under
+[What it does](#what-it-does). The agent never recreates itself in the middle of a reconcile: it hands its own
+stack to a detached helper, as [Upgrading through git](#upgrading-through-git) describes. A running agent older
+than v0.2.0 has no handoff, so the manual order under [Upgrading](#upgrading) applies when you upgrade from it.
 
 The `aegis/controller` stack sets the variables the controller requires to start (`docs/controller.md`): `AEGIS_TS_CLIENT_ID` and
 `AEGIS_TS_CLIENT_SECRET` (the encrypted `controller.env`), `AEGIS_ENROLL_TAGS` (from `--enroll-tags`),
 `AEGIS_REPO_URL` (from `--repo`), `AEGIS_WORKDIR` (a disposable checkout inside the container, empty on
 every new container) and `AEGIS_LISTEN`, plus `AEGIS_AGENTS` so it tells the agents to reconcile, and `AEGIS_OPERATORS` (from `--operators`, when given). With `--ssh-key-dir`, the agent and the controller also mount that directory read-only as `/var/lib/aegis/home/.ssh`. The
 branch (`main`) and the poll interval (60 seconds) keep the controller's defaults.
+
+## Upgrading through git
+
+From v0.2.0 an upgrade is a commit: change the image tag of `aegis/agent` (and `aegis/controller`) and merge it.
+The agent, which reconciles its own stack, does not recreate itself. When a reconcile reaches the stack of the
+container it runs in (the agent compares the Compose project label of its own container with the stack), it
+starts a detached helper container named `aegis-handoff-<project>` and goes on. The helper is the agent's
+current image run as `aegis-agent handoff`, with the agent's volumes (the checkout and the Docker socket):
+
+1. It records the image of every container of the project.
+2. It runs `docker compose up -d` for the stack at the commit, which recreates the agent.
+3. It probes every 5 seconds, up to 24 times (120 seconds): every container must be running (a Compose
+   health check, such as the sidecar's, must pass too), and 3 probes in a row must find it so. A container that
+   exits, restarts or reports `unhealthy` fails the upgrade at once.
+4. When the upgrade fails, it brings the stack up again with every service on the image it had before. It exits
+   non-zero (`docker logs aegis-handoff-<project>` while it exists) and writes the commit into
+   `.git/aegis-handoff-failed` in the checkout. The agent then reports that stack as failed for that commit
+   (`the upgrade to commit <sha> was rolled back: <reason>`) and does not hand it off again until `main` has
+   another commit.
+
+The helper starts from the agent's own image, so it needs that image on the host, which it is. Limits: the
+agent's own stack must expose no node, and its files are read as they are (no SOPS decryption), so keep secrets
+out of `aegis/agent`. The rollback pins images, so a service that the new compose file removed is not restored.
 
 ## Upgrading
 
@@ -198,7 +222,7 @@ render-only run. The repository therefore has to lead, with the agent stopped wh
 At each step the reconciles are: none while the agent is stopped (2 and 3), one at step 4 against the merged
 files, and then the ordinary ones.
 
-**Recovering from the race.** Running bootstrap first, and merging afterwards, starts the new agent against a
+**Recovering from the race.** With an agent older than v0.2.0 (no handoff), running bootstrap first, and merging afterwards, starts the new agent against a
 `main` that still names the old files. It reconciles them, recreates itself and is killed (exit 137),
 leaving an old-tag container in `Created` state (seen on jao-server during rc.3). Recover with the same
 steps: `docker stop` the agent (and `docker rm` that leftover `Created` container, which a daemon restart could
