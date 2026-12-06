@@ -1,13 +1,14 @@
 //! `aegis updates`: the newer images the controller found at its last look at the registries.
 
-use aegis_api::version_1::{ServiceUpdate, UpdateKind, UpdatesStatus};
+use aegis_api::version_1::{BumpKind, ServiceUpdate, StackBumped, UpdateKind, UpdatesStatus};
 
 use super::page::{Page, Rendered};
 
 /// What the controller found.
 ///
-/// A newer tag, a moved digest and a registry that could not answer are findings; a controller
-/// that has not looked yet, an unpinned image and a service that is not checked are not.
+/// A newer tag, a moved digest, a registry that could not answer and a bump that did not reach
+/// git are findings; a controller that has not looked yet, an unpinned image, a service that is
+/// not checked and a pull request that was opened are not.
 #[must_use]
 pub fn updates(status: &UpdatesStatus) -> Rendered {
     let mut page = Page::default();
@@ -18,7 +19,26 @@ pub fn updates(status: &UpdatesStatus) -> Rendered {
     for service in status.services() {
         service_line(&mut page, service);
     }
+    for bump in status.bumps() {
+        bump_line(&mut page, bump);
+    }
     page.finish()
+}
+
+fn bump_line(page: &mut Page, bump: &StackBumped) {
+    let what = match bump.kind() {
+        BumpKind::Proposed => "pull request open",
+        BumpKind::Merging => "pull request open, merges itself when its checks pass",
+        BumpKind::Merged => "pull request merged",
+        BumpKind::CommitFailed => "newer images not put into git",
+    };
+    let text = format!(
+        "{}/{}  {what}: {}",
+        bump.host(),
+        bump.stack(),
+        bump.detail()
+    );
+    page.flag(bump.kind() == BumpKind::CommitFailed, text);
 }
 
 fn service_line(page: &mut Page, service: &ServiceUpdate) {
@@ -110,5 +130,23 @@ mod tests {
             updates(&UpdatesStatus::new(1, failed)).finding(),
             Finding::Found
         );
+    }
+
+    #[test]
+    fn a_bump_shows_its_pull_request_and_only_a_failed_one_is_a_finding() {
+        let open =
+            StackBumped::new("h", "web", BumpKind::Merging).with_detail("https://forge/pull/3");
+        let shown = updates(&UpdatesStatus::new(1, vec![]).with_bumps(vec![open]));
+        assert_eq!(shown.finding(), Finding::Clean);
+        assert!(
+            shown
+                .text()
+                .contains("h/web  pull request open, merges itself")
+        );
+        assert!(shown.text().contains("https://forge/pull/3"));
+        let failed =
+            StackBumped::new("h", "web", BumpKind::CommitFailed).with_detail("push refused");
+        let shown = updates(&UpdatesStatus::new(1, vec![]).with_bumps(vec![failed]));
+        assert_eq!(shown.finding(), Finding::Found);
     }
 }

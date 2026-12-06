@@ -165,11 +165,23 @@ impl<'tag> Found<'tag> {
     }
 }
 
-/// What a stack or a service wants: a selection and an optional filter on the tags.
+/// How a bump of an image reaches git.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CommitMode {
+    /// A pull request that a person merges.
+    #[default]
+    PullRequest,
+    /// A pull request that merges itself once the repository's rules allow it.
+    Merge,
+}
+
+/// What a stack or a service wants: a selection, an optional filter on the tags and how a bump
+/// reaches git.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UpdateRule {
     selection: Selection,
     pattern: Option<TagPattern>,
+    commit: CommitMode,
 }
 
 impl UpdateRule {
@@ -179,7 +191,20 @@ impl UpdateRule {
         Self {
             selection,
             pattern: None,
+            commit: CommitMode::PullRequest,
         }
+    }
+
+    /// The same rule that commits its bumps the way `commit` says.
+    #[must_use]
+    pub fn committing(self, commit: CommitMode) -> Self {
+        Self { commit, ..self }
+    }
+
+    /// How a bump under this rule reaches git.
+    #[must_use]
+    pub const fn commit(&self) -> CommitMode {
+        self.commit
     }
 
     /// The same rule that only considers the tags `pattern` matches.

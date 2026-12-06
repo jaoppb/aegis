@@ -146,12 +146,85 @@ impl ServiceUpdate {
     }
 }
 
-/// The updates of the last look, and how long ago it was.
+/// What came of putting the newer images of one stack into git.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BumpKind {
+    /// A pull request is open and waits for a person; the detail is its address.
+    Proposed,
+    /// A pull request is open and merges itself once the repository's checks pass; the detail is
+    /// its address.
+    Merging,
+    /// A pull request was opened and merged at once; the detail is its address.
+    Merged,
+    /// The bump did not reach git; the detail says why.
+    CommitFailed,
+}
+
+/// The bump of one stack of one host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackBumped {
+    host: String,
+    stack: String,
+    kind: BumpKind,
+    detail: String,
+}
+
+impl StackBumped {
+    /// The bump of `stack` on `host` that came to `kind`, with no detail yet.
+    #[must_use]
+    pub fn new<Text: Into<String>>(host: Text, stack: Text, kind: BumpKind) -> Self {
+        Self {
+            host: host.into(),
+            stack: stack.into(),
+            kind,
+            detail: String::new(),
+        }
+    }
+
+    /// The same bump with `detail`: the address of the pull request or the reason of a failure.
+    #[must_use]
+    pub fn with_detail<Text: Into<String>>(self, detail: Text) -> Self {
+        Self {
+            detail: detail.into(),
+            ..self
+        }
+    }
+
+    /// The host.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The stack.
+    #[must_use]
+    pub fn stack(&self) -> &str {
+        &self.stack
+    }
+
+    /// What came of it.
+    #[must_use]
+    pub const fn kind(&self) -> BumpKind {
+        self.kind
+    }
+
+    /// The address of the pull request, or the reason of a failure.
+    #[must_use]
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+}
+
+/// The updates of the last look, how long ago it was and what was put into git.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdatesStatus {
     seconds_ago: Option<u64>,
     services: Vec<ServiceUpdate>,
+    #[serde(default)]
+    bumps: Vec<StackBumped>,
 }
 
 impl UpdatesStatus {
@@ -161,7 +234,14 @@ impl UpdatesStatus {
         Self {
             seconds_ago: Some(seconds_ago),
             services,
+            bumps: Vec::new(),
         }
+    }
+
+    /// The same status with the stacks whose newer images were put into git.
+    #[must_use]
+    pub fn with_bumps(self, bumps: Vec<StackBumped>) -> Self {
+        Self { bumps, ..self }
     }
 
     /// The status before the controller has looked at all.
@@ -170,6 +250,7 @@ impl UpdatesStatus {
         Self {
             seconds_ago: None,
             services: Vec::new(),
+            bumps: Vec::new(),
         }
     }
 
@@ -183,5 +264,11 @@ impl UpdatesStatus {
     #[must_use]
     pub fn services(&self) -> &[ServiceUpdate] {
         &self.services
+    }
+
+    /// What was put into git, in host and stack order.
+    #[must_use]
+    pub fn bumps(&self) -> &[StackBumped] {
+        &self.bumps
     }
 }
