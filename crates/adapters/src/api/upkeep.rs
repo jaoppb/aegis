@@ -108,39 +108,42 @@ mod tests {
             .unwrap()
     }
 
+    async fn pushes_the_failure(kept: Upkeep) {
+        assert!(
+            kept.annotate(reported()).await.stacks()[0]
+                .backup()
+                .is_none()
+        );
+        let pushed = kept.tend().await.unwrap();
+        let backup = pushed.stacks()[0].backup().unwrap();
+        assert!(backup.failure().is_some());
+        assert_eq!(backup.last_success(), None);
+    }
+
+    async fn carries_the_last_round(kept: Upkeep) {
+        assert!(kept.tend().await.is_none());
+        let shown = kept.annotate(reported()).await;
+        assert!(shown.stacks()[0].backup().unwrap().failure().is_some());
+    }
+
+    async fn stays_quiet(kept: Upkeep) {
+        kept.annotate(reported()).await;
+        assert!(kept.tend().await.is_some());
+        assert!(kept.tend().await.is_none());
+    }
+
     #[test]
     fn a_failed_backup_reaches_the_report_pushed_after_the_round() {
-        let kept = upkeep("pushed");
-        runtime().block_on(async {
-            assert!(
-                kept.annotate(reported()).await.stacks()[0]
-                    .backup()
-                    .is_none()
-            );
-            let pushed = kept.tend().await.unwrap();
-            let backup = pushed.stacks()[0].backup().unwrap();
-            assert!(backup.failure().is_some());
-            assert_eq!(backup.last_success(), None);
-        });
+        runtime().block_on(pushes_the_failure(upkeep("pushed")));
     }
 
     #[test]
     fn a_later_reconcile_report_carries_the_standing_of_the_last_round() {
-        let kept = upkeep("carried");
-        runtime().block_on(async {
-            assert!(kept.tend().await.is_none());
-            let shown = kept.annotate(reported()).await;
-            assert!(shown.stacks()[0].backup().unwrap().failure().is_some());
-        });
+        runtime().block_on(carries_the_last_round(upkeep("carried")));
     }
 
     #[test]
     fn nothing_is_pushed_when_the_standing_did_not_change() {
-        let kept = upkeep("quiet");
-        runtime().block_on(async {
-            kept.annotate(reported()).await;
-            assert!(kept.tend().await.is_some());
-            assert!(kept.tend().await.is_none());
-        });
+        runtime().block_on(stays_quiet(upkeep("quiet")));
     }
 }
