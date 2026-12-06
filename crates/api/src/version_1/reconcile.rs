@@ -85,12 +85,69 @@ pub enum StackState {
     Purged,
 }
 
+/// Whether the backups of a stack are as recent as they should be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Punctuality {
+    /// Every volume with an archive has one younger than two intervals.
+    OnTime,
+    /// A volume's newest archive is older than two intervals.
+    Overdue,
+}
+
+/// How the scheduled backups of a stack stand, as its agent reports them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupStatus {
+    last_success: Option<u64>,
+    failure: Option<String>,
+    punctuality: Punctuality,
+}
+
+impl BackupStatus {
+    /// Every volume was backed up at `last_success` (seconds since the Unix epoch) at the oldest,
+    /// the last attempt failed for `failure` when it did, and the backups are late as
+    /// `punctuality` says. The failure never holds backup contents.
+    #[must_use]
+    pub const fn new(
+        last_success: Option<u64>,
+        failure: Option<String>,
+        punctuality: Punctuality,
+    ) -> Self {
+        Self {
+            last_success,
+            failure,
+            punctuality,
+        }
+    }
+
+    /// When the oldest of the volumes' newest archives was taken, in seconds since the Unix
+    /// epoch; `None` while a volume has no archive.
+    #[must_use]
+    pub const fn last_success(&self) -> Option<u64> {
+        self.last_success
+    }
+
+    /// Why the last attempt failed, when it did.
+    #[must_use]
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
+
+    /// Whether the backups are as recent as they should be.
+    #[must_use]
+    pub const fn punctuality(&self) -> Punctuality {
+        self.punctuality
+    }
+}
+
 /// The result for one stack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StackStatus {
     directory: String,
     state: StackState,
     details: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backup: Option<BackupStatus>,
 }
 
 impl StackStatus {
@@ -106,7 +163,23 @@ impl StackStatus {
             directory: directory.into(),
             state,
             details,
+            backup: None,
         }
+    }
+
+    /// The same status with how the stack's scheduled `backup` stands.
+    #[must_use]
+    pub fn with_backup(self, backup: BackupStatus) -> Self {
+        Self {
+            backup: Some(backup),
+            ..self
+        }
+    }
+
+    /// How the scheduled backups of the stack stand, when it declares any.
+    #[must_use]
+    pub const fn backup(&self) -> Option<&BackupStatus> {
+        self.backup.as_ref()
     }
 
     /// The stack directory, such as `hosts/jao-server/pihole`.
@@ -205,6 +278,33 @@ mod tests {
             (orphaned.as_str(), purged.as_str()),
             (r#""orphaned""#, r#""purged""#)
         );
+    }
+
+    #[test]
+    fn a_stack_without_backups_keeps_the_wire_shape_it_had_and_an_old_body_still_reads() {
+        let stack = StackStatus::new("hosts/h/web", StackState::Running, Vec::new());
+        let json = serde_json::to_string(&stack).unwrap();
+        assert_eq!(
+            json,
+            r#"{"directory":"hosts/h/web","state":"running","details":[]}"#
+        );
+        let read: StackStatus = serde_json::from_str(&json).unwrap();
+        assert_eq!(read.backup(), None);
+    }
+
+    #[test]
+    fn the_backup_status_of_a_stack_has_a_stable_wire_shape() {
+        let backup = BackupStatus::new(
+            Some(1700),
+            Some("disk full".to_owned()),
+            Punctuality::Overdue,
+        );
+        let stack = StackStatus::new("hosts/h/web", StackState::Running, Vec::new());
+        let json = serde_json::to_string(&stack.with_backup(backup.clone())).unwrap();
+        let expected = r#"{"directory":"hosts/h/web","state":"running","details":[],"backup":{"last_success":1700,"failure":"disk full","punctuality":"overdue"}}"#;
+        assert_eq!(json, expected);
+        let read: StackStatus = serde_json::from_str(&json).unwrap();
+        assert_eq!(read.backup(), Some(&backup));
     }
 
     #[test]

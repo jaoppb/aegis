@@ -66,6 +66,12 @@ pub enum ValueError {
     /// A tag holds a character a registry tag may not contain.
     #[error("tag holds only letters, digits, `_`, `-` and `.`")]
     BadImageTag,
+    /// A backup interval is not a count and a unit (`s`, `m`, `h` or `d`) of at least a minute.
+    #[error("interval must be a count and a unit of s, m, h or d, and at least a minute")]
+    BadInterval,
+    /// A backup keeps no archive at all.
+    #[error("keep must be at least 1")]
+    ZeroKeep,
 }
 
 const fn is_name_char(candidate: char) -> bool {

@@ -60,7 +60,7 @@ version = 1        # optional, absent means 1
 tags = ["tag:app"]
 ```
 
-An empty or missing file means no nodes, `state = "active"` and `policy = "manual"`; an empty `[lifecycle]` or `[updates]` table means the defaults. The `[updates]` keys (`policy`, `range`, `tag_pattern`, `commit` and the `[updates.services.<name>]` tables) are in [updates.md](updates.md). Unknown keys are an error at any level, including inside a route, and are reported with their line. The keys of earlier builds are rejected with a hint that names the new one:
+An empty or missing file means no nodes, `state = "active"` and `policy = "manual"`; an empty `[lifecycle]` or `[updates]` table means the defaults. The `[updates]` keys (`policy`, `range`, `tag_pattern`, `commit` and the `[updates.services.<name>]` tables) are in [updates.md](updates.md), and the `[backup]` table in [backups.md](backups.md). Unknown keys are an error at any level, including inside a route, and are reported with their line. The keys of earlier builds are rejected with a hint that names the new one:
 
 | Before | Now |
 |--------|-----|

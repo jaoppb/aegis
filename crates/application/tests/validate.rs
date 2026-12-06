@@ -775,3 +775,76 @@ fn an_empty_node_with_empty_own_tags_is_reported_for_both_problems() {
         node: label("bare")
     }));
 }
+
+#[cfg(test)]
+fn backing_up(volumes: &[&str], pre_service: Option<&str>) -> StackPolicy {
+    use aegis_domain::{
+        ArgWord, Argv, BackupPolicy, Consistency, Interval, Keep, PreCommand, Recipient,
+        Recipients, Schedule, VolumeNames,
+    };
+    let schedule = Schedule::new(Interval::parse("1h").unwrap(), Keep::new(1).unwrap());
+    let keys = Recipients::new(vec![Recipient::new("age1abc").unwrap()]);
+    let names = volumes.iter().map(|text| VolumeName::new(*text).unwrap());
+    let destination = HostPath::new("/srv/backup").unwrap();
+    let backup = BackupPolicy::new(destination, schedule, keys)
+        .backing_up(VolumeNames::new(names.collect()));
+    let backup = match pre_service {
+        Some(name) => {
+            let word = ArgWord::new("true").unwrap();
+            let pre = PreCommand::new(ServiceName::new(name).unwrap(), Argv::new(vec![word]));
+            backup.with_consistency(Consistency::default().running(pre))
+        }
+        None => backup,
+    };
+    StackPolicy::default().with_backup(backup)
+}
+
+#[test]
+fn a_backup_of_declared_volumes_and_a_known_service_is_valid() {
+    let policy = backing_up(&["data"], Some("web"));
+    assert!(problems_of(policy, plain(&["web"]), &["data"]).is_empty());
+}
+
+#[test]
+fn a_backup_of_a_volume_the_compose_file_lacks_is_a_violation() {
+    let policy = backing_up(&["data", "ghost"], None);
+    let found = problems_of(policy, plain(&["web"]), &["data"]);
+    assert_eq!(
+        found,
+        vec![Problem::UnknownBackupVolume {
+            volume: VolumeName::new("ghost").unwrap()
+        }]
+    );
+}
+
+#[test]
+fn a_backup_may_not_list_the_state_of_a_tailnet_node() {
+    let nodes = vec![routed("web", &[("/", "web")])];
+    let base = with_nodes(nodes);
+    let backup = backing_up(&["tailscale-state-web"], None)
+        .backup()
+        .unwrap()
+        .clone();
+    let found = problems_of(
+        base.with_backup(backup),
+        plain(&["web"]),
+        &["tailscale-state-web"],
+    );
+    assert!(
+        found
+            .iter()
+            .any(|problem| matches!(problem, Problem::ReservedBackupVolume { .. }))
+    );
+}
+
+#[test]
+fn a_pre_command_in_a_service_the_compose_file_lacks_is_a_violation() {
+    let policy = backing_up(&["data"], Some("ghost"));
+    let found = problems_of(policy, plain(&["web"]), &["data"]);
+    assert_eq!(
+        found,
+        vec![Problem::UnknownBackupService {
+            service: ServiceName::new("ghost").unwrap()
+        }]
+    );
+}
