@@ -20,6 +20,7 @@ mod parser;
 pub mod policy;
 mod rejoining_compose;
 mod sidecar_compose;
+pub mod sidecar_guard;
 pub mod sops;
 mod sops_decrypt;
 pub mod tailscale;

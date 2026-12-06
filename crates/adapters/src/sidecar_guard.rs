@@ -1,0 +1,162 @@
+//! The narrow allowlist of the override Aegis generates for a tailnet node.
+//!
+//! The override is not a hand-written stack, so the fail-closed compose allowlist (see
+//! [`crate::allowlist`], which rejects `devices` and the like) does not read it. It is the one
+//! place that gets the TUN device and `NET_ADMIN`, so it is checked against a list of its own
+//! right before it is placed: the sidecar service has exactly those two privileges and nothing
+//! else of the privileged kind, no other service has any, no service mounts a host path, and the
+//! document has only the top-level keys Aegis writes. A renderer bug cannot widen them (#70).
+
+use aegis_application::{SIDECAR_CAPABILITY, TUN_DEVICE, tailscale_service_of};
+use aegis_domain::NodeLabel;
+use serde_norway::{Mapping, Value};
+
+/// The top-level keys the override may have.
+const TOP: &[&str] = &["services", "volumes", "configs"];
+
+/// The service keys that widen what a container may do on its host. Only the sidecar has any,
+/// and only `devices` and `cap_add` with the values it is pinned to.
+const PRIVILEGED: &[&str] = &[
+    "devices",
+    "cap_add",
+    "privileged",
+    "security_opt",
+    "device_cgroup_rules",
+    "pid",
+    "ipc",
+    "uts",
+    "userns_mode",
+    "cgroup",
+    "cgroup_parent",
+    "sysctls",
+];
+
+/// Why an override is not the one Aegis means to generate.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct Violation(String);
+
+impl Violation {
+    const fn new(text: String) -> Self {
+        Self(text)
+    }
+}
+
+/// Accept `yaml`, the override of `node`, only if it stays inside the narrow allowlist.
+///
+/// # Errors
+///
+/// Returns a [`Violation`] naming the first service or key outside the allowlist, or when the text
+/// is not the YAML mapping of an override.
+pub fn check(yaml: &str, node: &NodeLabel) -> Result<(), Violation> {
+    let document: Value = serde_norway::from_str(yaml)
+        .map_err(|error| Violation::new(format!("it is not YAML: {error}")))?;
+    let top = mapping(&document, "the document")?;
+    top.keys()
+        .try_for_each(|key| known_top_key(key.as_str().unwrap_or_default()))?;
+    let services = top
+        .get("services")
+        .ok_or_else(|| Violation::new("it has no services".to_owned()))?;
+    let sidecar = tailscale_service_of(node);
+    mapping(services, "`services`")?
+        .iter()
+        .try_for_each(|(name, keys)| Service::read(name, keys, &sidecar)?.check())
+}
+
+fn mapping<'doc>(value: &'doc Value, what: &str) -> Result<&'doc Mapping, Violation> {
+    value
+        .as_mapping()
+        .ok_or_else(|| Violation::new(format!("{what} is not a mapping")))
+}
+
+fn known_top_key(key: &str) -> Result<(), Violation> {
+    let known = TOP.contains(&key);
+    known
+        .then_some(())
+        .ok_or_else(|| Violation::new(format!("top-level key `{key}` is not one Aegis writes")))
+}
+
+/// Whether a service is the sidecar, the only one that has privileges.
+#[derive(Debug, Clone, Copy)]
+enum Role {
+    Sidecar,
+    Other,
+}
+
+impl Role {
+    /// What the role is pinned to for `key`: nothing for any key but the sidecar's two.
+    fn pinned(self, key: &str) -> Option<&'static str> {
+        match (self, key) {
+            (Self::Sidecar, "devices") => Some(TUN_DEVICE),
+            (Self::Sidecar, "cap_add") => Some(SIDECAR_CAPABILITY),
+            _ => None,
+        }
+    }
+}
+
+fn role_of(name: &str, sidecar: &str) -> Role {
+    if name == sidecar {
+        return Role::Sidecar;
+    }
+    Role::Other
+}
+
+/// One service of the override.
+struct Service<'doc> {
+    name: &'doc str,
+    keys: &'doc Mapping,
+    role: Role,
+}
+
+impl<'doc> Service<'doc> {
+    fn read(name: &'doc Value, service: &'doc Value, sidecar: &str) -> Result<Self, Violation> {
+        let name = name.as_str().unwrap_or_default();
+        let keys = mapping(service, &format!("service `{name}`"))?;
+        let role = role_of(name, sidecar);
+        Ok(Self { name, keys, role })
+    }
+
+    fn check(&self) -> Result<(), Violation> {
+        PRIVILEGED
+            .iter()
+            .try_for_each(|key| self.check_privilege(key))?;
+        self.keys
+            .get("volumes")
+            .map_or(Ok(()), |volumes| self.check_volumes(volumes))
+    }
+
+    fn violation(&self, text: &str) -> Violation {
+        Violation::new(format!("service `{}` {text}", self.name))
+    }
+
+    fn check_privilege(&self, key: &str) -> Result<(), Violation> {
+        let found = self.keys.get(key).map(strings);
+        let matches = match (found, self.role.pinned(key)) {
+            (None, None) => true,
+            (Some(Some(values)), Some(only)) => values == [only],
+            _ => false,
+        };
+        let wrong = || self.violation(&format!("may not set `{key}` to what it does"));
+        matches.then_some(()).ok_or_else(wrong)
+    }
+
+    fn check_volumes(&self, volumes: &Value) -> Result<(), Violation> {
+        let not_short = || self.violation("has a volume that is not a short string");
+        let mounts = strings(volumes).ok_or_else(not_short)?;
+        mounts.iter().try_for_each(|mount| self.named_volume(mount))
+    }
+
+    /// A short volume whose source is a named volume, never a host path.
+    fn named_volume(&self, mount: &str) -> Result<(), Violation> {
+        let source = mount.split(':').next().unwrap_or_default();
+        let host = source.starts_with(['/', '.', '~']);
+        let mounted = || self.violation(&format!("mounts the host path `{source}`"));
+        (!host).then_some(()).ok_or_else(mounted)
+    }
+}
+
+/// The entries of a sequence of strings, or `None` for anything else.
+fn strings(value: &Value) -> Option<Vec<&str>> {
+    let entries = value.as_sequence()?;
+    entries.iter().map(Value::as_str).collect()
+}
