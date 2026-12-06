@@ -137,6 +137,8 @@ a re-pushed tag runs on the host.
 
 ## Limits
 
+**The sidecar's privileges.** The `tailscale` sidecar of the agent and of the controller runs kernel networking, so it has the TUN device (`devices: [/dev/net/tun:/dev/net/tun]`) and `cap_add: [NET_ADMIN]`, the same two values the `expose` sidecar has and nothing else of the privileged kind; see [exposure.md](exposure.md#why-the-sidecar-has-the-tun-device-and-net_admin) for why userspace networking is not used and how they are checked.
+
 **The sidecar restarting.** The agent and the controller share the namespace of their own tailscale sidecar
 (`network_mode: service:tailscale`). When that sidecar restarts outside Compose (a crash, `docker restart`),
 Docker gives it a new namespace and leaves them on the dead one, which Docker never restarts for them. Each

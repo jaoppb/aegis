@@ -6,6 +6,7 @@
 //! [`SecretStore`] and merges it as one more compose file. The key reaches Compose in an environment variable, never
 //! in a file or an argument, and the workspace is removed once Compose returns.
 
+use crate::sidecar_guard;
 use aegis_application::{
     ComposeError, ComposeRunner, DeployRequest, Enrolled, EnrollmentRequest, Exposure, ExtraFiles,
     Grant, KeyUse, Reason, SecretStore, SidecarEnroller, SidecarIdentity, SidecarSpec, Slot,
@@ -96,6 +97,9 @@ where
         let grant = self.grant(request, asked).await?;
         let spec = SidecarSpec::new(asked.node(), grant.tailnet().clone());
         let rendered = spec.render(key_use(&grant));
+        let hostname = asked.node().hostname();
+        sidecar_guard::check(rendered.compose().as_str(), hostname)
+            .map_err(|error| failure("the sidecar override is outside its allowlist", &error))?;
         let slot = slot_of(request.target().project(), asked.node())?;
         let path = self.place(&slot, rendered.compose().as_str()).await?;
         let merged = with_file(request, path);

@@ -1,0 +1,103 @@
+//! The narrow allowlist of the generated sidecar override: what Aegis renders passes, and a
+//! renderer that widened the privileges would not.
+
+use aegis_adapters::sidecar_guard::check;
+use aegis_application::{KeyUse, SidecarSpec};
+use aegis_domain::{
+    NodeLabel, Port, Route, RoutePath, Routes, ServiceName, TailnetName, TailnetNode,
+};
+
+#[cfg(test)]
+fn node() -> NodeLabel {
+    NodeLabel::new("app").unwrap()
+}
+
+#[cfg(test)]
+fn rendered(key: KeyUse) -> String {
+    let route = Route::new(
+        RoutePath::new("/").unwrap(),
+        ServiceName::new("web").unwrap(),
+        Port::new(80).unwrap(),
+    );
+    let tailnet = TailnetName::new("taildfab0.ts.net").unwrap();
+    let node = TailnetNode::new(node()).with_routes(Routes::new(vec![route]));
+    SidecarSpec::new(&node, tailnet)
+        .render(key)
+        .compose()
+        .as_str()
+        .to_owned()
+}
+
+#[cfg(test)]
+fn rejects(widened: &str) -> String {
+    check(widened, &node()).unwrap_err().to_string()
+}
+
+#[test]
+fn the_override_aegis_renders_passes_with_a_key_and_without() {
+    assert_eq!(check(&rendered(KeyUse::Fresh), &node()), Ok(()));
+    assert_eq!(check(&rendered(KeyUse::Reused), &node()), Ok(()));
+}
+
+#[test]
+fn a_second_capability_on_the_sidecar_is_rejected() {
+    let yaml = rendered(KeyUse::Fresh).replace(
+        "      - NET_ADMIN\n",
+        "      - NET_ADMIN\n      - SYS_ADMIN\n",
+    );
+    assert!(rejects(&yaml).contains("`cap_add`"));
+}
+
+#[test]
+fn another_device_on_the_sidecar_is_rejected() {
+    let yaml = rendered(KeyUse::Fresh).replace(
+        "      - /dev/net/tun:/dev/net/tun\n",
+        "      - /dev/net/tun:/dev/net/tun\n      - /dev/mem:/dev/mem\n",
+    );
+    assert!(rejects(&yaml).contains("`devices`"));
+}
+
+#[test]
+fn a_privileged_sidecar_is_rejected() {
+    let yaml =
+        rendered(KeyUse::Fresh).replace("    cap_add:\n", "    privileged: true\n    cap_add:\n");
+    assert!(rejects(&yaml).contains("`privileged`"));
+}
+
+#[test]
+fn the_tun_device_on_caddy_is_rejected() {
+    let yaml = rendered(KeyUse::Fresh).replace(
+        "    image: caddy:",
+        "    devices:\n      - /dev/net/tun:/dev/net/tun\n    image: caddy:",
+    );
+    assert!(rejects(&yaml).contains("service `caddy-app`"));
+}
+
+#[test]
+fn a_host_path_mounted_by_any_service_is_rejected() {
+    let yaml = rendered(KeyUse::Fresh).replace(
+        "      - tailscale-state-app:",
+        "      - /var/run/docker.sock:/var/run/docker.sock\n      - tailscale-state-app:",
+    );
+    assert!(rejects(&yaml).contains("/var/run/docker.sock"));
+}
+
+#[test]
+fn a_sidecar_without_its_pinned_privileges_is_rejected() {
+    let yaml = rendered(KeyUse::Fresh).replace("    cap_add:\n      - NET_ADMIN\n", "");
+    assert!(rejects(&yaml).contains("`cap_add`"));
+}
+
+#[test]
+fn a_top_level_key_aegis_does_not_write_is_rejected() {
+    let yaml = format!(
+        "{}secrets:\n  leak:\n    file: /etc/shadow\n",
+        rendered(KeyUse::Fresh)
+    );
+    assert!(rejects(&yaml).contains("`secrets`"));
+}
+
+#[test]
+fn text_that_is_not_an_override_is_rejected() {
+    assert!(rejects("- just\n- a list\n").contains("not a mapping"));
+}
