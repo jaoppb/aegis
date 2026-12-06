@@ -30,6 +30,7 @@ pub mod reconcile;
 pub mod rejoin;
 pub mod removal;
 pub mod render;
+pub mod restore;
 pub mod secrets;
 pub mod sidecar;
 pub mod source;
@@ -84,6 +85,10 @@ pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};
 pub use reconcile::{Reconcile, ReconcileError, ReconcilePorts, Reconciler, Repository};
 pub use rejoin::Rejoin;
 pub use removal::{NodeDeleter, Projects, Purger, Refusal, SafePath, Teardown};
+pub use restore::{
+    Content, Listing, Patience, RestoreDocker, RestoreError, RestorePorts, RestoreTarget,
+    RestoreTicket, RestoreVerdict, Restorer,
+};
 pub use secrets::{DecryptError, SecretDecryptor, SecretStore, Slot, StoreError};
 pub use sidecar::{
     Caddyfile, Exposure, KEY_VARIABLE, KeyUse, OverrideYaml, PINNED_IMAGES, RenderedSidecar,

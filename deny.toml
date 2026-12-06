@@ -29,6 +29,10 @@ deny = [
 skip = [
     { crate = "syn", reason = "arch-lint pulls syn 3 beside the syn 2 the workspace pins (same exception as clippy.toml)" },
     { crate = "windows-sys", reason = "ring (reqwest TLS, #18) pulls windows-sys 0.52 beside the 0.61 the rest of the tree uses (same exception as clippy.toml)" },
+    { crate = "getrandom", reason = "age (the CLI decrypts backup archives, #194) pulls a second getrandom through its RustCrypto and i18n tree" },
+    { crate = "thiserror", reason = "age (#194) pulls thiserror 1 through i18n-embed beside the 2 the workspace pins" },
+    { crate = "thiserror-impl", reason = "the proc-macro half of the thiserror skip above" },
+    { crate = "toml", reason = "age (#194) pulls toml 0.5 and 0.8 through find-crate and i18n-embed beside the 1 the workspace pins" },
 ]
 
 [sources]

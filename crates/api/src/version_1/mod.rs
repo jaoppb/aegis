@@ -4,6 +4,7 @@ mod enroll;
 mod health;
 mod nodes;
 mod reconcile;
+mod restore;
 mod status;
 mod sync;
 mod updates;
@@ -15,6 +16,11 @@ pub use nodes::{NODE_GONE, NODE_PATH, node_path};
 pub use reconcile::{
     BackupStatus, HOST_STATUS_PATH, MAX_REPLY_BYTES, Punctuality, RECONCILIATIONS_PATH,
     ReconcileRequest, StackState, StackStatus, StatusReport, host_status_path,
+};
+pub use restore::{
+    ARCHIVE_PATH, ARCHIVES_PATH, ArchiveListing, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, Occupancy,
+    RESTORATIONS_PATH, Restoration, RestoreOutcome, WAIT_HEADER, archive_path, archives_path,
+    restorations_path,
 };
 pub use status::{
     Agent, Confirmation, ControllerStatus, Counted, FLEET_PATH, HostStatus, InvalidCommit,

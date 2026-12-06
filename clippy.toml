@@ -14,5 +14,6 @@ allow-panic-in-tests = true
 allow-print-in-tests = true
 allow-dbg-in-tests = true
 # `syn`: arch-lint pulls syn 3 beside syn 2. `windows-sys`: ring, in the rustls TLS stack of reqwest
-# (#18), pulls 0.52 beside the 0.61 of the rest of the tree.
-allowed-duplicate-crates = ["syn", "windows-sys"]
+# (#18), pulls 0.52 beside the 0.61 of the rest of the tree. `getrandom`, `thiserror`, `thiserror-impl`
+# and `toml`: age (the CLI decrypts backup archives, #194) pulls older versions.
+allowed-duplicate-crates = ["getrandom", "syn", "thiserror", "thiserror-impl", "toml", "windows-sys"]
