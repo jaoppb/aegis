@@ -1,19 +1,20 @@
 //! The host's own files for bootstrap: the age key made by `age-keygen`, the read-only git
 //! checkout and the stack files below the bootstrap directory.
 
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aegis_application::{
-    AgeRecipient, BootstrapError, Execute, Existing, FileText, HostFiles, HostKey, OwnerId,
-    ProcessRequest, Program, Reason, RenderedFile, RepoUrl, Surroundings, Written,
+    AgeRecipient, BootstrapError, Execute, Existing, FileText, HostFiles, HostKey, ProcessRequest,
+    Program, Reason, RenderedFile, RepoUrl, STATE_ROOT, Surroundings, Written,
 };
 use aegis_domain::{HostPath, ImagePins};
 use tokio::io::AsyncWriteExt;
 
 use crate::cli;
 use crate::tokio_runtime::TokioRunner;
+
+mod account;
 
 /// How long `age-keygen` may take.
 const AGE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -30,32 +31,99 @@ pub struct Layout {
     checkout: PathBuf,
     stacks: PathBuf,
     key: PathBuf,
+    extra: Extra,
+}
+
+/// The places beyond the three every bootstrap writes.
+#[derive(Debug, Clone)]
+struct Extra {
+    ssh: Option<PathBuf>,
+    legacy_key: Option<PathBuf>,
+    system: System,
+}
+
+/// The parts of the host's own system bootstrap reads or configures.
+#[derive(Debug, Clone)]
+struct System {
+    state: PathBuf,
+    tmpfiles: PathBuf,
+    socket: PathBuf,
+}
+
+impl System {
+    fn host() -> Self {
+        Self {
+            state: PathBuf::from(STATE_ROOT),
+            tmpfiles: PathBuf::from("/etc/tmpfiles.d/aegis.conf"),
+            socket: PathBuf::from("/var/run/docker.sock"),
+        }
+    }
 }
 
 impl Layout {
     /// The checkout at `checkout`, the stacks rendered below `stacks` and the age key at `key`.
     #[must_use]
-    pub const fn new(checkout: PathBuf, stacks: PathBuf, key: PathBuf) -> Self {
+    pub fn new(checkout: PathBuf, stacks: PathBuf, key: PathBuf) -> Self {
+        let extra = Extra {
+            ssh: None,
+            legacy_key: None,
+            system: System::host(),
+        };
         Self {
             checkout,
             stacks,
             key,
+            extra,
         }
     }
 
-    /// The age key file `sops` reads by default: `$XDG_CONFIG_HOME/sops/age/keys.txt`, else
+    /// The same layout whose ssh key directory, mounted in the containers, is `directory`.
+    #[must_use]
+    pub fn with_ssh_key_dir(mut self, directory: PathBuf) -> Self {
+        self.extra.ssh = Some(directory);
+        self
+    }
+
+    /// The same layout that offers the age key at `key`, where an earlier install made it, to the
+    /// user when there is none at the new place yet.
+    #[must_use]
+    pub fn with_legacy_key(mut self, key: PathBuf) -> Self {
+        self.extra.legacy_key = Some(key);
+        self
+    }
+
+    /// The same layout with the state directory, the tmpfiles.d file and the Docker socket at
+    /// other places, which tests use.
+    #[must_use]
+    pub fn with_system(mut self, state: PathBuf, tmpfiles: PathBuf, socket: PathBuf) -> Self {
+        self.extra.system = System {
+            state,
+            tmpfiles,
+            socket,
+        };
+        self
+    }
+
+    /// The age key of the `aegis` user, in its home below the state directory.
+    #[must_use]
+    pub fn default_key() -> PathBuf {
+        let home = PathBuf::from(STATE_ROOT).join("home");
+        home.join(".config")
+            .join("sops")
+            .join("age")
+            .join("keys.txt")
+    }
+
+    /// The age key file `sops` read by default for the user that ran bootstrap before it moved
+    /// to the `aegis` user: `$XDG_CONFIG_HOME/sops/age/keys.txt`, else
     /// `$HOME/.config/sops/age/keys.txt`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`Reason`] when neither variable gives an absolute directory.
-    pub fn default_key() -> Result<PathBuf, Reason> {
+    #[must_use]
+    pub fn invoker_key() -> Option<PathBuf> {
         let configured = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
         let home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"));
         let base = configured.filter(|base| base.is_absolute()).or(home);
-        let base = base.filter(|base| base.is_absolute());
-        let base = base.ok_or_else(|| Reason::new(&"HOME is not an absolute path"))?;
-        Ok(base.join("sops").join("age").join("keys.txt"))
+        let base = base.filter(|base| base.is_absolute())?;
+        Some(base.join("sops").join("age").join("keys.txt"))
     }
 }
 
@@ -75,6 +143,12 @@ impl LocalHost {
 }
 
 impl<Run> LocalHost<Run> {
+    /// The runner of the programs this host runs.
+    #[must_use]
+    pub const fn runner(&self) -> &Run {
+        &self.runner
+    }
+
     /// The host laid out as `layout`, running its programs with `runner`.
     #[must_use]
     pub const fn with_runner(layout: Layout, runner: Run) -> Self {
@@ -143,6 +217,8 @@ fn clone_request(repo: &RepoUrl, directory: &Path) -> ProcessRequest {
 
 fn fetch_request(directory: &Path) -> ProcessRequest {
     let request = git_request()
+        .argument("-c")
+        .argument(format!("safe.directory={}", directory.to_string_lossy()))
         .argument("-C")
         .argument(directory.to_string_lossy());
     request.arguments(["fetch", "--quiet", "--prune", "origin"])
@@ -161,14 +237,6 @@ async fn checkout<Run: Execute>(
     };
     let output = runner.execute(&request, GIT_TIMEOUT).await?;
     cli::succeeded(&output, "git")
-}
-
-async fn owner_of(directory: &Path) -> Result<Option<OwnerId>, Reason> {
-    match tokio::fs::metadata(directory).await {
-        Ok(metadata) => Ok(Some(OwnerId::new(metadata.uid()))),
-        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(failure) => Err(Reason::new(&failure.kind())),
-    }
 }
 
 async fn current(path: &Path) -> Result<Option<String>, Reason> {
@@ -220,11 +288,6 @@ impl<Run: Execute> HostFiles for LocalHost<Run> {
             .map_err(BootstrapError::AgeKey)?;
         let location = HostPath::new(path.to_string_lossy())?;
         Ok(HostKey::new(recipient, location))
-    }
-
-    async fn checkout_owner(&self) -> Result<Option<OwnerId>, BootstrapError> {
-        let owner = owner_of(&self.layout.checkout).await;
-        owner.map_err(BootstrapError::Checkout)
     }
 
     async fn ensure_checkout(&self, repo: &RepoUrl) -> Result<(), BootstrapError> {

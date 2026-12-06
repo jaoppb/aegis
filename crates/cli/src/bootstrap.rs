@@ -9,9 +9,9 @@ use aegis_adapters::bootstrap::{
 };
 use aegis_adapters::tailscale::TailscaleApi;
 use aegis_application::{
-    AegisNodes, AgentEndpoints, Bootstrap, BootstrapError, BootstrapPlan, BootstrapReport,
-    ControllerChoice, ControllerSetup, ControllerUrl, Enrollment, HostSide, ImageTag, Reason,
-    RepoUrl, Sources, TailnetError,
+    AccountPolicy, AegisNodes, AgentEndpoints, Bootstrap, BootstrapError, BootstrapPlan,
+    BootstrapReport, ControllerChoice, ControllerSetup, ControllerUrl, Enrollment, HostSide,
+    ImageTag, RepoUrl, Sources, TailnetError,
 };
 use aegis_domain::{AegisRole, HostName, HostPath, Logins, TailnetTags, ValueError};
 
@@ -33,9 +33,6 @@ pub enum BootstrapFailure {
     /// The OAuth credentials are missing or unusable.
     #[error("{0}")]
     Credentials(#[from] CredentialsError),
-    /// The home directory is unknown, so the age key has no place.
-    #[error("{0}")]
-    Home(Reason),
     /// The Tailscale client could not be built.
     #[error("{0}")]
     Tailnet(TailnetError),
@@ -162,6 +159,32 @@ pub fn plan(flags: &Flags, oauth: &OAuthEnvironment) -> Result<BootstrapPlan, Us
     Ok(plan.with_controller(choice(flags, oauth)?))
 }
 
+/// What the flags say about the `aegis` user: whether to create it and whether to change owners.
+fn policy(flags: &Flags) -> AccountPolicy {
+    let policy = AccountPolicy::refusing();
+    let policy = if flags.has("--create-user") {
+        policy.creating()
+    } else {
+        policy
+    };
+    if flags.has("--chown") {
+        policy.handing_over()
+    } else {
+        policy
+    }
+}
+
+/// Where the files of this bootstrap live: the key of the `aegis` user, offering the key of the
+/// user who ran an earlier bootstrap, and the ssh key directory when there is one.
+fn layout(flags: &Flags, checkout: PathBuf, stacks: PathBuf) -> Layout {
+    let layout = Layout::new(checkout, stacks, Layout::default_key());
+    let layout = Layout::invoker_key().map_or(layout.clone(), |key| layout.with_legacy_key(key));
+    match flags.value("--ssh-key-dir") {
+        Some(directory) => layout.with_ssh_key_dir(PathBuf::from(directory)),
+        None => layout,
+    }
+}
+
 /// Run the bootstrap the flags ask for on this host.
 ///
 /// # Errors
@@ -172,12 +195,9 @@ pub async fn run(flags: &Flags) -> Result<BootstrapReport, BootstrapFailure> {
     let plan = plan(flags, &oauth)?;
     let stacks = PathBuf::from(path_of(flags, "--stacks", DEFAULT_STACKS)?.as_str());
     let checkout = PathBuf::from(plan.sources().checkout().as_str());
-    let key = Layout::default_key().map_err(BootstrapFailure::Home)?;
+    let layout = layout(flags, checkout, stacks.clone());
     let api = TailscaleApi::new(oauth.credentials().clone()).map_err(BootstrapFailure::Tailnet)?;
-    let host = HostSide::new(
-        LocalHost::new(Layout::new(checkout, stacks.clone(), key)),
-        SopsEncrypt::new(),
-    );
+    let host = HostSide::new(LocalHost::new(layout), SopsEncrypt::new()).with_policy(policy(flags));
     let keys = AegisNodes::new(DockerStateProbe::default(), Enrollment::new(api));
     let bootstrap = Bootstrap::new(host, keys, ComposeStacks::new(stacks))
         .with_progress(LineProgress::stderr());

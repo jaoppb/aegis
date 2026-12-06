@@ -12,12 +12,16 @@ use aegis_domain::{
     HostName, HostPath, ImagePins, Logins, RepoPath, Secret, StackName, TailnetTags, ValueError,
 };
 
+mod account;
 mod report;
 
+pub use account::{
+    ACCOUNT_NAME, AccountPolicy, AgentAccount, CONTAINER_HOME, CREATE_COMMAND, CreateUser, Fix,
+    Fixes, Handover, HostAccount, HostIdentity, STATE_ROOT,
+};
 pub use report::{BootstrapReport, Joined, Outcomes, StackOutcome};
 
 use crate::nodes::{NodeKeys, NodeSeat};
-use crate::owner::OwnerId;
 use crate::progress::{Progress, Silent, Step, announced};
 use crate::render::{self, Content, PlannedFile, RenderedStack, Stacks};
 use crate::sidecar::SidecarImages;
@@ -584,15 +588,25 @@ pub enum BootstrapError {
     /// The repository could not be cloned or updated.
     #[error("checkout: {0}")]
     Checkout(Reason),
-    /// The checkout belongs to a user other than the one the rendered agent runs as.
+    /// The `aegis` user does not exist and was not to be created.
     #[error(
-        "checkout: {1} is owned by {0} but the agent runs as {agent}, so git \
-         would refuse it as dubious ownership; run `chown -R {target} '{1}'` (root \
-         means rootful Docker) or remove it so bootstrap clones it as root",
-        agent = OwnerId::agent(),
-        target = OwnerId::agent().chown_target(),
+        "the user `aegis` does not exist; create it with `{CREATE_COMMAND}` or pass --create-user"
     )]
-    CheckoutOwner(OwnerId, HostPath),
+    NoAccount,
+    /// The `aegis` user could not be read or created.
+    #[error("the aegis user: {0}")]
+    Account(Reason),
+    /// The Docker socket belongs to no group the agent could join.
+    #[error("the Docker socket: {0}")]
+    DockerSocket(Reason),
+    /// Files of an earlier install belong to another user than `aegis`.
+    #[error(
+        "not owned by the aegis user; run as root:{0}\nor rerun with --chown for what it may change"
+    )]
+    NotOwned(Fixes),
+    /// The host could not be handed over to the `aegis` user.
+    #[error("handing the host over to the aegis user: {0}")]
+    Handover(Reason),
     /// The fleet file `aegis/aegis.toml` of the checkout could not be read.
     #[error("fleet file: {0}")]
     Fleet(Reason),
@@ -627,15 +641,6 @@ pub trait HostFiles {
     ///
     /// Returns [`BootstrapError::AgeKey`] when the key cannot be read or generated.
     fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send;
-
-    /// The user that owns the checkout, or none when it does not exist yet.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`BootstrapError::Checkout`] when the checkout cannot be inspected.
-    fn checkout_owner(
-        &self,
-    ) -> impl Future<Output = Result<Option<OwnerId>, BootstrapError>> + Send;
 
     /// Clone the repository, or fetch it when it is already cloned. The checkout is read-only:
     /// nothing is ever pushed.
@@ -726,13 +731,18 @@ pub trait StackRunner {
 pub struct HostSide<Files, Cipher> {
     files: Files,
     cipher: Cipher,
+    policy: AccountPolicy,
 }
 
 impl<Files, Cipher> HostSide<Files, Cipher> {
     /// Write files through `files` and encrypt credentials with `cipher`.
     #[must_use]
     pub const fn new(files: Files, cipher: Cipher) -> Self {
-        Self { files, cipher }
+        Self {
+            files,
+            cipher,
+            policy: AccountPolicy::refusing(),
+        }
     }
 }
 
@@ -776,7 +786,7 @@ impl<Files, Cipher, Keys, Runner> Bootstrap<Files, Cipher, Keys, Runner, Silent>
 
 impl<Files, Cipher, Keys, Runner, Reporter> Bootstrap<Files, Cipher, Keys, Runner, Reporter>
 where
-    Files: HostFiles + Sync,
+    Files: HostFiles + HostAccount + Sync,
     Cipher: SecretEncryptor + Sync,
     Keys: NodeKeys + Sync,
     Runner: StackRunner + Sync,
@@ -798,32 +808,24 @@ where
     /// Returns the [`BootstrapError`] of the first step that fails: the checkout's, then the
     /// first stack's in stack order. Every overlapping step runs to completion first.
     pub async fn run(&self, plan: &BootstrapPlan) -> Result<BootstrapReport, BootstrapError> {
-        self.check_owner(plan).await?;
+        let account = self.settle_account().await?;
         let key = announced(
             &self.progress,
             Step::AgeKey,
             self.host.files.ensure_age_key(),
         )
         .await?;
+        let identity = HostIdentity::new(key.clone(), account);
         let images = SidecarImages::of(self.host.files.fleet_images().await?);
-        let stacks = render::stacks(plan, &images, &key)?;
+        let stacks = render::stacks(plan, &images, &identity)?;
         let fetching = self.host.files.ensure_checkout(plan.sources().repo());
         let checkout = announced(&self.progress, Step::Checkout, fetching);
         let (fetched, prepared) = join(checkout, prepare_all(self, stacks, &key)).await;
         fetched?;
-        let outcomes = start_all(self, prepared?).await?;
+        let prepared = prepared?;
+        self.host.files.hand_over(identity.account()).await?;
+        let outcomes = start_all(self, prepared).await?;
         Ok(BootstrapReport::new(key.recipient().clone(), outcomes))
-    }
-
-    /// Refuse an existing checkout the rendered agent could not use.
-    async fn check_owner(&self, plan: &BootstrapPlan) -> Result<(), BootstrapError> {
-        match self.host.files.checkout_owner().await? {
-            Some(owner) if !owner.is_agent() => Err(BootstrapError::CheckoutOwner(
-                owner,
-                plan.sources().checkout().clone(),
-            )),
-            _ => Ok(()),
-        }
     }
 
     /// Write the files of `stack`, read its node and find out whether it needs starting.
@@ -907,7 +909,7 @@ async fn start_all<Files, Cipher, Keys, Runner, Reporter>(
     prepared: Vec<Prepared>,
 ) -> Result<Outcomes, BootstrapError>
 where
-    Files: HostFiles + Sync,
+    Files: HostFiles + HostAccount + Sync,
     Cipher: SecretEncryptor + Sync,
     Keys: NodeKeys + Sync,
     Runner: StackRunner + Sync,
@@ -929,7 +931,7 @@ async fn prepare_all<Files, Cipher, Keys, Runner, Reporter>(
     key: &HostKey,
 ) -> Result<Vec<Prepared>, BootstrapError>
 where
-    Files: HostFiles + Sync,
+    Files: HostFiles + HostAccount + Sync,
     Cipher: SecretEncryptor + Sync,
     Keys: NodeKeys + Sync,
     Runner: StackRunner + Sync,

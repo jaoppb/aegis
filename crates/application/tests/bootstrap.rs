@@ -5,10 +5,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aegis_application::{
-    AgeRecipient, AgentEndpoints, AuthKey, Bootstrap, BootstrapError, BootstrapPlan,
-    ControllerChoice, ControllerSetup, ControllerUrl, Existing, FileText, HostFiles, HostKey,
-    HostSide, ImageTag, NodeKeys, NodeSeat, OwnerId, Reason, RenderedFile, RepoUrl,
-    SecretEncryptor, Sources, StackRunner, Written, sidecar_privileges,
+    AccountPolicy, AgeRecipient, AgentAccount, AgentEndpoints, AuthKey, Bootstrap, BootstrapError,
+    BootstrapPlan, ControllerChoice, ControllerSetup, ControllerUrl, CreateUser, Existing,
+    FileText, Fix, Fixes, GroupId, HostAccount, HostFiles, HostKey, HostSide, ImageTag, NodeKeys,
+    NodeSeat, OwnerId, Reason, RenderedFile, RepoUrl, SecretEncryptor, Sources, StackRunner,
+    Written, sidecar_privileges,
 };
 use aegis_domain::{
     HostName, HostPath, ImagePins, Logins, Secret, StackName, TailnetTag, TailnetTags,
@@ -59,8 +60,8 @@ struct Files {
     existing: Mutex<Vec<Existing>>,
     outcome: Option<Written>,
     checkout_error: Option<BootstrapError>,
-    owner: Option<u32>,
-    owner_error: Option<BootstrapError>,
+    account_error: Option<BootstrapError>,
+    fixes: Option<Fixes>,
     fleet: ImagePins,
     calls: Mutex<Vec<&'static str>>,
 }
@@ -97,13 +98,6 @@ impl HostFiles for &Files {
         ready(Ok(key))
     }
 
-    fn checkout_owner(
-        &self,
-    ) -> impl Future<Output = Result<Option<OwnerId>, BootstrapError>> + Send {
-        let owner = self.owner.map(OwnerId::new);
-        ready(self.owner_error.clone().map_or(Ok(owner), Err))
-    }
-
     fn ensure_checkout(
         &self,
         _repo: &RepoUrl,
@@ -126,6 +120,53 @@ impl HostFiles for &Files {
         self.written.lock().unwrap().push(file.clone());
         self.existing.lock().unwrap().push(existing);
         ready(Ok(self.outcome.unwrap_or(Written::Changed)))
+    }
+}
+
+#[cfg(test)]
+fn account() -> AgentAccount {
+    AgentAccount::new(OwnerId::new(964), GroupId::new(964), GroupId::new(963))
+}
+
+#[cfg(test)]
+impl HostAccount for &Files {
+    fn account(
+        &self,
+        create: CreateUser,
+    ) -> impl Future<Output = Result<AgentAccount, BootstrapError>> + Send {
+        self.calls.lock().unwrap().push(match create {
+            CreateUser::Create => "account (create)",
+            CreateUser::Refuse => "account",
+        });
+        ready(self.account_error.clone().map_or(Ok(account()), Err))
+    }
+
+    fn fixes(
+        &self,
+        _account: &AgentAccount,
+    ) -> impl Future<Output = Result<Fixes, BootstrapError>> + Send {
+        ready(Ok(self.fixes.clone().unwrap_or_default()))
+    }
+
+    fn apply(
+        &self,
+        fixes: &Fixes,
+        _account: &AgentAccount,
+    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+        let count = fixes.iter().count();
+        self.calls
+            .lock()
+            .unwrap()
+            .push(if count == 0 { "apply none" } else { "apply" });
+        ready(Ok(()))
+    }
+
+    fn hand_over(
+        &self,
+        _account: &AgentAccount,
+    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+        self.calls.lock().unwrap().push("hand over");
+        ready(Ok(()))
     }
 }
 
@@ -728,45 +769,126 @@ mod cases {
         assert!(runner.started.lock().unwrap().is_empty());
     }
 
+    fn root_owned() -> Fixes {
+        let path = HostPath::new("/var/lib/aegis").unwrap();
+        Fixes::none().with(Fix::Own(path))
+    }
+
     #[test]
-    fn a_checkout_owned_by_another_user_is_refused_before_anything_is_written() {
+    fn a_root_owned_install_is_refused_with_the_fix_before_anything_is_written() {
         let files = Files {
-            owner: Some(1000),
+            fixes: Some(root_owned()),
             ..Files::default()
         };
         let runner = Runner::default();
         let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
         let message = result.unwrap_err().to_string();
-        assert!(message.contains("uid 1000"), "{message}");
-        assert!(message.contains("uid 0"), "{message}");
-        assert!(message.contains("chown"), "{message}");
+        assert!(
+            message.contains("chown -R aegis:aegis '/var/lib/aegis'"),
+            "{message}"
+        );
+        assert!(message.contains("--chown"), "{message}");
         assert!(files.paths().is_empty());
-        assert!(files.calls.lock().unwrap().is_empty());
+        assert_eq!(*files.calls.lock().unwrap(), ["account"]);
         assert!(runner.started.lock().unwrap().is_empty());
     }
 
     #[test]
-    fn a_checkout_that_cannot_be_inspected_stops_the_bootstrap() {
-        let failure = BootstrapError::Checkout(Reason::new(&"permission denied"));
+    fn chown_hands_a_root_owned_install_over_and_goes_on() {
         let files = Files {
-            owner_error: Some(failure.clone()),
+            fixes: Some(root_owned()),
             ..Files::default()
         };
         let runner = Runner::default();
-        let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
-        assert_eq!(result.unwrap_err(), failure);
-        assert!(files.calls.lock().unwrap().is_empty());
+        let host =
+            HostSide::new(&files, Cipher).with_policy(AccountPolicy::refusing().handing_over());
+        let bootstrap = Bootstrap::new(host, Keys(Some(AUTH_KEY)), &runner);
+        block_on(bootstrap.run(&plan(install()))).unwrap();
+        let calls = files.calls.lock().unwrap().clone();
+        assert_eq!(calls[..2], ["account", "apply"]);
+        assert_eq!(runner.started.lock().unwrap().len(), 2);
     }
 
     #[test]
-    fn a_checkout_owned_by_the_agent_user_is_accepted() {
+    fn a_directory_outside_the_state_directory_is_never_changed_by_chown() {
+        let outside = HostPath::new("/srv/keys").unwrap();
         let files = Files {
-            owner: Some(0),
+            fixes: Some(root_owned().with(Fix::OwnElsewhere(outside))),
+            ..Files::default()
+        };
+        let runner = Runner::default();
+        let host =
+            HostSide::new(&files, Cipher).with_policy(AccountPolicy::refusing().handing_over());
+        let bootstrap = Bootstrap::new(host, Keys(Some(AUTH_KEY)), &runner);
+        let message = block_on(bootstrap.run(&plan(install())))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("chown -R aegis:aegis '/srv/keys'"),
+            "{message}"
+        );
+        assert!(!message.contains("'/var/lib/aegis'"), "{message}");
+        assert_eq!(files.calls.lock().unwrap()[1], "apply");
+        assert!(files.paths().is_empty());
+        assert!(runner.started.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_missing_user_stops_the_bootstrap_with_the_command_that_creates_it() {
+        let files = Files {
+            account_error: Some(BootstrapError::NoAccount),
             ..Files::default()
         };
         let runner = Runner::default();
         let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
+        let message = result.unwrap_err().to_string();
+        assert!(
+            message.contains("useradd --system --user-group"),
+            "{message}"
+        );
+        assert!(message.contains("--create-user"), "{message}");
+        assert_eq!(*files.calls.lock().unwrap(), ["account"]);
+        assert!(files.paths().is_empty());
+    }
+
+    #[test]
+    fn create_user_reaches_the_port() {
+        let files = Files::default();
+        let runner = Runner::default();
+        let policy = AccountPolicy::refusing().creating();
+        let host = HostSide::new(&files, Cipher).with_policy(policy);
+        block_on(Bootstrap::new(host, Keys(None), &runner).run(&plan(install()))).unwrap();
+        assert_eq!(files.calls.lock().unwrap()[0], "account (create)");
+    }
+
+    #[test]
+    fn the_host_is_handed_over_after_the_files_are_written_and_before_a_stack_starts() {
+        let files = Files::default();
+        let runner = Runner::default();
+        let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
         assert!(result.is_ok());
+        let calls = files.calls.lock().unwrap().clone();
+        assert_eq!(calls.last(), Some(&"hand over"));
+        assert_eq!(runner.started.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_agent_and_the_controller_run_as_the_user_with_its_own_passwd() {
+        let agent = agent_compose();
+        assert!(agent.contains("user: \"964:964\""), "{agent}");
+        assert!(agent.contains("group_add:\n      - \"963\""), "{agent}");
+        assert!(
+            agent.contains("aegis:x:964:964:aegis:/var/lib/aegis/home:/sbin/nologin"),
+            "{agent}"
+        );
+        assert!(agent.contains("target: /etc/passwd") && agent.contains("target: /etc/group"));
+        let files = Files::default();
+        let runner = Runner::default();
+        try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install())).unwrap();
+        let controller = files.text_of("aegis/controller/compose.yaml");
+        assert!(controller.contains("user: \"964:964\""), "{controller}");
+        assert!(!controller.contains("group_add"), "{controller}");
+        assert!(controller.contains("target: /etc/passwd"), "{controller}");
     }
 
     #[test]

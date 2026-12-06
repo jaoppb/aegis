@@ -6,8 +6,8 @@ use aegis_domain::{
 };
 
 use crate::bootstrap::{
-    AgentEndpoint, AgentUrl, BootstrapPlan, ControllerChoice, ControllerSetup, Existing, FileText,
-    HostKey, ImageTag, Sources,
+    AgentAccount, AgentEndpoint, AgentUrl, BootstrapPlan, ControllerChoice, ControllerSetup,
+    Existing, FileText, HostIdentity, ImageTag, Sources,
 };
 use crate::sidecar::{
     KEY_VARIABLE, STATE_DIRECTORY, STATE_VOLUME, SidecarImages, sidecar_privileges,
@@ -25,7 +25,9 @@ const PORT: &str = "7480";
 
 /// Where the host's age key and the volatile workspace are mounted inside the agent container.
 const KEY_IN_CONTAINER: &str = "/etc/aegis/age.txt";
-const RUNTIME_DIRECTORY: &str = "/run/aegis-agent";
+
+/// The agent's volatile workspace for decrypted files, a host tmpfs mounted at the same path.
+pub const RUNTIME_DIRECTORY: &str = "/run/aegis-agent";
 
 /// The controller's disposable checkout, inside its container: it starts empty on every new
 /// container, which the controller accepts.
@@ -60,6 +62,9 @@ const SIDECAR: &str = r#"  tailscale:
 const AGENT: &str = r#"  agent:
     image: "@@IMAGE@@"
     restart: unless-stopped
+    user: "@@USER@@"
+    group_add:
+      - "@@DOCKER_GROUP@@"
     network_mode: "service:tailscale"
     depends_on:
       tailscale:
@@ -83,11 +88,17 @@ const AGENT: &str = r#"  agent:
       - "@@KEY@@:@@KEY_IN_CONTAINER@@:ro"
       - "@@RUNTIME@@:@@RUNTIME@@"
       - "socket:/var/run/tailscale"@@SSH_MOUNT@@
+    configs:
+      - source: passwd
+        target: /etc/passwd
+      - source: group
+        target: /etc/group
 "#;
 
 const CONTROLLER: &str = r#"  controller:
     image: "@@IMAGE@@"
     restart: unless-stopped
+    user: "@@USER@@"
     network_mode: "service:tailscale"
     depends_on:
       tailscale:
@@ -102,6 +113,11 @@ const CONTROLLER: &str = r#"  controller:
       AEGIS_AGENTS: "@@AGENTS@@"@@OPERATORS@@
     volumes:
       - "socket:/var/run/tailscale"@@SSH_MOUNT@@
+    configs:
+      - source: passwd
+        target: /etc/passwd
+      - source: group
+        target: /etc/group
 "#;
 
 /// Where the containers that fetch the repository find the ssh keys: `HOME` is
@@ -111,6 +127,11 @@ const SSH_IN_CONTAINER: &str = "/var/lib/aegis/home/.ssh";
 const VOLUMES: &str = r#"volumes:
   "@@STATE_VOLUME@@": {}
   socket: {}
+configs:
+  passwd:
+    content: @@PASSWD@@
+  group:
+    content: @@GROUP@@
 "#;
 
 /// Which stack a file belongs to, its Compose project, and the role of its node.
@@ -308,9 +329,17 @@ fn sidecar(node: &HostName, images: &SidecarImages) -> String {
     filled.0
 }
 
-fn volumes() -> String {
+/// `text` as a double-quoted YAML scalar. It holds no quote, backslash or `$`: it is rendered from
+/// numbers and fixed names.
+fn quoted_lines(text: &str) -> String {
+    format!("\"{}\"", text.replace('\n', "\\n"))
+}
+
+fn volumes(account: &AgentAccount) -> String {
     Template::new(VOLUMES.to_owned())
         .with("STATE_VOLUME", STATE_VOLUME)
+        .with_fragment("PASSWD", &quoted_lines(&account.passwd()))
+        .with_fragment("GROUP", &quoted_lines(&account.groups()))
         .0
 }
 
@@ -318,14 +347,17 @@ fn image(name: &str, tag: &ImageTag) -> String {
     format!("{name}:{tag}")
 }
 
-fn agent_text(plan: &BootstrapPlan, key: &HostKey) -> Result<String, ValueError> {
+fn agent_text(plan: &BootstrapPlan, host: &HostIdentity) -> Result<String, ValueError> {
     let sources = plan.sources();
+    let key = host.key();
     let reserved = match plan.controller() {
         ControllerChoice::Skip => "agent",
         ControllerChoice::Install(_) => "agent,controller",
     };
     let filled = Template::new(AGENT.to_owned())
         .with("IMAGE", &image(AGENT_IMAGE, plan.image()))
+        .with("USER", &host.account().user())
+        .with("DOCKER_GROUP", &host.account().docker_group())
         .with("HOST", plan.host().as_str())
         .with("LISTEN", LISTEN)
         .with("CHECKOUT", mountable(sources.checkout())?)
@@ -338,9 +370,13 @@ fn agent_text(plan: &BootstrapPlan, key: &HostKey) -> Result<String, ValueError>
     Ok(filled.0)
 }
 
-fn agent_document(plan: &BootstrapPlan, key: &HostKey, side: &str) -> Result<String, ValueError> {
-    let head = format!("services:\n{side}{}", agent_text(plan, key)?);
-    Ok(format!("{head}{}", volumes()))
+fn agent_document(
+    plan: &BootstrapPlan,
+    host: &HostIdentity,
+    side: &str,
+) -> Result<String, ValueError> {
+    let head = format!("services:\n{side}{}", agent_text(plan, host)?);
+    Ok(format!("{head}{}", volumes(host.account())))
 }
 
 /// The `AEGIS_AGENTS` list: the agent bootstrap installs on this host, reached by its tailnet
@@ -356,13 +392,20 @@ fn agents_of(plan: &BootstrapPlan, setup: &ControllerSetup) -> Result<String, Va
     Ok(entries.collect::<Vec<_>>().join(","))
 }
 
+/// The sidecar text and the user a controller stack is rendered around.
+struct Around<'host> {
+    side: String,
+    account: &'host AgentAccount,
+}
+
 fn controller_document(
     plan: &BootstrapPlan,
     setup: &ControllerSetup,
-    side: &str,
+    around: &Around<'_>,
 ) -> Result<String, ValueError> {
     let filled = Template::new(CONTROLLER.to_owned())
         .with("IMAGE", &image(CONTROLLER_IMAGE, plan.image()))
+        .with("USER", &around.account.user())
         .with("ENV_FILE", CONTROLLER_ENV)
         .with("TAGS", &setup.enroll_tags())
         .with("REPO", plan.sources().repo().as_str())
@@ -372,8 +415,8 @@ fn controller_document(
         .with_fragment("OPERATORS", &operators_line(setup))
         .with_fragment("SSH_MOUNT", &ssh_mount(plan.sources())?);
     let text = filled.0;
-    let head = format!("services:\n{side}{text}");
-    Ok(format!("{head}{}", volumes()))
+    let head = format!("services:\n{}{text}", around.side);
+    Ok(format!("{head}{}", volumes(around.account)))
 }
 
 fn compose_file(directory: &str, text: String) -> Result<PlannedFile, ValueError> {
@@ -391,11 +434,11 @@ fn node_of(plan: &BootstrapPlan, stack: &StackName) -> Result<HostName, ValueErr
 fn agent_stack(
     plan: &BootstrapPlan,
     images: &SidecarImages,
-    key: &HostKey,
+    host: &HostIdentity,
 ) -> Result<RenderedStack, ValueError> {
     let name = StackName::new("agent")?;
     let side = sidecar(&node_of(plan, &name)?, images);
-    let file = compose_file("aegis/agent", agent_document(plan, key, &side)?)?;
+    let file = compose_file("aegis/agent", agent_document(plan, host, &side)?)?;
     let identity = Identity {
         project: ProjectName::of(&name)?,
         name,
@@ -412,10 +455,15 @@ fn controller_stack(
     plan: &BootstrapPlan,
     setup: &ControllerSetup,
     images: &SidecarImages,
+    account: &AgentAccount,
 ) -> Result<RenderedStack, ValueError> {
     let name = StackName::new("controller")?;
     let side = sidecar(&node_of(plan, &name)?, images);
-    let compose = compose_file("aegis/controller", controller_document(plan, setup, &side)?)?;
+    let around = Around { side, account };
+    let compose = compose_file(
+        "aegis/controller",
+        controller_document(plan, setup, &around)?,
+    )?;
     let env = PlannedFile {
         path: RepoPath::new(format!("aegis/controller/{CONTROLLER_ENV}"))?,
         content: Content::Encrypted(setup.credentials().clone()),
@@ -441,13 +489,13 @@ fn controller_stack(
 pub fn stacks(
     plan: &BootstrapPlan,
     images: &SidecarImages,
-    key: &HostKey,
+    host: &HostIdentity,
 ) -> Result<Stacks, ValueError> {
     let mut rendered = Vec::new();
     if let ControllerChoice::Install(setup) = plan.controller() {
-        rendered.push(controller_stack(plan, setup, images)?);
+        rendered.push(controller_stack(plan, setup, images, host.account())?);
     }
-    rendered.push(agent_stack(plan, images, key)?);
+    rendered.push(agent_stack(plan, images, host)?);
     Ok(Stacks(rendered))
 }
 
