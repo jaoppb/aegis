@@ -18,6 +18,9 @@ aegis-adapters.workspace = true
 aegis-api.workspace = true
 aegis-application.workspace = true
 aegis-domain.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+clap_mangen.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 

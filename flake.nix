@@ -54,6 +54,17 @@
               ./tests
             ];
           };
+          # The `aegis` binary writes its own shell completions and man pages (from the definition it
+          # parses its command line with), so they land in the standard `share/` layout that
+          # packagers copy as they are. The build runs on its own platform, so the binary runs here.
+          completions = ''
+            mkdir -p $out/share/bash-completion/completions $out/share/zsh/site-functions \
+              $out/share/fish/vendor_completions.d $out/share/man/man1
+            $out/bin/aegis completions bash > $out/share/bash-completion/completions/aegis
+            $out/bin/aegis completions zsh > $out/share/zsh/site-functions/_aegis
+            $out/bin/aegis completions fish > $out/share/fish/vendor_completions.d/aegis.fish
+            $out/bin/aegis man --dir $out/share/man/man1
+          '';
           mkBinary = crate: rustPlatform.buildRustPackage {
             pname = crate;
             version = workspaceVersion;
@@ -68,6 +79,7 @@
             # runs first, e.g. `icu_normalizer_data`). The musl target links static through
             # `-C target-feature=+crt-static`, so the variable is not needed.
             preBuild = "unset NIX_CFLAGS_LINK";
+            postInstall = pkgs.lib.optionalString (crate == "aegis") completions;
             meta = {
               description = "Aegis: GitOps for Docker Compose stacks (${crate})";
               license = pkgs.lib.licenses.asl20;

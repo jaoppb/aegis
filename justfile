@@ -64,6 +64,11 @@ build-release:
         # The binaries must stay static: a dynamic one would still compile.
         case "$package" in *-image) ;; *) file -b -L "$out/bin/$package" | grep -qE '(statically|static-pie) linked' || { echo "$package is not statically linked" >&2; exit 1; } ;; esac
     done
+    # The aegis package carries the generated shell completions and man pages (Nix gzips the pages).
+    out=$(nix build .#aegis --no-link --print-out-paths)
+    for file in share/bash-completion/completions/aegis share/zsh/site-functions/_aegis share/fish/vendor_completions.d/aegis.fish share/man/man1/aegis.1.gz share/man/man1/aegis-sync.1.gz; do
+        [ -s "$out/$file" ] || { echo "aegis lacks $file" >&2; exit 1; }
+    done
 
 # Fail on unpinned or mismatched action references (reads action versions through `gh`, so it needs network).
 actions-check:

@@ -110,8 +110,12 @@ fn validate_exits_two_when_the_path_cannot_be_read() {
 fn a_bad_command_line_exits_two_and_prints_the_usage() {
     let output = run(&words("frobnicate"));
     assert_eq!(output.exit(), Exit::Failed);
-    assert!(output.err().contains("unknown command `frobnicate`"));
-    assert!(output.err().contains("exit codes: 0 clean"));
+    assert!(
+        output
+            .err()
+            .contains("unrecognized subcommand 'frobnicate'")
+    );
+    assert!(output.err().contains("--help"));
 }
 
 #[test]
@@ -237,4 +241,73 @@ fn bootstrap_refuses_an_image_tag_that_is_not_the_version_of_the_binary() {
     let output = run(&words(line));
     assert_eq!(output.exit(), Exit::Failed);
     assert!(output.err().contains("--allow-image-tag-mismatch"));
+}
+
+const COMMANDS: [&str; 7] = [
+    "bootstrap",
+    "validate",
+    "status",
+    "diff",
+    "sync",
+    "completions",
+    "man",
+];
+
+const FLAGS: [&str; 5] = [
+    "--controller",
+    "--with-controller",
+    "--allow-image-tag-mismatch",
+    "--stack",
+    "--ssh-key-dir",
+];
+
+fn lacking(script: &str) -> Vec<&'static str> {
+    let flags = FLAGS.map(|flag| flag.trim_start_matches("--"));
+    COMMANDS
+        .into_iter()
+        .chain(flags)
+        .filter(|word| !script.contains(word))
+        .collect()
+}
+
+#[test]
+fn the_completions_of_every_shell_name_every_command_and_flag() {
+    let scripts = ["bash", "zsh", "fish"].map(|shell| run(&words(&format!("completions {shell}"))));
+    assert!(scripts.iter().all(|each| each.exit() == Exit::Clean));
+    let missing: Vec<_> = scripts.iter().map(|each| lacking(each.out())).collect();
+    assert!(missing.iter().all(Vec::is_empty), "{missing:?}");
+}
+
+#[test]
+fn completions_for_an_unknown_shell_exit_two() {
+    let output = run(&words("completions powershell"));
+    assert_eq!(output.exit(), Exit::Failed);
+    assert!(output.err().contains("powershell"));
+}
+
+fn page_lacking_a_title(directory: &std::path::Path) -> Vec<String> {
+    let pages = COMMANDS.map(|name| format!("aegis-{name}.1"));
+    std::iter::once("aegis.1".to_owned())
+        .chain(pages)
+        .filter(|page| {
+            !std::fs::read_to_string(directory.join(page)).is_ok_and(|text| text.contains(".TH"))
+        })
+        .collect()
+}
+
+#[test]
+fn man_writes_a_page_for_aegis_and_for_every_command() {
+    let directory = std::env::temp_dir().join(format!("aegis-man-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let output = run(&words(&format!("man --dir {}", directory.display())));
+    assert_eq!(output.exit(), Exit::Clean);
+    assert_eq!(page_lacking_a_title(&directory), Vec::<String>::new());
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn man_without_a_directory_exits_two() {
+    let output = run(&words("man"));
+    assert_eq!(output.exit(), Exit::Failed);
+    assert!(output.err().contains("--dir"));
 }

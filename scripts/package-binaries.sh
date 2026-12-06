@@ -4,7 +4,8 @@
 # Usage: package-binaries.sh <tag> <target-triple> <out-dir>
 #
 # Expects `nix build .#aegis -o result-aegis` (and the same for aegis-controller and
-# aegis-agent) to have run in the current directory. Writes
+# aegis-agent) to have run in the current directory. The archive also carries aegis's
+# share/ tree (shell completions and man pages). Writes
 # <out-dir>/aegis-<tag>-<target>.tar.gz and its .sha256, and checks that each binary is
 # statically linked.
 set -euo pipefail
@@ -33,6 +34,10 @@ for bin in aegis aegis-controller aegis-agent; do
     file -L "$src" | grep -qE 'statically linked|static-pie linked' || die "$src is not statically linked."
     cp -L "$src" "$STAGE/$NAME/$bin"
 done
+# The shell completions and man pages the `aegis` package generated, in the share/ layout packagers copy.
+share="result-aegis/share"
+[ -d "$share" ] || die "$share not found: the aegis package must generate its completions and man pages."
+cp -rL "$share" "$STAGE/$NAME/share"
 cp LICENSE README.md "$STAGE/$NAME/"
 
 tar -C "$STAGE" -czf "$OUT/$NAME.tar.gz" "$NAME"
