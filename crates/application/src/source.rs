@@ -89,7 +89,8 @@ impl fmt::Display for Reason {
 }
 
 /// A repository read failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{path}: {reason}")]
 pub struct SourceError {
     path: RepoPath,
     reason: Reason,
@@ -114,14 +115,6 @@ impl SourceError {
         &self.reason
     }
 }
-
-impl fmt::Display for SourceError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}: {}", self.path, self.reason)
-    }
-}
-
-impl std::error::Error for SourceError {}
 
 /// Read access to a checked-out repository. Paths are relative to the repository root.
 pub trait RepoSource {

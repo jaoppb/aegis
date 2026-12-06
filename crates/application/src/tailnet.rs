@@ -79,33 +79,24 @@ pub enum DeviceRef {
 }
 
 /// A call to the Tailscale API did not succeed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TailnetError {
     /// The base URL would send the OAuth secret over an unprotected connection.
+    #[error("the API URL must be https or loopback")]
     InsecureBase,
     /// No device matches.
+    #[error("no such device")]
     NoSuchDevice,
     /// A hostname matches more than one device, so nothing was deleted.
+    #[error("the hostname matches several devices")]
     AmbiguousHostname,
     /// Tailscale refused the request, for example because the OAuth client lacks a scope.
+    #[error("tailscale refused the request: {0}")]
     Rejected(Reason),
     /// The call could not be made or its answer could not be read.
+    #[error("tailscale call failed: {0}")]
     Unavailable(Reason),
 }
-
-impl fmt::Display for TailnetError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InsecureBase => formatter.write_str("the API URL must be https or loopback"),
-            Self::NoSuchDevice => formatter.write_str("no such device"),
-            Self::AmbiguousHostname => formatter.write_str("the hostname matches several devices"),
-            Self::Rejected(reason) => write!(formatter, "tailscale refused the request: {reason}"),
-            Self::Unavailable(reason) => write!(formatter, "tailscale call failed: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for TailnetError {}
 
 /// The Tailscale API: mints single-use, pre-authorized, non-ephemeral, tagged auth keys.
 pub trait KeyMinter {
@@ -152,27 +143,18 @@ pub enum Enrolled {
 }
 
 /// Why the tags a stack asks for cannot be put on a node.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TagError {
     /// No tag was given, and Tailscale needs a tag to own the node.
+    #[error("a node needs at least one tag")]
     Empty,
     /// The tag is one of Aegis's own role tags, which the API authorizer trusts.
+    #[error("{0} is reserved for Aegis itself")]
     Reserved(TailnetTag),
     /// The operator did not allow this tag for stack nodes.
+    #[error("{0} is not allowed for stack nodes")]
     NotAllowed(TailnetTag),
 }
-
-impl fmt::Display for TagError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Empty => formatter.write_str("a node needs at least one tag"),
-            Self::Reserved(tag) => write!(formatter, "{tag} is reserved for Aegis itself"),
-            Self::NotAllowed(tag) => write!(formatter, "{tag} is not allowed for stack nodes"),
-        }
-    }
-}
-
-impl std::error::Error for TagError {}
 
 fn check_tags(tags: &TailnetTags) -> Result<(), TagError> {
     if tags.is_empty() {
@@ -183,30 +165,21 @@ fn check_tags(tags: &TailnetTags) -> Result<(), TagError> {
 }
 
 /// Enrolment did not complete.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EnrollError {
     /// The node's tags are not acceptable, so nothing was read or minted.
-    Tags(TagError),
+    #[error("cannot tag the node: {0}")]
+    Tags(#[source] TagError),
     /// Minting the key failed.
-    Mint(TailnetError),
+    #[error("cannot mint a key: {0}")]
+    Mint(#[source] TailnetError),
     /// The name of the tailnet could not be discovered.
-    Tailnet(TailnetError),
+    #[error("cannot discover the tailnet: {0}")]
+    Tailnet(#[source] TailnetError),
     /// The controller could not be asked, or refused, so nothing was enrolled.
+    #[error("the controller failed: {0}")]
     Controller(Reason),
 }
-
-impl fmt::Display for EnrollError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Tags(error) => write!(formatter, "cannot tag the node: {error}"),
-            Self::Mint(error) => write!(formatter, "cannot mint a key: {error}"),
-            Self::Tailnet(error) => write!(formatter, "cannot discover the tailnet: {error}"),
-            Self::Controller(reason) => write!(formatter, "the controller failed: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for EnrollError {}
 
 /// Mints a key for a node only while its sidecar has no state, so restarts never create nodes.
 #[derive(Debug)]

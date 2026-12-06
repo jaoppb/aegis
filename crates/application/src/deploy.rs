@@ -260,7 +260,8 @@ impl DeployRequest {
 }
 
 /// Bringing a stack up failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("compose failed: {0}")]
 pub struct ComposeError(Reason);
 
 impl ComposeError {
@@ -279,14 +280,6 @@ impl ComposeError {
     }
 }
 
-impl fmt::Display for ComposeError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "compose failed: {}", self.0)
-    }
-}
-
-impl std::error::Error for ComposeError {}
-
 /// Brings stacks up with Docker Compose.
 pub trait ComposeRunner {
     /// Converge the stack of `request`. Running it again with nothing changed changes nothing.
@@ -301,7 +294,8 @@ pub trait ComposeRunner {
 }
 
 /// Moving the checkout to a commit failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("git failed: {0}")]
 pub struct GitError(Reason);
 
 impl GitError {
@@ -311,14 +305,6 @@ impl GitError {
         Self(reason)
     }
 }
-
-impl fmt::Display for GitError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "git failed: {}", self.0)
-    }
-}
-
-impl std::error::Error for GitError {}
 
 /// A git working tree that can be moved to a commit.
 pub trait Checkout {
