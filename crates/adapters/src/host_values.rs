@@ -5,6 +5,8 @@
 //! start with one of them; `aegis validate` uses stand-in values, or the ones it is given.
 
 use std::collections::BTreeMap;
+use std::fs::Metadata;
+use std::os::unix::fs::MetadataExt;
 
 use aegis_domain::HostPath;
 
@@ -129,14 +131,27 @@ impl HostValues {
     }
 
     /// The values of this host, from `lookup` (normally the process environment): the variables
-    /// themselves, the Docker socket of `DOCKER_HOST` and the runtime directory of
-    /// `XDG_RUNTIME_DIR` when theirs is not set. Variables that are not set stay unset.
+    /// themselves and, when the socket's is not set, the `unix://` path of `DOCKER_HOST`. The
+    /// agent's own `XDG_RUNTIME_DIR` is not the host's, so the runtime directory has no default.
+    /// Variables that are not set stay unset.
     ///
     /// # Errors
     ///
     /// Returns a [`HostValueError`] when a value that is set does not fit its variable.
     pub fn from_lookup(lookup: &dyn Fn(&str) -> Option<String>) -> Result<Self, HostValueError> {
         read_values(lookup)
+    }
+
+    /// The values of the user running this process, for `aegis bootstrap`: the `AEGIS_HOST_*`
+    /// variables when set, else the uid and gid that own the process, `HOME` and the socket and
+    /// runtime directory as [`Self::from_lookup`] derives them.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::from_lookup`].
+    pub async fn of_this_user() -> Result<Self, HostValueError> {
+        let owner = tokio::fs::metadata("/proc/self").await.ok();
+        Self::from_lookup(&|name| user_value(name, owner.as_ref()))
     }
 
     /// The values of this host, from the environment of the process.
@@ -248,6 +263,24 @@ fn next_variable(text: &str) -> Option<Reference<'_>> {
     })
 }
 
+/// What the user running this process gives the variable `name`, when it has a value.
+fn user_value(name: &str, owner: Option<&Metadata>) -> Option<String> {
+    std::env::var(name).ok().or_else(|| this_user(name, owner))
+}
+
+/// What the owner of the process gives the variable `name`, when it has a value.
+fn this_user(name: &str, owner: Option<&Metadata>) -> Option<String> {
+    let home = std::env::var("HOME")
+        .ok()
+        .filter(|home| home.starts_with('/'));
+    match name {
+        "AEGIS_HOST_HOME" => home,
+        "AEGIS_HOST_UID" => owner.map(|found| found.uid().to_string()),
+        "AEGIS_HOST_GID" => owner.map(|found| found.gid().to_string()),
+        _ => None,
+    }
+}
+
 /// The value of `name` if it is set and not empty, from itself or its fallback.
 fn set_value(name: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let value = lookup(name).or_else(|| fallback(name, lookup));
@@ -257,7 +290,6 @@ fn set_value(name: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Option<Stri
 /// What a host variable defaults to when it is not set itself.
 fn fallback(name: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     match name {
-        "AEGIS_HOST_RUNTIME_DIR" => lookup("XDG_RUNTIME_DIR"),
         "AEGIS_HOST_DOCKER_SOCKET" => {
             let host = lookup("DOCKER_HOST")?;
             host.strip_prefix("unix://").map(str::to_owned)
@@ -306,18 +338,15 @@ mod tests {
     }
 
     #[test]
-    fn the_socket_and_runtime_dir_default_to_docker_host_and_xdg() {
+    fn the_socket_defaults_to_docker_host_and_the_runtime_dir_has_no_default() {
         let values = from(&[
             ("DOCKER_HOST", "unix:///run/user/1001/docker.sock"),
-            ("XDG_RUNTIME_DIR", "/run/user/1001"),
+            ("XDG_RUNTIME_DIR", "/run/aegis-agent"),
         ])
         .unwrap();
         let resolved = values.resolve("${AEGIS_HOST_DOCKER_SOCKET}").unwrap();
         assert_eq!(resolved, "/run/user/1001/docker.sock");
-        assert_eq!(
-            values.resolve("${AEGIS_HOST_RUNTIME_DIR}").unwrap(),
-            "/run/user/1001"
-        );
+        assert!(values.resolve("${AEGIS_HOST_RUNTIME_DIR}").is_err());
     }
 
     #[test]

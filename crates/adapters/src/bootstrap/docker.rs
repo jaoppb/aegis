@@ -10,7 +10,8 @@ use aegis_application::{
 use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
 
 use crate::{
-    DecryptingCompose, DockerCompose, SecretPorts, SerdeStackParser, SopsDecrypt, TmpfsStore,
+    DecryptingCompose, DockerCompose, HostValues, SecretPorts, SerdeStackParser, SopsDecrypt,
+    TmpfsStore,
 };
 
 /// The commit a bootstrap deploy names. No service is built, so no image is tagged with it.
@@ -75,11 +76,11 @@ impl StackRunner for ComposeStacks {
         let deploy = request(&self.directory, stack, key).await;
         let deploy = deploy.map_err(BootstrapError::Run)?;
         let secrets = SecretPorts::new(SopsDecrypt::default(), TmpfsStore::from_environment());
-        let compose = DecryptingCompose::new(
-            DockerCompose::with_program(&self.program, &self.directory),
-            secrets,
-            &self.directory,
-        );
+        let values = HostValues::of_this_user().await;
+        let values = values.map_err(|failure| BootstrapError::Run(Reason::new(&failure)))?;
+        let docker =
+            DockerCompose::with_program(&self.program, &self.directory).with_host_values(values);
+        let compose = DecryptingCompose::new(docker, secrets, &self.directory);
         let done = compose.converge(&deploy).await;
         done.map_err(|failure| BootstrapError::Run(failure.reason().clone()))
     }

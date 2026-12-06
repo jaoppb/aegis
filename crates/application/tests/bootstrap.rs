@@ -254,6 +254,21 @@ mod cases {
     use super::*;
 
     #[test]
+    fn the_agent_stack_takes_the_host_values_from_the_environment_of_compose() {
+        let (files, runner) = (Files::default(), Runner::default());
+        run(
+            &files,
+            &runner,
+            Scenario::new(Some(AUTH_KEY), ControllerChoice::Skip),
+        );
+        let compose = files.text_of("aegis/agent/compose.yaml");
+        for name in ["UID", "GID", "HOME", "DOCKER_SOCKET", "RUNTIME_DIR"] {
+            let line = format!("AEGIS_HOST_{name}: \"${{AEGIS_HOST_{name}:-}}\"");
+            assert!(compose.contains(&line), "{line}");
+        }
+    }
+
+    #[test]
     fn the_agent_stack_runs_the_tagged_image_with_the_reserved_name() {
         let (files, runner) = (Files::default(), Runner::default());
         run(
