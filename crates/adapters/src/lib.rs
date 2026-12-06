@@ -22,6 +22,7 @@ mod rejoining_compose;
 mod sidecar_compose;
 pub mod sops;
 mod sops_decrypt;
+mod sops_policy;
 pub mod tailscale;
 mod tmpfs_store;
 mod whois;

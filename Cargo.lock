@@ -38,6 +38,7 @@ dependencies = [
  "aegis-application",
  "aegis-domain",
  "axum",
+ "regex",
  "reqwest",
  "rustls",
  "serde",

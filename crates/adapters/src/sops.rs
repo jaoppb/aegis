@@ -4,6 +4,8 @@ use aegis_application::EncryptionCheck;
 use aegis_domain::RepoPath;
 use serde_norway::Value;
 
+use crate::sops_policy::{Entry, Policy, is_sealed_text};
+
 /// A file whose extension says how its SOPS metadata is laid out, and which `--input-type` and
 /// `--output-type` `sops` gets for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,39 +49,108 @@ fn has_key(mapping: &Value, key: &str) -> bool {
     mapping.get(key).is_some()
 }
 
-/// YAML and JSON: a top-level `sops` mapping holding the `mac` and `version`.
+/// Walks the leaves of a YAML or JSON document, outside its `sops` mapping.
+struct Walker<'doc> {
+    policy: &'doc Policy,
+    path: Vec<&'doc str>,
+}
+
+impl<'doc> Walker<'doc> {
+    fn sealed(&mut self, value: &'doc Value) -> bool {
+        match value {
+            Value::Mapping(mapping) => mapping.iter().all(|(key, child)| self.entry(key, child)),
+            Value::Sequence(items) => items.iter().all(|item| self.sealed(item)),
+            Value::String(text) => !self.policy.requires(&self.path) || is_sealed_text(text),
+            _ => !self.policy.requires(&self.path),
+        }
+    }
+
+    fn entry(&mut self, key: &'doc Value, child: &'doc Value) -> bool {
+        self.path.push(key.as_str().unwrap_or_default());
+        let sealed = self.sealed(child);
+        self.path.pop();
+        sealed
+    }
+}
+
+fn metadata(sops: &Value, name: &str) -> Option<String> {
+    sops.get(name)?.as_str().map(str::to_owned)
+}
+
+/// YAML and JSON: a top-level `sops` mapping holding the `mac` and `version`, and every other
+/// leaf an `ENC[...]` value unless the metadata frees it.
 fn structured(text: &str) -> bool {
     let Ok(document) = serde_norway::from_str::<Value>(text) else {
         return false;
     };
-    document
-        .get("sops")
-        .is_some_and(|sops| has_key(sops, "mac") && has_key(sops, "version"))
+    let Some(sops) = document.get("sops") else {
+        return false;
+    };
+    if !(has_key(sops, "mac") && has_key(sops, "version")) {
+        return false;
+    }
+    let Some(policy) = Policy::read(|name| metadata(sops, name)) else {
+        return false;
+    };
+    let Some(top) = document.as_mapping() else {
+        return false;
+    };
+    let mut walker = Walker {
+        policy: &policy,
+        path: Vec::new(),
+    };
+    top.iter()
+        .filter(|(key, _)| key.as_str() != Some("sops"))
+        .all(|(key, child)| walker.entry(key, child))
 }
 
-fn has_line(text: &str, prefix: &str) -> bool {
+fn data_lines(text: &str) -> impl Iterator<Item = &str> {
     text.lines()
-        .any(|line| line.trim_start().starts_with(prefix))
-}
-
-/// INI: a `[sops]` section that holds the `mac` and the `version`.
-fn ini(text: &str) -> bool {
-    let section = text
-        .lines()
         .map(str::trim)
-        .skip_while(|line| *line != "[sops]")
-        .skip(1)
-        .take_while(|line| !line.starts_with('['));
-    let keys: Vec<&str> = section
-        .filter_map(|line| line.split_once('='))
-        .map(|(key, _)| key.trim())
-        .collect();
-    keys.contains(&"mac") && keys.contains(&"version")
+        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with(';'))
 }
 
-/// Dotenv: `sops_mac=` and `sops_version=` entries.
+fn has_all(entries: &[Entry<'_>], names: [&str; 2]) -> bool {
+    names
+        .iter()
+        .all(|name| entries.iter().any(|entry| entry.key() == *name))
+}
+
+fn all_sealed(data: &[Entry<'_>], meta: &[Entry<'_>], prefix: &str) -> bool {
+    let Some(policy) = Policy::from_entries(meta, prefix) else {
+        return false;
+    };
+    data.iter().all(|entry| entry.is_sealed(&policy))
+}
+
+/// INI: a `[sops]` section that holds the `mac` and the `version`, and every value of the other
+/// sections an `ENC[...]` value unless the metadata frees its key.
+fn ini(text: &str) -> bool {
+    let mut meta = Vec::new();
+    let mut data = Vec::new();
+    let mut in_sops = false;
+    for line in data_lines(text) {
+        if line.starts_with('[') {
+            in_sops = line == "[sops]";
+            continue;
+        }
+        let entry = Entry::parse(line);
+        if in_sops {
+            meta.push(entry);
+        } else {
+            data.push(entry);
+        }
+    }
+    has_all(&meta, ["mac", "version"]) && all_sealed(&data, &meta, "")
+}
+
+/// Dotenv: `sops_mac=` and `sops_version=` entries, and every other entry an `ENC[...]` value
+/// unless the metadata frees its key.
 fn dotenv(text: &str) -> bool {
-    has_line(text, "sops_mac=") && has_line(text, "sops_version=")
+    let (meta, data): (Vec<Entry<'_>>, Vec<Entry<'_>>) = data_lines(text)
+        .map(Entry::parse)
+        .partition(|entry| entry.key().to_ascii_lowercase().starts_with("sops_"));
+    has_all(&meta, ["sops_mac", "sops_version"]) && all_sealed(&data, &meta, "sops_")
 }
 
 /// The [`EncryptionCheck`] for SOPS files.
