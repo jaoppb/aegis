@@ -12,6 +12,7 @@ The agent reads its configuration from the environment and exits at start-up whe
 | `AEGIS_HOST` | yes | The host this agent deploys: the directory name under `hosts/`. |
 | `AEGIS_CHECKOUT` | yes | Absolute path of a git working tree of the repository, cloned beforehand with an `origin` remote. |
 | `AEGIS_CONTROLLER` | yes | Base URL of the controller API, such as `http://100.64.0.2:7480`. |
+| `AEGIS_BACKUP_IMAGE` | no | The image the scheduled backups of volumes are copied in; it needs `sh`, `tar` and `age` ([backups.md](backups.md)). Without it a stack that declares `[backup]` reports a failed backup. |
 | `AEGIS_RESERVED` | no | Comma-separated names of the reserved `aegis/` stacks this host deploys. Empty by default, so nothing under `aegis/` runs unless a host opts in. |
 
 ```sh

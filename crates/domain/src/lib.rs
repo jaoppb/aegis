@@ -3,6 +3,7 @@
 //! The domain is pure. It holds validated value types, the compose summary the validation rules
 //! reason about and the stack policy, and knows nothing about files, wire formats or processes.
 
+pub mod backup;
 pub mod compose;
 pub mod deployment;
 pub mod image;
@@ -14,6 +15,11 @@ pub mod updates;
 pub mod value;
 pub mod violation;
 
+pub use backup::{
+    Archive, Archives, ArgWord, Argv, BackupPolicy, BackupStatus, Consistency, Interval, Keep,
+    Moment, PreCommand, Punctuality, Recipient, Recipients, Schedule, Snapshot, Stopping,
+    VolumeNames,
+};
 pub use compose::{
     Access, AdditionalContexts, Build, ComposeSummary, EnvFile, EnvFiles, FileReference, Mount,
     Mounts, Networking, Presence, ReferenceKind, ReferencedFiles, SecretFile, SecretFiles, Service,

@@ -193,6 +193,21 @@ pub enum Problem {
         /// The service.
         service: ServiceName,
     },
+    /// `[backup]` lists a volume the compose file does not declare.
+    UnknownBackupVolume {
+        /// The volume.
+        volume: VolumeName,
+    },
+    /// `[backup]` lists a volume Aegis injects for a tailnet node, whose state is not data to keep.
+    ReservedBackupVolume {
+        /// The volume.
+        volume: VolumeName,
+    },
+    /// The `pre_command` of `[backup]` names a service the compose file does not define.
+    UnknownBackupService {
+        /// The service.
+        service: ServiceName,
+    },
     /// A tailnet node has no tag of its own and the stack lists no `tags`, and Tailscale mints
     /// only tagged keys.
     MissingTailnetTags {
@@ -281,6 +296,21 @@ fn describe_exposure(problem: &Problem) -> String {
         ),
         Problem::OwnNetworkOnNodeService { service } => format!(
             "service `{service}` joins a tailnet node's network, so it may not set `network_mode`, `networks`, `ports` or `hostname`: remove them"
+        ),
+        other => describe_backup(other),
+    }
+}
+
+fn describe_backup(problem: &Problem) -> String {
+    match problem {
+        Problem::UnknownBackupVolume { volume } => format!(
+            "`backup.volumes` lists `{volume}`, which compose.yaml does not declare under `volumes`"
+        ),
+        Problem::ReservedBackupVolume { volume } => format!(
+            "`backup.volumes` lists `{volume}`, a volume Aegis injects for a tailnet node: its state is not data to keep"
+        ),
+        Problem::UnknownBackupService { service } => format!(
+            "`backup.pre_command.service` names `{service}`, which compose.yaml does not define"
         ),
         other => describe_node(other),
     }
@@ -457,6 +487,13 @@ mod tests {
             Problem::ReservedSidecarVolume {
                 volume: VolumeName::new("v").unwrap(),
             },
+            Problem::UnknownBackupVolume {
+                volume: VolumeName::new("v").unwrap(),
+            },
+            Problem::ReservedBackupVolume {
+                volume: VolumeName::new("v").unwrap(),
+            },
+            Problem::UnknownBackupService { service: service() },
         ]);
         problems
     }

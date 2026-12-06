@@ -4,15 +4,16 @@ use std::collections::BTreeMap;
 
 use aegis_application::ParseError;
 use aegis_domain::{
-    CommitMode, KeyPath, Line, NodeLabel, PathHandling, Place, Port, Route, RoutePath, Routes,
-    Selection, ServiceName, ServiceNames, ServiceRule, ServiceRules, StackPolicy, StackState,
-    TagPattern, TailnetNode, TailnetNodes, TailnetTag, TailnetTags, UpdateLevel, UpdatePolicy,
-    UpdateRule, ValueError, VersionRange,
+    ArgWord, Argv, BackupPolicy, CommitMode, Consistency, HostPath, Interval, Keep, KeyPath, Line,
+    NodeLabel, PathHandling, Place, Port, PreCommand, Recipient, Recipients, Route, RoutePath,
+    Routes, Schedule, Selection, ServiceName, ServiceNames, ServiceRule, ServiceRules, StackPolicy,
+    StackState, Stopping, TagPattern, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
+    UpdateLevel, UpdatePolicy, UpdateRule, ValueError, VersionRange, VolumeName, VolumeNames,
 };
 use serde::Deserialize;
 use serde_path_to_error::Segment;
 use toml::Spanned;
-use toml::de::{DeTable, DeValue, Deserializer};
+use toml::de::{DeTable, DeValue, Deserializer, ValueDeserializer};
 
 /// A key the format renamed or dropped, and what replaces it.
 struct Legacy {
@@ -59,6 +60,43 @@ struct RawPolicy {
     nodes: Option<BTreeMap<String, RawNode>>,
     lifecycle: Option<RawLifecycle>,
     updates: Option<RawUpdates>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBackup {
+    volumes: Vec<Spanned<String>>,
+    archive: RawArchive,
+    schedule: RawSchedule,
+    consistency: Option<RawConsistency>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawArchive {
+    destination: Spanned<String>,
+    recipients: Vec<Spanned<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSchedule {
+    every: Spanned<String>,
+    keep: Spanned<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawConsistency {
+    stop: Option<bool>,
+    pre_command: Option<RawPreCommand>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPreCommand {
+    service: Spanned<String>,
+    command: Vec<Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -154,10 +192,28 @@ pub fn parse(text: &str) -> Result<StackPolicy, ParseError> {
     }
     check_version(text, document.get_mut())?;
     let commit = take_commit(document.get_mut());
+    let backup = take_backup(text, document.get_mut())?;
     let starts = node_starts(document.get_ref());
     let raw: RawPolicy = serde_path_to_error::deserialize(Deserializer::from(document))
-        .map_err(|error| shaped(text, &error))?;
-    Reader { text, starts }.policy(raw, commit)
+        .map_err(|error| shaped(text, &error, KeyPath::root()))?;
+    let reader = Reader { text, starts };
+    let policy = reader.policy(raw, commit)?;
+    match backup {
+        Some(declared) => Ok(policy.with_backup(reader.backup(declared)?)),
+        None => Ok(policy),
+    }
+}
+
+/// Take the `backup` table out of the document and read it on its own, so the top-level struct
+/// stays small; its errors are blamed on the keys under `backup`.
+fn take_backup(text: &str, top: &mut DeTable<'_>) -> Result<Option<RawBackup>, ParseError> {
+    let Some((_, value)) = top.remove_entry("backup") else {
+        return Ok(None);
+    };
+    let base = KeyPath::root().key("backup");
+    serde_path_to_error::deserialize(ValueDeserializer::from(value))
+        .map(Some)
+        .map_err(|error| shaped(text, &error, base))
 }
 
 /// Check the optional `version` key and take it out of the table, so the strict structs never
@@ -192,10 +248,14 @@ fn located(text: &str, error: &toml::de::Error) -> ParseError {
 
 /// A serde error with the key path where it happened, when it has one. An unknown field is
 /// blamed on the table that holds it.
-fn shaped(text: &str, error: &serde_path_to_error::Error<toml::de::Error>) -> ParseError {
+fn shaped(
+    text: &str,
+    error: &serde_path_to_error::Error<toml::de::Error>,
+    base: KeyPath,
+) -> ParseError {
     let inner = error.inner();
     let reason = inner.message().to_owned();
-    let mut steps = key_steps(error.path());
+    let mut steps = key_steps(error.path(), base);
     if reason.starts_with("unknown field") {
         steps.pop();
     }
@@ -211,8 +271,8 @@ fn shaped(text: &str, error: &serde_path_to_error::Error<toml::de::Error>) -> Pa
 
 /// Every prefix of a serde path as a key path, the whole path last. The private keys `toml`
 /// uses to carry a span are skipped.
-fn key_steps(path: &serde_path_to_error::Path) -> Vec<KeyPath> {
-    let mut steps = vec![KeyPath::root()];
+fn key_steps(path: &serde_path_to_error::Path, base: KeyPath) -> Vec<KeyPath> {
+    let mut steps = vec![base];
     for segment in path {
         let last = steps.last().cloned().unwrap_or_else(KeyPath::root);
         steps.push(match segment {
@@ -320,6 +380,80 @@ impl Reader<'_> {
             .collect::<Result<TailnetNodes, _>>()?;
         let policy = StackPolicy::new(nodes, tags, state.map_or(StackState::Active, self::state));
         Ok(policy.with_update(update))
+    }
+
+    fn backup(&self, raw: RawBackup) -> Result<BackupPolicy, ParseError> {
+        let path = KeyPath::root().key("backup");
+        let archive = path.key("archive");
+        let site = Site::of(archive.key("destination"), &raw.archive.destination);
+        let destination = HostPath::new(raw.archive.destination.get_ref().as_str());
+        let destination = self.check(&site, destination)?;
+        let schedule = self.schedule(&path.key("schedule"), &raw.schedule)?;
+        let recipients = self.recipients(&archive.key("recipients"), raw.archive.recipients)?;
+        let volumes = self.volumes(&path.key("volumes"), raw.volumes)?;
+        let policy = BackupPolicy::new(destination, schedule, recipients).backing_up(volumes);
+        let consistency = self.consistency(raw.consistency)?;
+        Ok(policy.with_consistency(consistency))
+    }
+
+    fn schedule(&self, path: &KeyPath, raw: &RawSchedule) -> Result<Schedule, ParseError> {
+        let site = Site::of(path.key("every"), &raw.every);
+        let interval = self.check(&site, Interval::parse(raw.every.get_ref()))?;
+        let site = Site::of(path.key("keep"), &raw.keep);
+        let keep = self.check(&site, Keep::new(*raw.keep.get_ref()))?;
+        Ok(Schedule::new(interval, keep))
+    }
+
+    fn recipients(
+        &self,
+        path: &KeyPath,
+        names: Vec<Spanned<String>>,
+    ) -> Result<Recipients, ParseError> {
+        let listed = entries(path, names).into_iter();
+        let keys = listed.map(|entry| self.check(&entry.site, Recipient::new(entry.text)));
+        non_empty(path, keys.collect::<Result<Vec<_>, _>>()?).map(Recipients::new)
+    }
+
+    fn volumes(
+        &self,
+        path: &KeyPath,
+        names: Vec<Spanned<String>>,
+    ) -> Result<VolumeNames, ParseError> {
+        let listed = entries(path, names).into_iter();
+        let volumes = listed.map(|entry| self.check(&entry.site, VolumeName::new(entry.text)));
+        non_empty(path, volumes.collect::<Result<Vec<_>, _>>()?).map(VolumeNames::new)
+    }
+
+    fn consistency(&self, raw: Option<RawConsistency>) -> Result<Consistency, ParseError> {
+        raw.map_or_else(
+            || Ok(Consistency::default()),
+            |declared| self.declared_consistency(declared),
+        )
+    }
+
+    fn declared_consistency(&self, raw: RawConsistency) -> Result<Consistency, ParseError> {
+        let stopping = match raw.stop {
+            Some(true) => Stopping::Briefly,
+            Some(false) | None => Stopping::Never,
+        };
+        let consistency = Consistency::default().stopping(stopping);
+        match raw.pre_command {
+            Some(command) => Ok(consistency.running(self.pre_command(command)?)),
+            None => Ok(consistency),
+        }
+    }
+
+    fn pre_command(&self, raw: RawPreCommand) -> Result<PreCommand, ParseError> {
+        let path = KeyPath::root()
+            .key("backup")
+            .key("consistency")
+            .key("pre_command");
+        let service = self.service(path.key("service"), raw.service)?;
+        let words = path.key("command");
+        let listed = entries(&words, raw.command).into_iter();
+        let argv = listed.map(|entry| self.check(&entry.site, ArgWord::new(entry.text)));
+        let argv = non_empty(&words, argv.collect::<Result<Vec<_>, _>>()?)?;
+        Ok(PreCommand::new(service, Argv::new(argv)))
     }
 
     fn updates(&self, raw: RawUpdates, commit: StackCommit) -> Result<UpdatePolicy, ParseError> {
@@ -503,6 +637,32 @@ impl Reader<'_> {
         };
         self.check(&site, RoutePath::new("/".to_owned()))
     }
+}
+
+/// A string of a list and where it is written.
+struct Entry {
+    site: Site,
+    text: String,
+}
+
+/// The strings of the list at `path`, each with the site of its element.
+fn entries(path: &KeyPath, names: Vec<Spanned<String>>) -> Vec<Entry> {
+    let names = names.into_iter().enumerate();
+    let sited = names.map(|(position, name)| Entry {
+        site: Site::of(path.index(position), &name),
+        text: name.into_inner(),
+    });
+    sited.collect()
+}
+
+/// A list that must name at least one item.
+fn non_empty<Item>(path: &KeyPath, items: Vec<Item>) -> Result<Vec<Item>, ParseError> {
+    let empty = || ParseError::InvalidValue {
+        path: path.clone(),
+        reason: ValueError::Empty.to_string(),
+        line: None,
+    };
+    (!items.is_empty()).then_some(items).ok_or_else(empty)
 }
 
 const fn selection(raw: RawUpdate) -> Selection {

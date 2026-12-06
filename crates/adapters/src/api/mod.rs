@@ -9,6 +9,7 @@ mod enroll;
 mod nodes;
 mod refusal;
 mod server;
+mod upkeep;
 mod wire;
 
 pub use agent::{reconcile_routes, serve_agent, serve_agent_from_env};

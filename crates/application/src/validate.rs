@@ -109,7 +109,49 @@ fn stack_violations(context: &Context<'_>) -> Vec<Violation> {
     }
     found.extend(file_violations(context));
     found.extend(exposure_violations(context));
+    found.extend(backup_violations(context));
     found
+}
+
+/// What `[backup]` gets wrong: a volume the compose file lacks or Aegis injects for a node, and a
+/// `pre_command` in a service the compose file lacks.
+fn backup_violations(context: &Context<'_>) -> Vec<Violation> {
+    let Some(backup) = context.stack.policy().backup() else {
+        return Vec::new();
+    };
+    let volumes = backup.volumes().iter();
+    let problems = volumes.filter_map(|volume| backup_volume_problem(context, volume));
+    let mut found: Vec<Violation> = problems
+        .map(|problem| context.policy_violation(problem))
+        .collect();
+    found.extend(unknown_pre_command_service(context, backup));
+    found
+}
+
+fn backup_volume_problem(context: &Context<'_>, volume: &VolumeName) -> Option<Problem> {
+    let nodes = context.stack.policy().nodes();
+    let declared = context.stack.compose().volumes();
+    let volume = volume.clone();
+    if is_sidecar_volume(volume.as_str(), nodes) {
+        return Some(Problem::ReservedBackupVolume { volume });
+    }
+    let known = declared.iter().any(|each| *each == volume);
+    (!known).then_some(Problem::UnknownBackupVolume { volume })
+}
+
+fn unknown_pre_command_service(
+    context: &Context<'_>,
+    backup: &aegis_domain::BackupPolicy,
+) -> Option<Violation> {
+    let service = backup.consistency().pre_command()?.service();
+    let known = context.stack.compose().services();
+    if known.iter().any(|each| each.name() == service) {
+        return None;
+    }
+    let problem = Problem::UnknownBackupService {
+        service: service.clone(),
+    };
+    Some(context.policy_violation(problem))
 }
 
 /// What the tailnet nodes of a stack get wrong: services the compose file lacks, joined services
