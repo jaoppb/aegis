@@ -5,10 +5,12 @@
 
 pub mod compose;
 pub mod deployment;
+pub mod image;
 pub mod peer;
 pub mod policy;
 pub mod removal;
 pub mod state;
+pub mod updates;
 pub mod value;
 pub mod violation;
 
@@ -21,10 +23,13 @@ pub use deployment::{
     CommitSha, Deployment, Detail, HostNames, Origin, ProjectName, Report, ReservedStacks,
     StackReport, StackReports,
 };
+pub use image::{
+    Digest, Image, ImageAddress, RegistryHost, Repository, TagName, TagNames, Unchecked,
+};
 pub use peer::{AegisRole, Login, Logins, PeerIdentity};
 pub use policy::{
     PathHandling, Route, Routes, ServiceNames, StackPolicy, StackState, TailnetNode, TailnetNodes,
-    TailnetTags, UpdatePolicy,
+    TailnetTags,
 };
 pub use removal::{
     HostPaths, Leftover, Leftovers, NodeLabels, ProjectNames, Remains, Tombstone, TombstoneError,
@@ -32,6 +37,10 @@ pub use removal::{
 };
 pub use state::{
     DesiredState, Host, Hosts, Stack, StackDefinition, StackIdentity, StackKind, Stacks,
+};
+pub use updates::{
+    Selection, ServiceRule, ServiceRules, TagPattern, UpdateLevel, UpdatePolicy, UpdateRule,
+    VersionRange,
 };
 pub use value::{
     ComposeSource, ContainerPath, DeclaredPath, HostName, HostPath, ImageRef, KeyPath, Line,

@@ -12,7 +12,7 @@ fn validate(name: &str) -> Outcome {
         .join("../../tests/fixtures")
         .join(name);
     let repo = FsRepo::new(root);
-    let loaded = load_desired_state(&repo, &SerdeStackParser);
+    let loaded = load_desired_state(&repo, &SerdeStackParser::offline());
     validate_desired_state(&loaded, &repo, &SopsCheck)
 }
 

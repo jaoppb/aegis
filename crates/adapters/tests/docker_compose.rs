@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
-use aegis_adapters::DockerCompose;
+use aegis_adapters::{DockerCompose, HostValues};
 use aegis_application::{
     BuiltServices, ComposeRunner, DeployRequest, Environment, ExtraFiles, Extras, Target,
 };
@@ -42,7 +42,7 @@ impl Sandbox {
     async fn install_fake(&self, exit_code: i32) {
         let script = format!(
             "#!/bin/sh\n{{\necho \"ARGS:$*\"\necho \"PWD:$(pwd)\"\necho \"COMPOSE_FILE:${{COMPOSE_FILE-unset}}\"\necho \"DOCKER_HOST:${{DOCKER_HOST-unset}}\"\necho \"ENVNAMES:$(env | cut -d= -f1 | sort | tr '\\n' ' ')\"\n\
-             echo \"TOKEN:${{TOKEN-unset}}\"\necho \"STDIN:\"\ncat\n}} >> {log}\n\
+             echo \"TOKEN:${{TOKEN-unset}}\"\necho \"HOST_HOME:${{AEGIS_HOST_HOME-unset}}\"\necho \"HOST_UID:${{AEGIS_HOST_UID-unset}}\"\necho \"STDIN:\"\ncat\n}} >> {log}\n\
              echo \"boom $TOKEN\" >&2\nexit {exit_code}\n",
             log = self.log().display()
         );
@@ -179,6 +179,21 @@ fn injected_variables_reach_compose_and_stay_out_of_failures() {
         assert!(sandbox.recorded().await.contains("TOKEN:s3cret-value"));
         assert!(failure.contains("boom ***"));
         assert!(!failure.contains("s3cret-value"));
+    });
+}
+
+#[test]
+fn the_host_values_reach_compose_and_the_ones_unset_do_not() {
+    runtime().block_on(async {
+        let sandbox = Sandbox::new("host-values", 0).await;
+        let values = HostValues::none()
+            .with("AEGIS_HOST_HOME", "/home/jao")
+            .unwrap();
+        let runner = sandbox.runner().with_host_values(values);
+        run(&runner, &request(&[])).await.unwrap();
+        let recorded = sandbox.recorded().await;
+        assert!(recorded.contains("HOST_HOME:/home/jao"));
+        assert!(recorded.contains("HOST_UID:unset"));
     });
 }
 

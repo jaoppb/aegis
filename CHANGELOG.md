@@ -9,11 +9,14 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 ### Added
 
 - NixOS module and overlay: the flake exposes `nixosModules.default` (`services.aegis-agent` and `services.aegis-controller`, each as a hardened systemd service or an OCI container, with typed settings, secrets files, user and age key options), `overlays.default` (`pkgs.aegis`, `pkgs.aegis-agent`, `pkgs.aegis-controller` and the images) and a `nixosTest` that starts the agent from the module; see `docs/nixos.md` (#115, #184)
+- Host-specific paths and ids for rootless Docker stacks: a stack writes `${AEGIS_HOST_UID}`, `${AEGIS_HOST_GID}`, `${AEGIS_HOST_HOME}`, `${AEGIS_HOST_DOCKER_SOCKET}` and `${AEGIS_HOST_RUNTIME_DIR}` instead of a hard-coded uid or home. The agent takes them from its environment and passes them to Compose, a mount source that starts with one is a host path that is checked and purged like any other, and `aegis validate` and `aegis diff` resolve them to stand-ins or to `--host-value NAME=VALUE` (#92, #186)
 - Shell completions and man pages: `aegis completions <bash|zsh|fish>` and `aegis man --dir <dir>` (one page per command) generate them from the command line's definition, the release archives and the flake's `aegis` package ship them in the `share/` layout packagers copy, and `just build-release` checks they are there. The command line is now parsed by `clap` (built from the same flag tables): the commands, flags and exit codes are unchanged, while `--help` and the usage errors are clap's (#113, #171)
+- Detection of newer image tags and digests: `[updates]` in `aegis.toml` takes `policy` (`manual`, `patch`, `minor`, `major`), `range` (semver) and `tag_pattern` (regex), with `[updates.services.<name>]` overrides; the controller reads Docker Hub, GHCR and generic OCI registries anonymously every `AEGIS_UPDATE_CHECK_SECS` (default six hours, `0` off), skips `build:` services and serves the last result at `GET /v1/updates` to operators and to `aegis updates`; see `docs/updates.md` (#24, #187)
 
 ### Fixed
 
 - The repository loader no longer follows a symlink in any path component, so a committed symlinked directory cannot point existence checks or SOPS reads outside the checkout; `contains`, `list_dir` and `read_file` fail on a symlink anywhere below the root (#60, #167)
+- SOPS format check: a plaintext value added to an otherwise sealed dotenv, YAML, JSON or INI file is now rejected, as every entry must be `ENC[...]` unless the file's `unencrypted_*` or `encrypted_*` metadata frees its key (#59, #168)
 
 ### Changed
 

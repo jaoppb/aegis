@@ -72,6 +72,11 @@ const AGENT: &str = r#"  agent:
       AEGIS_RESERVED: "@@RESERVED@@"
       SOPS_AGE_KEY_FILE: "@@KEY_IN_CONTAINER@@"
       XDG_RUNTIME_DIR: "@@RUNTIME@@"
+      AEGIS_HOST_UID: "${AEGIS_HOST_UID:-}"
+      AEGIS_HOST_GID: "${AEGIS_HOST_GID:-}"
+      AEGIS_HOST_HOME: "${AEGIS_HOST_HOME:-}"
+      AEGIS_HOST_DOCKER_SOCKET: "${AEGIS_HOST_DOCKER_SOCKET:-}"
+      AEGIS_HOST_RUNTIME_DIR: "${AEGIS_HOST_RUNTIME_DIR:-}"
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock"
       - "@@CHECKOUT@@:@@CHECKOUT@@"

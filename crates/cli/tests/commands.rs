@@ -7,7 +7,8 @@ use aegis::exit::Exit;
 use aegis::run;
 use aegis_api::version_1::{
     Agent, Confirmation, ControllerStatus, FLEET_PATH, HostStatus, HostSync, SYNCS_PATH,
-    StackState, StackStatus, StatusReport, SyncResponse, TargetStatus,
+    ServiceUpdate, StackState, StackStatus, StatusReport, SyncResponse, TargetStatus, UPDATES_PATH,
+    UpdateKind, UpdateOutcome, UpdateSite, UpdatesStatus,
 };
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -97,6 +98,55 @@ fn validate_exits_one_when_a_stack_is_rejected() {
     let output = run(&words(&format!("validate {}", root.display())));
     assert_eq!(output.exit(), Exit::Found);
     assert!(output.out().contains("invalid hosts/h/broken"));
+}
+
+#[cfg(test)]
+const ROOTLESS: &str = "services:\n  agent:\n    image: x\n    volumes:\n      - ${AEGIS_HOST_HOME}/.local/share/docker:/data\n      - ${AEGIS_HOST_DOCKER_SOCKET}:/var/run/docker.sock\n";
+
+#[test]
+fn validate_accepts_host_variables_in_mount_sources_without_a_host() {
+    let root = repo("host-vars", &[("hosts/h/web/compose.yaml", ROOTLESS)]);
+    let output = run(&words(&format!("validate {}", root.display())));
+    assert_eq!(output.exit(), Exit::Clean, "{}", output.out());
+}
+
+#[test]
+fn validate_checks_the_path_a_host_value_resolves_to() {
+    let root = repo("host-value", &[("hosts/h/web/compose.yaml", ROOTLESS)]);
+    let line = format!(
+        "validate {} --host-value AEGIS_HOST_HOME=/home/jao --host-value AEGIS_HOST_UID=1001",
+        root.display()
+    );
+    assert_eq!(run(&words(&line)).exit(), Exit::Clean);
+}
+
+#[test]
+fn validate_rejects_a_host_value_that_is_not_an_absolute_path() {
+    let root = repo("bad-host-value", &[("hosts/h/web/compose.yaml", ROOTLESS)]);
+    let output = run(&words(&format!(
+        "validate {} --host-value AEGIS_HOST_HOME=jao",
+        root.display()
+    )));
+    assert_eq!(output.exit(), Exit::Failed);
+    assert!(output.err().contains("AEGIS_HOST_HOME"), "{}", output.err());
+}
+
+#[test]
+fn validate_rejects_a_stack_whose_resolved_mount_climbs_out() {
+    let escaping =
+        "services:\n  a:\n    image: x\n    volumes:\n      - ${AEGIS_HOST_HOME}/../etc:/data\n";
+    let root = repo("escaping", &[("hosts/h/web/compose.yaml", escaping)]);
+    let output = run(&words(&format!("validate {}", root.display())));
+    assert_eq!(output.exit(), Exit::Found);
+}
+
+#[test]
+fn validate_rejects_a_host_variable_that_does_not_exist() {
+    let typo = "services:\n  a:\n    image: x\n    volumes:\n      - ${AEGIS_HOST_HOM}/x:/data\n";
+    let root = repo("typo", &[("hosts/h/web/compose.yaml", typo)]);
+    let output = run(&words(&format!("validate {}", root.display())));
+    assert_eq!(output.exit(), Exit::Found);
+    assert!(output.out().contains("AEGIS_HOST_HOM"), "{}", output.out());
 }
 
 #[test]
@@ -220,6 +270,47 @@ fn sync_exits_two_for_a_bad_host_before_calling_anything() {
     let output = run(&words("sync --host ../x --controller http://127.0.0.1:1"));
     assert_eq!(output.exit(), Exit::Failed);
     assert!(output.err().contains("--host"));
+}
+
+#[cfg(test)]
+fn controller_with_update(kind: UpdateKind, detail: &str) -> String {
+    let outcome = UpdateOutcome::new(kind).with_detail(detail);
+    let service = ServiceUpdate::new(
+        UpdateSite::new("h", "web", "web"),
+        Some("nginx:1.27".to_owned()),
+        outcome,
+    );
+    let status = UpdatesStatus::new(5, vec![service]);
+    let routes = Router::new().route(UPDATES_PATH, get(move || async move { Json(status) }));
+    serve(routes)
+}
+
+#[test]
+fn updates_exits_one_and_names_the_newer_tag() {
+    let url = controller_with_update(UpdateKind::NewerTag, "1.28.0");
+    let output = run(&words(&format!("updates --controller {url}")));
+    assert_eq!(output.exit(), Exit::Found);
+    assert!(
+        output
+            .out()
+            .contains("h/web/web  nginx:1.27  newer tag: 1.28.0")
+    );
+}
+
+#[test]
+fn updates_exits_zero_when_everything_is_up_to_date() {
+    let url = controller_with_update(UpdateKind::UpToDate, "");
+    let output = run(&words(&format!("updates --controller {url}")));
+    assert_eq!(output.exit(), Exit::Clean);
+}
+
+#[test]
+fn updates_exits_two_when_the_controller_refuses_the_caller() {
+    let routes = Router::new().route(UPDATES_PATH, get(|| async { StatusCode::FORBIDDEN }));
+    let url = serve(routes);
+    let output = run(&words(&format!("updates --controller {url}")));
+    assert_eq!(output.exit(), Exit::Failed);
+    assert!(output.err().contains("AEGIS_OPERATORS"));
 }
 
 #[test]

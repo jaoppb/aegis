@@ -429,7 +429,7 @@ mod rendered {
 
     fn validated(stacks: &Path) -> aegis_application::Outcome {
         let repo = FsRepo::new(stacks);
-        let loaded = load_desired_state(&repo, &SerdeStackParser);
+        let loaded = load_desired_state(&repo, &SerdeStackParser::offline());
         validate_desired_state(&loaded, &repo, &SopsCheck)
     }
 
