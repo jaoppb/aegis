@@ -284,6 +284,39 @@ mod compose {
         assert!(fake.logged().contains("KEY:unset"));
     }
 
+    fn listing(rows: &str) -> String {
+        format!(
+            "case \" $* \" in\n*\" config \"*) echo agent;;\n*\" ps \"*) printf '%s' '{rows}';;\nesac"
+        )
+    }
+
+    #[test]
+    fn a_stack_whose_services_all_run_is_running() {
+        let (fake, runner) = stacks(&listing("agent|running|\n"));
+        assert!(block_on(runner.is_running(&agent())).unwrap());
+        assert!(!fake.logged().contains(" up "));
+    }
+
+    #[test]
+    fn a_healthy_service_counts_as_running() {
+        let (_fake, runner) = stacks(&listing("agent|running|healthy\n"));
+        assert!(block_on(runner.is_running(&agent())).unwrap());
+    }
+
+    #[test]
+    fn a_service_that_is_still_starting_is_not_running() {
+        let (_fake, runner) = stacks(&listing("agent|running|starting\n"));
+        assert!(!block_on(runner.is_running(&agent())).unwrap());
+    }
+
+    #[test]
+    fn an_exited_or_missing_service_is_not_running() {
+        let (_fake, exited) = stacks(&listing("agent|exited|\n"));
+        assert!(!block_on(exited.is_running(&agent())).unwrap());
+        let (_fake, missing) = stacks(&listing(""));
+        assert!(!block_on(missing.is_running(&agent())).unwrap());
+    }
+
     #[test]
     fn a_compose_failure_never_leaks_the_key() {
         let (_fake, runner) = stacks("echo \"boom $AEGIS_TS_AUTHKEY\" >&2\nexit 1");
@@ -351,6 +384,13 @@ struct Started(Mutex<Vec<String>>);
 
 #[cfg(test)]
 impl StackRunner for &Started {
+    fn is_running(
+        &self,
+        _stack: &StackName,
+    ) -> impl Future<Output = Result<bool, BootstrapError>> + Send {
+        ready(Ok(false))
+    }
+
     fn start(
         &self,
         stack: &StackName,
