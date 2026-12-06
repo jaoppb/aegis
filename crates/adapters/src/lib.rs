@@ -52,6 +52,7 @@ pub use link_watch::{SysfsLink, until_lost};
 pub use parser::SerdeStackParser;
 pub use registry::OciRegistry;
 pub use rejoining_compose::RejoiningCompose;
+pub use secret_variable::SecretVariable;
 pub use sidecar_compose::{SidecarCompose, SidecarPorts};
 pub use sops::SopsCheck;
 pub use sops_decrypt::SopsDecrypt;

@@ -2,21 +2,26 @@
 //! deployment hands one over without putting it in the process environment (systemd
 //! `LoadCredential=`, Docker or Kubernetes secrets).
 
-use std::io;
-use std::path::Path;
-
 use crate::api::ServeError;
 
 /// A secret variable and its `_FILE` twin.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SecretVariable {
+pub struct SecretVariable {
     value: &'static str,
     file: &'static str,
 }
 
+/// Where a secret is.
+#[derive(Debug, PartialEq, Eq)]
+enum Source {
+    Plain(String),
+    File(String),
+}
+
 impl SecretVariable {
     /// The variable that holds the secret and the variable that names the file that holds it.
-    pub(crate) const fn new(value: &'static str, file: &'static str) -> Self {
+    #[must_use]
+    pub const fn new(value: &'static str, file: &'static str) -> Self {
         Self { value, file }
     }
 
@@ -26,47 +31,47 @@ impl SecretVariable {
     ///
     /// Returns a [`ServeError`] when neither variable is set, both are, or the file cannot be read
     /// or is empty. No error carries the secret.
-    pub(crate) fn from_env(self) -> Result<String, ServeError> {
-        self.resolve(&|name| std::env::var(name).ok(), &std::fs::read_to_string)
+    pub fn in_environment(self) -> Result<String, ServeError> {
+        let plain = std::env::var(self.value).ok();
+        let file = std::env::var(self.file).ok();
+        match self.source(plain, file)? {
+            Source::Plain(secret) => Ok(secret),
+            Source::File(path) => self.in_file(&path),
+        }
     }
 
-    fn resolve(
-        self,
-        lookup: &impl Fn(&str) -> Option<String>,
-        read: &impl Fn(&Path) -> io::Result<String>,
-    ) -> Result<String, ServeError> {
-        match (lookup(self.value), lookup(self.file)) {
+    fn source(self, plain: Option<String>, file: Option<String>) -> Result<Source, ServeError> {
+        match (plain, file) {
             (Some(_), Some(_)) => Err(self.both()),
-            (Some(secret), None) => Ok(secret),
-            (None, Some(path)) => self.from_file(Path::new(&path), read),
+            (Some(secret), None) => Ok(Source::Plain(secret)),
+            (None, Some(path)) => Ok(Source::File(path)),
             (None, None) => Err(ServeError::Missing(self.value)),
         }
     }
 
-    fn both(self) -> ServeError {
-        ServeError::Invalid {
-            variable: self.file,
-            cause: format!("{} is set too: set only one of them", self.value),
-        }
+    fn in_file(self, path: &str) -> Result<String, ServeError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| self.invalid(format!("cannot read {path}: {error}")))?;
+        self.trimmed(&text, path)
     }
 
-    fn from_file(
-        self,
-        path: &Path,
-        read: &impl Fn(&Path) -> io::Result<String>,
-    ) -> Result<String, ServeError> {
-        let invalid = |cause: String| ServeError::Invalid {
+    fn trimmed(self, text: &str, path: &str) -> Result<String, ServeError> {
+        let line = text.strip_suffix('\n').unwrap_or(text);
+        let secret = line.strip_suffix('\r').unwrap_or(line);
+        (!secret.is_empty())
+            .then(|| secret.to_owned())
+            .ok_or_else(|| self.invalid(format!("{path} is empty")))
+    }
+
+    fn both(self) -> ServeError {
+        self.invalid(format!("{} is set too: set only one of them", self.value))
+    }
+
+    const fn invalid(self, cause: String) -> ServeError {
+        ServeError::Invalid {
             variable: self.file,
             cause,
-        };
-        let text = read(path)
-            .map_err(|error| invalid(format!("cannot read {}: {error}", path.display())))?;
-        let line = text.strip_suffix('\n').unwrap_or(&text);
-        let secret = line.strip_suffix('\r').unwrap_or(line);
-        if secret.is_empty() {
-            return Err(invalid(format!("{} is empty", path.display())));
         }
-        Ok(secret.to_owned())
     }
 }
 
@@ -76,57 +81,66 @@ mod tests {
 
     const SECRET: SecretVariable = SecretVariable::new("AEGIS_X", "AEGIS_X_FILE");
 
-    fn resolved(set: &[(&str, &str)], file: &str) -> Result<String, ServeError> {
-        let lookup = |name: &str| {
-            set.iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).to_owned())
-        };
-        SECRET.resolve(&lookup, &|_| Ok(file.to_owned()))
-    }
-
     #[test]
     fn the_plain_variable_is_the_secret() {
-        assert_eq!(resolved(&[("AEGIS_X", "s3")], "").unwrap(), "s3");
+        let source = SECRET.source(Some(String::from("s3")), None).unwrap();
+        assert_eq!(source, Source::Plain("s3".to_owned()));
     }
 
     #[test]
-    fn the_file_holds_the_secret_without_its_trailing_newline() {
-        let set = [("AEGIS_X_FILE", "/run/credentials/x")];
-        assert_eq!(resolved(&set, "s3\n").unwrap(), "s3");
-        assert_eq!(resolved(&set, "s3\r\n").unwrap(), "s3");
-        assert_eq!(resolved(&set, "s3\n\n").unwrap(), "s3\n");
+    fn the_file_variable_names_the_file_of_the_secret() {
+        let source = SECRET
+            .source(None, Some(String::from("/run/credentials/x")))
+            .unwrap();
+        assert_eq!(source, Source::File("/run/credentials/x".to_owned()));
     }
 
     #[test]
     fn neither_variable_set_is_a_missing_variable() {
-        let error = resolved(&[], "").unwrap_err();
+        let error = SECRET.source(None, None).unwrap_err();
         assert!(matches!(error, ServeError::Missing("AEGIS_X")));
     }
 
     #[test]
     fn both_variables_set_is_refused_and_names_both_without_the_secret() {
-        let set = [("AEGIS_X", "plain-secret"), ("AEGIS_X_FILE", "/f")];
-        let text = resolved(&set, "file-secret").unwrap_err().to_string();
-        assert!(
-            text.contains("AEGIS_X_FILE") && text.contains("AEGIS_X "),
-            "{text}"
-        );
-        assert!(!text.contains("secret"), "{text}");
+        let error = SECRET
+            .source(Some(String::from("plain-secret")), Some(String::from("/f")))
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("AEGIS_X_FILE"), "{message}");
+        assert!(message.contains("AEGIS_X is set too"), "{message}");
+        assert!(!message.contains("plain-secret"), "{message}");
+    }
+
+    #[test]
+    fn a_file_secret_loses_one_trailing_newline_and_nothing_else() {
+        assert_eq!(SECRET.trimmed("s3\n", "f").unwrap(), "s3");
+        assert_eq!(SECRET.trimmed("s3\r\n", "f").unwrap(), "s3");
+        assert_eq!(SECRET.trimmed("s3\n\n", "f").unwrap(), "s3\n");
+        assert_eq!(SECRET.trimmed(" s3 ", "f").unwrap(), " s3 ");
     }
 
     #[test]
     fn an_empty_file_is_refused() {
-        let error = resolved(&[("AEGIS_X_FILE", "/f")], "\n").unwrap_err();
-        assert!(error.to_string().contains("is empty"), "{error}");
+        let error = SECRET.trimmed("\n", "/f").unwrap_err();
+        assert!(error.to_string().contains("/f is empty"), "{error}");
     }
 
     #[test]
     fn an_unreadable_file_is_refused_and_names_the_path() {
-        let lookup = |name: &str| (name == "AEGIS_X_FILE").then(|| "/missing".to_owned());
-        let error = SECRET
-            .resolve(&lookup, &|_| Err(io::Error::from(io::ErrorKind::NotFound)))
-            .unwrap_err();
-        assert!(error.to_string().contains("/missing"), "{error}");
+        let error = SECRET.in_file("/nonexistent/aegis-secret").unwrap_err();
+        assert!(
+            error.to_string().contains("/nonexistent/aegis-secret"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_file_on_disk_gives_its_secret() {
+        let path = std::env::temp_dir().join(format!("aegis-secret-{}", std::process::id()));
+        std::fs::write(&path, "tskey-client-abc\n").unwrap();
+        let secret = SECRET.in_file(path.to_str().unwrap());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(secret.unwrap(), "tskey-client-abc");
     }
 }

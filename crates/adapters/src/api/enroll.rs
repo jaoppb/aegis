@@ -170,9 +170,9 @@ pub const CLIENT_ID_VAR: &str = "AEGIS_TS_CLIENT_ID";
 /// The variable that holds the secret of the Tailscale OAuth client.
 pub const CLIENT_SECRET_VAR: &str = "AEGIS_TS_CLIENT_SECRET";
 /// The variable that names the file that holds the id of the Tailscale OAuth client.
-pub const CLIENT_ID_FILE_VAR: &str = "AEGIS_TS_CLIENT_ID_FILE";
+const CLIENT_ID_FILE_VAR: &str = "AEGIS_TS_CLIENT_ID_FILE";
 /// The variable that names the file that holds the secret of the Tailscale OAuth client.
-pub const CLIENT_SECRET_FILE_VAR: &str = "AEGIS_TS_CLIENT_SECRET_FILE";
+const CLIENT_SECRET_FILE_VAR: &str = "AEGIS_TS_CLIENT_SECRET_FILE";
 const TAGS_VAR: &str = "AEGIS_ENROLL_TAGS";
 
 /// The variables a controller refuses to start without, besides `AEGIS_LISTEN`.
@@ -217,9 +217,9 @@ impl EnrollDesks {
 /// be built.
 pub(super) fn enroll_desks_from_env() -> Result<EnrollDesks, ServeError> {
     let credentials = OAuthCredentials::new(
-        ClientId::new(SecretVariable::new(CLIENT_ID_VAR, CLIENT_ID_FILE_VAR).from_env()?),
+        ClientId::new(SecretVariable::new(CLIENT_ID_VAR, CLIENT_ID_FILE_VAR).in_environment()?),
         ClientSecret::new(
-            SecretVariable::new(CLIENT_SECRET_VAR, CLIENT_SECRET_FILE_VAR).from_env()?,
+            SecretVariable::new(CLIENT_SECRET_VAR, CLIENT_SECRET_FILE_VAR).in_environment()?,
         ),
     );
     let allowed = allowed_tags(&required(TAGS_VAR)?)?;
