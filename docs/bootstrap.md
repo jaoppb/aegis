@@ -95,6 +95,8 @@ Until then the agent reconciles no `aegis/` stack, and the `up` that bootstrap r
 running. A `--repo` repository that does not hold `aegis/` yet is fine. To move to a new release later, see
 [Upgrading](#upgrading).
 
+While it runs, bootstrap prints a line to stderr when each step begins and another with its duration when it ends: the age key, the checkout, then for each stack its files, its sidecar state and `docker compose up`. A slow step is visible while it runs, and stdout keeps only the report.
+
 Rerunning it creates nothing twice: the age key and the encrypted credentials are reused, no key is
 minted while a sidecar's state volume holds a node, and the files are left alone when they have not
 changed. The report says "nothing to do" in that case. Success means Compose started the containers: the

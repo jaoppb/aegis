@@ -805,3 +805,62 @@ mod joining {
         assert_eq!(*minter.tags.lock().unwrap(), ["tag:aegis-controller"]);
     }
 }
+
+#[cfg(test)]
+#[derive(Default)]
+struct Heard(Mutex<Vec<String>>);
+
+#[cfg(test)]
+impl aegis_application::Progress for Heard {
+    fn begin(&self, step: &aegis_application::Step) {
+        self.0.lock().unwrap().push(format!("begin {step}"));
+    }
+
+    fn end(&self, step: &aegis_application::Step) {
+        self.0.lock().unwrap().push(format!("end {step}"));
+    }
+}
+
+#[cfg(test)]
+mod progress {
+    use super::*;
+
+    fn heard_for(runner: &Runner) -> Vec<String> {
+        let heard = Heard::default();
+        let files = Files::unchanged();
+        let host = HostSide::new(&files, Cipher);
+        let bootstrap = Bootstrap::new(host, Keys(None), runner).with_progress(&heard);
+        let _ = block_on(bootstrap.run(&plan(ControllerChoice::Skip)));
+        heard.0.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn every_step_of_a_rerun_is_announced_in_order() {
+        let heard = heard_for(&Runner::default());
+        assert_eq!(
+            heard,
+            [
+                "begin age key",
+                "end age key",
+                "begin checkout of the repository",
+                "end checkout of the repository",
+                "begin files of agent",
+                "end files of agent",
+                "begin sidecar state of agent",
+                "end sidecar state of agent",
+                "begin docker compose up of agent",
+                "end docker compose up of agent",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failing_step_begins_but_never_ends() {
+        let runner = Runner {
+            failing: Some("agent"),
+            ..Runner::default()
+        };
+        let heard = heard_for(&runner);
+        assert_eq!(heard.last().unwrap(), "begin docker compose up of agent");
+    }
+}
