@@ -1,0 +1,118 @@
+//! `GET /v1/updates` on a real socket: the controller looks at the registries for the services of
+//! the loaded commit and answers what it found.
+
+use std::fs::{create_dir_all, remove_dir_all, write};
+use std::future::{Future, ready};
+use std::path::PathBuf;
+
+use aegis_adapters::api::{ApiClient, Hub};
+use aegis_adapters::{BaseUrl, FsRepo, SerdeStackParser, SopsCheck};
+use aegis_api::version_1::{UpdateKind, UpdatesStatus};
+use aegis_application::{
+    GitError, Poller, Registry, RegistryError, Repository, UpdateScan, Upstream,
+};
+use aegis_domain::{CommitSha, Digest, ImageAddress, TagName, TagNames};
+use tokio::net::TcpListener;
+
+struct Pinned;
+
+#[cfg(test)]
+impl Upstream for Pinned {
+    fn advance(&self) -> impl Future<Output = Result<CommitSha, GitError>> + Send {
+        ready(Ok(CommitSha::new("0123456789abcdef").unwrap()))
+    }
+}
+
+struct Library;
+
+#[cfg(test)]
+impl Registry for Library {
+    fn tags(
+        &self,
+        _address: &ImageAddress,
+    ) -> impl Future<Output = Result<TagNames, RegistryError>> + Send {
+        let names = ["1.27.0", "1.28.0", "2.0.0"];
+        ready(Ok(names
+            .iter()
+            .map(|tag| TagName::new(*tag).unwrap())
+            .collect()))
+    }
+
+    fn digest(
+        &self,
+        _address: &ImageAddress,
+        _tag: &TagName,
+    ) -> impl Future<Output = Result<Digest, RegistryError>> + Send {
+        ready(Ok(Digest::new("sha256:aa").unwrap()))
+    }
+}
+
+#[cfg(test)]
+fn checkout(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("aegis-upd-{}-{name}", std::process::id()));
+    let stack = root.join("hosts/h/web");
+    create_dir_all(&stack).unwrap();
+    let compose = "services:\n  web:\n    image: nginx:1.27.0\n  job:\n    build: .\n";
+    write(stack.join("compose.yaml"), compose).unwrap();
+    write(stack.join("aegis.toml"), "[updates]\npolicy = \"minor\"\n").unwrap();
+    root
+}
+
+#[cfg(test)]
+async fn serve(hub: &Hub) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = hub.update_routes();
+    drop(tokio::spawn(
+        async move { axum::serve(listener, router).await },
+    ));
+    format!("http://{address}")
+}
+
+#[cfg(test)]
+async fn read(url: &str) -> UpdatesStatus {
+    let client = ApiClient::new(BaseUrl::new(url)).unwrap();
+    client.updates().await.unwrap()
+}
+
+#[cfg(test)]
+fn block_on<Output>(future: impl std::future::Future<Output = Output>) -> Output {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(future)
+}
+
+#[test]
+fn before_the_first_look_nothing_is_listed_and_there_is_no_age() {
+    block_on(async {
+        let hub = Hub::new(&[]).unwrap();
+        let status = read(&serve(&hub).await).await;
+        assert_eq!(status, UpdatesStatus::not_yet());
+    });
+}
+
+#[test]
+fn a_look_lists_the_newer_tag_and_the_built_service() {
+    block_on(async {
+        let root = checkout("look");
+        let repository = Repository::new(FsRepo::new(&root), SerdeStackParser, SopsCheck);
+        let hub = Hub::new(&[]).unwrap();
+        hub.tick(&Poller::new(Pinned, repository)).await;
+        hub.check_updates(&UpdateScan::new(Library)).await;
+        let status = read(&serve(&hub).await).await;
+        assert_eq!(status.seconds_ago(), Some(0));
+        let kinds: Vec<UpdateKind> = status
+            .services()
+            .iter()
+            .map(|each| each.outcome().kind())
+            .collect();
+        assert_eq!(kinds, [UpdateKind::Built, UpdateKind::NewerTag]);
+        let web = &status.services()[1];
+        assert_eq!(web.outcome().detail(), Some("1.28.0"));
+        assert_eq!(web.site().host(), "h");
+        assert_eq!(web.image(), Some("nginx:1.27.0"));
+        remove_dir_all(root).unwrap();
+    });
+}

@@ -9,6 +9,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 ### Added
 
 - Shell completions and man pages: `aegis completions <bash|zsh|fish>` and `aegis man --dir <dir>` (one page per command) generate them from the command line's definition, the release archives and the flake's `aegis` package ship them in the `share/` layout packagers copy, and `just build-release` checks they are there. The command line is now parsed by `clap` (built from the same flag tables): the commands, flags and exit codes are unchanged, while `--help` and the usage errors are clap's (#113, #171)
+- Detection of newer image tags and digests: `[updates]` in `aegis.toml` takes `policy` (`manual`, `patch`, `minor`, `major`), `range` (semver) and `tag_pattern` (regex), with `[updates.services.<name>]` overrides; the controller reads Docker Hub, GHCR and generic OCI registries anonymously every `AEGIS_UPDATE_CHECK_SECS` (default six hours, `0` off), skips `build:` services and serves the last result at `GET /v1/updates` to operators; see `docs/updates.md` (#24, #172)
 
 ### Fixed
 
