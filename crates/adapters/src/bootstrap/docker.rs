@@ -2,13 +2,17 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use aegis_application::{
-    AuthKey, BootstrapError, BuiltServices, ComposeRunner, DeployRequest, Environment, ExtraFiles,
-    Extras, KEY_VARIABLE, Reason, StackParser, StackRunner, Target,
+    AuthKey, BootstrapError, BuiltServices, ComposeRunner, DeployRequest, Environment, Execute,
+    ExtraFiles, Extras, KEY_VARIABLE, ProcessRequest, Program, Reason, StackParser, StackRunner,
+    Surroundings, Target,
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
 
+use crate::cli;
+use crate::tokio_runtime::TokioRunner;
 use crate::{
     DecryptingCompose, DockerCompose, HostValues, SecretPorts, SerdeStackParser, SopsDecrypt,
     TmpfsStore,
@@ -16,6 +20,9 @@ use crate::{
 
 /// The commit a bootstrap deploy names. No service is built, so no image is tagged with it.
 const NO_BUILD_COMMIT: &str = "0000000";
+
+/// How long listing the services or the containers of a stack may take.
+const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Brings the stacks below `directory` up with `docker compose`, decrypting their secrets with
 /// the host's own age key exactly as the agent will.
@@ -71,7 +78,75 @@ async fn request(
     Ok(DeployRequest::new(target, commit, BuiltServices::default()).with_extras(extras))
 }
 
+impl ComposeStacks {
+    /// Run `docker compose` for `stack` with `arguments` after `-p <project> -f compose.yaml`, and
+    /// return its output, or `None` when it does not succeed.
+    async fn listed(&self, stack: &StackName, arguments: &[&str]) -> Option<String> {
+        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
+        let request = ProcessRequest::new(Program::new(&self.program), surroundings);
+        let project = format!("aegis-{stack}");
+        let directory = self.directory.join("aegis").join(stack.as_str());
+        let request = request
+            .in_directory(directory)
+            .arguments(["compose", "-p", &project, "-f", "compose.yaml"])
+            .arguments(arguments.iter().copied());
+        let output = TokioRunner::default()
+            .execute(&request, LIST_TIMEOUT)
+            .await
+            .ok()?;
+        output
+            .exit()
+            .succeeded()
+            .then(|| String::from_utf8_lossy(output.stdout()).into_owned())
+    }
+}
+
+/// Whether `line` (`service|state|health`) says `service` runs, healthy where it has a check.
+fn row_runs(line: &str, service: &str) -> bool {
+    match line.split('|').collect::<Vec<_>>().as_slice() {
+        [name, "running", health] => *name == service && matches!(*health, "" | "healthy"),
+        _ => false,
+    }
+}
+
+/// The services of a stack, one name per line, and its containers, one `service|state|health`
+/// per line.
+struct Snapshot {
+    services: String,
+    containers: String,
+}
+
+impl Snapshot {
+    /// Whether every service has a running (and, with a health check, healthy) container.
+    fn all_running(&self) -> bool {
+        let wanted: Vec<&str> = self
+            .services
+            .lines()
+            .filter(|name| !name.is_empty())
+            .collect();
+        let runs = |name: &&str| self.containers.lines().any(|line| row_runs(line, name));
+        !wanted.is_empty() && wanted.iter().all(runs)
+    }
+}
+
+impl ComposeStacks {
+    async fn snapshot(&self, stack: &StackName) -> Option<Snapshot> {
+        let services = self.listed(stack, &["config", "--services"]).await?;
+        let format = "{{.Service}}|{{.State}}|{{.Health}}";
+        let containers = self.listed(stack, &["ps", "--format", format]).await?;
+        Some(Snapshot {
+            services,
+            containers,
+        })
+    }
+}
+
 impl StackRunner for ComposeStacks {
+    async fn is_running(&self, stack: &StackName) -> Result<bool, BootstrapError> {
+        let snapshot = self.snapshot(stack).await;
+        Ok(snapshot.is_some_and(|found| found.all_running()))
+    }
+
     async fn start(&self, stack: &StackName, key: Option<&AuthKey>) -> Result<(), BootstrapError> {
         let deploy = request(&self.directory, stack, key).await;
         let deploy = deploy.map_err(BootstrapError::Run)?;
