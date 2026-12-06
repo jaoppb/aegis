@@ -1,6 +1,7 @@
 //! The fail-closed part of the compose parser: every YAML tag and every key the model does not
 //! understand is reported, because Compose would act on what the typed parse silently drops.
 
+use aegis_application::TUN_DEVICE;
 use serde_norway::{Mapping, Value};
 
 /// The compose keys Aegis understands at one place of the document.
@@ -15,7 +16,8 @@ const TOP: &[&str] = &[
 ];
 
 /// Spec service keys that read no host path or file, plus the ones the model reads itself.
-/// `label_file`, `develop`, `provider`, `credential_spec`, `devices` and `volumes_from` are left out on purpose.
+/// `label_file`, `develop`, `provider`, `credential_spec` and `volumes_from` are left out on purpose.
+/// `devices` is allowed, but only for the TUN device (see [`other_devices`]).
 const SERVICE: &[&str] = &[
     "image",
     "build",
@@ -44,6 +46,7 @@ const SERVICE: &[&str] = &[
     "depends_on",
     "deploy",
     "device_cgroup_rules",
+    "devices",
     "dns",
     "dns_opt",
     "dns_search",
@@ -392,5 +395,19 @@ pub fn unsupported_keys(document: &Value) -> Vec<String> {
     RULES
         .iter()
         .flat_map(|rule| rule.unsupported_in(document))
+        .collect()
+}
+
+/// Every `devices` entry of a service that is not exactly the TUN device, as dotted paths.
+///
+/// A raw host device such as `/dev/sda` is host access the mount rules cannot see, so only what
+/// the tailscale sidecar needs is accepted (#70).
+#[must_use]
+pub fn other_devices(document: &Value) -> Vec<String> {
+    let services = select(Member::root(document), &["services", "*", "devices", "*"]);
+    services
+        .iter()
+        .filter(|entry| entry.node.as_str() != Some(TUN_DEVICE))
+        .map(|entry| entry.path.clone())
         .collect()
 }

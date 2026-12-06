@@ -16,6 +16,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Changed
 
+- The tailscale sidecar's privileges are pinned: the generated `expose` override is checked before it is placed and fails the deploy unless only the sidecar has `devices: [/dev/net/tun:/dev/net/tun]` and `cap_add: [NET_ADMIN]` (no other privileged key, no host mount); `aegis bootstrap` renders the same two values (it drops `device_cgroup_rules` and the `/dev/net/tun` bind), and the compose allowlist accepts `devices` only for `/dev/net/tun`; see `docs/exposure.md` (#70, #176)
 - CLI adapters run `docker`, `git`, `sops`, `tailscale` and `age-keygen` through `Process` and `Clock` ports in `application` with one tokio implementation, so timeouts and process outcomes can be tested with fakes; behaviour is unchanged (#63, #169)
 - Error enums in `domain` and `application` derive `thiserror::Error` instead of hand-written `Display` and `Error` impls, with the same messages; errors that wrap another now expose it through `source()` (#62, #166)
 

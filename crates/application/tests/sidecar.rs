@@ -2,7 +2,7 @@
 
 use aegis_application::{
     Exposure, KeyUse, SidecarSpec, is_sidecar_service, is_sidecar_volume, key_variable_of,
-    state_volume_of,
+    sidecar_privileges, state_volume_of,
 };
 use aegis_domain::{
     NodeLabel, PathHandling, Port, Route, RoutePath, Routes, ServiceName, ServiceNames,
@@ -336,4 +336,23 @@ fn caddy_follows_a_restart_of_its_sidecar() {
     let yaml = yaml.compose().as_str();
     let follows = "    depends_on:\n      tailscale-vaultwarden:\n        condition: service_started\n        restart: true\n";
     assert!(yaml.contains(follows), "{yaml}");
+}
+
+#[test]
+fn only_the_sidecar_is_given_the_tun_device_and_net_admin() {
+    let yaml = spec(&web("app")).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    let privileges = sidecar_privileges();
+    assert_eq!(yaml.matches(&privileges).count(), 1, "{yaml}");
+    assert_eq!(yaml.matches("devices:").count(), 1, "{yaml}");
+    assert_eq!(yaml.matches("cap_add:").count(), 1, "{yaml}");
+    assert!(yaml.contains("      - NET_ADMIN\n"), "{yaml}");
+}
+
+#[test]
+fn the_privileges_of_a_sidecar_are_the_tun_device_and_net_admin_and_nothing_else() {
+    assert_eq!(
+        sidecar_privileges(),
+        "    devices:\n      - /dev/net/tun:/dev/net/tun\n    cap_add:\n      - NET_ADMIN"
+    );
 }
