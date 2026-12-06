@@ -20,8 +20,36 @@ impl FsRepo {
         Self { root: root.into() }
     }
 
-    fn resolve(&self, path: &RepoPath) -> PathBuf {
-        self.root.join(path.as_str())
+    /// The path on disk, once no component below the root is a symlink. A missing component is
+    /// a `NotFound` error.
+    fn resolve(&self, path: &RepoPath) -> std::io::Result<PathBuf> {
+        walk_without_symlinks(&self.root, Path::new(path.as_str()))
+    }
+}
+
+fn walk_without_symlinks(root: &Path, relative: &Path) -> std::io::Result<PathBuf> {
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        current.push(component);
+        require_no_symlink(&current)?;
+    }
+    Ok(current)
+}
+
+/// Refuse a symlink at `path`, so a committed link in any component cannot walk the loader out of
+/// the checkout.
+fn require_no_symlink(path: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(path)?.is_symlink() {
+        return Err(std::io::Error::other("a symlink is not followed"));
+    }
+    Ok(())
+}
+
+fn exists(result: std::io::Result<PathBuf>) -> std::io::Result<bool> {
+    match result {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
@@ -72,11 +100,11 @@ fn require_directory(path: &Path) -> std::io::Result<()> {
 
 impl RepoSource for FsRepo {
     fn contains(&self, path: &RepoPath) -> Result<bool, SourceError> {
-        self.resolve(path).try_exists().map_err(failure(path))
+        exists(self.resolve(path)).map_err(failure(path))
     }
 
     fn list_dir(&self, path: &RepoPath) -> Result<Vec<DirEntry>, SourceError> {
-        let dir = self.resolve(path);
+        let dir = self.resolve(path).map_err(failure(path))?;
         require_directory(&dir).map_err(failure(path))?;
         let listing = std::fs::read_dir(dir).map_err(failure(path))?;
         listing
@@ -86,6 +114,7 @@ impl RepoSource for FsRepo {
     }
 
     fn read_file(&self, path: &RepoPath) -> Result<String, SourceError> {
-        read_regular_file(&self.resolve(path)).map_err(failure(path))
+        let file = self.resolve(path).map_err(failure(path))?;
+        read_regular_file(&file).map_err(failure(path))
     }
 }
