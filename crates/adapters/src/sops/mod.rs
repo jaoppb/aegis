@@ -4,7 +4,9 @@ use aegis_application::EncryptionCheck;
 use aegis_domain::RepoPath;
 use serde_norway::Value;
 
-use crate::sops_policy::{Entry, Policy, is_sealed_text};
+mod policy;
+
+use policy::{Entry, Policy, is_sealed_text};
 
 /// A file whose extension says how its SOPS metadata is laid out, and which `--input-type` and
 /// `--output-type` `sops` gets for it.
@@ -123,24 +125,50 @@ fn all_sealed(data: &[Entry<'_>], meta: &[Entry<'_>], prefix: &str) -> bool {
     data.iter().all(|entry| entry.is_sealed(&policy))
 }
 
+/// The section of an INI file an entry sits in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Sops,
+    Data,
+}
+
+/// An INI entry and its section.
+struct Located<'text> {
+    section: Section,
+    entry: Entry<'text>,
+}
+
+/// The entry of `line`, or `None` for a section header, which also moves `current`.
+fn locate<'text>(current: &mut Section, line: &'text str) -> Option<Located<'text>> {
+    let header = line.starts_with('[');
+    *current = match (header, line == "[sops]") {
+        (true, true) => Section::Sops,
+        (true, false) => Section::Data,
+        (false, _) => *current,
+    };
+    (!header).then(|| Located {
+        section: *current,
+        entry: Entry::parse(line),
+    })
+}
+
 /// INI: a `[sops]` section that holds the `mac` and the `version`, and every value of the other
 /// sections an `ENC[...]` value unless the metadata frees its key.
 fn ini(text: &str) -> bool {
-    let mut meta = Vec::new();
-    let mut data = Vec::new();
-    let mut in_sops = false;
-    for line in data_lines(text) {
-        if line.starts_with('[') {
-            in_sops = line == "[sops]";
-            continue;
-        }
-        let entry = Entry::parse(line);
-        if in_sops {
-            meta.push(entry);
-        } else {
-            data.push(entry);
-        }
-    }
+    let located: Vec<Located<'_>> = data_lines(text)
+        .scan(Section::Data, |current, line| Some(locate(current, line)))
+        .flatten()
+        .collect();
+    let meta: Vec<Entry<'_>> = located
+        .iter()
+        .filter(|item| item.section == Section::Sops)
+        .map(|item| item.entry)
+        .collect();
+    let data: Vec<Entry<'_>> = located
+        .iter()
+        .filter(|item| item.section == Section::Data)
+        .map(|item| item.entry)
+        .collect();
     has_all(&meta, ["mac", "version"]) && all_sealed(&data, &meta, "")
 }
 

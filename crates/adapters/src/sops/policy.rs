@@ -7,14 +7,14 @@ const REGEX_SIZE_LIMIT: usize = 1_000_000;
 
 /// A `key = value` line of a dotenv or INI file.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Entry<'text> {
+pub(super) struct Entry<'text> {
     key: &'text str,
     value: &'text str,
 }
 
 impl<'text> Entry<'text> {
     /// A line of `key=value`; a line without `=` is a value with no key, so it is never sealed.
-    pub(crate) fn parse(line: &'text str) -> Self {
+    pub(super) fn parse(line: &'text str) -> Self {
         match line.split_once('=') {
             Some((key, value)) => Self {
                 key: key.trim(),
@@ -27,18 +27,18 @@ impl<'text> Entry<'text> {
         }
     }
 
-    pub(crate) const fn key(&self) -> &'text str {
+    pub(super) const fn key(&self) -> &'text str {
         self.key
     }
 
     /// Whether the value is acceptable under `policy`.
-    pub(crate) fn is_sealed(&self, policy: &Policy) -> bool {
+    pub(super) fn is_sealed(&self, policy: &Policy) -> bool {
         !policy.requires(&[self.key]) || is_sealed_text(self.value)
     }
 }
 
 /// Whether `text` is empty or an `ENC[...]` value.
-pub(crate) fn is_sealed_text(text: &str) -> bool {
+pub(super) fn is_sealed_text(text: &str) -> bool {
     text.is_empty() || (text.starts_with("ENC[") && text.ends_with(']'))
 }
 
@@ -74,6 +74,11 @@ impl Pattern {
     }
 }
 
+fn value_of(entries: &[Entry<'_>], wanted: &str) -> Option<String> {
+    let found = entries.iter().find(|entry| entry.key == wanted);
+    found.map(|entry| entry.value.to_owned())
+}
+
 fn compile(source: &str) -> Option<Regex> {
     RegexBuilder::new(source)
         .size_limit(REGEX_SIZE_LIMIT)
@@ -83,7 +88,7 @@ fn compile(source: &str) -> Option<Regex> {
 
 /// The keys a file leaves in plaintext (`unencrypted_*`) or encrypts alone (`encrypted_*`).
 #[derive(Debug)]
-pub(crate) struct Policy {
+pub(super) struct Policy {
     unencrypted: Pattern,
     encrypted: Pattern,
 }
@@ -91,7 +96,7 @@ pub(crate) struct Policy {
 impl Policy {
     /// The policy a file's metadata describes, read through `lookup`; `None` when a regex in it is
     /// invalid, so the file is refused.
-    pub(crate) fn read(lookup: impl Fn(&str) -> Option<String>) -> Option<Self> {
+    pub(super) fn read(lookup: impl Fn(&str) -> Option<String>) -> Option<Self> {
         Some(Self {
             unencrypted: Pattern::read(&lookup, "unencrypted")?,
             encrypted: Pattern::read(&lookup, "encrypted")?,
@@ -99,21 +104,16 @@ impl Policy {
     }
 
     /// The policy from the metadata `entries`, whose keys are `<prefix><name>`.
-    pub(crate) fn from_entries(entries: &[Entry<'_>], prefix: &str) -> Option<Self> {
-        Self::read(|name| {
-            let wanted = format!("{prefix}{name}");
-            let found = entries.iter().find(|entry| entry.key == wanted);
-            found.map(|entry| entry.value.to_owned())
-        })
+    pub(super) fn from_entries(entries: &[Entry<'_>], prefix: &str) -> Option<Self> {
+        Self::read(|name| value_of(entries, &format!("{prefix}{name}")))
     }
 
     /// Whether the value at the key `path` (outermost key first) must be `ENC[...]`: a key that
     /// matches `unencrypted_*` frees its whole subtree, and `encrypted_*` limits the check to
     /// the subtrees under a key that matches.
-    pub(crate) fn requires(&self, path: &[&str]) -> bool {
-        if path.iter().any(|key| self.unencrypted.matches(key)) {
-            return false;
-        }
-        !self.encrypted.is_set() || path.iter().any(|key| self.encrypted.matches(key))
+    pub(super) fn requires(&self, path: &[&str]) -> bool {
+        let freed = path.iter().any(|key| self.unencrypted.matches(key));
+        let chosen = !self.encrypted.is_set() || path.iter().any(|key| self.encrypted.matches(key));
+        !freed && chosen
     }
 }
