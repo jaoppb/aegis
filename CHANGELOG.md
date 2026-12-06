@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Changed
+
+- Error enums in `domain` and `application` derive `thiserror::Error` instead of hand-written `Display` and `Error` impls, with the same messages; errors that wrap another now expose it through `source()` (#62)
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

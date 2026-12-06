@@ -567,52 +567,42 @@ impl Written {
 }
 
 /// A step of the bootstrap failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BootstrapError {
     /// A value derived for a stack is invalid.
-    Invalid(ValueError),
+    #[error("invalid value: {0}")]
+    Invalid(#[source] ValueError),
     /// The age key could not be read or generated.
+    #[error("age key: {0}")]
     AgeKey(Reason),
     /// The repository could not be cloned or updated.
+    #[error("checkout: {0}")]
     Checkout(Reason),
     /// The checkout belongs to a user other than the one the rendered agent runs as.
+    #[error(
+        "checkout: {1} is owned by {0} but the agent runs as {agent}, so git \
+         would refuse it as dubious ownership; run `chown -R {target} '{1}'` (root \
+         means rootful Docker) or remove it so bootstrap clones it as root",
+        agent = OwnerId::agent(),
+        target = OwnerId::agent().chown_target(),
+    )]
     CheckoutOwner(OwnerId, HostPath),
     /// A stack file could not be written.
+    #[error("writing a stack file: {0}")]
     Write(Reason),
     /// The OAuth credentials could not be encrypted.
+    #[error("encrypting the credentials: {0}")]
     Encrypt(Reason),
     /// The sidecar's state could not be read.
+    #[error("reading the sidecar state: {0}")]
     State(Reason),
     /// Tailscale did not mint a key.
-    Mint(TailnetError),
+    #[error("minting a key: {0}")]
+    Mint(#[source] TailnetError),
     /// Compose could not bring a stack up.
+    #[error("starting a stack: {0}")]
     Run(Reason),
 }
-
-impl fmt::Display for BootstrapError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Invalid(error) => write!(formatter, "invalid value: {error}"),
-            Self::AgeKey(reason) => write!(formatter, "age key: {reason}"),
-            Self::Checkout(reason) => write!(formatter, "checkout: {reason}"),
-            Self::CheckoutOwner(owner, path) => write!(
-                formatter,
-                "checkout: {path} is owned by {owner} but the agent runs as {agent}, so git \
-                 would refuse it as dubious ownership; run `chown -R {target} '{path}'` (root \
-                 means rootful Docker) or remove it so bootstrap clones it as root",
-                agent = OwnerId::agent(),
-                target = OwnerId::agent().chown_target(),
-            ),
-            Self::Write(reason) => write!(formatter, "writing a stack file: {reason}"),
-            Self::Encrypt(reason) => write!(formatter, "encrypting the credentials: {reason}"),
-            Self::State(reason) => write!(formatter, "reading the sidecar state: {reason}"),
-            Self::Mint(error) => write!(formatter, "minting a key: {error}"),
-            Self::Run(reason) => write!(formatter, "starting a stack: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for BootstrapError {}
 
 impl From<ValueError> for BootstrapError {
     fn from(error: ValueError) -> Self {
