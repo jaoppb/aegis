@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aegis_application::{
-    AgeRecipient, BootstrapError, Existing, FileText, HostFiles, HostKey, OwnerId, Reason,
-    RenderedFile, RepoUrl, Written,
+    AgeRecipient, BootstrapError, Execute, Existing, FileText, HostFiles, HostKey, OwnerId,
+    ProcessRequest, Program, Reason, RenderedFile, RepoUrl, Surroundings, Written,
 };
 use aegis_domain::HostPath;
 use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 
 use crate::cli;
+use crate::tokio_runtime::TokioRunner;
 
 /// How long `age-keygen` may take.
 const AGE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -61,23 +61,33 @@ impl Layout {
 
 /// Bootstrap's view of the local machine.
 #[derive(Debug, Clone)]
-pub struct LocalHost {
+pub struct LocalHost<Run = TokioRunner> {
     layout: Layout,
+    runner: Run,
 }
 
 impl LocalHost {
     /// The host laid out as `layout`.
     #[must_use]
-    pub const fn new(layout: Layout) -> Self {
-        Self { layout }
+    pub fn new(layout: Layout) -> Self {
+        Self::with_runner(layout, TokioRunner::default())
     }
 }
 
-fn age_command(arguments: &[&str]) -> Command {
-    let mut command = Command::new("age-keygen");
-    command.args(arguments);
-    cli::inherit_only(&mut command, &AGE_INHERITED);
-    command
+impl<Run> LocalHost<Run> {
+    /// The host laid out as `layout`, running its programs with `runner`.
+    #[must_use]
+    pub const fn with_runner(layout: Layout, runner: Run) -> Self {
+        Self { layout, runner }
+    }
+}
+
+fn age_request(arguments: &[&str]) -> ProcessRequest {
+    let request = ProcessRequest::new(
+        Program::new("age-keygen"),
+        Surroundings::only(&AGE_INHERITED),
+    );
+    request.arguments(arguments.iter().copied())
 }
 
 async fn private_directory(path: &Path) -> Result<(), Reason> {
@@ -98,55 +108,58 @@ async fn exists(path: &Path) -> Result<bool, Reason> {
 }
 
 /// Generate the age key at `path` unless a key is already there.
-async fn generate(path: &Path) -> Result<(), Reason> {
+async fn generate<Run: Execute>(runner: &Run, path: &Path) -> Result<(), Reason> {
     if exists(path).await? {
         return Ok(());
     }
     private_directory(path).await?;
-    let command = age_command(&["-o", &path.to_string_lossy()]);
-    let output = cli::run(command, String::new(), AGE_TIMEOUT).await?;
+    let request = age_request(&["-o", &path.to_string_lossy()]);
+    let output = runner.execute(&request, AGE_TIMEOUT).await?;
     cli::succeeded(&output, "age-keygen")
 }
 
 /// The recipient of the key at `path`, printed by `age-keygen -y`.
-async fn recipient_of(path: &Path) -> Result<AgeRecipient, Reason> {
-    let command = age_command(&["-y", &path.to_string_lossy()]);
-    let output = cli::run(command, String::new(), AGE_TIMEOUT).await?;
+async fn recipient_of<Run: Execute>(runner: &Run, path: &Path) -> Result<AgeRecipient, Reason> {
+    let request = age_request(&["-y", &path.to_string_lossy()]);
+    let output = runner.execute(&request, AGE_TIMEOUT).await?;
     cli::succeeded(&output, "age-keygen")?;
-    let printed = String::from_utf8_lossy(&output.stdout);
+    let printed = String::from_utf8_lossy(output.stdout());
     AgeRecipient::new(printed.trim()).map_err(|failure| Reason::new(&failure))
 }
 
-fn git_command() -> Command {
-    let mut command = Command::new("git");
-    command.args(["-c", "protocol.ext.allow=never"]);
-    cli::inherit_only(&mut command, &cli::GIT_INHERITED);
-    command.env("GIT_TERMINAL_PROMPT", "0");
-    command
+fn git_request() -> ProcessRequest {
+    let request = ProcessRequest::new(Program::new("git"), Surroundings::only(&cli::GIT_INHERITED));
+    request
+        .arguments(["-c", "protocol.ext.allow=never"])
+        .variable("GIT_TERMINAL_PROMPT", "0")
 }
 
-fn clone_command(repo: &RepoUrl, directory: &Path) -> Command {
-    let mut command = git_command();
-    command.args(["clone", "--quiet", "--"]);
-    command.arg(repo.as_str()).arg(directory);
-    command
+fn clone_request(repo: &RepoUrl, directory: &Path) -> ProcessRequest {
+    let request = git_request().arguments(["clone", "--quiet", "--"]);
+    request
+        .argument(repo.as_str())
+        .argument(directory.to_string_lossy())
 }
 
-fn fetch_command(directory: &Path) -> Command {
-    let mut command = git_command();
-    command.arg("-C").arg(directory);
-    command.args(["fetch", "--quiet", "--prune", "origin"]);
-    command
+fn fetch_request(directory: &Path) -> ProcessRequest {
+    let request = git_request()
+        .argument("-C")
+        .argument(directory.to_string_lossy());
+    request.arguments(["fetch", "--quiet", "--prune", "origin"])
 }
 
-async fn checkout(repo: &RepoUrl, directory: &Path) -> Result<(), Reason> {
+async fn checkout<Run: Execute>(
+    runner: &Run,
+    repo: &RepoUrl,
+    directory: &Path,
+) -> Result<(), Reason> {
     let cloned = exists(&directory.join(".git")).await?;
-    let command = if cloned {
-        fetch_command(directory)
+    let request = if cloned {
+        fetch_request(directory)
     } else {
-        clone_command(repo, directory)
+        clone_request(repo, directory)
     };
-    let output = cli::run(command, String::new(), GIT_TIMEOUT).await?;
+    let output = runner.execute(&request, GIT_TIMEOUT).await?;
     cli::succeeded(&output, "git")
 }
 
@@ -196,11 +209,15 @@ async fn store(path: &Path, text: &FileText, existing: Existing) -> Result<Writt
     }
 }
 
-impl HostFiles for LocalHost {
+impl<Run: Execute> HostFiles for LocalHost<Run> {
     async fn ensure_age_key(&self) -> Result<HostKey, BootstrapError> {
         let path = &self.layout.key;
-        generate(path).await.map_err(BootstrapError::AgeKey)?;
-        let recipient = recipient_of(path).await.map_err(BootstrapError::AgeKey)?;
+        generate(&self.runner, path)
+            .await
+            .map_err(BootstrapError::AgeKey)?;
+        let recipient = recipient_of(&self.runner, path)
+            .await
+            .map_err(BootstrapError::AgeKey)?;
         let location = HostPath::new(path.to_string_lossy())?;
         Ok(HostKey::new(recipient, location))
     }
@@ -211,7 +228,7 @@ impl HostFiles for LocalHost {
     }
 
     async fn ensure_checkout(&self, repo: &RepoUrl) -> Result<(), BootstrapError> {
-        let done = checkout(repo, &self.layout.checkout).await;
+        let done = checkout(&self.runner, repo, &self.layout.checkout).await;
         done.map_err(BootstrapError::Checkout)
     }
 

@@ -326,9 +326,11 @@ impl SidecarSpec {
       TS_USERSPACE: \"false\"
 {}{key_line}    volumes:
       - {state}:{STATE_DIRECTORY}
-{}{TUN_ACCESS}",
+{}{}
+",
             socket.environment(),
             socket.volume(node),
+            sidecar_privileges(),
         )
     }
 }
@@ -434,15 +436,22 @@ impl Socket {
     }
 }
 
-/// The sidecar runs kernel networking (`TS_USERSPACE: "false"`), so it needs the TUN device and
-/// `NET_ADMIN`, and the services that join it get a `tailscale0` interface to bind on. The
-/// override is generated from typed values and is not checked by the compose allowlist, which
-/// excludes `devices`; revisiting both is #70.
-const TUN_ACCESS: &str = "    devices:
-      - /dev/net/tun:/dev/net/tun
-    cap_add:
-      - net_admin
-";
+/// The device the sidecar is given: the TUN device its kernel networking (`TS_USERSPACE: "false"`)
+/// runs on, so the services that join it get a `tailscale0` interface to bind on.
+pub const TUN_DEVICE: &str = "/dev/net/tun:/dev/net/tun";
+
+/// The one capability the sidecar is given, to configure that interface.
+pub const SIDECAR_CAPABILITY: &str = "NET_ADMIN";
+
+/// The privileges of a tailscale sidecar, as the `devices` and `cap_add` keys of its service.
+///
+/// They are indented for a service of a compose file, with no trailing newline. Every sidecar
+/// Aegis renders takes them from here, and the adapter that deploys the override accepts nothing
+/// wider (#70).
+#[must_use]
+pub fn sidecar_privileges() -> String {
+    format!("    devices:\n      - {TUN_DEVICE}\n    cap_add:\n      - {SIDECAR_CAPABILITY}")
+}
 
 fn caddy_service(node: &NodeLabel) -> String {
     let service = caddy_service_of(node);

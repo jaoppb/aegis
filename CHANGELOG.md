@@ -9,14 +9,19 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 ### Added
 
 - `cargo binstall --git https://github.com/jaoppb/aegis aegis` (also `aegis-controller` and `aegis-agent`) downloads the release musl archive for amd64 or arm64 instead of compiling, through `[package.metadata.binstall]` in the three binary crates (#117, #177)
+- Host-specific paths and ids for rootless Docker stacks: a stack writes `${AEGIS_HOST_UID}`, `${AEGIS_HOST_GID}`, `${AEGIS_HOST_HOME}`, `${AEGIS_HOST_DOCKER_SOCKET}` and `${AEGIS_HOST_RUNTIME_DIR}` instead of a hard-coded uid or home. The agent takes them from its environment and passes them to Compose, a mount source that starts with one is a host path that is checked and purged like any other, and `aegis validate` and `aegis diff` resolve them to stand-ins or to `--host-value NAME=VALUE` (#92, #186)
 - Shell completions and man pages: `aegis completions <bash|zsh|fish>` and `aegis man --dir <dir>` (one page per command) generate them from the command line's definition, the release archives and the flake's `aegis` package ship them in the `share/` layout packagers copy, and `just build-release` checks they are there. The command line is now parsed by `clap` (built from the same flag tables): the commands, flags and exit codes are unchanged, while `--help` and the usage errors are clap's (#113, #171)
+- Detection of newer image tags and digests: `[updates]` in `aegis.toml` takes `policy` (`manual`, `patch`, `minor`, `major`), `range` (semver) and `tag_pattern` (regex), with `[updates.services.<name>]` overrides; the controller reads Docker Hub, GHCR and generic OCI registries anonymously every `AEGIS_UPDATE_CHECK_SECS` (default six hours, `0` off), skips `build:` services and serves the last result at `GET /v1/updates` to operators and to `aegis updates`; see `docs/updates.md` (#24, #187)
 
 ### Fixed
 
 - The repository loader no longer follows a symlink in any path component, so a committed symlinked directory cannot point existence checks or SOPS reads outside the checkout; `contains`, `list_dir` and `read_file` fail on a symlink anywhere below the root (#60, #167)
+- SOPS format check: a plaintext value added to an otherwise sealed dotenv, YAML, JSON or INI file is now rejected, as every entry must be `ENC[...]` unless the file's `unencrypted_*` or `encrypted_*` metadata frees its key (#59, #168)
 
 ### Changed
 
+- The tailscale sidecar's privileges are pinned: the generated `expose` override is checked before it is placed and fails the deploy unless only the sidecar has `devices: [/dev/net/tun:/dev/net/tun]` and `cap_add: [NET_ADMIN]` (no other privileged key, no host mount); `aegis bootstrap` renders the same two values (it drops `device_cgroup_rules` and the `/dev/net/tun` bind), and the compose allowlist accepts `devices` only for `/dev/net/tun`; see `docs/exposure.md` (#70, #176)
+- CLI adapters run `docker`, `git`, `sops`, `tailscale` and `age-keygen` through `Process` and `Clock` ports in `application` with one tokio implementation, so timeouts and process outcomes can be tested with fakes; behaviour is unchanged (#63, #169)
 - Error enums in `domain` and `application` derive `thiserror::Error` instead of hand-written `Display` and `Error` impls, with the same messages; errors that wrap another now expose it through `source()` (#62, #166)
 
 ## [0.1.0] - 2026-11-30

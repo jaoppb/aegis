@@ -1,14 +1,16 @@
 //! The `git` CLI adapter of the [`Checkout`] port. The controller's git polling reuses it.
 
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::time::Duration;
 
-use aegis_application::{Checkout, GitError, Reason, Upstream};
+use aegis_application::{
+    Checkout, Execute, GitError, ProcessOutput, ProcessRequest, Program, Reason, Surroundings,
+    Upstream,
+};
 use aegis_domain::CommitSha;
-use tokio::process::Command;
 
 use crate::cli;
+use crate::tokio_runtime::TokioRunner;
 
 /// The transports git may use, so a URL cannot start another `git-remote-*` helper.
 const ALLOWED_PROTOCOLS: &str = "https:ssh:file";
@@ -25,9 +27,10 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Neither the command lines, the environment nor git's output are kept in errors or logs: a
 /// remote URL may carry credentials.
 #[derive(Debug, Clone)]
-pub struct GitCheckout {
+pub struct GitCheckout<Run = TokioRunner> {
     program: String,
     directory: PathBuf,
+    runner: Run,
 }
 
 /// The remote branch a controller follows.
@@ -124,27 +127,48 @@ impl GitCheckout {
 
     /// The working tree in `directory`, driven by the `program` executable.
     #[must_use]
-    pub fn with_program<Program: Into<String>, Directory: Into<PathBuf>>(
-        program: Program,
+    pub fn with_program<Name: Into<String>, Directory: Into<PathBuf>>(
+        program: Name,
         directory: Directory,
+    ) -> Self {
+        Self::with_runner(program, directory, TokioRunner::default())
+    }
+}
+
+impl<Run> GitCheckout<Run> {
+    /// The working tree in `directory`, driven by the `program` executable, run by `runner`.
+    #[must_use]
+    pub fn with_runner<Name: Into<String>, Directory: Into<PathBuf>>(
+        program: Name,
+        directory: Directory,
+        runner: Run,
     ) -> Self {
         Self {
             program: program.into(),
             directory: directory.into(),
+            runner,
         }
     }
+}
 
-    fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::new(&self.program);
-        command.arg("-C").arg(&self.directory).args(arguments);
-        cli::inherit_only(&mut command, &cli::GIT_INHERITED);
-        command.env("GIT_TERMINAL_PROMPT", "0");
-        command.env("GIT_ALLOW_PROTOCOL", ALLOWED_PROTOCOLS);
-        command
+impl<Run: Execute> GitCheckout<Run> {
+    fn request(&self, arguments: &[&str]) -> ProcessRequest {
+        let surroundings = Surroundings::only(&cli::GIT_INHERITED);
+        let request = ProcessRequest::new(Program::new(&self.program), surroundings);
+        let request = request
+            .argument("-C")
+            .argument(self.directory.to_string_lossy())
+            .arguments(arguments.iter().copied());
+        request
+            .variable("GIT_TERMINAL_PROMPT", "0")
+            .variable("GIT_ALLOW_PROTOCOL", ALLOWED_PROTOCOLS)
     }
 
     async fn step(&self, arguments: &[&str]) -> Result<(), GitError> {
-        let output = cli::run(self.command(arguments), String::new(), GIT_TIMEOUT).await;
+        let output = self
+            .runner
+            .execute(&self.request(arguments), GIT_TIMEOUT)
+            .await;
         output
             .and_then(|finished| cli::succeeded(&finished, "git"))
             .map_err(GitError::new)
@@ -152,16 +176,19 @@ impl GitCheckout {
 }
 
 /// The output of a command that succeeded.
-fn stdout_of(output: &Output) -> Result<String, Reason> {
+fn stdout_of(output: &ProcessOutput) -> Result<String, Reason> {
     cli::succeeded(output, "git")?;
-    String::from_utf8(output.stdout.clone())
+    String::from_utf8(output.stdout().to_vec())
         .map(|text| text.trim().to_owned())
         .map_err(|_| Reason::new(&"git printed invalid UTF-8"))
 }
 
-impl GitCheckout {
+impl<Run: Execute> GitCheckout<Run> {
     async fn capture(&self, arguments: &[&str]) -> Result<String, GitError> {
-        let output = cli::run(self.command(arguments), String::new(), GIT_TIMEOUT).await;
+        let output = self
+            .runner
+            .execute(&self.request(arguments), GIT_TIMEOUT)
+            .await;
         output
             .and_then(|finished| stdout_of(&finished))
             .map_err(GitError::new)
@@ -234,7 +261,7 @@ fn forgive_missing(error: std::io::Error) -> std::io::Result<()> {
     Err(error)
 }
 
-impl Checkout for GitCheckout {
+impl<Run: Execute> Checkout for GitCheckout<Run> {
     async fn sync(&self, commit: &CommitSha) -> Result<(), GitError> {
         self.step(&["fetch", "--quiet", "--prune", "origin"])
             .await?;
@@ -244,8 +271,8 @@ impl Checkout for GitCheckout {
 
 /// A working tree that follows the newest commit of a remote branch.
 #[derive(Debug, Clone)]
-pub struct GitFollower {
-    checkout: GitCheckout,
+pub struct GitFollower<Run = TokioRunner> {
+    checkout: GitCheckout<Run>,
     remote: Remote,
 }
 
@@ -253,14 +280,26 @@ impl GitFollower {
     /// The working tree in `directory`, following `remote`.
     #[must_use]
     pub fn new<Directory: Into<PathBuf>>(directory: Directory, remote: Remote) -> Self {
+        Self::with_runner(directory, remote, TokioRunner::default())
+    }
+}
+
+impl<Run> GitFollower<Run> {
+    /// The working tree in `directory`, following `remote`, with git run by `runner`.
+    #[must_use]
+    pub fn with_runner<Directory: Into<PathBuf>>(
+        directory: Directory,
+        remote: Remote,
+        runner: Run,
+    ) -> Self {
         Self {
-            checkout: GitCheckout::new(directory),
+            checkout: GitCheckout::with_runner("git", directory, runner),
             remote,
         }
     }
 }
 
-impl Upstream for GitFollower {
+impl<Run: Execute> Upstream for GitFollower<Run> {
     async fn advance(&self) -> Result<CommitSha, GitError> {
         let git = &self.checkout;
         git.prepare().await?;

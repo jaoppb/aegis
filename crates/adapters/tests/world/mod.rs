@@ -55,7 +55,7 @@ pub async fn loaded_hub(name: &str, files: &[(&str, &str)], limits: MintLimits) 
     let root = origin_with(name, files).await;
     let work = root.join("work");
     let remote = Remote::new(root.join("origin").to_str().unwrap(), "trunk").unwrap();
-    let repository = Repository::new(FsRepo::new(&work), SerdeStackParser, SopsCheck);
+    let repository = Repository::new(FsRepo::new(&work), SerdeStackParser::offline(), SopsCheck);
     let poller = Poller::new(GitFollower::new(&work, remote), repository);
     let nowhere = |name: &str| {
         let host = HostName::new(name).unwrap();

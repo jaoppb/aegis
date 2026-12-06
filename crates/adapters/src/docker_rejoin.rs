@@ -8,11 +8,13 @@
 
 use std::time::Duration;
 
-use aegis_application::{Reason, Rejoin, tailscale_service_of};
+use aegis_application::{
+    Execute, ProcessRequest, Program, Reason, Rejoin, Surroundings, tailscale_service_of,
+};
 use aegis_domain::{NodeLabel, ProjectName};
-use tokio::process::Command;
 
 use crate::cli;
+use crate::tokio_runtime::TokioRunner;
 
 /// How long one `docker` call may take.
 const DOCKER_TIMEOUT: Duration = Duration::from_mins(2);
@@ -23,8 +25,9 @@ const FORMAT: &str = "{{.Id}}|{{index .Config.Labels \"com.docker.compose.servic
 /// Restarts the containers that joined a stale namespace of a sidecar, with the local Docker
 /// daemon, rootless or rootful: the socket comes from the inherited `DOCKER_HOST`.
 #[derive(Debug, Clone)]
-pub struct DockerRejoin {
+pub struct DockerRejoin<Run = TokioRunner> {
     program: String,
+    runner: Run,
 }
 
 impl Default for DockerRejoin {
@@ -36,19 +39,30 @@ impl Default for DockerRejoin {
 impl DockerRejoin {
     /// A rejoin that runs the `program` executable.
     #[must_use]
-    pub fn with_program<Program: Into<String>>(program: Program) -> Self {
+    pub fn with_program<Name: Into<String>>(program: Name) -> Self {
+        Self::with_runner(program, TokioRunner::default())
+    }
+}
+
+impl<Run> DockerRejoin<Run> {
+    /// A rejoin that runs the `program` executable with `runner`.
+    #[must_use]
+    pub fn with_runner<Name: Into<String>>(program: Name, runner: Run) -> Self {
         Self {
             program: program.into(),
+            runner,
         }
     }
+}
 
+impl<Run: Execute> DockerRejoin<Run> {
     async fn docker(&self, arguments: &[&str]) -> Result<String, Reason> {
-        let mut command = Command::new(&self.program);
-        cli::inherit_only(&mut command, &cli::COMPOSE_INHERITED);
-        command.args(arguments);
-        let output = cli::run(command, String::new(), DOCKER_TIMEOUT).await?;
+        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
+        let request = ProcessRequest::new(Program::new(&self.program), surroundings);
+        let request = request.arguments(arguments.iter().copied());
+        let output = self.runner.execute(&request, DOCKER_TIMEOUT).await?;
         cli::succeeded(&output, "docker")?;
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        Ok(String::from_utf8_lossy(output.stdout()).into_owned())
     }
 
     async fn members(&self, project: &ProjectName) -> Result<Vec<Member>, Reason> {
@@ -75,7 +89,7 @@ impl DockerRejoin {
     }
 }
 
-impl Rejoin for DockerRejoin {
+impl<Run: Execute> Rejoin for DockerRejoin<Run> {
     async fn rejoin(&self, project: &ProjectName, node: &NodeLabel) -> Result<(), Reason> {
         let members = self.members(project).await?;
         let stale = stale_identifiers(&members, &tailscale_service_of(node));

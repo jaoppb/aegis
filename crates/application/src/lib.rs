@@ -3,8 +3,10 @@
 
 pub mod access;
 pub mod bootstrap;
+pub mod clock;
 pub mod deploy;
 pub mod enroll;
+pub mod execute;
 pub mod fleet;
 pub mod link;
 pub mod loader;
@@ -14,6 +16,7 @@ pub mod owner;
 pub mod parse;
 pub mod placement;
 pub mod poll;
+pub mod process;
 pub mod purge;
 pub mod reconcile;
 pub mod rejoin;
@@ -23,6 +26,7 @@ pub mod secrets;
 pub mod sidecar;
 pub mod source;
 pub mod tailnet;
+pub mod updates;
 pub mod validate;
 
 pub use access::{AccessError, Admit, Authorizer, Caller, PeerAddress, WhoIs, WhoIsError};
@@ -32,6 +36,7 @@ pub use bootstrap::{
     FileText, HostFiles, HostKey, HostSide, ImageTag, Joined, NodeKeys, Outcomes, RenderedFile,
     RepoUrl, SecretEncryptor, Sources, StackOutcome, StackRunner, Written,
 };
+pub use clock::{Clock, Elapsed};
 pub use deploy::{
     BuiltServices, Checkout, ComposeError, ComposeRunner, DeployRequest, Environment, ExtraFiles,
     Extras, GitError, Target, Upstream,
@@ -39,6 +44,7 @@ pub use deploy::{
 pub use enroll::{
     Enroller, EnrollmentRequest, Grant, SidecarEnroller, SidecarIdentity, StateProbe, TailnetNames,
 };
+pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order};
 pub use link::{LinkWatch, Presence, TailnetLink};
 pub use loader::load_desired_state;
@@ -48,6 +54,7 @@ pub use owner::OwnerId;
 pub use parse::{ParseError, StackParser};
 pub use placement::{Misplaced, check_enrollment, knows_stack, node_count, purges_node};
 pub use poll::Poller;
+pub use process::{Exit, Process, ProcessOutput, ProcessRequest, Program, Surroundings};
 pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};
 pub use reconcile::{Reconcile, ReconcileError, ReconcilePorts, Reconciler, Repository};
 pub use rejoin::Rejoin;
@@ -55,12 +62,14 @@ pub use removal::{NodeDeleter, Projects, Purger, Refusal, SafePath, Teardown};
 pub use secrets::{DecryptError, SecretDecryptor, SecretStore, Slot, StoreError};
 pub use sidecar::{
     Caddyfile, Exposure, KEY_VARIABLE, KeyUse, OverrideYaml, PINNED_IMAGES, RenderedSidecar,
-    STATE_DIRECTORY, STATE_FILE, STATE_VOLUME, SidecarSpec, TAILSCALE_IMAGE, TaggedNode,
-    is_sidecar_service, is_sidecar_volume, key_variable_of, state_volume_of, tailscale_service_of,
+    SIDECAR_CAPABILITY, STATE_DIRECTORY, STATE_FILE, STATE_VOLUME, SidecarSpec, TAILSCALE_IMAGE,
+    TUN_DEVICE, TaggedNode, is_sidecar_service, is_sidecar_volume, key_variable_of,
+    sidecar_privileges, state_volume_of, tailscale_service_of,
 };
 pub use source::{DirEntry, EntryKind, EntryName, Reason, RepoSource, SourceError};
 pub use tailnet::{
     AuthKey, DeviceId, DeviceRef, EnrollError, Enrolled, Enrollment, KeyMinter, NodeRemover,
     StateVolume, TagError, TailnetError,
 };
+pub use updates::{Finding, Findings, Registry, RegistryError, Site, UpdateScan, Verdict};
 pub use validate::{EncryptionCheck, validate_desired_state};

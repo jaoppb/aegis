@@ -54,3 +54,134 @@ fn partial_metadata_is_not_enough() {
     assert!(!encrypted("s.ini", "[sops]\nversion = 3\n"));
     assert!(!encrypted("s.ini", "[sops]\nmachine = m\nversion = 3\n"));
 }
+
+const DOTENV_TAIL: &str = "sops_mac=ENC[m]\nsops_version=3.9.0\n";
+
+#[test]
+fn a_plaintext_dotenv_value_in_a_sealed_file_is_not_encrypted() {
+    assert!(encrypted(".env", &format!("A=ENC[x]\n{DOTENV_TAIL}")));
+    assert!(!encrypted(
+        ".env",
+        &format!("A=ENC[x]\nB=hunter2\n{DOTENV_TAIL}")
+    ));
+    assert!(!encrypted(
+        ".env",
+        &format!("A=ENC[x]\nnot a pair\n{DOTENV_TAIL}")
+    ));
+}
+
+#[test]
+fn dotenv_comments_and_blank_lines_may_stay_plain() {
+    let text = format!("# a note\n\nA=ENC[x]\n{DOTENV_TAIL}");
+    assert!(encrypted(".env", &text));
+}
+
+#[test]
+fn a_dotenv_suffix_exempts_the_keys_it_ends() {
+    let tail = format!("sops_unencrypted_suffix=_plain\n{DOTENV_TAIL}");
+    assert!(encrypted(
+        ".env",
+        &format!("A=ENC[x]\nB_plain=open\n{tail}")
+    ));
+    assert!(!encrypted(".env", &format!("A=ENC[x]\nB=open\n{tail}")));
+}
+
+#[test]
+fn a_dotenv_regex_exempts_the_keys_it_matches() {
+    let tail = format!("sops_unencrypted_regex=^PUBLIC_\n{DOTENV_TAIL}");
+    assert!(encrypted(
+        ".env",
+        &format!("PUBLIC_URL=open\nA=ENC[x]\n{tail}")
+    ));
+    assert!(!encrypted(".env", &format!("URL=open\nA=ENC[x]\n{tail}")));
+}
+
+#[test]
+fn an_encrypted_suffix_limits_the_check_to_the_keys_it_ends() {
+    let tail = format!("sops_encrypted_suffix=_secret\n{DOTENV_TAIL}");
+    assert!(encrypted(
+        ".env",
+        &format!("A_secret=ENC[x]\nB=open\n{tail}")
+    ));
+    assert!(!encrypted(".env", &format!("A_secret=open\n{tail}")));
+}
+
+#[test]
+fn an_invalid_regex_in_the_metadata_fails_closed() {
+    let tail = format!("sops_unencrypted_regex=(\n{DOTENV_TAIL}");
+    assert!(!encrypted(".env", &format!("A=ENC[x]\n{tail}")));
+}
+
+#[test]
+fn a_plaintext_yaml_leaf_in_a_sealed_file_is_not_encrypted() {
+    let sops = "sops:\n  mac: m\n  version: 3\n";
+    assert!(!encrypted(
+        "s.yaml",
+        &format!("a: ENC[x]\nb: plain\n{sops}")
+    ));
+    assert!(!encrypted(
+        "s.yaml",
+        &format!("a:\n  - ENC[x]\n  - 7\n{sops}")
+    ));
+    assert!(!encrypted(
+        "s.yaml",
+        &format!("a:\n  b:\n    c: true\n{sops}")
+    ));
+    assert!(encrypted(
+        "s.yaml",
+        &format!("a:\n  b:\n    - ENC[x]\n    - ENC[y]\n{sops}")
+    ));
+    assert!(encrypted(
+        "s.yaml",
+        &format!("a: ENC[x]\nempty: ''\nnone: {{}}\n{sops}")
+    ));
+}
+
+#[test]
+fn yaml_exemptions_come_from_the_sops_mapping() {
+    let suffix = "sops:\n  mac: m\n  version: 3\n  unencrypted_suffix: _plain\n";
+    assert!(encrypted(
+        "s.yaml",
+        &format!("a_plain: open\nb: ENC[x]\n{suffix}")
+    ));
+    assert!(encrypted(
+        "s.yaml",
+        &format!("a_plain:\n  deep: open\n{suffix}")
+    ));
+    assert!(!encrypted("s.yaml", &format!("a: open\n{suffix}")));
+    let regex = "sops:\n  mac: m\n  version: 3\n  unencrypted_regex: '^pub'\n";
+    assert!(encrypted("s.yaml", &format!("public: open\n{regex}")));
+    assert!(!encrypted("s.yaml", &format!("private: open\n{regex}")));
+    let only = "sops:\n  mac: m\n  version: 3\n  encrypted_regex: '^sec'\n";
+    assert!(encrypted(
+        "s.yaml",
+        &format!("secret: ENC[x]\nother: open\n{only}")
+    ));
+    assert!(!encrypted("s.yaml", &format!("secret: open\n{only}")));
+}
+
+#[test]
+fn a_plaintext_json_leaf_in_a_sealed_file_is_not_encrypted() {
+    let sealed = r#"{"a": "ENC[x]", "sops": {"mac": "m", "version": "3"}}"#;
+    let plain = r#"{"a": "ENC[x]", "b": "open", "sops": {"mac": "m", "version": "3"}}"#;
+    assert!(encrypted("s.json", sealed));
+    assert!(!encrypted("s.json", plain));
+}
+
+#[test]
+fn a_plaintext_ini_value_in_a_sealed_file_is_not_encrypted() {
+    let sops = "[sops]\nmac = m\nversion = 3\n";
+    assert!(encrypted(
+        "s.ini",
+        &format!("; note\n[a]\nk = ENC[x]\n{sops}")
+    ));
+    assert!(!encrypted(
+        "s.ini",
+        &format!("[a]\nk = ENC[x]\nj = open\n{sops}")
+    ));
+    let exempt = "[sops]\nmac = m\nversion = 3\nunencrypted_suffix = _plain\n";
+    assert!(encrypted(
+        "s.ini",
+        &format!("[a]\nj_plain = open\n{exempt}")
+    ));
+}

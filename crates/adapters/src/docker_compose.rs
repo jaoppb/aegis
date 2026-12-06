@@ -4,16 +4,17 @@
 //! `compose.override.yaml` or reads `compose.yml` or `docker-compose.yml` from the stack directory.
 
 use std::path::PathBuf;
-use std::process::Output;
 use std::time::Duration;
 
 use aegis_application::{
-    ComposeError, ComposeRunner, DeployRequest, Environment, Reason, Teardown,
+    ComposeError, ComposeRunner, DeployRequest, Environment, Execute, ProcessOutput,
+    ProcessRequest, Program, Reason, Surroundings, Teardown,
 };
 use aegis_domain::ProjectName;
-use tokio::process::Command;
 
 use crate::cli;
+use crate::host_values::HostValues;
+use crate::tokio_runtime::TokioRunner;
 
 /// How long one deploy may take; builds are slow.
 const COMPOSE_TIMEOUT: Duration = Duration::from_mins(30);
@@ -24,9 +25,11 @@ const COMPOSE_FILE: &str = "compose.yaml";
 /// Runs `docker compose` against the local Docker daemon, rootless or rootful: the socket comes
 /// from the inherited `DOCKER_HOST`.
 #[derive(Debug, Clone)]
-pub struct DockerCompose {
+pub struct DockerCompose<Run = TokioRunner> {
     program: String,
     checkout: PathBuf,
+    runner: Run,
+    values: HostValues,
 }
 
 impl DockerCompose {
@@ -38,24 +41,48 @@ impl DockerCompose {
 
     /// Deploy stacks of the checkout at `checkout` with the `program` executable.
     #[must_use]
-    pub fn with_program<Program: Into<String>, Checkout: Into<PathBuf>>(
-        program: Program,
-        checkout: Checkout,
+    pub fn with_program<Name: Into<String>, Directory: Into<PathBuf>>(
+        program: Name,
+        checkout: Directory,
+    ) -> Self {
+        Self::with_runner(program, checkout, TokioRunner::default())
+    }
+}
+
+impl<Run> DockerCompose<Run> {
+    /// Deploy stacks of the checkout at `checkout` with the `program` executable, run by
+    /// `runner`.
+    #[must_use]
+    pub fn with_runner<Name: Into<String>, Directory: Into<PathBuf>>(
+        program: Name,
+        checkout: Directory,
+        runner: Run,
     ) -> Self {
         Self {
             program: program.into(),
             checkout: checkout.into(),
+            runner,
+            values: HostValues::none(),
         }
     }
 
-    fn command(&self, request: &DeployRequest) -> Command {
+    /// Hand the host `values` to every `docker compose` run, as the `AEGIS_HOST_*` variables a
+    /// stack interpolates.
+    #[must_use]
+    pub fn with_host_values(mut self, values: HostValues) -> Self {
+        self.values = values;
+        self
+    }
+
+    fn request(&self, request: &DeployRequest) -> ProcessRequest {
         let directory = self.checkout.join(request.target().directory().as_str());
-        let mut command = Command::new(&self.program);
-        command.current_dir(directory);
-        cli::inherit_only(&mut command, &cli::COMPOSE_INHERITED);
-        command.envs(request.extras().environment().variables());
-        command.args(arguments(request));
-        command
+        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
+        let process = ProcessRequest::new(Program::new(&self.program), surroundings);
+        let process = with_host_values(process, &self.values);
+        with_variables(process, request.extras().environment())
+            .in_directory(directory)
+            .arguments(arguments(request))
+            .input(build_tags(request))
     }
 }
 
@@ -94,6 +121,24 @@ fn build_tags(request: &DeployRequest) -> String {
     format!("services:\n{}", entries.collect::<String>())
 }
 
+/// `process` with every injected variable set.
+fn with_variables(process: ProcessRequest, environment: &Environment) -> ProcessRequest {
+    let variables = environment.variables().iter();
+    variables.fold(process, |process, (name, value)| {
+        process.variable(name, value)
+    })
+}
+
+/// `process` with every host variable set.
+fn with_host_values(process: ProcessRequest, values: &HostValues) -> ProcessRequest {
+    values
+        .variables()
+        .iter()
+        .fold(process, |process, (name, value)| {
+            process.variable(name, value)
+        })
+}
+
 /// Redact every injected value from `text`.
 fn redact(text: &str, environment: &Environment) -> String {
     let values = environment.variables().values();
@@ -101,50 +146,51 @@ fn redact(text: &str, environment: &Environment) -> String {
     secret.fold(text.to_owned(), |clean, value| clean.replace(value, "***"))
 }
 
-fn failure(output: &Output, environment: &Environment) -> Reason {
-    let stderr = String::from_utf8_lossy(&output.stderr);
+fn failure(output: &ProcessOutput, environment: &Environment) -> Reason {
+    let stderr = String::from_utf8_lossy(output.stderr());
     let message = redact(&stderr, environment);
     Reason::new(&format!(
         "docker exited with {}: {}",
-        output.status,
+        output.exit(),
         message.trim()
     ))
 }
 
-async fn run(command: Command, stdin: String, request: &DeployRequest) -> Result<(), Reason> {
-    let output = cli::run(command, stdin, COMPOSE_TIMEOUT).await?;
-    if output.status.success() {
-        return Ok(());
+impl<Run: Execute> DockerCompose<Run> {
+    async fn run(&self, request: &DeployRequest) -> Result<(), Reason> {
+        let process = self.request(request);
+        let output = self.runner.execute(&process, COMPOSE_TIMEOUT).await?;
+        let failed = || failure(&output, request.extras().environment());
+        output.exit().succeeded().then_some(()).ok_or_else(failed)
     }
-    Err(failure(&output, request.extras().environment()))
 }
 
-impl ComposeRunner for DockerCompose {
+impl<Run: Execute> ComposeRunner for DockerCompose<Run> {
     async fn converge(&self, request: &DeployRequest) -> Result<(), ComposeError> {
-        let command = self.command(request);
-        let input = build_tags(request);
-        run(command, input, request)
-            .await
-            .map_err(ComposeError::new)
+        self.run(request).await.map_err(ComposeError::new)
     }
 }
 
 /// How long a `down` may take.
 const DOWN_TIMEOUT: Duration = Duration::from_mins(5);
 
-impl Teardown for DockerCompose {
+impl<Run: Execute> Teardown for DockerCompose<Run> {
     async fn down(&self, project: &ProjectName) -> Result<(), Reason> {
-        let mut command = Command::new(&self.program);
-        command.current_dir(&self.checkout);
-        cli::inherit_only(&mut command, &cli::COMPOSE_INHERITED);
-        command.args(["compose", "-p", project.as_str(), "down"]);
-        let output = cli::run(command, String::new(), DOWN_TIMEOUT).await?;
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
+        let request = ProcessRequest::new(Program::new(&self.program), surroundings);
+        let request = request.in_directory(&self.checkout).arguments([
+            "compose",
+            "-p",
+            project.as_str(),
+            "down",
+        ]);
+        let output = self.runner.execute(&request, DOWN_TIMEOUT).await?;
+        let stderr = String::from_utf8_lossy(output.stderr());
         let failed = Reason::new(&format!(
             "docker exited with {}: {}",
-            output.status,
+            output.exit(),
             stderr.trim()
         ));
-        output.status.success().then_some(()).ok_or(failed)
+        output.exit().succeeded().then_some(()).ok_or(failed)
     }
 }

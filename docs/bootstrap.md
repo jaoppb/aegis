@@ -86,6 +86,7 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
    `--stacks`: a Tailscale sidecar with the `tailscale-state` volume bootstrap probes (the stacks of `hosts/` use `tailscale-state-<hostname>` per node), and the Aegis container sharing its network.
 4. Mints a single-use, pre-authorized, tagged key for each sidecar whose state volume is empty, and runs
    `docker compose up -d` for each stack. The controller starts first so the agent can report to it.
+   The rendered agent takes `AEGIS_HOST_UID`, `AEGIS_HOST_GID`, `AEGIS_HOST_HOME`, `AEGIS_HOST_DOCKER_SOCKET` and `AEGIS_HOST_RUNTIME_DIR` from the environment of Compose (`${AEGIS_HOST_HOME:-}` and the like), which is how stacks name host-specific paths ([agent.md](agent.md#host-specific-paths-and-ids)). Bootstrap sets them for its `docker compose up` from its own environment, defaulting the uid and gid to those of the user running `aegis bootstrap` and `AEGIS_HOST_HOME` to its `HOME`. Set `AEGIS_HOST_DOCKER_SOCKET` (and `AEGIS_HOST_RUNTIME_DIR`) when you run a rootless daemon. The agent then keeps passing them to every stack it deploys, so a later `aegis/agent` redeploy sees the same values.
 5. Sets `AEGIS_RESERVED` on the agent to the stacks it installed, so the agent keeps deploying them from
    the repository.
 
@@ -136,6 +137,8 @@ images are pinned by tag; `--image-tag` takes the tag you trust, and the agent h
 a re-pushed tag runs on the host.
 
 ## Limits
+
+**The sidecar's privileges.** The `tailscale` sidecar of the agent and of the controller runs kernel networking, so it has the TUN device (`devices: [/dev/net/tun:/dev/net/tun]`) and `cap_add: [NET_ADMIN]`, the same two values the `expose` sidecar has and nothing else of the privileged kind; see [exposure.md](exposure.md#why-the-sidecar-has-the-tun-device-and-net_admin) for why userspace networking is not used and how they are checked.
 
 **The sidecar restarting.** The agent and the controller share the namespace of their own tailscale sidecar
 (`network_mode: service:tailscale`). When that sidecar restarts outside Compose (a crash, `docker restart`),

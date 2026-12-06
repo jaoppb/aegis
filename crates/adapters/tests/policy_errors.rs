@@ -42,7 +42,7 @@ fn a_wrong_type_names_the_key_path_and_the_line() {
     );
     assert_eq!(
         message("[updates]\npolicy = \"auto\"\n"),
-        "2: updates.policy: unknown variant `auto`, expected `manual`"
+        "2: updates.policy: unknown variant `auto`, expected one of `manual`, `patch`, `minor`, `major`"
     );
 }
 

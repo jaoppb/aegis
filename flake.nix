@@ -8,7 +8,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     tools = {
-      url = "github:jaoppb/tools";
+      url = "github:jaoppb/tools/v0.4.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -155,6 +155,8 @@
               # Issue workflow and repository config (tools.toml).
               tools.packages.${system}.tools
               jq
+              # `systemd-analyze verify` for the units in contrib/systemd (just units-check).
+              systemd
               # The adapters' `docker`, `sops` and `tailscale` CLIs come from `runtimeClis`, the
               # same pinned versions the container images ship; the devShell adds the engine.
               docker

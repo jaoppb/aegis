@@ -41,6 +41,7 @@ dependencies = [
  "aegis-application",
  "aegis-domain",
  "axum",
+ "regex",
  "reqwest",
  "rustls",
  "serde",
@@ -100,6 +101,8 @@ dependencies = [
 name = "aegis-domain"
 version = "0.1.0"
 dependencies = [
+ "regex",
+ "semver",
  "thiserror",
 ]
 
