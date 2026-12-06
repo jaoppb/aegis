@@ -262,10 +262,12 @@ mod cases {
             Scenario::new(Some(AUTH_KEY), ControllerChoice::Skip),
         );
         let compose = files.text_of("aegis/agent/compose.yaml");
-        for name in ["UID", "GID", "HOME", "DOCKER_SOCKET", "RUNTIME_DIR"] {
-            let line = format!("AEGIS_HOST_{name}: \"${{AEGIS_HOST_{name}:-}}\"");
-            assert!(compose.contains(&line), "{line}");
-        }
+        let names = ["UID", "GID", "HOME", "DOCKER_SOCKET", "RUNTIME_DIR"];
+        let lines = names.map(|name| format!("AEGIS_HOST_{name}: \"${{AEGIS_HOST_{name}:-}}\""));
+        assert!(
+            lines.iter().all(|line| compose.contains(line.as_str())),
+            "{compose}"
+        );
     }
 
     #[test]
