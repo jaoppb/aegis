@@ -30,6 +30,32 @@ The agent runs `docker compose` against the local daemon. The socket comes from 
 
 In a container, mount that socket into the agent container.
 
+### Host-specific paths and ids
+
+A stack that mounts the rootless socket or something under the user's home must not hard-code a uid or `/home/<user>`: that ties the stack to one user and one host. Write the host's values as variables instead:
+
+| Variable | Value |
+|----------|-------|
+| `AEGIS_HOST_UID`, `AEGIS_HOST_GID` | the numeric uid and gid of the user that runs Docker |
+| `AEGIS_HOST_HOME` | that user's home directory, such as `/home/jao` |
+| `AEGIS_HOST_DOCKER_SOCKET` | the Docker socket on the host, such as `/run/user/1000/docker.sock` |
+| `AEGIS_HOST_RUNTIME_DIR` | the user's runtime directory, such as `/run/user/1000` |
+
+```yaml
+services:
+  agent:
+    volumes:
+      - ${AEGIS_HOST_DOCKER_SOCKET}:/var/run/docker.sock
+      - ${AEGIS_HOST_HOME}/.local/share/docker:/data:ro
+    user: "${AEGIS_HOST_UID}:${AEGIS_HOST_GID}"
+```
+
+The agent reads the values from its own environment (`AEGIS_HOST_UID` and the like), so they are the host's, not the agent container's (whose `HOME` is `/var/lib/aegis/home`). `AEGIS_HOST_DOCKER_SOCKET` defaults to the path of a `unix://` `DOCKER_HOST` and `AEGIS_HOST_RUNTIME_DIR` to `XDG_RUNTIME_DIR`; a variable that is not set is not provided. The agent exits at start-up when a value that is set does not fit (the ids are numbers, the paths absolute and plain). It passes the ones it has to every `docker compose` run, so Compose interpolates them anywhere in the stack, such as `user:` or `environment:`.
+
+A mount source that starts with one of them is an absolute host path to Aegis, which resolves it before the mount rules apply: it is checked, and purged by `state = "purged"`, like any other host path. Only a source that starts with the variable is resolved, in the form `${AEGIS_HOST_HOME}` (`$AEGIS_HOST_HOME` and `${AEGIS_HOST_HOME:-x}` are not). A stack that uses a variable the host does not provide, or one that does not exist, is rejected and reported `failed`. Any other variable in a mount source is still rejected, and the `purge` paths of `aegis.toml` stay literal.
+
+`aegis validate` has no host: it uses stand-ins (`1000`, `/home/aegis-host`, `/run/user/1000/docker.sock`, ...) unless `--host-value NAME=VALUE` gives the real ones ([cli.md](cli.md#aegis-validate-path)). The controller, which only displays the stacks, uses the stand-ins too; the agent decides what runs.
+
 Every stack runs as the project `aegis-<stack>` (so the stack name must be lower-case letters, digits, `-` and `_`; otherwise it is reported `failed`), always with `-f compose.yaml`: `compose.override.yaml`, `compose.yml` and `docker-compose.yml` in the stack directory are never read. Services with `build:` are built from the checkout and also tagged `aegis-<stack>-<service>:<commit>`.
 
 ## Secrets

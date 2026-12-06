@@ -60,7 +60,7 @@ async fn request(
     let text = tokio::fs::read_to_string(&file)
         .await
         .map_err(|failure| Reason::new(&failure.kind()))?;
-    let summary = SerdeStackParser
+    let summary = SerdeStackParser::offline()
         .parse_compose(&text)
         .map_err(|failure| Reason::new(&failure))?;
     let project = ProjectName::of(stack).map_err(|failure| Reason::new(&failure))?;

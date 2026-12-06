@@ -8,6 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Added
 
+- Host-specific paths and ids for rootless Docker stacks: a stack writes `${AEGIS_HOST_UID}`, `${AEGIS_HOST_GID}`, `${AEGIS_HOST_HOME}`, `${AEGIS_HOST_DOCKER_SOCKET}` and `${AEGIS_HOST_RUNTIME_DIR}` instead of a hard-coded uid or home. The agent takes them from its environment and passes them to Compose, a mount source that starts with one is a host path that is checked and purged like any other, and `aegis validate` and `aegis diff` resolve them to stand-ins or to `--host-value NAME=VALUE` (#92, #PR)
 - Shell completions and man pages: `aegis completions <bash|zsh|fish>` and `aegis man --dir <dir>` (one page per command) generate them from the command line's definition, the release archives and the flake's `aegis` package ship them in the `share/` layout packagers copy, and `just build-release` checks they are there. The command line is now parsed by `clap` (built from the same flag tables): the commands, flags and exit codes are unchanged, while `--help` and the usage errors are clap's (#113, #171)
 
 ### Fixed

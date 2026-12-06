@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use aegis_application::{Outcome, Repository};
 
-use crate::{FsRepo, SerdeStackParser, SopsCheck};
+use crate::{FsRepo, HostValues, SerdeStackParser, SopsCheck};
 
 /// The path is not a checkout of an Aegis repository.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -25,6 +25,16 @@ pub enum CheckoutError {
 /// Returns a [`CheckoutError`] when `path` is not a directory that holds `hosts/` or `aegis/`,
 /// which a checkout of the repository does.
 pub fn load_checkout(path: &Path) -> Result<Outcome, CheckoutError> {
+    load_checkout_with(path, HostValues::stand_ins())
+}
+
+/// Load and validate the checkout as [`load_checkout`] does, with the host variables resolved
+/// from `values` instead of stand-ins.
+///
+/// # Errors
+///
+/// The same as [`load_checkout`].
+pub fn load_checkout_with(path: &Path, values: HostValues) -> Result<Outcome, CheckoutError> {
     if !path.is_dir() {
         return Err(CheckoutError::NotADirectory(path.to_path_buf()));
     }
@@ -32,7 +42,7 @@ pub fn load_checkout(path: &Path) -> Result<Outcome, CheckoutError> {
     if !holds_stacks {
         return Err(CheckoutError::NotARepository(path.to_path_buf()));
     }
-    let repository = Repository::new(FsRepo::new(path), SerdeStackParser, SopsCheck);
+    let repository = Repository::new(FsRepo::new(path), SerdeStackParser::new(values), SopsCheck);
     Ok(repository.load())
 }
 

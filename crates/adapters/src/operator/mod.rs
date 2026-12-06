@@ -12,7 +12,7 @@ mod status;
 mod sync;
 mod validate;
 
-pub use checkout::{CheckoutError, load_checkout};
+pub use checkout::{CheckoutError, load_checkout, load_checkout_with};
 pub use diff::diff;
 pub use page::{Finding, Rendered};
 pub use status::status;
