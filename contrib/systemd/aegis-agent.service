@@ -1,0 +1,32 @@
+[Unit]
+Description=Aegis agent (container)
+Documentation=https://github.com/jaoppb/aegis/blob/main/docs/systemd.md
+Wants=network-online.target
+After=network-online.target docker.service tailscaled.service
+Requires=docker.service
+ConditionPathExists=/etc/aegis/agent.env
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/aegis/agent.env
+ExecStartPre=-/usr/bin/docker rm --force aegis-agent
+ExecStart=/usr/bin/docker run --rm --name aegis-agent \
+    --network host \
+    --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+    --cap-drop ALL \
+    --security-opt no-new-privileges \
+    --env-file /etc/aegis/agent.env \
+    --volume /var/run/docker.sock:/var/run/docker.sock \
+    --volume /var/run/tailscale:/var/run/tailscale:ro \
+    --volume /var/lib/aegis:/var/lib/aegis \
+    --volume /etc/aegis/age:/etc/aegis/age:ro \
+    ghcr.io/jaoppb/aegis-agent:${AEGIS_IMAGE_TAG}
+ExecStop=/usr/bin/docker stop --time 30 aegis-agent
+Restrt=on-failure
+RestartSec=5s
+TimeoutStartSec=300s
+TimeoutStopSec=60s
+
+[Install]
+WantedBy=multi-user.target
