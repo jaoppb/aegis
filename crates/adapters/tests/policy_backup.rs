@@ -69,10 +69,7 @@ fn without_stop_or_a_pre_command_the_copy_is_crash_consistent_only() {
 #[test]
 fn a_destination_must_be_an_absolute_path() {
     let text = FULL.replace("/srv/HD/backup", "backups");
-    assert_eq!(
-        rejected(&text),
-        "backup.destination: path must be absolute"
-    );
+    assert_eq!(rejected(&text), "backup.destination: path must be absolute");
 }
 
 #[test]
