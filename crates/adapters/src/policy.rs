@@ -4,15 +4,15 @@ use std::collections::BTreeMap;
 
 use aegis_application::ParseError;
 use aegis_domain::{
-    KeyPath, Line, NodeLabel, PathHandling, Place, Port, Route, RoutePath, Routes, Selection,
-    ServiceName, ServiceNames, ServiceRule, ServiceRules, StackPolicy, StackState, TagPattern,
-    TailnetNode, TailnetNodes, TailnetTag, TailnetTags, UpdateLevel, UpdatePolicy, UpdateRule,
-    ValueError, VersionRange,
+    CommitMode, KeyPath, Line, NodeLabel, PathHandling, Place, Port, Route, RoutePath, Routes,
+    Selection, ServiceName, ServiceNames, ServiceRule, ServiceRules, StackPolicy, StackState,
+    TagPattern, TailnetNode, TailnetNodes, TailnetTag, TailnetTags, UpdateLevel, UpdatePolicy,
+    UpdateRule, ValueError, VersionRange,
 };
 use serde::Deserialize;
 use serde_path_to_error::Segment;
 use toml::Spanned;
-use toml::de::{DeTable, Deserializer};
+use toml::de::{DeTable, DeValue, Deserializer};
 
 /// A key the format renamed or dropped, and what replaces it.
 struct Legacy {
@@ -100,6 +100,27 @@ struct RawRule {
     policy: Option<RawUpdate>,
     range: Option<Spanned<String>>,
     tag_pattern: Option<Spanned<String>>,
+    commit: Option<Spanned<String>>,
+}
+
+/// The `commit` of `[updates]`, which is taken out of the table before the strict structs read it
+/// (they stop at four keys) and read like the `commit` of a service.
+struct StackCommit(Option<Spanned<String>>);
+
+/// The `commit` key of `[updates]`, removed from the table. A value that is no string is kept as
+/// the empty string so that it is refused as a value.
+fn take_commit(top: &mut DeTable<'_>) -> StackCommit {
+    let Some(updates) = top.get_mut("updates") else {
+        return StackCommit(None);
+    };
+    let DeValue::Table(table) = updates.get_mut() else {
+        return StackCommit(None);
+    };
+    let taken = table.remove("commit");
+    StackCommit(taken.map(|value| {
+        let written = value.get_ref().as_str().unwrap_or_default().to_owned();
+        Spanned::new(value.span(), written)
+    }))
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -132,10 +153,11 @@ pub fn parse(text: &str) -> Result<StackPolicy, ParseError> {
         return Err(renamed);
     }
     check_version(text, document.get_mut())?;
+    let commit = take_commit(document.get_mut());
     let starts = node_starts(document.get_ref());
     let raw: RawPolicy = serde_path_to_error::deserialize(Deserializer::from(document))
         .map_err(|error| shaped(text, &error))?;
-    Reader { text, starts }.policy(raw)
+    Reader { text, starts }.policy(raw, commit)
 }
 
 /// Check the optional `version` key and take it out of the table, so the strict structs never
@@ -287,11 +309,11 @@ impl Reader<'_> {
         })
     }
 
-    fn policy(&self, raw: RawPolicy) -> Result<StackPolicy, ParseError> {
+    fn policy(&self, raw: RawPolicy, commit: StackCommit) -> Result<StackPolicy, ParseError> {
         let root = KeyPath::root();
         let tags = self.tags(&root.key("tags"), raw.tags.unwrap_or_default())?;
         let state = raw.lifecycle.and_then(|lifecycle| lifecycle.state);
-        let update = self.updates(raw.updates.unwrap_or_default())?;
+        let update = self.updates(raw.updates.unwrap_or_default(), commit)?;
         let nodes = raw.nodes.unwrap_or_default().into_iter();
         let nodes = nodes
             .map(|(hostname, node)| self.node(&hostname, node))
@@ -300,12 +322,13 @@ impl Reader<'_> {
         Ok(policy.with_update(update))
     }
 
-    fn updates(&self, raw: RawUpdates) -> Result<UpdatePolicy, ParseError> {
+    fn updates(&self, raw: RawUpdates, commit: StackCommit) -> Result<UpdatePolicy, ParseError> {
         let path = KeyPath::root().key("updates");
         let stack = RawRule {
             policy: raw.policy,
             range: raw.range,
             tag_pattern: raw.tag_pattern,
+            commit: commit.0,
         };
         let stack = self.rule(&path, stack)?;
         let own = raw.services.unwrap_or_default().into_iter();
@@ -325,7 +348,8 @@ impl Reader<'_> {
 
     /// The rule a table writes: a `range`, or else a `policy`, and an optional `tag_pattern`.
     fn rule(&self, path: &KeyPath, raw: RawRule) -> Result<UpdateRule, ParseError> {
-        let rule = UpdateRule::new(self.selection(path, &raw)?);
+        let commit = self.commit(path, raw.commit.as_ref())?;
+        let rule = UpdateRule::new(self.selection(path, &raw)?).committing(commit);
         let pattern = raw
             .tag_pattern
             .map(|written| self.pattern(path, &written))
@@ -334,6 +358,28 @@ impl Reader<'_> {
             Some(found) => rule.matching(found),
             None => rule,
         })
+    }
+
+    /// How the table says a bump reaches git: `"pr"` (the default) or `"merge"`.
+    fn commit(
+        &self,
+        path: &KeyPath,
+        written: Option<&Spanned<String>>,
+    ) -> Result<CommitMode, ParseError> {
+        let mode = written.map(|text| self.mode(path, text));
+        mode.unwrap_or(Ok(CommitMode::PullRequest))
+    }
+
+    fn mode(&self, path: &KeyPath, written: &Spanned<String>) -> Result<CommitMode, ParseError> {
+        match written.get_ref().as_str() {
+            "pr" => Ok(CommitMode::PullRequest),
+            "merge" => Ok(CommitMode::Merge),
+            _ => Err(ParseError::InvalidValue {
+                path: path.key("commit"),
+                reason: "`commit` must be \"pr\" or \"merge\"".to_owned(),
+                line: line_at(self.text, written.span().start),
+            }),
+        }
     }
 
     fn pattern(&self, path: &KeyPath, written: &Spanned<String>) -> Result<TagPattern, ParseError> {

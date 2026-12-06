@@ -93,3 +93,24 @@ fn an_unknown_key_in_a_service_update_table_is_rejected() {
         "unknown field `every`"
     ));
 }
+
+#[test]
+fn the_commit_mode_defaults_to_a_pull_request_and_a_service_replaces_the_stacks() {
+    use aegis_domain::CommitMode;
+    let plain = rule_of("[updates]\npolicy = \"minor\"\n", "app");
+    assert_eq!(plain.commit(), CommitMode::PullRequest);
+    let text = "[updates]\npolicy = \"minor\"\ncommit = \"merge\"\n[updates.services.db]\npolicy = \"patch\"\n[updates.services.web]\npolicy = \"patch\"\ncommit = \"merge\"\n";
+    assert_eq!(rule_of(text, "app").commit(), CommitMode::Merge);
+    assert_eq!(rule_of(text, "db").commit(), CommitMode::PullRequest);
+    assert_eq!(rule_of(text, "web").commit(), CommitMode::Merge);
+}
+
+#[test]
+fn a_commit_mode_other_than_pr_or_merge_is_rejected_at_its_line() {
+    let stack = "[updates]\npolicy = \"minor\"\ncommit = \"direct\"\n";
+    assert!(rejected_at(stack, "`commit` must be"));
+    let service = "[updates.services.db]\npolicy = \"minor\"\ncommit = 3\n";
+    assert!(policy::parse(service).is_err());
+    let number = "[updates]\ncommit = 3\n";
+    assert!(rejected_at(number, "`commit` must be"));
+}
