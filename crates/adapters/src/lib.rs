@@ -24,6 +24,7 @@ pub mod sops;
 mod sops_decrypt;
 pub mod tailscale;
 mod tmpfs_store;
+mod tokio_runtime;
 mod whois;
 
 pub use decrypting::{DecryptingCompose, SecretPorts};
@@ -41,4 +42,5 @@ pub use sidecar_compose::{SidecarCompose, SidecarPorts};
 pub use sops::SopsCheck;
 pub use sops_decrypt::SopsDecrypt;
 pub use tmpfs_store::TmpfsStore;
+pub use tokio_runtime::{TokioClock, TokioProcess, TokioRunner};
 pub use whois::TailscaleWhois;

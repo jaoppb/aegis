@@ -1,12 +1,15 @@
 //! The `tailscale whois --json` adapter of the [`WhoIs`] port.
 
-use std::process::Output;
 use std::time::Duration;
 
-use aegis_application::{PeerAddress, Reason, WhoIs, WhoIsError};
+use aegis_application::{
+    Execute, PeerAddress, ProcessOutput, ProcessRequest, Program, Reason, Surroundings, WhoIs,
+    WhoIsError,
+};
 use aegis_domain::{HostName, Login, PeerIdentity, TailnetTag, TailnetTags};
 use serde::Deserialize;
-use tokio::process::Command;
+
+use crate::tokio_runtime::TokioRunner;
 
 /// How long the CLI may take before the lookup counts as failed.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -16,8 +19,9 @@ const NO_MATCH: &str = "no match";
 
 /// Resolves peers by running the `tailscale` CLI, which asks the local daemon.
 #[derive(Debug, Clone)]
-pub struct TailscaleWhois {
+pub struct TailscaleWhois<Run = TokioRunner> {
     program: String,
+    runner: Run,
 }
 
 impl TailscaleWhois {
@@ -27,19 +31,30 @@ impl TailscaleWhois {
         Self::with_program("tailscale")
     }
 
-    fn with_program(program: impl Into<String>) -> Self {
+    fn with_program<Name: Into<String>>(program: Name) -> Self {
+        Self::with_runner(program, TokioRunner::default())
+    }
+}
+
+impl<Run> TailscaleWhois<Run> {
+    /// The adapter that runs the `program` executable with `runner`.
+    #[must_use]
+    pub fn with_runner<Name: Into<String>>(program: Name, runner: Run) -> Self {
         Self {
             program: program.into(),
+            runner,
         }
     }
+}
 
-    async fn run(&self, peer: &PeerAddress) -> Result<Output, WhoIsError> {
-        let mut command = Command::new(&self.program);
-        command.args(["whois", "--json"]).arg(peer.to_string());
-        command.kill_on_drop(true);
-        let lookup = tokio::time::timeout(LOOKUP_TIMEOUT, command.output());
-        let finished = lookup.await.map_err(|elapsed| unavailable(&elapsed))?;
-        finished.map_err(|failure| unavailable(&failure))
+impl<Run: Execute> TailscaleWhois<Run> {
+    async fn run(&self, peer: &PeerAddress) -> Result<ProcessOutput, WhoIsError> {
+        let request = ProcessRequest::new(Program::new(&self.program), Surroundings::everything());
+        let request = request
+            .arguments(["whois", "--json"])
+            .argument(peer.to_string());
+        let finished = self.runner.execute(&request, LOOKUP_TIMEOUT).await;
+        finished.map_err(WhoIsError::Unavailable)
     }
 }
 
@@ -49,18 +64,18 @@ impl Default for TailscaleWhois {
     }
 }
 
-impl WhoIs for TailscaleWhois {
+impl<Run: Execute> WhoIs for TailscaleWhois<Run> {
     async fn identify(&self, peer: &PeerAddress) -> Result<PeerIdentity, WhoIsError> {
         let output = self.run(peer).await?;
         interpret(&output)
     }
 }
 
-fn interpret(output: &Output) -> Result<PeerIdentity, WhoIsError> {
-    if output.status.success() {
-        return parse_identity(&output.stdout);
+fn interpret(output: &ProcessOutput) -> Result<PeerIdentity, WhoIsError> {
+    if output.exit().succeeded() {
+        return parse_identity(output.stdout());
     }
-    Err(failure_of(&output.stderr))
+    Err(failure_of(output.stderr()))
 }
 
 fn unavailable(cause: &impl std::fmt::Display) -> WhoIsError {
@@ -133,6 +148,9 @@ fn parse_identity(json: &[u8]) -> Result<PeerIdentity, WhoIsError> {
 
 #[cfg(test)]
 mod tests {
+    use aegis_application::Exit;
+    use aegis_application::process::Printed;
+
     use super::*;
 
     fn block_on<Output>(future: impl std::future::Future<Output = Output>) -> Output {
@@ -206,13 +224,12 @@ mod tests {
         ));
     }
 
-    fn finished(code: i32, stdout: &[u8], stderr: &[u8]) -> Output {
-        use std::os::unix::process::ExitStatusExt;
-        Output {
-            status: std::process::ExitStatus::from_raw(code << 8),
-            stdout: stdout.to_vec(),
-            stderr: stderr.to_vec(),
-        }
+    fn finished(code: i32, stdout: &[u8], stderr: &[u8]) -> ProcessOutput {
+        ProcessOutput::new(
+            Exit::code(code),
+            Printed::new(stdout.to_vec()),
+            Printed::new(stderr.to_vec()),
+        )
     }
 
     #[test]
