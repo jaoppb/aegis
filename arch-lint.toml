@@ -121,8 +121,11 @@ severity = "error"
 # `aegis validate` and `aegis diff` check that a path is a checkout before they hand it to that
 # reader (`operator/checkout.rs`), a one-shot synchronous command with no async runtime in sight;
 # their tests, and the command line tests, build scratch checkouts the same way.
+# The secret variable reader (`secret_variable.rs`) reads a credential file once, while the process
+# builds its configuration from the environment, before the server serves a request.
 [rules.no-sync-io]
 exclude_files = [
+    "crates/adapters/src/secret_variable.rs",
     "crates/adapters/src/filesystem.rs",
     "crates/adapters/src/operator/checkout.rs",
     "crates/adapters/tests/filesystem.rs",

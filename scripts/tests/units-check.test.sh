@@ -28,4 +28,9 @@ status=0
 if [[ ${status} -ne 0 ]]; then report "ok   an unknown key fails the check"; else report "FAIL an unknown key passed"; fi
 if grep -q "Restrt" "${scratch}/bad.out"; then report "ok   the output names the unknown key"; else report "FAIL the output omits the key: $(cat "${scratch}/bad.out")"; fi
 
+for unit in aegis-agent aegis-agent-native aegis-controller aegis-controller-native; do
+    if grep -q '^LoadCredential=' "${ROOT}/contrib/systemd/${unit}.service"; then report "ok   ${unit} loads its secrets as credentials"; else report "FAIL ${unit} has no LoadCredential="; fi
+done
+if grep -rqE '^(AEGIS_TS_CLIENT_(ID|SECRET)|SOPS_AGE_KEY_FILE)=' "${ROOT}"/contrib/systemd/*.env.example; then report "FAIL an env example still carries a secret variable"; else report "ok   the env examples carry no secret variable"; fi
+
 exit $((failures > 0))

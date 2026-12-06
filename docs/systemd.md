@@ -16,10 +16,40 @@ Prefer the container units: they ship the `docker`, `sops` and `tailscale` versi
 1. Copy the units to `/etc/systemd/system/` (packages use `/usr/lib/systemd/system/`).
 2. Copy `agent.env.example` to `/etc/aegis/agent.env` and `controller.env.example` to `/etc/aegis/controller.env`, mode `0600`, owner root. Fill them in following [agent.md](agent.md) and [controller.md](controller.md). Write values without quotes: Docker's `--env-file` keeps them.
 3. Set `AEGIS_LISTEN` to the node's tailnet address. The units use `--network host` and the host's `tailscaled`, which answers `tailscale whois` through `/var/run/tailscale`; there is no sidecar unit.
-4. Agent: create `/var/lib/aegis` holding the `repo` checkout (see [agent.md](agent.md)) and `/etc/aegis/age/keys.txt` (the age key, see [sops.md](sops.md)). Controller: create `/var/lib/aegis-controller`.
-5. `systemctl enable --now aegis-agent.service` (or `aegis-controller.service`).
+4. Agent: create `/var/lib/aegis` holding the `repo` checkout (see [agent.md](agent.md)) Controller: create `/var/lib/aegis-controller`.
+5. Write the secrets as credential files in `/etc/aegis/credentials/` (mode `0600`, owner root; see below).
+6. `systemctl enable --now aegis-agent.service` (or `aegis-controller.service`).
 
 A unit does not start while its env file is missing.
+
+## Secrets as systemd credentials
+
+The units load every secret with `LoadCredential=`, so no secret is in the unit environment, in `/proc/<pid>/environ` or in `systemctl show`. systemd copies each file into a private, per-unit tmpfs directory (`%d`, `/run/credentials/<unit>`), readable only by the service, and removes it when the unit stops.
+
+| Role | Credential file | Read through |
+|------|-----------------|--------------|
+| Controller | `/etc/aegis/credentials/aegis-ts-client-id` | `AEGIS_TS_CLIENT_ID_FILE` |
+| Controller | `/etc/aegis/credentials/aegis-ts-client-secret` | `AEGIS_TS_CLIENT_SECRET_FILE` |
+| Agent | `/etc/aegis/credentials/age-key` (the age key, see [sops.md](sops.md)) | `SOPS_AGE_KEY_FILE` |
+
+The native units set the variable to `%d/<name>`. The container units mount `%d` read-only at `/run/credentials` and set the variable to the file there. The binaries read a secret from the variable itself or, when `<NAME>_FILE` names a file, from that file (one trailing newline is trimmed); an empty file, an unreadable file, or both `<NAME>` and `<NAME>_FILE` set, stops the start with an error that names the variables and never shows a value. `AEGIS_TS_CLIENT_ID` is not a secret: `AEGIS_TS_CLIENT_ID=...` in the env file works when you drop the id credential from a drop-in.
+
+A unit does not start while a credential file is missing. Create them with, for example, `install -m 0600 /dev/stdin /etc/aegis/credentials/aegis-ts-client-secret`.
+
+To keep them encrypted at rest with the host's TPM or credential key, encrypt each file and switch the directive in a drop-in (`systemctl edit aegis-controller`):
+
+```sh
+systemd-creds encrypt --name=aegis-ts-client-secret secret.txt /etc/aegis/credentials/aegis-ts-client-secret
+```
+
+```ini
+[Service]
+LoadCredential=
+LoadCredentialEncrypted=aegis-ts-client-secret:/etc/aegis/credentials/aegis-ts-client-secret
+LoadCredential=aegis-ts-client-id:/etc/aegis/credentials/aegis-ts-client-id
+```
+
+Upgrading from an env file: move `AEGIS_TS_CLIENT_ID` and `AEGIS_TS_CLIENT_SECRET` (controller) or the age key at `SOPS_AGE_KEY_FILE` (agent) into credential files and delete them from the env file, because a variable and its `_FILE` twin together are refused.
 
 ## Pinning the image tag
 
@@ -27,7 +57,7 @@ A unit does not start while its env file is missing.
 
 ## Hardening
 
-The container units drop every capability, set `no-new-privileges`, mount the root filesystem read-only (plus a small `/tmp` tmpfs) and mount only what the role needs: the Docker socket and the age key for the agent, the Tailscale socket (read-only) and a state directory. `--rm` and a removal in `ExecStartPre` keep the name free after a crash.
+The container units drop every capability, set `no-new-privileges`, mount the root filesystem read-only (plus a small `/tmp` tmpfs) and mount only what the role needs: the Docker socket and the credentials directory for the agent, the Tailscale socket (read-only) and a state directory. `--rm` and a removal in `ExecStartPre` keep the name free after a crash.
 
 The agent's Docker socket is the host's root: anyone who controls the agent controls the host. That is inherent to driving `docker compose`, so the agent's isolation is only as strong as its access to the daemon.
 
