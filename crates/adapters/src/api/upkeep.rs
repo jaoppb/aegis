@@ -60,3 +60,87 @@ impl Upkeep {
         pushed
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use aegis_api::version_1::{StackState, StackStatus};
+    use aegis_application::{Backups, Repository};
+    use aegis_domain::{HostName, HostPath};
+
+    use super::*;
+    use crate::{FsRepo, HostValues, SerdeStackParser, SopsCheck};
+
+    const COMPOSE: &str = "services:\n  app:\n    image: busybox:1\n    volumes:\n      - data:/data\nvolumes:\n  data: {}\n";
+
+    /// A checkout with one stack that backs `data` up with a Docker that is not there.
+    fn upkeep(name: &str) -> Upkeep {
+        let root = std::env::temp_dir().join(format!("aegis-upkeep-{}-{name}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let stack = root.join("checkout/hosts/box/vault");
+        std::fs::create_dir_all(&stack).unwrap();
+        std::fs::write(stack.join("compose.yaml"), COMPOSE).unwrap();
+        let policy = format!(
+            "[backup]\ndestination = \"{}\"\nevery = \"1h\"\nkeep = 2\nrecipients = [\"age1abc\"]\nvolumes = [\"data\"]\n",
+            root.join("backups").display()
+        );
+        std::fs::write(stack.join("aegis.toml"), policy).unwrap();
+        let repository = Repository::new(
+            FsRepo::new(root.join("checkout")),
+            SerdeStackParser::new(HostValues::none()),
+            SopsCheck,
+        );
+        let docker = DockerBackup::with_program("/nonexistent/aegis-docker").with_image("img");
+        let backups = Backups::new(docker, FsVault, SystemCalendar);
+        let checkout = HostPath::new(root.join("checkout").display().to_string()).unwrap();
+        let duty = Duty::new(HostName::new("box").unwrap(), backups, repository);
+        Upkeep::new(duty.keeping_out_of(checkout))
+    }
+
+    fn reported() -> StatusReport {
+        let stack = StackStatus::new("hosts/box/vault", StackState::Running, Vec::new());
+        StatusReport::new("box", "abc1234", vec![stack])
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_failed_backup_reaches_the_report_pushed_after_the_round() {
+        let kept = upkeep("pushed");
+        runtime().block_on(async {
+            assert!(
+                kept.annotate(reported()).await.stacks()[0]
+                    .backup()
+                    .is_none()
+            );
+            let pushed = kept.tend().await.unwrap();
+            let backup = pushed.stacks()[0].backup().unwrap();
+            assert!(backup.failure().is_some());
+            assert_eq!(backup.last_success(), None);
+        });
+    }
+
+    #[test]
+    fn a_later_reconcile_report_carries_the_standing_of_the_last_round() {
+        let kept = upkeep("carried");
+        runtime().block_on(async {
+            assert!(kept.tend().await.is_none());
+            let shown = kept.annotate(reported()).await;
+            assert!(shown.stacks()[0].backup().unwrap().failure().is_some());
+        });
+    }
+
+    #[test]
+    fn nothing_is_pushed_when_the_standing_did_not_change() {
+        let kept = upkeep("quiet");
+        runtime().block_on(async {
+            kept.annotate(reported()).await;
+            assert!(kept.tend().await.is_some());
+            assert!(kept.tend().await.is_none());
+        });
+    }
+}
