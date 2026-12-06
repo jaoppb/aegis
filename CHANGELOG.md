@@ -13,14 +13,11 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 ### Fixed
 
 - The repository loader no longer follows a symlink in any path component, so a committed symlinked directory cannot point existence checks or SOPS reads outside the checkout; `contains`, `list_dir` and `read_file` fail on a symlink anywhere below the root (#60, #167)
+- SOPS format check: a plaintext value added to an otherwise sealed dotenv, YAML, JSON or INI file is now rejected, as every entry must be `ENC[...]` unless the file's `unencrypted_*` or `encrypted_*` metadata frees its key (#59, #168)
 
 ### Changed
 
 - Error enums in `domain` and `application` derive `thiserror::Error` instead of hand-written `Display` and `Error` impls, with the same messages; errors that wrap another now expose it through `source()` (#62, #166)
-
-### Fixed
-
-- SOPS format check: a plaintext value added to an otherwise sealed dotenv, YAML, JSON or INI file is now rejected, as every entry must be `ENC[...]` unless the file's `unencrypted_*` or `encrypted_*` metadata frees its key (#59, #168)
 
 ## [0.1.0] - 2026-11-30
 
