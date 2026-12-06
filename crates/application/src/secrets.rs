@@ -1,7 +1,6 @@
 //! The ports that decrypt a stack's secrets and keep the plaintext on a volatile store for the
 //! length of a deploy. The plaintext never reaches a log, an error or persistent disk.
 
-use std::fmt;
 use std::future::Future;
 
 use aegis_domain::{HostPath, ProjectName, Secret, SlotName};
@@ -9,25 +8,16 @@ use aegis_domain::{HostPath, ProjectName, Secret, SlotName};
 use crate::source::Reason;
 
 /// Why a file could not be decrypted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DecryptError {
     /// The file does not exist.
+    #[error("the file is missing")]
     Missing,
     /// The file exists but could not be decrypted, for instance because it is not encrypted to
     /// this host's key. The reason never holds the decryption tool's output.
+    #[error("decryption failed: {0}")]
     Failed(Reason),
 }
-
-impl fmt::Display for DecryptError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Missing => formatter.write_str("the file is missing"),
-            Self::Failed(reason) => write!(formatter, "decryption failed: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for DecryptError {}
 
 /// Decrypts a file with the host's own key.
 pub trait SecretDecryptor {
@@ -69,7 +59,8 @@ impl Slot {
 }
 
 /// Keeping or removing the plaintext failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("secret store failed: {0}")]
 pub struct StoreError(Reason);
 
 impl StoreError {
@@ -79,14 +70,6 @@ impl StoreError {
         Self(reason)
     }
 }
-
-impl fmt::Display for StoreError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "secret store failed: {}", self.0)
-    }
-}
-
-impl std::error::Error for StoreError {}
 
 /// A volatile, private place for decrypted files. An implementation refuses to keep a file
 /// anywhere that survives a reboot.

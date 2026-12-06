@@ -1,8 +1,6 @@
 //! What is left behind when a stack leaves the repository, and the one value that allows deleting
 //! data: the [`Tombstone`] of a stack whose `aegis.toml` says `state = "purged"`.
 
-use std::fmt;
-
 use crate::compose::{Access, Mount};
 use crate::deployment::{Detail, ProjectName};
 use crate::policy::StackState;
@@ -67,38 +65,27 @@ collection!(
 );
 
 /// Why a stack cannot be purged.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TombstoneError {
     /// The stack's `aegis.toml` does not say `state = "purged"`.
+    #[error("the stack is not marked purged")]
     NotPurged,
     /// Aegis's own stacks are never purged.
+    #[error("a reserved stack cannot be purged")]
     Reserved,
     /// The stack has the same project name as a reserved stack, so purging it would delete that
     /// stack's data.
+    #[error("the stack has the project name of a reserved stack; rename it to purge it")]
     SharesReservedProject,
     /// The reserved `aegis/` directory cannot be read, so which names are reserved is unknown.
+    #[error(
+        "the aegis/ directory cannot be read, so reserved names are unknown; fix it and the next reconcile retries"
+    )]
     ReservedUnknown,
     /// The stack has no Compose project name.
-    NoProject(ValueError),
+    #[error("the stack has no project name: {0}")]
+    NoProject(#[source] ValueError),
 }
-
-impl fmt::Display for TombstoneError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotPurged => formatter.write_str("the stack is not marked purged"),
-            Self::Reserved => formatter.write_str("a reserved stack cannot be purged"),
-            Self::SharesReservedProject => formatter.write_str(
-                "the stack has the project name of a reserved stack; rename it to purge it",
-            ),
-            Self::ReservedUnknown => formatter.write_str(
-                "the aegis/ directory cannot be read, so reserved names are unknown; fix it and the next reconcile retries",
-            ),
-            Self::NoProject(error) => write!(formatter, "the stack has no project name: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for TombstoneError {}
 
 /// The order to delete a stack's data. It exists only for a user stack that declares
 /// `state = "purged"`: every operation that deletes a volume, a path or a node takes one, so
@@ -213,4 +200,24 @@ pub fn mounted_paths(stack: &Stack) -> HostPaths {
         _ => None,
     });
     HostPaths::new(sources.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use super::*;
+
+    #[test]
+    fn a_missing_project_name_error_exposes_its_cause_as_the_source() {
+        let error = TombstoneError::NoProject(ValueError::Empty);
+
+        let source = error.source().expect("the value error is the source");
+
+        assert_eq!(source.to_string(), "value is empty");
+        assert_eq!(
+            error.to_string(),
+            "the stack has no project name: value is empty"
+        );
+    }
 }

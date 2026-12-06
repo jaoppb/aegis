@@ -4,67 +4,57 @@ use std::fmt;
 use std::num::{NonZeroU16, NonZeroUsize};
 
 /// Why a raw value was rejected by a newtype constructor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ValueError {
     /// The value is empty.
+    #[error("value is empty")]
     Empty,
     /// The value contains a character a name may not contain.
+    #[error("forbidden character {0:?}")]
     ForbiddenChar(char),
     /// A path that must be relative is absolute.
+    #[error("path must be relative")]
     NotRelative,
     /// A path that must be absolute is relative.
+    #[error("path must be absolute")]
     NotAbsolute,
     /// A path climbs out of its root with a `..` segment.
+    #[error("path must not contain `..`")]
     Traversal,
     /// A path starts with `~`, which Compose expands to the host's home directory.
+    #[error("path must not start with `~`")]
     HomeRelative,
     /// A path holds a `$`, so Compose would interpolate it after validation.
+    #[error("path must not contain `$`")]
     Interpolation,
     /// A tailnet tag does not start with `tag:` or has no name after it.
+    #[error("tailnet tag must look like `tag:<name>`")]
     BadTag,
     /// A port is zero.
+    #[error("port must not be zero")]
     ZeroPort,
     /// A commit id is not 7 to 64 characters long.
+    #[error("commit must be 7 to 64 hex digits")]
     BadCommit,
     /// A value does not start with the prefix its kind needs, such as `age1`.
+    #[error("value does not start with the expected prefix")]
     BadPrefix,
     /// A URL has a scheme the value does not accept.
+    #[error("URL must start with http:// or https://")]
     BadScheme,
     /// A URL carries credentials, which would end up in a process list or a git config.
+    #[error("URL must not carry credentials; use an SSH key or a credential helper")]
     EmbeddedPassword,
     /// A DNS name is not made of non-empty lower-case labels of letters, digits and inner `-`.
+    #[error("name must be lower-case DNS labels")]
     BadDnsName,
     /// A route path does not start with `/`, ends with one, or holds a character other than
     /// letters, digits, `-`, `_`, `.`, `~` and `/`.
+    #[error(
+        "route path must start with `/`, may not end with one and holds only letters, digits and `-_.~/`"
+    )]
     BadRoutePath,
 }
-
-impl fmt::Display for ValueError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Empty => formatter.write_str("value is empty"),
-            Self::ForbiddenChar(found) => write!(formatter, "forbidden character {found:?}"),
-            Self::NotRelative => formatter.write_str("path must be relative"),
-            Self::NotAbsolute => formatter.write_str("path must be absolute"),
-            Self::Traversal => formatter.write_str("path must not contain `..`"),
-            Self::HomeRelative => formatter.write_str("path must not start with `~`"),
-            Self::Interpolation => formatter.write_str("path must not contain `$`"),
-            Self::BadTag => formatter.write_str("tailnet tag must look like `tag:<name>`"),
-            Self::ZeroPort => formatter.write_str("port must not be zero"),
-            Self::BadCommit => formatter.write_str("commit must be 7 to 64 hex digits"),
-            Self::BadPrefix => formatter.write_str("value does not start with the expected prefix"),
-            Self::BadScheme => formatter.write_str("URL must start with http:// or https://"),
-            Self::EmbeddedPassword => formatter
-                .write_str("URL must not carry credentials; use an SSH key or a credential helper"),
-            Self::BadDnsName => formatter.write_str("name must be lower-case DNS labels"),
-            Self::BadRoutePath => formatter.write_str(
-                "route path must start with `/`, may not end with one and holds only letters, digits and `-_.~/`",
-            ),
-        }
-    }
-}
-
-impl std::error::Error for ValueError {}
 
 const fn is_name_char(candidate: char) -> bool {
     candidate.is_ascii_alphanumeric() || matches!(candidate, '-' | '_' | '.')

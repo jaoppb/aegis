@@ -128,3 +128,13 @@ mod cases {
         assert!(matches!(result, Err(EnrollError::Mint(_))));
     }
 }
+
+#[test]
+fn an_enrol_error_exposes_the_tailnet_error_it_wraps_as_its_source() {
+    let error = EnrollError::Mint(TailnetError::NoSuchDevice);
+
+    let source = std::error::Error::source(&error).expect("the tailnet error is the source");
+
+    assert_eq!(source.to_string(), "no such device");
+    assert_eq!(error.to_string(), "cannot mint a key: no such device");
+}
