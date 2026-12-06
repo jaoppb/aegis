@@ -97,7 +97,8 @@ fn before_the_first_look_nothing_is_listed_and_there_is_no_age() {
 fn a_look_lists_the_newer_tag_and_the_built_service() {
     block_on(async {
         let root = checkout("look");
-        let repository = Repository::new(FsRepo::new(&root), SerdeStackParser, SopsCheck);
+        let repository =
+            Repository::new(FsRepo::new(&root), SerdeStackParser::offline(), SopsCheck);
         let hub = Hub::new(&[]).unwrap();
         hub.tick(&Poller::new(Pinned, repository)).await;
         hub.check_updates(&UpdateScan::new(Library)).await;
