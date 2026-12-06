@@ -34,7 +34,7 @@ test:
 
 # Run the tests that need a Docker daemon: the agent's self-upgrade against real containers (ignored by `just test`).
 docker-test:
-    cargo nextest run -p aegis-adapters --all-features --run-ignored only -E 'binary(docker_upgrade)'
+    cargo nextest run -p aegis-gitops-adapters --all-features --run-ignored only -E 'binary(docker_upgrade)'
 
 # Fail if a crate breaks the layering in arch-lint.toml or a structural rule of AGENTS.md section 5.
 arch-check:
@@ -92,14 +92,14 @@ actions-check:
 
 # Fail when an image Aegis pins (the tailscale and caddy sidecars) does not resolve on its registry (`docker manifest inspect`: needs network, no daemon).
 images-check:
-    cargo nextest run -p aegis-adapters --test pinned_images --run-ignored only
+    cargo nextest run -p aegis-gitops-adapters --test pinned_images --run-ignored only
 
 # Fail when ssh cannot run inside the controller or agent image (builds and loads both: needs nix and a Docker daemon; after `build-release` the builds are cache hits).
 images-ssh-check:
-    cargo nextest run -p aegis-adapters --test image_ssh --run-ignored only
+    cargo nextest run -p aegis-gitops-adapters --test image_ssh --run-ignored only
 
 # Run every check: `check-offline` plus the audits that need network.
-check: check-offline actions-check deny-advisories images-check release-check
+check: check-offline actions-check deny-advisories images-check release-check publish-check
 
 # Audit the live GitHub repository settings, labels and milestones against tools.toml.
 repo-check:
@@ -179,3 +179,7 @@ release-bump target *args:
 # Print the workspace version, its release tag and whether origin has the tag (needs network): proves the [release] table of tools.toml loads.
 release-check:
     tools release check
+
+# Package every publishable crate in dependency order without uploading (needs network: it reads the crates.io index).
+publish-check:
+    cargo publish --workspace --dry-run --locked --no-verify

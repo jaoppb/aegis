@@ -18,13 +18,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "aegis"
+name = "aegis-architecture-tests"
 version = "0.1.0"
 dependencies = [
- "aegis-adapters",
- "aegis-api",
- "aegis-application",
- "aegis-domain",
+ "arch-lint",
+ "proc-macro2",
+ "syn 2.0.119",
+ "thiserror",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "aegis-gitops"
+version = "0.1.0"
+dependencies = [
+ "aegis-gitops-adapters",
+ "aegis-gitops-api",
+ "aegis-gitops-application",
+ "aegis-gitops-domain",
  "axum",
  "clap",
  "clap_complete",
@@ -34,12 +45,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "aegis-adapters"
+name = "aegis-gitops-adapters"
 version = "0.1.0"
 dependencies = [
- "aegis-api",
- "aegis-application",
- "aegis-domain",
+ "aegis-gitops-api",
+ "aegis-gitops-application",
+ "aegis-gitops-domain",
  "axum",
  "regex",
  "reqwest",
@@ -54,16 +65,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "aegis-agent"
+name = "aegis-gitops-agent"
 version = "0.1.0"
 dependencies = [
- "aegis-adapters",
- "aegis-api",
+ "aegis-gitops-adapters",
+ "aegis-gitops-api",
  "thiserror",
 ]
 
 [[package]]
-name = "aegis-api"
+name = "aegis-gitops-api"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -71,35 +82,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "aegis-application"
+name = "aegis-gitops-application"
 version = "0.1.0"
 dependencies = [
- "aegis-domain",
+ "aegis-gitops-domain",
  "thiserror",
  "tokio",
 ]
 
 [[package]]
-name = "aegis-architecture-tests"
+name = "aegis-gitops-controller"
 version = "0.1.0"
 dependencies = [
- "arch-lint",
- "proc-macro2",
- "syn 2.0.119",
- "thiserror",
- "toml 1.2.3+spec-1.1.0",
+ "aegis-gitops-adapters",
+ "aegis-gitops-api",
 ]
 
 [[package]]
-name = "aegis-controller"
-version = "0.1.0"
-dependencies = [
- "aegis-adapters",
- "aegis-api",
-]
-
-[[package]]
-name = "aegis-domain"
+name = "aegis-gitops-domain"
 version = "0.1.0"
 dependencies = [
  "regex",

@@ -1,13 +1,13 @@
 [package]
-name = "aegis-application"
+name = "aegis-gitops-application"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description.workspace = true
+description = "Aegis use cases and ports for GitOps over Docker Compose stacks"
 readme.workspace = true
 keywords.workspace = true
-categories.workspace = true
+categories = ["development-tools"]
 publish.workspace = true
 
 [lints]

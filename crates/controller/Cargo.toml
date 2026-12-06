@@ -1,14 +1,18 @@
 [package]
-name = "aegis-controller"
+name = "aegis-gitops-controller"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description.workspace = true
+description = "The Aegis controller: reconciles Docker Compose stacks from git across hosts"
 readme.workspace = true
 keywords.workspace = true
-categories.workspace = true
+categories = ["command-line-utilities"]
 publish.workspace = true
+
+[[bin]]
+name = "aegis-controller"
+path = "src/main.rs"
 
 [lints]
 workspace = true

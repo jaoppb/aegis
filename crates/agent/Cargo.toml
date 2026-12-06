@@ -1,14 +1,18 @@
 [package]
-name = "aegis-agent"
+name = "aegis-gitops-agent"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description.workspace = true
+description = "The Aegis per-host agent: applies Docker Compose stacks on its host"
 readme.workspace = true
 keywords.workspace = true
-categories.workspace = true
+categories = ["command-line-utilities"]
 publish.workspace = true
+
+[[bin]]
+name = "aegis-agent"
+path = "src/main.rs"
 
 [lints]
 workspace = true

@@ -65,12 +65,15 @@
             $out/bin/aegis completions fish > $out/share/fish/vendor_completions.d/aegis.fish
             $out/bin/aegis man --dir $out/share/man/man1
           '';
+          # The crates.io package of a binary: `aegis` is `aegis-gitops`, `aegis-agent` is `aegis-gitops-agent`.
+          cratePackage = crate:
+            if crate == "aegis" then "aegis-gitops" else "aegis-gitops-${pkgs.lib.removePrefix "aegis-" crate}";
           mkBinary = crate: rustPlatform.buildRustPackage {
             pname = crate;
             version = workspaceVersion;
             inherit src;
             cargoLock.lockFile = ./Cargo.lock;
-            cargoBuildFlags = [ "--package" crate ];
+            cargoBuildFlags = [ "--package" (cratePackage crate) ];
             # `just check` runs the tests; a release build only has to compile.
             doCheck = false;
             # pkgsStatic exports `-static` in NIX_CFLAGS_LINK, which the build-platform (glibc)
