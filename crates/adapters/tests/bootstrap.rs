@@ -201,7 +201,7 @@ mod encryption {
         let root = scratch("sops");
         let key = block_on(host_in(&root).ensure_age_key()).unwrap();
         let plain = Secret::new("TS_OAUTH_CLIENT_ID=abc\nTS_OAUTH_CLIENT_SECRET=hunter-two\n");
-        let sealed = block_on(SopsEncrypt.encrypt(&plain, key.recipient())).unwrap();
+        let sealed = block_on(SopsEncrypt::new().encrypt(&plain, key.recipient())).unwrap();
         assert!(!sealed.as_str().contains("hunter-two"));
         assert!(sealed.as_str().contains(key.recipient().as_str()));
         let name = RepoPath::new("controller.env").unwrap();
@@ -369,7 +369,7 @@ fn render_to_disk(root: &Path, choice: ControllerChoice) -> PathBuf {
 
 #[cfg(test)]
 fn bootstrap_on_disk(root: &Path, choice: ControllerChoice) -> aegis_application::BootstrapReport {
-    bootstrap_with(root, choice, SopsEncrypt)
+    bootstrap_with(root, choice, SopsEncrypt::new())
 }
 
 /// A cipher that "encrypts" to the plaintext, so a test can read what the controller will see.

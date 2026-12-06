@@ -4,12 +4,13 @@
 use std::time::Duration;
 
 use aegis_application::{
-    Reason, STATE_DIRECTORY, STATE_FILE, StateProbe, StateVolume, TAILSCALE_IMAGE,
+    Execute, ProcessRequest, Program, Reason, STATE_DIRECTORY, STATE_FILE, StateProbe, StateVolume,
+    Surroundings, TAILSCALE_IMAGE,
 };
 use aegis_domain::{ProjectName, VolumeName};
-use tokio::process::Command;
 
 use crate::cli;
+use crate::tokio_runtime::TokioRunner;
 
 /// How long the probe may take; it may have to pull the sidecar image first.
 const PROBE_TIMEOUT: Duration = Duration::from_mins(5);
@@ -20,8 +21,9 @@ const NOT_FOUND: i32 = 1;
 /// Inspects the state volume with a throw-away container, rootless or rootful: the socket comes
 /// from the inherited `DOCKER_HOST`. The container has no network and mounts the volume read-only.
 #[derive(Debug, Clone)]
-pub struct DockerStateProbe {
+pub struct DockerStateProbe<Run = TokioRunner> {
     program: String,
+    runner: Run,
 }
 
 impl Default for DockerStateProbe {
@@ -33,31 +35,42 @@ impl Default for DockerStateProbe {
 impl DockerStateProbe {
     /// A probe that runs the `program` executable.
     #[must_use]
-    pub fn with_program<Program: Into<String>>(program: Program) -> Self {
-        Self {
-            program: program.into(),
-        }
-    }
-
-    fn command(&self, project: &ProjectName, volume: &VolumeName) -> Command {
-        let volume = format!("{project}_{volume}:{STATE_DIRECTORY}:ro");
-        let file = format!("{STATE_DIRECTORY}/{STATE_FILE}");
-        let mut command = Command::new(&self.program);
-        cli::inherit_only(&mut command, &cli::COMPOSE_INHERITED);
-        command.args(["run", "--rm", "--network", "none", "--entrypoint", "test"]);
-        command.args(["-v", &volume, TAILSCALE_IMAGE, "-s", &file]);
-        command
+    pub fn with_program<Name: Into<String>>(program: Name) -> Self {
+        Self::with_runner(program, TokioRunner::default())
     }
 }
 
-impl StateProbe for DockerStateProbe {
+impl<Run> DockerStateProbe<Run> {
+    /// A probe that runs the `program` executable with `runner`.
+    #[must_use]
+    pub fn with_runner<Name: Into<String>>(program: Name, runner: Run) -> Self {
+        Self {
+            program: program.into(),
+            runner,
+        }
+    }
+
+    fn request(&self, project: &ProjectName, volume: &VolumeName) -> ProcessRequest {
+        let volume = format!("{project}_{volume}:{STATE_DIRECTORY}:ro");
+        let file = format!("{STATE_DIRECTORY}/{STATE_FILE}");
+        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
+        let request = ProcessRequest::new(Program::new(&self.program), surroundings);
+        let arguments = ["run", "--rm", "--network", "none", "--entrypoint", "test"];
+        request
+            .arguments(arguments)
+            .arguments(["-v", &volume, TAILSCALE_IMAGE, "-s", &file])
+    }
+}
+
+impl<Run: Execute> StateProbe for DockerStateProbe<Run> {
     async fn probe(
         &self,
         project: &ProjectName,
         volume: &VolumeName,
     ) -> Result<StateVolume, Reason> {
-        let output = cli::run(self.command(project, volume), String::new(), PROBE_TIMEOUT).await?;
-        match output.status.code() {
+        let request = self.request(project, volume);
+        let output = self.runner.execute(&request, PROBE_TIMEOUT).await?;
+        match output.exit().exit_code() {
             Some(0) => Ok(StateVolume::Populated),
             Some(NOT_FOUND) => Ok(StateVolume::Empty),
             other => Err(Reason::new(&format!(
