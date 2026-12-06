@@ -8,6 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Added
 
+- NixOS module and overlay: the flake exposes `nixosModules.default` (`services.aegis-agent` and `services.aegis-controller`, each as a hardened systemd service or an OCI container, with typed settings, secrets files, user and age key options), `overlays.default` (`pkgs.aegis`, `pkgs.aegis-agent`, `pkgs.aegis-controller` and the images) and a `nixosTest` that starts the agent from the module; see `docs/nixos.md` (#115, #184)
 - `cargo binstall --git https://github.com/jaoppb/aegis aegis` (also `aegis-controller` and `aegis-agent`) downloads the release musl archive for amd64 or arm64 instead of compiling, through `[package.metadata.binstall]` in the three binary crates (#117, #177)
 - `aegis bootstrap` prints a line to stderr when each step begins and another with its duration when it ends (age key, checkout, then per stack its files, sidecar state and `docker compose up`), so a slow rerun shows where it waits; stdout still holds only the report (#152, #183)
 - Host-specific paths and ids for rootless Docker stacks: a stack writes `${AEGIS_HOST_UID}`, `${AEGIS_HOST_GID}`, `${AEGIS_HOST_HOME}`, `${AEGIS_HOST_DOCKER_SOCKET}` and `${AEGIS_HOST_RUNTIME_DIR}` instead of a hard-coded uid or home. The agent takes them from its environment and passes them to Compose, a mount source that starts with one is a host path that is checked and purged like any other, and `aegis validate` and `aegis diff` resolve them to stand-ins or to `--host-value NAME=VALUE` (#92, #186)

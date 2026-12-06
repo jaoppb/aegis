@@ -1,6 +1,6 @@
 # Running Aegis under systemd
 
-`contrib/systemd/` holds hardened units that distribution packages (Arch, NixOS, later deb and rpm) share. They are an alternative to `aegis bootstrap` ([bootstrap.md](bootstrap.md)) for a host that already runs `tailscaled` and Docker.
+`contrib/systemd/` holds hardened units that distribution packages (Arch, NixOS, later deb and rpm) share. NixOS has a module that does the install below for you: [nixos.md](nixos.md). They are an alternative to `aegis bootstrap` ([bootstrap.md](bootstrap.md)) for a host that already runs `tailscaled` and Docker.
 
 | Unit | Runs | Needs |
 |------|------|-------|
