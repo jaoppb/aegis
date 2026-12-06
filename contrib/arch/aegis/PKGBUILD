@@ -55,7 +55,7 @@ package_aegis-agent() {
   # The native unit runs as the user aegis, which needs the docker group to drive Compose.
   printf 'u aegis - "Aegis agent" /var/lib/aegis\nm aegis docker\n' |
     install -Dm644 /dev/stdin "$pkgdir/usr/lib/sysusers.d/aegis-agent.conf"
-  printf 'd /etc/aegis 0755 root root -\nd /var/lib/aegis 0750 aegis aegis -\n' |
+  printf 'd /etc/aegis 0755 root root -\nd /etc/aegis/credentials 0700 root root -\nd /var/lib/aegis 0750 aegis aegis -\n' |
     install -Dm644 /dev/stdin "$pkgdir/usr/lib/tmpfiles.d/aegis-agent.conf"
 }
 
@@ -68,7 +68,7 @@ package_aegis-controller() {
     -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 contrib/systemd/controller.env.example -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
-  # The native unit runs as a DynamicUser with its own StateDirectory; only the env file directory is needed.
-  printf 'd /etc/aegis 0755 root root -\n' |
+  # The native unit runs as a DynamicUser with its own StateDirectory; only the env file and credentials directories are needed.
+  printf 'd /etc/aegis 0755 root root -\nd /etc/aegis/credentials 0700 root root -\n' |
     install -Dm644 /dev/stdin "$pkgdir/usr/lib/tmpfiles.d/aegis-controller.conf"
 }

@@ -10,6 +10,9 @@ ConditionPathExists=/etc/aegis/agent.env
 Type=simple
 EnvironmentFile=/etc/aegis/agent.env
 ExecStart=/usr/bin/aegis-agent
+# The age key comes from a systemd credential, not a path the process can read on its own.
+LoadCredential=age-key:/etc/aegis/credentials/age-key
+Environment=SOPS_AGE_KEY_FILE=%d/age-key
 Restart=on-failure
 RestartSec=5s
 

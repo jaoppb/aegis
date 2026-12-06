@@ -17,6 +17,7 @@ use axum::{Extension, Json, Router};
 use super::refusal::Refusal;
 use super::server::ServeError;
 use super::{Binding, ClientError};
+use crate::secret_variable::SecretVariable;
 use crate::tailscale::{ClientId, ClientSecret, OAuthCredentials, StackNodes, TailscaleApi};
 
 /// What the enrolment handler works with: who answers, and how a request is bound to its caller.
@@ -168,6 +169,10 @@ impl aegis_application::NodeDeleter for ControllerDesk {
 pub const CLIENT_ID_VAR: &str = "AEGIS_TS_CLIENT_ID";
 /// The variable that holds the secret of the Tailscale OAuth client.
 pub const CLIENT_SECRET_VAR: &str = "AEGIS_TS_CLIENT_SECRET";
+/// The variable that names the file that holds the id of the Tailscale OAuth client.
+const CLIENT_ID_FILE_VAR: &str = "AEGIS_TS_CLIENT_ID_FILE";
+/// The variable that names the file that holds the secret of the Tailscale OAuth client.
+const CLIENT_SECRET_FILE_VAR: &str = "AEGIS_TS_CLIENT_SECRET_FILE";
 const TAGS_VAR: &str = "AEGIS_ENROLL_TAGS";
 
 /// The variables a controller refuses to start without, besides `AEGIS_LISTEN`.
@@ -202,8 +207,8 @@ impl EnrollDesks {
     }
 }
 
-/// The Tailscale OAuth client is in `AEGIS_TS_CLIENT_ID` and `AEGIS_TS_CLIENT_SECRET` (decrypted
-/// by the deployment that runs the controller), and the tags a stack's node may carry are in
+/// The Tailscale OAuth client is in `AEGIS_TS_CLIENT_ID` and `AEGIS_TS_CLIENT_SECRET`, or in the
+/// files `AEGIS_TS_CLIENT_ID_FILE` and `AEGIS_TS_CLIENT_SECRET_FILE` name (a systemd credential), and the tags a stack's node may carry are in
 /// `AEGIS_ENROLL_TAGS`.
 ///
 /// # Errors
@@ -212,8 +217,10 @@ impl EnrollDesks {
 /// be built.
 pub(super) fn enroll_desks_from_env() -> Result<EnrollDesks, ServeError> {
     let credentials = OAuthCredentials::new(
-        ClientId::new(required(CLIENT_ID_VAR)?),
-        ClientSecret::new(required(CLIENT_SECRET_VAR)?),
+        ClientId::new(SecretVariable::new(CLIENT_ID_VAR, CLIENT_ID_FILE_VAR).in_environment()?),
+        ClientSecret::new(
+            SecretVariable::new(CLIENT_SECRET_VAR, CLIENT_SECRET_FILE_VAR).in_environment()?,
+        ),
     );
     let allowed = allowed_tags(&required(TAGS_VAR)?)?;
     let api = TailscaleApi::new(credentials).map_err(|error| ServeError::Invalid {

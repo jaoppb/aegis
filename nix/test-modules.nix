@@ -18,6 +18,8 @@ let
             agents.jao-server = "http://100.64.0.7:7480";
           };
           environmentFile = "/run/secrets/aegis-controller.env";
+          tailscaleClientIdFile = "/run/secrets/aegis-ts-client-id";
+          tailscaleClientSecretFile = "/run/secrets/aegis-ts-client-secret";
         };
         services.aegis-agent = {
           enable = true;
@@ -36,7 +38,15 @@ let
 in
 assert config.systemd.services.aegis-controller.serviceConfig.DynamicUser;
 assert config.systemd.services.aegis-controller.environment.AEGIS_AGENTS == "jao-server=http://100.64.0.7:7480";
-assert config.virtualisation.oci-containers.containers.aegis-agent.environment.SOPS_AGE_KEY_FILE == "/etc/aegis/age/keys.txt";
+assert config.systemd.services.aegis-controller.serviceConfig.LoadCredential == [
+  "aegis-ts-client-id:/run/secrets/aegis-ts-client-id"
+  "aegis-ts-client-secret:/run/secrets/aegis-ts-client-secret"
+];
+assert builtins.elem "AEGIS_TS_CLIENT_SECRET_FILE=%d/aegis-ts-client-secret" config.systemd.services.aegis-controller.serviceConfig.Environment;
+assert !(config.systemd.services.aegis-controller.environment ? AEGIS_TS_CLIENT_SECRET);
+assert config.virtualisation.oci-containers.containers.aegis-agent.environment.SOPS_AGE_KEY_FILE == "/run/credentials/age-key";
+assert config.systemd.services.docker-aegis-agent.serviceConfig.LoadCredential == [ "age-key:/etc/aegis/age/keys.txt" ];
+assert builtins.elem "/run/credentials/docker-aegis-agent.service:/run/credentials:ro" config.virtualisation.oci-containers.containers.aegis-agent.volumes;
 pkgs.runCommand "aegis-nixos-modules" { } ''
   echo ${config.systemd.services.aegis-controller.serviceConfig.ExecStart} > $out
 ''

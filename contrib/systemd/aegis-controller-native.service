@@ -9,6 +9,10 @@ ConditionPathExists=/etc/aegis/controller.env
 Type=simple
 EnvironmentFile=/etc/aegis/controller.env
 ExecStart=/usr/bin/aegis-controller
+# Secrets come from systemd credentials, not the environment: the binary reads the files named here.
+LoadCredential=aegis-ts-client-id:/etc/aegis/credentials/aegis-ts-client-id
+LoadCredential=aegis-ts-client-secret:/etc/aegis/credentials/aegis-ts-client-secret
+Environment=AEGIS_TS_CLIENT_ID_FILE=%d/aegis-ts-client-id AEGIS_TS_CLIENT_SECRET_FILE=%d/aegis-ts-client-secret
 Restart=on-failure
 RestartSec=5s
 

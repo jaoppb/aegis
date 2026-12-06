@@ -53,6 +53,14 @@ rec {
     };
   };
 
+  # The systemd credentials of a role: `{ name = path; }` becomes `LoadCredential=` lines, and the
+  # credentials directory of a unit is `%d`. Secrets reach the process as files there, never as
+  # environment variables.
+  loadCredential = credentials: lib.mapAttrsToList (name: path: "${name}:${path}") credentials;
+
+  # The directory of the credentials a container mounts, as the container sees it.
+  containerCredentials = "/run/credentials";
+
   # The TCP port of a `host:port` listen address.
   portOf = listen: lib.toInt (lib.last (lib.splitString ":" listen));
 

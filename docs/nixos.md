@@ -41,12 +41,13 @@ Both roles have the same options under `services.aegis-agent` and `services.aegi
 | `mode` | `native` (default): a hardened systemd service running the Nix-built static binary, with `docker`, `sops`, `tailscale`, `git` and `ssh` of nixpkgs on its `PATH`. `container`: the Nix-built image, run by `virtualisation.oci-containers` with Docker (Podman is not supported) and the options of the container units in [systemd.md](systemd.md). |
 | `package`, `image` | The binary (native) and the image (container). |
 | `settings.*` | The non-secret `AEGIS_*` variables, typed: see [agent.md](agent.md) and [controller.md](controller.md) for each. Lists join with commas; `controller.settings.agents` is an attribute set of host to URL. |
-| `environmentFile` | A path read by systemd (or Docker) at start, never copied into the Nix store: put `AEGIS_TS_CLIENT_SECRET` here, written by sops-nix, agenix or by hand. |
+| `environmentFile` | A path read by systemd (or Docker) at start, never copied into the Nix store: written by sops-nix, agenix or by hand. Prefer the credential options below for secrets: a variable here is in the unit environment. |
 | `extraEnvironment` | More variables. They are in the store: no secrets. |
 | `openFirewall` | Open the TCP port of `settings.listen`. Leave it closed: the node is reached over the tailnet. |
 | `user`, `group` | Native mode. The agent defaults to the user `aegis`, which the module creates in the `docker` group; the controller defaults to a systemd `DynamicUser`. A user you name must exist (for the agent, with access to the Docker socket). |
 | `stateDirectory` | Agent: the directory with the checkout and `HOME` (default `/var/lib/aegis`). Controller: the name under `/var/lib` (default `aegis-controller`). |
-| `ageKeyFile` | Agent: the age key ([sops.md](sops.md)), a path outside the store. Container mode mounts it read-only. |
+| `ageKeyFile` | Agent: the age key ([sops.md](sops.md)), a path outside the store. systemd loads it as the credential `age-key` (`LoadCredential=`), in both modes. |
+| `tailscaleClientIdFile`, `tailscaleClientSecretFile` | Controller: files with the Tailscale OAuth client, outside the store. systemd loads them as the credentials `aegis-ts-client-id` and `aegis-ts-client-secret`, in both modes, and the controller reads them through `AEGIS_TS_CLIENT_ID_FILE` and `AEGIS_TS_CLIENT_SECRET_FILE`. |
 
 The module turns on `virtualisation.docker` for the agent (and for either role in container mode).
 
