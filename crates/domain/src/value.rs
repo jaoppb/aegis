@@ -54,6 +54,18 @@ pub enum ValueError {
         "route path must start with `/`, may not end with one and holds only letters, digits and `-_.~/`"
     )]
     BadRoutePath,
+    /// A version range is not valid semver range syntax.
+    #[error("not a semver range")]
+    BadRange,
+    /// A tag pattern is not a valid regular expression.
+    #[error("not a regular expression")]
+    BadPattern,
+    /// A digest is not `<algorithm>:<hex>`.
+    #[error("digest must look like `sha256:<hex>`")]
+    BadDigest,
+    /// A tag holds a character a registry tag may not contain.
+    #[error("tag holds only letters, digits, `_`, `-` and `.`")]
+    BadImageTag,
 }
 
 const fn is_name_char(candidate: char) -> bool {
@@ -409,6 +421,7 @@ macro_rules! collection {
 }
 
 pub(crate) use collection;
+pub(crate) use string_newtype;
 
 impl RepoPath {
     /// Append one directory or file name to this path.

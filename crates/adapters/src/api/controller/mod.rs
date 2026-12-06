@@ -6,6 +6,7 @@
 
 mod binding;
 mod sync;
+mod updates;
 mod vigil;
 
 pub use binding::Binding;
@@ -20,7 +21,8 @@ use aegis_api::version_1::{
     MAX_REPLY_BYTES, ReconcileRequest, StatusReport, TargetStatus,
 };
 use aegis_application::{
-    Caller, Fleet, Goal, Invalid, MintLimits, Notice, Observation, Order, Poller, Upstream,
+    Caller, Fleet, Goal, Invalid, MintLimits, Notice, Observation, Order, Poller, Registry,
+    UpdateScan, Upstream,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, RepoPath};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
@@ -32,6 +34,7 @@ use super::Routes;
 use super::wire::rejection_status;
 use super::{ApiClient, ClientError};
 use crate::http::BaseUrl;
+use updates::Looked;
 use vigil::Vigil;
 
 /// Where the agent of one host listens.
@@ -95,8 +98,15 @@ struct Shared {
     agents: BTreeMap<HostName, ApiClient>,
     /// Held while the repository is fetched, so a poll and a sync never fetch at the same time.
     fetching: tokio::sync::Mutex<()>,
-    /// The keys minted and the requests refused.
+    /// What the controller remembers besides the book.
+    memory: Memory,
+}
+
+/// What the controller remembers in memory besides the book: the keys minted and the requests
+/// refused, and what the last look at the registries found.
+struct Memory {
     vigil: Mutex<Vigil>,
+    looked: Mutex<Option<Looked>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -110,8 +120,18 @@ impl Shared {
         self.book.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn looked(&self) -> MutexGuard<'_, Option<Looked>> {
+        self.memory
+            .looked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn vigil(&self) -> MutexGuard<'_, Vigil> {
-        self.vigil.lock().unwrap_or_else(PoisonError::into_inner)
+        self.memory
+            .vigil
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The host an agent serves: the host its node name stands for (see [`Caller::hosts`]) that
@@ -398,7 +418,10 @@ impl Hub {
             book: Mutex::new(book),
             agents: clients.0,
             fetching: tokio::sync::Mutex::new(()),
-            vigil: Mutex::new(Vigil::new(limits)),
+            memory: Memory {
+                vigil: Mutex::new(Vigil::new(limits)),
+                looked: Mutex::new(None),
+            },
         };
         Ok(Self {
             shared: Arc::new(shared),
@@ -450,7 +473,7 @@ impl Hub {
         Routes::default()
             .tagged(self.report_routes().merge(agents))
             .either(self.read_routes())
-            .operators(self.sync_routes(poller))
+            .operators(self.sync_routes(poller).merge(self.update_routes()))
     }
 
     /// The sync routes, which look at the repository with `poller` when asked and make the agents
@@ -462,6 +485,27 @@ impl Hub {
         Up: Upstream + Send + Sync + 'static,
     {
         sync::routes(Arc::clone(&self.shared), poller)
+    }
+
+    /// `GET /v1/updates`, which answers the [`aegis_api::version_1::UpdatesStatus`] of the last
+    /// look at the registries. It is to be served behind the operator check.
+    pub fn update_routes(&self) -> Router {
+        updates::routes(Arc::clone(&self.shared))
+    }
+
+    /// Look at the registries once for newer images of the services of the newest good commit and
+    /// keep what was found. Nothing happens before a commit has loaded.
+    pub async fn check_updates<Reg: Registry + Sync>(&self, scan: &UpdateScan<Reg>) {
+        updates::check(&self.shared, scan).await;
+    }
+
+    /// [`Hub::check_updates`] every `interval`, forever.
+    pub async fn watch_updates<Reg: Registry + Sync>(
+        &self,
+        scan: &UpdateScan<Reg>,
+        interval: Duration,
+    ) -> Infallible {
+        updates::watch(&self.shared, scan, interval).await
     }
 
     /// Look at the repository once and tell the hosts that have not confirmed the newest good

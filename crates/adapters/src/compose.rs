@@ -13,6 +13,7 @@ use aegis_domain::{
 use serde::Deserialize;
 
 use crate::allowlist;
+use crate::host_values::HostValues;
 
 #[derive(Deserialize)]
 struct RawCompose {
@@ -199,6 +200,17 @@ enum RawEnvEntry {
 /// Returns [`ParseError::Invalid`] when `text` is not YAML, or a service, volume, build, env file,
 /// mount or file reference is malformed.
 pub fn parse(text: &str) -> Result<ComposeSummary, ParseError> {
+    parse_with(text, &HostValues::stand_ins())
+}
+
+/// Summarise `text` as [`parse`] does, resolving the `${AEGIS_HOST_*}` a mount source starts with
+/// from `values`.
+///
+/// # Errors
+///
+/// The same as [`parse`], and [`ParseError::Invalid`] when a mount uses a host variable that
+/// `values` lacks.
+pub fn parse_with(text: &str, values: &HostValues) -> Result<ComposeSummary, ParseError> {
     let raw = read_document(text)?;
     let Some(raw) = raw else {
         return Ok(ComposeSummary::default());
@@ -208,7 +220,7 @@ pub fn parse(text: &str) -> Result<ComposeSummary, ParseError> {
     let services = raw.services.unwrap_or_default().into_iter();
     let summary = ComposeSummary::new(
         services
-            .map(|(name, raw)| service(&name, raw))
+            .map(|(name, raw)| service(&name, raw, values))
             .collect::<Result<Services, _>>()?,
         volumes(raw.volumes)?,
     );
@@ -371,7 +383,7 @@ fn in_scope(scope: &str, error: &impl Display) -> ParseError {
     ParseError::Invalid(format!("{scope}: {error}"))
 }
 
-fn service(name: &str, raw: RawService) -> Result<Service, ParseError> {
+fn service(name: &str, raw: RawService, values: &HostValues) -> Result<Service, ParseError> {
     let scope = format!("service `{name}`");
     let scoped = |error: &dyn Display| in_scope(&scope, &error);
     let networking = raw.network.networking();
@@ -388,7 +400,7 @@ fn service(name: &str, raw: RawService) -> Result<Service, ParseError> {
         .with_env_files(env_files(raw.files.env_file).map_err(|error| scoped(&error))?)
         .with_mounts(
             mounts
-                .map(mount)
+                .map(|raw| mount(raw, values))
                 .collect::<Result<Mounts, _>>()
                 .map_err(|error| scoped(&error))?,
         ))
@@ -485,11 +497,28 @@ fn invalid(error: &ValueError) -> ParseError {
     ParseError::Invalid(format!("mount: {error}"))
 }
 
-fn mount(raw: RawMount) -> Result<Mount, ParseError> {
+fn mount(raw: RawMount, values: &HostValues) -> Result<Mount, ParseError> {
     match raw {
-        RawMount::Short(spec) => short(&spec),
-        RawMount::Long(long) => long_form(long),
+        RawMount::Short(spec) => short(&host_source(spec, values)?),
+        RawMount::Long(long) => long_form(RawLongMount {
+            source: long
+                .source
+                .map(|each| host_source(each, values))
+                .transpose()?,
+            ..long
+        }),
     }
+}
+
+/// The text of a mount whose source starts with a `${AEGIS_HOST_*}`, with the variables resolved:
+/// the source then reads as the absolute host path it is. Any other mount is returned as it is.
+fn host_source(text: String, values: &HostValues) -> Result<String, ParseError> {
+    if !text.starts_with("${AEGIS_HOST_") {
+        return Ok(text);
+    }
+    values
+        .resolve(&text)
+        .map_err(|error| ParseError::Invalid(format!("mount: {error}")))
 }
 
 fn short(spec: &str) -> Result<Mount, ParseError> {

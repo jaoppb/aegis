@@ -13,6 +13,7 @@ use aegis_application::{
 use aegis_domain::ProjectName;
 
 use crate::cli;
+use crate::host_values::HostValues;
 use crate::tokio_runtime::TokioRunner;
 
 /// How long one deploy may take; builds are slow.
@@ -28,6 +29,7 @@ pub struct DockerCompose<Run = TokioRunner> {
     program: String,
     checkout: PathBuf,
     runner: Run,
+    values: HostValues,
 }
 
 impl DockerCompose {
@@ -60,13 +62,23 @@ impl<Run> DockerCompose<Run> {
             program: program.into(),
             checkout: checkout.into(),
             runner,
+            values: HostValues::none(),
         }
+    }
+
+    /// Hand the host `values` to every `docker compose` run, as the `AEGIS_HOST_*` variables a
+    /// stack interpolates.
+    #[must_use]
+    pub fn with_host_values(mut self, values: HostValues) -> Self {
+        self.values = values;
+        self
     }
 
     fn request(&self, request: &DeployRequest) -> ProcessRequest {
         let directory = self.checkout.join(request.target().directory().as_str());
         let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
         let process = ProcessRequest::new(Program::new(&self.program), surroundings);
+        let process = with_host_values(process, &self.values);
         with_variables(process, request.extras().environment())
             .in_directory(directory)
             .arguments(arguments(request))
@@ -115,6 +127,16 @@ fn with_variables(process: ProcessRequest, environment: &Environment) -> Process
     variables.fold(process, |process, (name, value)| {
         process.variable(name, value)
     })
+}
+
+/// `process` with every host variable set.
+fn with_host_values(process: ProcessRequest, values: &HostValues) -> ProcessRequest {
+    values
+        .variables()
+        .iter()
+        .fold(process, |process, (name, value)| {
+            process.variable(name, value)
+        })
 }
 
 /// Redact every injected value from `text`.

@@ -83,7 +83,7 @@ fn reconciler_with(
     reserved: &[&str],
 ) -> Reconciler<FakeGit, FakeCompose> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/reconcile");
-    let repository = Repository::new(FsRepo::new(root), SerdeStackParser, SopsCheck);
+    let repository = Repository::new(FsRepo::new(root), SerdeStackParser::offline(), SopsCheck);
     let ports = ReconcilePorts::new(git.clone(), compose.clone(), repository);
     let names = reserved.iter().map(|name| StackName::new(*name).unwrap());
     Reconciler::new(HostName::new("host").unwrap(), ports)
@@ -325,7 +325,7 @@ fn each_request_carries_the_compose_summary_of_its_stack_for_decryption() {
 #[cfg(test)]
 fn deploy_host3(compose: &FakeCompose) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/reconcile");
-    let repository = Repository::new(FsRepo::new(root), SerdeStackParser, SopsCheck);
+    let repository = Repository::new(FsRepo::new(root), SerdeStackParser::offline(), SopsCheck);
     let ports = ReconcilePorts::new(FakeGit::default(), compose.clone(), repository);
     let reconciler = Reconciler::new(HostName::new("host3").unwrap(), ports);
     runtime().block_on(reconciler.reconcile(commit())).unwrap();

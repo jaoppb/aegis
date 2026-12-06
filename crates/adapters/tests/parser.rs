@@ -387,7 +387,7 @@ fn the_new_keys_parse() {
     let found = policy::parse(text).unwrap();
     assert_eq!(found.tags().len(), 1);
     assert_eq!(found.state(), StackState::Purged);
-    assert_eq!(found.update(), UpdatePolicy::Manual);
+    assert_eq!(found.update(), &UpdatePolicy::default());
     assert_eq!(found.nodes().as_slice()[0].join().len(), 1);
 }
 
@@ -425,7 +425,7 @@ fn an_empty_file_means_no_nodes_active_and_manual() {
         assert!(found.nodes().is_empty(), "{text:?}");
         assert!(found.tags().is_empty());
         assert_eq!(found.state(), StackState::Active);
-        assert_eq!(found.update(), UpdatePolicy::Manual);
+        assert_eq!(found.update(), &UpdatePolicy::default());
     }
 }
 

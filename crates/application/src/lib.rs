@@ -28,6 +28,7 @@ pub mod secrets;
 pub mod sidecar;
 pub mod source;
 pub mod tailnet;
+pub mod updates;
 pub mod validate;
 
 pub use access::{AccessError, Admit, Authorizer, Caller, PeerAddress, WhoIs, WhoIsError};
@@ -74,4 +75,5 @@ pub use tailnet::{
     AuthKey, DeviceId, DeviceRef, EnrollError, Enrolled, Enrollment, KeyMinter, NodeRemover,
     StateVolume, TagError, TailnetError,
 };
+pub use updates::{Finding, Findings, Registry, RegistryError, Site, UpdateScan, Verdict};
 pub use validate::{EncryptionCheck, validate_desired_state};

@@ -184,7 +184,11 @@ fn reconciler(
     fake: &Fake,
     compose: &FakeCompose,
 ) -> Reconciler<FakeGit, FakeCompose, Removing> {
-    let repository = Repository::new(FsRepo::new(&files.root), SerdeStackParser, SopsCheck);
+    let repository = Repository::new(
+        FsRepo::new(&files.root),
+        SerdeStackParser::offline(),
+        SopsCheck,
+    );
     let ports = ReconcilePorts::new(FakeGit, compose.clone(), repository);
     let host = HostName::new("host").unwrap();
     let sweep = OrphanSweep::new(host.clone(), fake.clone(), fake.clone());

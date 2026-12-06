@@ -16,6 +16,7 @@ workspace = true
 [dependencies]
 aegis-domain.workspace = true
 aegis-application.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_norway.workspace = true
 serde_path_to_error.workspace = true

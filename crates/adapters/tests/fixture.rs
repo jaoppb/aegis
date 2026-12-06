@@ -13,7 +13,7 @@ fn load(name: &str) -> Outcome {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
         .join(name);
-    load_desired_state(&FsRepo::new(root), &SerdeStackParser)
+    load_desired_state(&FsRepo::new(root), &SerdeStackParser::offline())
 }
 
 fn stack(name: &str) -> Option<Stack> {
@@ -182,7 +182,7 @@ fn monitoring_serves_grafana_and_prometheus_on_one_hostname() {
 fn a_stack_without_a_policy_file_has_the_defaults() {
     let policy = stack("ferrous").unwrap().policy().clone();
     assert!(policy.nodes().is_empty());
-    assert_eq!(policy.update(), UpdatePolicy::Manual);
+    assert_eq!(policy.update(), &UpdatePolicy::default());
     assert_eq!(policy.state(), StackState::Active);
 }
 

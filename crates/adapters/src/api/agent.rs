@@ -26,8 +26,8 @@ use super::{ApiClient, ControllerDesk};
 use crate::http::BaseUrl;
 use crate::{
     DecryptingCompose, DockerCompose, DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe,
-    FsRepo, GitCheckout, RejoiningCompose, SecretPorts, SerdeStackParser, SidecarCompose,
-    SidecarPorts, SopsCheck, SopsDecrypt, TailscaleWhois, TmpfsStore,
+    FsRepo, GitCheckout, HostValues, RejoiningCompose, SecretPorts, SerdeStackParser,
+    SidecarCompose, SidecarPorts, SopsCheck, SopsDecrypt, TailscaleWhois, TmpfsStore,
 };
 
 /// The compose runner of the agent: `docker compose` behind the per-host SOPS decryption, with the
@@ -170,6 +170,7 @@ struct Settings {
 struct Hosting {
     host: HostName,
     reserved: ReservedStacks,
+    values: HostValues,
 }
 
 pub(super) fn required(name: &'static str) -> Result<String, ServeError> {
@@ -211,6 +212,8 @@ impl Settings {
             hosting: Hosting {
                 host,
                 reserved: reserved_from(std::env::var(RESERVED_VAR).ok().as_deref())?,
+                values: HostValues::from_environment()
+                    .map_err(|error| invalid("AEGIS_HOST_*", &error))?,
             },
             checkout: absolute_checkout(&required(CHECKOUT_VAR)?)?,
             controller: BaseUrl::new(required(CONTROLLER_VAR)?),
@@ -219,7 +222,8 @@ impl Settings {
 
     fn compose(&self) -> Result<Compose, ServeError> {
         let secrets = SecretPorts::new(SopsDecrypt::default(), TmpfsStore::from_environment());
-        let docker = DockerCompose::new(&self.checkout);
+        let docker =
+            DockerCompose::new(&self.checkout).with_host_values(self.hosting.values.clone());
         let decrypting = DecryptingCompose::new(docker, secrets, &self.checkout);
         let desk = ControllerDesk::new(ApiClient::new(self.controller.clone())?);
         let ports = SidecarPorts::new(
@@ -237,7 +241,8 @@ impl Settings {
         let own = std::env::var(CONTAINER_VAR).unwrap_or_default();
         let projects = DockerProjects::new(directory).excluding(&own);
         let desk = ControllerDesk::new(ApiClient::new(self.controller.clone())?);
-        let docker = DockerCompose::new(&self.checkout);
+        let docker =
+            DockerCompose::new(&self.checkout).with_host_values(self.hosting.values.clone());
         let sweep = OrphanSweep::new(host, projects, docker.clone());
         let checkout = HostPath::new(self.checkout.to_string_lossy())
             .map_err(|error| invalid(CHECKOUT_VAR, &error))?;
@@ -247,7 +252,11 @@ impl Settings {
     }
 
     fn reconciler(&self) -> Result<Reconciler<GitCheckout, Compose, Removal>, ServeError> {
-        let repository = Repository::new(FsRepo::new(&self.checkout), SerdeStackParser, SopsCheck);
+        let repository = Repository::new(
+            FsRepo::new(&self.checkout),
+            SerdeStackParser::new(self.hosting.values.clone()),
+            SopsCheck,
+        );
         let git = GitCheckout::new(&self.checkout);
         let ports = ReconcilePorts::new(git, self.compose()?, repository);
         let reconciler = Reconciler::new(self.hosting.host.clone(), ports);
