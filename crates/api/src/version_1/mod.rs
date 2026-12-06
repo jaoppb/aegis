@@ -12,8 +12,8 @@ pub use enroll::{ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, SidecarVolume}
 pub use health::{HEALTH_PATH, Health, Role, VERSION};
 pub use nodes::{NODE_GONE, NODE_PATH, node_path};
 pub use reconcile::{
-    BackupStatus, HOST_STATUS_PATH, MAX_REPLY_BYTES, RECONCILIATIONS_PATH, ReconcileRequest,
-    StackState, StackStatus, StatusReport, host_status_path,
+    BackupStatus, HOST_STATUS_PATH, MAX_REPLY_BYTES, Punctuality, RECONCILIATIONS_PATH,
+    ReconcileRequest, StackState, StackStatus, StatusReport, host_status_path,
 };
 pub use status::{
     Agent, Confirmation, ControllerStatus, Counted, FLEET_PATH, HostStatus, InvalidCommit,

@@ -2,6 +2,7 @@
 //! `volume inspect` from a directory of volumes and plays the copy container with the real `tar`
 //! and `age`, so the archive it writes can be decrypted and restored.
 
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -193,44 +194,64 @@ fn a_failed_command_reports_its_exit_and_never_its_output() {
     assert!(!error.to_string().contains("hunter2"), "{error}");
 }
 
-#[test]
-fn an_archive_decrypts_with_the_offline_key_and_restores_the_volume() {
-    let world = setup("roundtrip");
+#[cfg(test)]
+fn fill_volume(world: &Setup) {
     let volume = world.volumes().join("aegis-vault_data");
     std::fs::create_dir_all(volume.join("sub")).unwrap();
     std::fs::write(volume.join("db.sqlite3"), b"vault rows").unwrap();
     std::fs::write(volume.join("sub/attachment"), b"a file").unwrap();
-    let (identity, public) = keygen(&world.root);
-    let folder = world.root.join("backups/vault");
-    std::fs::create_dir_all(&folder).unwrap();
-    let docker = backup(&world);
-    let vault = FsVault;
+}
+
+/// The documented restore: decrypt with the offline key, extract into an empty directory.
+#[cfg(test)]
+fn restore(identity: &Path, sealed: &Path, into: &Path) -> bool {
+    std::fs::create_dir_all(into).unwrap();
+    let plain = Command::new("age")
+        .args(["-d", "-i"])
+        .arg(identity)
+        .arg(sealed)
+        .output()
+        .unwrap();
+    let mut extract = Command::new("tar")
+        .arg("-C")
+        .arg(into)
+        .args(["-xf", "-"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    extract
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&plain.stdout)
+        .unwrap();
+    extract.wait().unwrap().success()
+}
+
+#[cfg(test)]
+fn publish_one(world: &Setup, folder: &Path, public: &str) -> PathBuf {
+    let docker = backup(world);
     let archive = Archive::new(VolumeName::new("data").unwrap(), Moment::from_seconds(7));
     let place = HostPath::new(folder.display().to_string()).unwrap();
     runtime().block_on(async {
-        docker.archive(&job(&folder, &[&public])).await.unwrap();
-        vault.publish(&place, &archive).await.unwrap();
+        docker.archive(&job(folder, &[public])).await.unwrap();
+        FsVault.publish(&place, &archive).await.unwrap();
     });
-    let sealed = folder.join(archive.file_name());
-    let plain = std::fs::read(&sealed).unwrap();
-    assert!(!plain.windows(10).any(|window| window == b"vault rows"));
+    folder.join(archive.file_name())
+}
+
+#[test]
+fn an_archive_decrypts_with_the_offline_key_and_restores_the_volume() {
+    let world = setup("roundtrip");
+    fill_volume(&world);
+    let (identity, public) = keygen(&world.root);
+    let folder = world.root.join("backups/vault");
+    std::fs::create_dir_all(&folder).unwrap();
+    let sealed = publish_one(&world, &folder, &public);
+    let bytes = std::fs::read(&sealed).unwrap();
+    assert!(!bytes.windows(10).any(|window| window == b"vault rows"));
     let restored = world.root.join("restored");
-    std::fs::create_dir_all(&restored).unwrap();
-    let decrypt = Command::new("age")
-        .args(["-d", "-i"])
-        .arg(&identity)
-        .arg(&sealed)
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let extract = Command::new("tar")
-        .arg("-C")
-        .arg(&restored)
-        .args(["-xf", "-"])
-        .stdin(decrypt.stdout.unwrap())
-        .status()
-        .unwrap();
-    assert!(extract.success());
+    assert!(restore(&identity, &sealed, &restored));
     assert_eq!(
         std::fs::read(restored.join("db.sqlite3")).unwrap(),
         b"vault rows"

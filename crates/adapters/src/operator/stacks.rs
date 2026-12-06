@@ -1,6 +1,6 @@
 //! How the stacks an agent reported are listed.
 
-use aegis_api::version_1::{StackState, StackStatus, StatusReport};
+use aegis_api::version_1::{BackupStatus, Punctuality, StackState, StackStatus, StatusReport};
 
 use super::page::Page;
 
@@ -26,6 +26,25 @@ pub(super) fn stack_lines(page: &mut Page, stack: &StackStatus) {
     let line = format!("  {}  {}", stack.directory(), word(stack.state()));
     page.flag(is_problem(stack.state()), line);
     page.indented("    ", stack.details());
+    if let Some(backup) = stack.backup() {
+        backup_lines(page, backup);
+    }
+}
+
+/// The backups of a stack: when every volume was last backed up, as seconds since the Unix epoch
+/// (`date -d @<seconds>` reads it), and why the last attempt failed. A failure or an overdue
+/// backup is a finding.
+fn backup_lines(page: &mut Page, backup: &BackupStatus) {
+    let last = backup
+        .last_success()
+        .map_or_else(|| "never".to_owned(), |seconds| format!("{seconds} (unix)"));
+    let overdue = backup.punctuality() == Punctuality::Overdue;
+    let note = if overdue { ", overdue" } else { "" };
+    let line = format!("    backup  last success {last}{note}");
+    page.flag(overdue || backup.failure().is_some(), line);
+    if let Some(reason) = backup.failure() {
+        page.finding(format!("      backup failed: {reason}"));
+    }
 }
 
 /// The stacks of a report, in the order the agent gave them.
@@ -61,6 +80,46 @@ mod tests {
         assert_eq!(finding_of(StackState::Running), Finding::Clean);
         assert_eq!(finding_of(StackState::Orphaned), Finding::Clean);
         assert_eq!(finding_of(StackState::Purged), Finding::Clean);
+    }
+
+    fn with_backup(backup: BackupStatus) -> StackStatus {
+        StackStatus::new("hosts/h/web", StackState::Running, Vec::new()).with_backup(backup)
+    }
+
+    fn backup_page(backup: BackupStatus) -> crate::operator::page::Rendered {
+        let mut page = Page::default();
+        stack_lines(&mut page, &with_backup(backup));
+        page.finish()
+    }
+
+    #[test]
+    fn a_recent_backup_is_listed_and_is_not_a_finding() {
+        let shown = backup_page(BackupStatus::new(Some(1700), None, Punctuality::OnTime));
+        assert_eq!(
+            shown.text(),
+            "  hosts/h/web  running\n    backup  last success 1700 (unix)\n"
+        );
+        assert_eq!(shown.finding(), Finding::Clean);
+    }
+
+    #[test]
+    fn an_overdue_backup_is_a_finding() {
+        let shown = backup_page(BackupStatus::new(Some(1700), None, Punctuality::Overdue));
+        assert!(shown.text().contains("last success 1700 (unix), overdue"));
+        assert_eq!(shown.finding(), Finding::Found);
+    }
+
+    #[test]
+    fn a_failed_backup_shows_its_reason_and_is_a_finding() {
+        let failure = Some("pre-command: docker exited with 1".to_owned());
+        let shown = backup_page(BackupStatus::new(None, failure, Punctuality::OnTime));
+        assert!(shown.text().contains("last success never"));
+        assert!(
+            shown
+                .text()
+                .contains("backup failed: pre-command: docker exited with 1")
+        );
+        assert_eq!(shown.finding(), Finding::Found);
     }
 
     #[test]
