@@ -67,6 +67,14 @@ deny:
 deny-advisories:
     cargo deny check advisories
 
+# Check the Arch PKGBUILDs under contrib/arch offline (bash syntax and `makepkg --printsrcinfo`); skipped where makepkg is absent.
+pkgbuild-check:
+    scripts/check-pkgbuilds.sh
+
+# Point the Arch PKGBUILDs at a published release (X.Y.Z) and refresh their checksums (needs network): a step after the release is published.
+arch-update version:
+    scripts/update-pkgbuilds.sh {{version}}
+
 # Run every check that needs no network: format, lint, workflow lint, dependency policy, architecture rules and tests.
 check-offline: fmt-check lint workflows-check units-check deny arch-check test
 
