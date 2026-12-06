@@ -1,6 +1,6 @@
 # The `aegis` command line
 
-`aegis` is the operator's interface. `validate` and `diff` read a checkout of the repository on your machine, `status`, `diff` and `sync` call the controller, and `bootstrap` installs Aegis on a host ([bootstrap.md](bootstrap.md)).
+`aegis` is the operator's interface. `validate` and `diff` read a checkout of the repository on your machine, `status`, `diff`, `sync` and `updates` call the controller, and `bootstrap` installs Aegis on a host ([bootstrap.md](bootstrap.md)).
 
 | Command | What it does |
 |---------|--------------|
@@ -9,6 +9,7 @@
 | `aegis status` | Shows the commit the controller wants, what is wrong with it, and what each host reported. |
 | `aegis diff [path]` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
 | `aegis sync [--host <name>] [--stack <name>]` | Fetches the repository and makes the agents converge now, instead of at the next poll. |
+| `aegis updates` | Shows the newer image tags and digests the controller found at its last look at the registries ([updates.md](updates.md)). |
 | `aegis completions <bash\|zsh\|fish>` | Writes the completion script of that shell to the standard output. An unknown shell exits `2`. |
 | `aegis man --dir <dir>` | Writes one man page per command into the existing directory `dir`: `aegis.1`, `aegis-sync.1`, and so on. |
 
@@ -52,6 +53,7 @@ What counts as a finding:
 | `status` | no commit has loaded, the newest commit cannot be read, the remote cannot be fetched, a host has no agent address, has not confirmed the target commit or has a failing agent, or a stack is rejected, `failed` or `invalid`. |
 | `diff` | a stack of the checkout is not `running` on its host (or a tombstoned one is not `purged`), a host the checkout declares stacks for has not reported, a host is at another commit than the controller's target, the controller has no target commit yet, an override cannot be rendered, a stack is rejected in the checkout, or a stack still `running`, `failed` or `invalid` on a host is not in the checkout. |
 | `sync` | a host could not be synced, a stack failed or is invalid after the sync, or the sync reached no host. |
+| `updates` | a service has a newer tag, a pinned digest that moved, or an image the registry could not answer for. A controller that has not looked yet, an unpinned image, a manual or built service are listed and never make it exit `1`. |
 
 An `orphaned` or `purged` stack is the expected outcome of removing a stack ([agent.md](agent.md)), so it is listed by `status`, `diff` and `sync` and never makes them exit `1`.
 
@@ -138,3 +140,16 @@ jao-server: at 3fe0623
 ```
 
 It exits `2` when the controller has no commit to sync to (`409`) or cannot fetch the repository (`502`). A host that is already reconciling is reported as not synced rather than queued.
+
+## `aegis updates`
+
+Reads what the controller found at its last look at the registries for newer images ([updates.md](updates.md)), one line per service with its image and what was found, and says how long ago the controller looked:
+
+```text
+looked at the registries 120s ago
+jao-server/web/app  nginx:1.27.0  newer tag: 1.28.0
+jao-server/web/db  postgres:16.1  no digest pinned, the tag is now: sha256:0f3c...
+jao-server/web/job  (no image)  built here, not checked
+```
+
+It does not ask the registries itself and changes nothing; the controller looks every `AEGIS_UPDATE_CHECK_SECS` ([controller.md](controller.md)). It exits `1` for a newer tag, a moved digest or a registry that could not answer, and `2` when the controller refuses the caller (`403`).

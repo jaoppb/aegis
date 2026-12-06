@@ -113,6 +113,14 @@ const SYNC: Spec = Spec {
     first: First::Flag,
 };
 
+/// The flags of `aegis updates`.
+const UPDATES: Spec = Spec {
+    about: "Show the newer images the controller found",
+    switches: &[],
+    valued: &[CONTROLLER],
+    first: First::Flag,
+};
+
 /// The flags of `aegis bootstrap`.
 const BOOTSTRAP: Spec = Spec {
     about: "Install Aegis on this host",
@@ -262,6 +270,8 @@ pub enum Invocation {
     Diff(Flags),
     /// `aegis sync`.
     Sync(Flags),
+    /// `aegis updates`.
+    Updates(Flags),
     /// Print the version of this binary.
     Version,
     /// Print the usage: the help of the whole command line or of one command.
@@ -279,7 +289,7 @@ struct Command {
     invoke: fn(Flags) -> Invocation,
 }
 
-const COMMANDS: [Command; 7] = [
+const COMMANDS: [Command; 8] = [
     Command {
         name: "bootstrap",
         spec: BOOTSTRAP,
@@ -306,6 +316,11 @@ const COMMANDS: [Command; 7] = [
         invoke: Invocation::Sync,
     },
     Command {
+        name: "updates",
+        spec: UPDATES,
+        invoke: Invocation::Updates,
+    },
+    Command {
         name: "completions",
         spec: COMPLETIONS,
         invoke: Invocation::Completions,
@@ -318,7 +333,8 @@ const COMMANDS: [Command; 7] = [
 ];
 
 /// What the command line says after the program name, and the exit codes.
-const AFTER_HELP: &str = "status, diff and sync need the controller URL from --controller or \
+const AFTER_HELP: &str =
+    "status, diff, sync and updates need the controller URL from --controller or \
 AEGIS_CONTROLLER, and call it with your Tailscale identity: your login must be listed in \
 AEGIS_OPERATORS on the controller.
 bootstrap reads AEGIS_TS_CLIENT_ID and AEGIS_TS_CLIENT_SECRET from the environment.
@@ -497,6 +513,7 @@ mod tests {
                 Invocation::Validate(flags)
                 | Invocation::Diff(flags)
                 | Invocation::Sync(flags)
+                | Invocation::Updates(flags)
                 | Invocation::Status(flags),
             ) => flags,
             other => panic!("not an operator command: {other:?}"),
@@ -523,6 +540,13 @@ mod tests {
         let flags = flags_of("sync --host h --stack web");
         assert_eq!(flags.value("--host"), Some("h"));
         assert_eq!(flags.value("--stack"), Some("web"));
+    }
+
+    #[test]
+    fn updates_takes_a_controller_and_no_path() {
+        let flags = flags_of("updates --controller http://c:7480");
+        assert_eq!(flags.value("--controller"), Some("http://c:7480"));
+        assert!(refusal("updates ./repo").contains("./repo"));
     }
 
     #[test]
