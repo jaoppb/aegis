@@ -425,9 +425,13 @@ impl Reader<'_> {
     }
 
     fn consistency(&self, raw: Option<RawConsistency>) -> Result<Consistency, ParseError> {
-        let Some(raw) = raw else {
-            return Ok(Consistency::default());
-        };
+        raw.map_or_else(
+            || Ok(Consistency::default()),
+            |declared| self.declared_consistency(declared),
+        )
+    }
+
+    fn declared_consistency(&self, raw: RawConsistency) -> Result<Consistency, ParseError> {
         let stopping = match raw.stop {
             Some(true) => Stopping::Briefly,
             Some(false) | None => Stopping::Never,

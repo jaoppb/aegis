@@ -114,6 +114,12 @@ fn keygen(root: &Path) -> (PathBuf, String) {
     (identity, public)
 }
 
+/// Whether the log mentions every one of `parts`.
+#[cfg(test)]
+fn mentions(log: &str, parts: &[&str]) -> bool {
+    parts.iter().all(|part| log.contains(part))
+}
+
 #[cfg(test)]
 async fn compose_commands() {
     let world = setup("compose").await;
@@ -127,10 +133,12 @@ async fn compose_commands() {
     docker.stop(&project()).await.unwrap();
     docker.start(&project()).await.unwrap();
     let log = world.log().await;
-    let exec = "compose -p aegis-vault exec -T web sqlite3 .backup";
-    assert!(log.contains(exec), "{log}");
-    assert!(log.contains("compose -p aegis-vault stop"), "{log}");
-    assert!(log.contains("compose -p aegis-vault start"), "{log}");
+    let calls = [
+        "compose -p aegis-vault exec -T web sqlite3 .backup",
+        "compose -p aegis-vault stop",
+        "compose -p aegis-vault start",
+    ];
+    assert!(mentions(&log, &calls), "{log}");
 }
 
 #[test]
@@ -151,16 +159,15 @@ async fn copy_container() {
         .archive(&job(&folder, &["age1aaaa", "age1bbbb"]))
         .await;
     let log = world.log().await;
-    assert!(log.contains("volume inspect aegis-vault_data"), "{log}");
-    assert!(
-        log.contains("run --rm --network none --entrypoint sh"),
-        "{log}"
-    );
-    assert!(log.contains("-v aegis-vault_data:/data:ro"), "{log}");
     let mount = format!("-v {}:/out backup:1", folder.display());
-    assert!(log.contains(&mount), "{log}");
-    let keys = "-o /out/data-7.tar.age.partial -r age1aaaa -r age1bbbb";
-    assert!(log.contains(keys), "{log}");
+    let calls = [
+        "volume inspect aegis-vault_data",
+        "run --rm --network none --entrypoint sh",
+        "-v aegis-vault_data:/data:ro",
+        &mount,
+        "-o /out/data-7.tar.age.partial -r age1aaaa -r age1bbbb",
+    ];
+    assert!(mentions(&log, &calls), "{log}");
     assert!(copied.is_err(), "age refuses a made-up key: {copied:?}");
 }
 
@@ -272,6 +279,25 @@ async fn publish_one(world: &Setup, folder: &Path, public: &str) -> PathBuf {
 }
 
 #[cfg(test)]
+async fn read(path: PathBuf) -> Vec<u8> {
+    tokio::fs::read(path).await.unwrap()
+}
+
+#[cfg(test)]
+fn leaks(bytes: &[u8]) -> bool {
+    bytes.windows(10).any(|window| window == b"vault rows")
+}
+
+/// Whether restoring `sealed` gives back the files `fill_volume` wrote.
+#[cfg(test)]
+async fn restores_the_files(identity: &Path, sealed: &Path, into: &Path) -> bool {
+    let extracted = restore(identity, sealed, into).await;
+    let rows = read(into.join("db.sqlite3")).await;
+    let attached = read(into.join("sub/attachment")).await;
+    extracted && rows == b"vault rows" && attached == b"a file"
+}
+
+#[cfg(test)]
 async fn round_trip() {
     let world = setup("roundtrip").await;
     fill_volume(&world).await;
@@ -279,16 +305,9 @@ async fn round_trip() {
     let folder = world.root.join("backups/vault");
     tokio::fs::create_dir_all(&folder).await.unwrap();
     let sealed = publish_one(&world, &folder, &public).await;
-    let bytes = tokio::fs::read(&sealed).await.unwrap();
-    assert!(!bytes.windows(10).any(|window| window == b"vault rows"));
+    assert!(!leaks(&read(sealed.clone()).await));
     let restored = world.root.join("restored");
-    assert!(restore(&identity, &sealed, &restored).await);
-    let rows = tokio::fs::read(restored.join("db.sqlite3")).await.unwrap();
-    assert_eq!(rows, b"vault rows");
-    let attached = tokio::fs::read(restored.join("sub/attachment"))
-        .await
-        .unwrap();
-    assert_eq!(attached, b"a file");
+    assert!(restores_the_files(&identity, &sealed, &restored).await);
 }
 
 #[test]

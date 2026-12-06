@@ -90,16 +90,28 @@ async fn publishes() {
         .await
         .unwrap();
     FsVault.publish(&host, &wanted).await.unwrap();
-    FsVault.abandon(&host, &wanted).await.unwrap();
-    FsVault.discard(&host, &archive("data", 99)).await.unwrap();
     assert!(path.join(wanted.file_name()).exists());
     FsVault.discard(&host, &wanted).await.unwrap();
     assert!(!path.join(wanted.file_name()).exists());
 }
 
 #[test]
-fn publishing_renames_the_partial_file_and_abandoning_or_discarding_a_missing_file_is_fine() {
+fn publishing_renames_the_partial_file_and_discarding_deletes_the_archive() {
     runtime().block_on(publishes());
+}
+
+#[cfg(test)]
+async fn forgets_what_is_missing() {
+    let (path, host) = folder("missing").await;
+    tokio::fs::create_dir_all(&path).await.unwrap();
+    let absent = archive("data", 99);
+    FsVault.abandon(&host, &absent).await.unwrap();
+    FsVault.discard(&host, &absent).await.unwrap();
+}
+
+#[test]
+fn abandoning_or_discarding_a_missing_file_is_a_success() {
+    runtime().block_on(forgets_what_is_missing());
 }
 
 #[test]
