@@ -73,17 +73,20 @@ mod tests {
     const COMPOSE: &str = "services:\n  app:\n    image: busybox:1\n    volumes:\n      - data:/data\nvolumes:\n  data: {}\n";
 
     /// A checkout with one stack that backs `data` up with a Docker that is not there.
-    fn upkeep(name: &str) -> Upkeep {
+    async fn upkeep(name: &str) -> Upkeep {
         let root = std::env::temp_dir().join(format!("aegis-upkeep-{}-{name}", std::process::id()));
-        std::fs::remove_dir_all(&root).ok();
+        tokio::fs::remove_dir_all(&root).await.ok();
         let stack = root.join("checkout/hosts/box/vault");
-        std::fs::create_dir_all(&stack).unwrap();
-        std::fs::write(stack.join("compose.yaml"), COMPOSE).unwrap();
+        tokio::fs::create_dir_all(&stack).await.unwrap();
+        let compose = stack.join("compose.yaml");
+        tokio::fs::write(compose, COMPOSE).await.unwrap();
         let policy = format!(
-            "[backup]\ndestination = \"{}\"\nevery = \"1h\"\nkeep = 2\nrecipients = [\"age1abc\"]\nvolumes = [\"data\"]\n",
+            "[backup]\nvolumes = [\"data\"]\n[backup.archive]\ndestination = \"{}\"\nrecipients = [\"age1abc\"]\n[backup.schedule]\nevery = \"1h\"\nkeep = 2\n",
             root.join("backups").display()
         );
-        std::fs::write(stack.join("aegis.toml"), policy).unwrap();
+        tokio::fs::write(stack.join("aegis.toml"), policy)
+            .await
+            .unwrap();
         let repository = Repository::new(
             FsRepo::new(root.join("checkout")),
             SerdeStackParser::new(HostValues::none()),
@@ -108,7 +111,8 @@ mod tests {
             .unwrap()
     }
 
-    async fn pushes_the_failure(kept: Upkeep) {
+    async fn pushes_the_failure() {
+        let kept = upkeep("pushed").await;
         assert!(
             kept.annotate(reported()).await.stacks()[0]
                 .backup()
@@ -120,13 +124,15 @@ mod tests {
         assert_eq!(backup.last_success(), None);
     }
 
-    async fn carries_the_last_round(kept: Upkeep) {
+    async fn carries_the_last_round() {
+        let kept = upkeep("carried").await;
         assert!(kept.tend().await.is_none());
         let shown = kept.annotate(reported()).await;
         assert!(shown.stacks()[0].backup().unwrap().failure().is_some());
     }
 
-    async fn stays_quiet(kept: Upkeep) {
+    async fn stays_quiet() {
+        let kept = upkeep("quiet").await;
         kept.annotate(reported()).await;
         assert!(kept.tend().await.is_some());
         assert!(kept.tend().await.is_none());
@@ -134,16 +140,16 @@ mod tests {
 
     #[test]
     fn a_failed_backup_reaches_the_report_pushed_after_the_round() {
-        runtime().block_on(pushes_the_failure(upkeep("pushed")));
+        runtime().block_on(pushes_the_failure());
     }
 
     #[test]
     fn a_later_reconcile_report_carries_the_standing_of_the_last_round() {
-        runtime().block_on(carries_the_last_round(upkeep("carried")));
+        runtime().block_on(carries_the_last_round());
     }
 
     #[test]
     fn nothing_is_pushed_when_the_standing_did_not_change() {
-        runtime().block_on(stays_quiet(upkeep("quiet")));
+        runtime().block_on(stays_quiet());
     }
 }

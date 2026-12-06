@@ -6,36 +6,42 @@ A stack backs up its named volumes on a schedule from the `[backup]` table of it
 
 ```toml
 [backup]
+volumes = ["data"]
+
+[backup.archive]
 destination = "/srv/HD/backup"
+recipients = ["age1hostkey...", "age1offlinekey..."]
+
+[backup.schedule]
 every = "24h"
 keep = 7
-recipients = ["age1hostkey...", "age1offlinekey..."]
-volumes = ["data"]
+
+[backup.consistency]
 stop = false
 
-[backup.pre_command]
+[backup.consistency.pre_command]
 service = "vaultwarden"
 command = ["sqlite3", "/data/db.sqlite3", ".backup '/data/db.backup.sqlite3'"]
 ```
 
 | Key | Required | Meaning |
 |-----|----------|---------|
-| `destination` | yes | Absolute path of a directory on the agent's host. The archives of a stack go to `<destination>/<stack>/`. It may not be inside the repository checkout (the stack reports `failed` and nothing is copied). |
-| `every` | yes | The time between two backups: a count and a unit (`s`, `m`, `h` or `d`), at least `1m`, such as `30m`, `24h` or `7d`. |
-| `keep` | yes | How many archives of each volume to keep, at least `1`. |
-| `recipients` | yes | One or more public `age1...` keys the archives are encrypted to. Only public keys go in git: list the host's key and an offline backup key, like the recipients of [sops.md](sops.md). The agent holds no private key for backups. |
 | `volumes` | yes | The named volumes to back up, by their name in `compose.yaml` (`data`, not `aegis-<stack>_data`). There is no default: a volume that is not listed is not backed up. |
-| `stop` | no | `true` stops the stack's services for the copy and starts them again afterwards. Default `false`. |
-| `[backup.pre_command]` | no | `service` and `command` (a list of words): a command run with `docker compose exec` in that running service before the copy. |
+| `archive.destination` | yes | Absolute path of a directory on the agent's host. The archives of a stack go to `<destination>/<stack>/`. It may not be inside the repository checkout (the stack reports a failed backup and nothing is copied). |
+| `archive.recipients` | yes | One or more public `age1...` keys the archives are encrypted to. Only public keys go in git: list the host's key and an offline backup key, like the recipients of [sops.md](sops.md). The agent holds no private key for backups. |
+| `schedule.every` | yes | The time between two backups: a count and a unit (`s`, `m`, `h` or `d`), at least `1m`, such as `30m`, `24h` or `7d`. |
+| `schedule.keep` | yes | How many archives of each volume to keep, at least `1`. |
+| `consistency.stop` | no | `true` stops the stack's services for the copy and starts them again afterwards. Default `false`. |
+| `consistency.pre_command` | no | `service` and `command` (a list of words): a command run with `docker compose exec` in that running service before the copy. |
 
-Unknown keys are an error. `aegis validate` and the agent reject a stack whose `volumes` lists a volume `compose.yaml` does not declare or one Aegis injects for a tailnet node (`tailscale-state-<hostname>`, whose state is not data to keep), and a `pre_command` whose `service` `compose.yaml` does not define. A volume you mark `external: true` has no `aegis-<stack>_` name, so it cannot be backed up this way.
+Unknown keys are an error, blamed on the table that holds them (`backup.schedule: unknown field ...`). `aegis validate` and the agent reject a stack whose `volumes` lists a volume `compose.yaml` does not declare or one Aegis injects for a tailnet node (`tailscale-state-<hostname>`, whose state is not data to keep), and a `pre_command` whose `service` `compose.yaml` does not define. A volume you mark `external: true` has no `aegis-<stack>_` name, so it cannot be backed up this way.
 
 ### Consistency
 
 A copy of a volume that an app is writing to can be torn. Choose per stack:
 
 - **A pre-command**, for an app that can write a consistent copy of its own data. For vaultwarden, `sqlite3 ... .backup` writes a consistent `db.backup.sqlite3` next to the live database inside the volume, and the copy that follows includes it. The image must contain the command.
-- **`stop = true`**, for everything else. The services stop, the volume is copied, the services start again. The stack is down for the length of the copy.
+- **`consistency.stop = true`**, for everything else. The services stop, the volume is copied, the services start again. The stack is down for the length of the copy.
 - **Neither.** The copy is crash-consistent only: it is what the volume would hold after a power cut. That is enough for many apps and not for a database mid-write.
 
 The pre-command runs first, then the stop. A pre-command that fails cancels the backup. A copy that fails starts a stopped stack again.
