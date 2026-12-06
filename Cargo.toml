@@ -32,6 +32,7 @@ axum = { version = "=0.8.9", default-features = false, features = ["http1", "jso
 clap = { version = "=4.6.10", default-features = false, features = ["error-context", "help", "std", "suggestions", "usage"] }
 clap_complete = { version = "=4.6.12", default-features = false }
 clap_mangen = { version = "=0.3.4", default-features = false }
+futures-util = { version = "=0.3.34", default-features = false, features = ["alloc"] }
 hmac = { version = "=0.13.0", default-features = false }
 proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
 regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode"] }

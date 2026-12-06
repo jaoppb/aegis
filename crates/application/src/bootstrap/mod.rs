@@ -6,6 +6,8 @@
 use std::fmt;
 use std::future::Future;
 
+use futures_util::future::{join, join_all};
+
 use aegis_domain::{
     HostName, HostPath, Logins, RepoPath, Secret, StackName, TailnetTags, ValueError,
 };
@@ -771,9 +773,14 @@ where
     /// Install what `plan` asks for. Running it again changes nothing that already exists: the age
     /// key, the sidecar's node and the encrypted credentials are reused.
     ///
+    /// The slow, independent steps overlap: the checkout is fetched while every stack writes its
+    /// files, reads its node and checks whether it is running. The stacks that need it are started
+    /// afterwards, one at a time in stack order, and only once the checkout succeeded.
+    ///
     /// # Errors
     ///
-    /// Returns the [`BootstrapError`] of the first step that fails.
+    /// Returns the [`BootstrapError`] of the first step that fails: the checkout's, then the
+    /// first stack's in stack order. Every overlapping step runs to completion first.
     pub async fn run(&self, plan: &BootstrapPlan) -> Result<BootstrapReport, BootstrapError> {
         self.check_owner(plan).await?;
         let key = announced(
@@ -782,10 +789,12 @@ where
             self.host.files.ensure_age_key(),
         )
         .await?;
-        let checkout = self.host.files.ensure_checkout(plan.sources().repo());
-        announced(&self.progress, Step::Checkout, checkout).await?;
         let stacks = render::stacks(plan, &key)?;
-        let outcomes = install_all(self, stacks, &key).await?;
+        let fetching = self.host.files.ensure_checkout(plan.sources().repo());
+        let checkout = announced(&self.progress, Step::Checkout, fetching);
+        let (fetched, prepared) = join(checkout, prepare_all(self, stacks, &key)).await;
+        fetched?;
+        let outcomes = start_all(self, prepared?).await?;
         Ok(BootstrapReport::new(key.recipient().clone(), outcomes))
     }
 
@@ -800,11 +809,12 @@ where
         }
     }
 
-    async fn install(
+    /// Write the files of `stack`, read its node and find out whether it needs starting.
+    async fn prepare(
         &self,
         stack: &RenderedStack,
         key: &HostKey,
-    ) -> Result<StackOutcome, BootstrapError> {
+    ) -> Result<Prepared, BootstrapError> {
         let name = stack.name();
         let writing = write_files(&self.host, stack, key);
         let files = announced(&self.progress, Step::Files(name.clone()), writing).await?;
@@ -814,21 +824,17 @@ where
             .as_ref()
             .map_or(Joined::ExistingNode, |_| Joined::NewNode);
         let outcome = StackOutcome::new(name.clone(), joined, files);
-        self.start_unless_settled(&outcome, node.as_ref()).await?;
-        Ok(outcome)
+        let settled = self.settled(&outcome).await?;
+        Ok(Prepared::new(
+            outcome,
+            (!settled).then_some(Start::new(node)),
+        ))
     }
 
-    /// Bring the stack up, unless it needs nothing: unchanged files, no new node and every
-    /// service running, where `docker compose up` would only recreate containers over a
-    /// drifting config.
-    async fn start_unless_settled(
-        &self,
-        outcome: &StackOutcome,
-        key: Option<&AuthKey>,
-    ) -> Result<(), BootstrapError> {
-        match self.settled(outcome).await?.then_some(()) {
-            Some(()) => Ok(()),
-            None => self.bring_up(outcome.stack(), key).await,
+    async fn start_if_needed(&self, item: &Prepared) -> Result<(), BootstrapError> {
+        match &item.start {
+            Some(start) => self.bring_up(item.outcome.stack(), start.0.as_ref()).await,
+            None => Ok(()),
         }
     }
 
@@ -852,10 +858,31 @@ where
     }
 }
 
-async fn install_all<Files, Cipher, Keys, Runner, Reporter>(
+/// A stack with its files written, ready to be started when `start` says so.
+struct Prepared {
+    outcome: StackOutcome,
+    start: Option<Start>,
+}
+
+impl Prepared {
+    const fn new(outcome: StackOutcome, start: Option<Start>) -> Self {
+        Self { outcome, start }
+    }
+}
+
+/// The node key a stack that needs starting is started with, when it minted one.
+struct Start(Option<AuthKey>);
+
+impl Start {
+    const fn new(key: Option<AuthKey>) -> Self {
+        Self(key)
+    }
+}
+
+/// Start the prepared stacks that need it, in order, and stop at the first failure.
+async fn start_all<Files, Cipher, Keys, Runner, Reporter>(
     bootstrap: &Bootstrap<Files, Cipher, Keys, Runner, Reporter>,
-    stacks: Stacks,
-    key: &HostKey,
+    prepared: Vec<Prepared>,
 ) -> Result<Outcomes, BootstrapError>
 where
     Files: HostFiles + Sync,
@@ -865,10 +892,30 @@ where
     Reporter: Progress + Sync,
 {
     let mut outcomes = Outcomes::default();
-    for stack in stacks {
-        outcomes.push(bootstrap.install(&stack, key).await?);
+    for item in prepared {
+        bootstrap.start_if_needed(&item).await?;
+        outcomes.push(item.outcome);
     }
     Ok(outcomes)
+}
+
+/// Prepare every stack at once. All of them run to completion, and the first error in stack
+/// order is the one returned.
+async fn prepare_all<Files, Cipher, Keys, Runner, Reporter>(
+    bootstrap: &Bootstrap<Files, Cipher, Keys, Runner, Reporter>,
+    stacks: Stacks,
+    key: &HostKey,
+) -> Result<Vec<Prepared>, BootstrapError>
+where
+    Files: HostFiles + Sync,
+    Cipher: SecretEncryptor + Sync,
+    Keys: NodeKeys + Sync,
+    Runner: StackRunner + Sync,
+    Reporter: Progress + Sync,
+{
+    let stacks: Vec<RenderedStack> = stacks.into_iter().collect();
+    let preparing = stacks.iter().map(|stack| bootstrap.prepare(stack, key));
+    join_all(preparing).await.into_iter().collect()
 }
 
 async fn write_files<Files: HostFiles + Sync, Cipher: SecretEncryptor + Sync>(

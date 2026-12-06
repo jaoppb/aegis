@@ -18,6 +18,7 @@ workspace = true
 
 [dependencies]
 aegis-domain.workspace = true
+futures-util.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

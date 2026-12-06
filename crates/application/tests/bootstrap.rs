@@ -1,8 +1,8 @@
 //! The bootstrap use case against in-memory fakes of every port.
 
 use std::future::{Future, ready};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use aegis_application::{
     AegisNodes, AgeRecipient, AgentEndpoints, AuthKey, Bootstrap, BootstrapError, BootstrapPlan,
@@ -23,9 +23,40 @@ const AUTH_KEY: &str = "tskey-auth-single-use";
 #[cfg(test)]
 const OAUTH_SECRET: &str = "tskey-client-oauth-secret";
 
+/// Counts the steps in flight at once, so a test can tell that steps overlapped.
+#[cfg(test)]
+#[derive(Default)]
+struct Witness {
+    active: AtomicUsize,
+    peak: AtomicUsize,
+}
+
+#[cfg(test)]
+impl Witness {
+    async fn hold(&self) {
+        let now = self.active.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+        self.peak.fetch_max(now, Ordering::SeqCst);
+        tokio::task::yield_now().await;
+        self.active.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    fn peak(&self) -> usize {
+        self.peak.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+async fn watched<Value>(witness: Option<Arc<Witness>>, value: Value) -> Value {
+    if let Some(witness) = witness {
+        witness.hold().await;
+    }
+    value
+}
+
 #[cfg(test)]
 #[derive(Default)]
 struct Files {
+    witness: Option<Arc<Witness>>,
     written: Mutex<Vec<RenderedFile>>,
     existing: Mutex<Vec<Existing>>,
     outcome: Option<Written>,
@@ -79,7 +110,9 @@ impl HostFiles for &Files {
         _repo: &RepoUrl,
     ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
         self.calls.lock().unwrap().push("checkout");
-        ready(self.checkout_error.clone().map_or(Ok(()), Err))
+        let witness = self.witness.clone();
+        let result = self.checkout_error.clone().map_or(Ok(()), Err);
+        watched(witness, result)
     }
 
     fn write(
@@ -139,6 +172,7 @@ impl NodeKeys for Keys {
 #[cfg(test)]
 #[derive(Default)]
 struct Runner {
+    witness: Option<Arc<Witness>>,
     started: Mutex<Vec<String>>,
     cleared: Mutex<Vec<String>>,
     keys: Mutex<Vec<(String, Option<String>)>>,
@@ -162,7 +196,9 @@ impl StackRunner for &Runner {
         &self,
         _stack: &StackName,
     ) -> impl Future<Output = Result<bool, BootstrapError>> + Send {
-        ready(Ok(self.running.is_some()))
+        let witness = self.witness.clone();
+        let running = self.running.is_some();
+        watched(witness, Ok(running))
     }
 
     fn clear_stale(
@@ -622,7 +658,25 @@ mod cases {
     }
 
     #[test]
-    fn a_failed_checkout_writes_nothing_and_starts_nothing() {
+    fn a_clean_rerun_fetches_and_probes_both_sidecars_at_the_same_time() {
+        let witness = Arc::new(Witness::default());
+        let files = Files {
+            witness: Some(witness.clone()),
+            outcome: Some(Written::Unchanged),
+            ..Files::default()
+        };
+        let runner = Runner {
+            witness: Some(witness.clone()),
+            running: Some(()),
+            ..Runner::default()
+        };
+        let report = run(&files, &runner, Scenario::new(None, install()));
+        assert!(report.is_noop());
+        assert_eq!(witness.peak(), 3);
+    }
+
+    #[test]
+    fn a_failed_checkout_starts_nothing() {
         let failure = BootstrapError::Checkout(Reason::new(&"git exited with 128"));
         let files = Files {
             checkout_error: Some(failure.clone()),
@@ -631,7 +685,6 @@ mod cases {
         let runner = Runner::default();
         let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
         assert_eq!(result.unwrap_err(), failure);
-        assert!(files.paths().is_empty());
         assert!(runner.started.lock().unwrap().is_empty());
     }
 
