@@ -8,6 +8,7 @@ mod binding;
 mod sync;
 mod updates;
 mod vigil;
+mod webhook;
 
 pub use binding::Binding;
 
@@ -24,7 +25,7 @@ use aegis_application::{
     Caller, Fleet, Forge, Goal, Invalid, MintLimits, Notice, Observation, Order, Poller, Publisher,
     Registry, UpdateScan, Upstream,
 };
-use aegis_domain::{CommitSha, HostName, HostNames, RepoPath};
+use aegis_domain::{CommitSha, HostName, HostNames, RepoPath, Secret};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
@@ -108,6 +109,8 @@ struct Shared {
 struct Memory {
     vigil: Mutex<Vigil>,
     looked: Mutex<Option<Looked>>,
+    /// A webhook arrived: the poll loop looks now instead of sleeping on.
+    wake: tokio::sync::Notify,
 }
 
 impl std::fmt::Debug for Shared {
@@ -422,6 +425,7 @@ impl Hub {
             memory: Memory {
                 vigil: Mutex::new(Vigil::new(limits)),
                 looked: Mutex::new(None),
+                wake: tokio::sync::Notify::new(),
             },
         };
         Ok(Self {
@@ -541,7 +545,15 @@ impl Hub {
         tell(&self.shared, order);
     }
 
-    /// [`Hub::tick`] every `interval`, forever.
+    /// The routes that take webhooks, to be served on a listener of their own, outside the tailnet
+    /// check: a request is admitted only with the HMAC-SHA256 of its body under `secret`. A
+    /// webhook that names the followed `branch` (or names none) makes [`Hub::run`] look at the
+    /// repository now; the answers are listed with [`aegis_api::version_1::WEBHOOKS_PATH`].
+    pub fn webhook_routes(&self, secret: Secret, branch: &str) -> Router {
+        webhook::routes(Arc::clone(&self.shared), secret, branch)
+    }
+
+    /// [`Hub::tick`] every `interval`, or as soon as a webhook asks for it, forever.
     pub async fn run<Up: Upstream + Sync>(
         &self,
         poller: &Poller<Up>,
@@ -605,6 +617,10 @@ async fn forever<Up: Upstream + Sync>(
 ) -> Infallible {
     loop {
         hub.tick(poller).await;
-        tokio::time::sleep(interval).await;
+        let wake = hub.shared.memory.wake.notified();
+        tokio::select! {
+            () = tokio::time::sleep(interval) => {}
+            () = wake => {}
+        }
     }
 }

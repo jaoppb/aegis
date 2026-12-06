@@ -1,0 +1,205 @@
+//! `POST /v1/webhooks`: a forge or a script says the repository changed, and the controller looks
+//! at it now. The route is served on its own listener, outside the tailnet check, so the only
+//! thing that admits a caller is the HMAC of the body under the shared secret.
+
+use std::sync::Arc;
+
+use aegis_api::version_1::{EVENT_HEADER, MAX_WEBHOOK_BYTES, SIGNATURE_HEADER, WEBHOOKS_PATH};
+use aegis_domain::Secret;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::post;
+use hmac::{Hmac, KeyInit, Mac};
+use serde::Deserialize;
+use sha2::Sha256;
+
+use super::Shared;
+
+/// What the webhook route works with: the shared secret, the branch a push must be to and the
+/// controller's state, whose poll loop it wakes.
+struct Hearing {
+    secret: Secret,
+    reference: String,
+    shared: Arc<Shared>,
+}
+
+/// The routes that take webhooks, to be served on a listener of their own.
+pub(super) fn routes(shared: Arc<Shared>, secret: Secret, branch: &str) -> Router {
+    let hearing = Hearing {
+        secret,
+        reference: format!("refs/heads/{branch}"),
+        shared,
+    };
+    Router::new()
+        .route(WEBHOOKS_PATH, post(receive))
+        .layer(DefaultBodyLimit::max(MAX_WEBHOOK_BYTES))
+        .with_state(Arc::new(hearing))
+}
+
+/// The part of a GitHub push event that says which ref moved.
+#[derive(Deserialize)]
+struct Push {
+    #[serde(rename = "ref")]
+    reference: String,
+}
+
+async fn receive(
+    State(hearing): State<Arc<Hearing>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> StatusCode {
+    if !hearing.signed(&headers, &body) {
+        return StatusCode::UNAUTHORIZED;
+    }
+    match header(&headers, EVENT_HEADER) {
+        Some("ping") => StatusCode::OK,
+        Some("push") => hearing.pushed(&body),
+        Some(_) => StatusCode::ACCEPTED,
+        None => hearing.wake(),
+    }
+}
+
+impl Hearing {
+    /// Whether the body carries the HMAC-SHA256 of itself under the secret.
+    fn signed(&self, headers: &HeaderMap, body: &[u8]) -> bool {
+        self.verdict(headers, body).is_some()
+    }
+
+    fn verdict(&self, headers: &HeaderMap, body: &[u8]) -> Option<()> {
+        let sent = header(headers, SIGNATURE_HEADER).and_then(digest_of)?;
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.secret.expose().as_bytes()).ok()?;
+        mac.update(body);
+        mac.verify_slice(&sent).ok()
+    }
+
+    /// A push wakes the loop only when it moved the followed branch.
+    fn pushed(&self, body: &[u8]) -> StatusCode {
+        match serde_json::from_slice::<Push>(body) {
+            Ok(push) if push.reference == self.reference => self.wake(),
+            Ok(_) => StatusCode::ACCEPTED,
+            Err(_) => StatusCode::BAD_REQUEST,
+        }
+    }
+
+    fn wake(&self) -> StatusCode {
+        self.shared.memory.wake.notify_one();
+        StatusCode::ACCEPTED
+    }
+}
+
+fn header<'map>(headers: &'map HeaderMap, name: &str) -> Option<&'map str> {
+    headers.get(name)?.to_str().ok()
+}
+
+/// The bytes of a `sha256=<hex>` signature.
+fn digest_of(signature: &str) -> Option<Vec<u8>> {
+    let digits: Vec<u32> = signature
+        .strip_prefix("sha256=")?
+        .chars()
+        .map(|digit| digit.to_digit(16))
+        .collect::<Option<_>>()?;
+    let (pairs, rest) = digits.as_chunks::<2>();
+    rest.is_empty().then_some(())?;
+    pairs.iter().copied().map(byte_of).collect()
+}
+
+fn byte_of(pair: [u32; 2]) -> Option<u8> {
+    let [high, low] = pair;
+    let value = high.checked_mul(16)?.checked_add(low)?;
+    u8::try_from(value).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex_pair(byte: u8) -> String {
+        format!("{byte:02x}")
+    }
+
+    fn sign(secret: &str, body: &[u8]) -> String {
+        let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(body);
+        let hex: String = mac
+            .finalize()
+            .into_bytes()
+            .into_iter()
+            .map(hex_pair)
+            .collect();
+        format!("sha256={hex}")
+    }
+
+    fn hearing() -> Hearing {
+        let hub = super::super::Hub::new(&[]).unwrap();
+        Hearing {
+            secret: Secret::new("s3cret"),
+            reference: "refs/heads/main".to_owned(),
+            shared: Arc::clone(&hub.shared),
+        }
+    }
+
+    fn signed_with(signature: &str) -> bool {
+        hearing().signed(&headed(signature), b"{}")
+    }
+
+    fn headed(signature: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(SIGNATURE_HEADER, signature.parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn a_body_signed_with_the_secret_is_signed() {
+        let signature = sign("s3cret", b"{}");
+        assert!(hearing().signed(&headed(&signature), b"{}"));
+    }
+
+    #[test]
+    fn a_body_signed_with_another_secret_is_not_signed() {
+        let signature = sign("other", b"{}");
+        assert!(!hearing().signed(&headed(&signature), b"{}"));
+    }
+
+    #[test]
+    fn a_tampered_body_is_not_signed() {
+        let signature = sign("s3cret", b"{}");
+        assert!(!hearing().signed(&headed(&signature), b"{ }"));
+    }
+
+    #[test]
+    fn a_missing_header_is_not_signed() {
+        assert!(!hearing().signed(&HeaderMap::new(), b"{}"));
+    }
+
+    #[test]
+    fn a_malformed_signature_is_not_signed() {
+        let malformed = [
+            "",
+            "sha256=",
+            "sha256=zz",
+            "sha256=abc",
+            "sha1=abcd",
+            "abcd",
+        ];
+        assert!(malformed.iter().all(|bad| !signed_with(bad)));
+    }
+
+    #[test]
+    fn a_signature_of_another_digest_prefix_is_not_signed() {
+        let signature = sign("s3cret", b"{}").replace("sha256=", "sha1=");
+        assert!(!hearing().signed(&headed(&signature), b"{}"));
+    }
+
+    #[test]
+    fn a_push_to_another_branch_is_ignored() {
+        let status = hearing().pushed(br#"{"ref":"refs/heads/dev"}"#);
+        assert_eq!(status, StatusCode::ACCEPTED);
+    }
+
+    #[test]
+    fn a_push_without_a_ref_is_a_bad_request() {
+        assert_eq!(hearing().pushed(b"{}"), StatusCode::BAD_REQUEST);
+    }
+}
