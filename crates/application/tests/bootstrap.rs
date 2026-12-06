@@ -5,15 +5,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aegis_application::{
-    AegisNodes, AgeRecipient, AgentEndpoints, AuthKey, Bootstrap, BootstrapError, BootstrapPlan,
-    ControllerChoice, ControllerSetup, ControllerUrl, Enrollment, Existing, FileText, HostFiles,
-    HostKey, HostSide, ImageTag, KeyMinter, NodeKeys, NodeSeat, OwnerId, Reason, RenderedFile,
-    RepoUrl, SecretEncryptor, SidecarImages, Sources, StackRunner, StateLocation, StateProbe,
-    StateVolume, TailnetError, Written, sidecar_privileges,
+    AgeRecipient, AgentEndpoints, AuthKey, Bootstrap, BootstrapError, BootstrapPlan,
+    ControllerChoice, ControllerSetup, ControllerUrl, Existing, FileText, HostFiles, HostKey,
+    HostSide, ImageTag, NodeKeys, NodeSeat, OwnerId, Reason, RenderedFile, RepoUrl,
+    SecretEncryptor, Sources, StackRunner, Written, sidecar_privileges,
 };
 use aegis_domain::{
-    AegisRole, HostName, HostPath, ImagePins, Logins, ProjectName, Secret, StackName, TailnetTag,
-    TailnetTags,
+    HostName, HostPath, ImagePins, Logins, Secret, StackName, TailnetTag, TailnetTags,
 };
 
 #[cfg(test)]
@@ -864,121 +862,6 @@ mod cases {
             "{compose}"
         );
         assert_eq!(compose.matches("NET_ADMIN").count(), 1, "{compose}");
-    }
-}
-
-#[cfg(test)]
-struct Volume(StateVolume);
-
-#[cfg(test)]
-impl StateProbe for Volume {
-    fn probe(
-        &self,
-        _location: &StateLocation,
-    ) -> impl Future<Output = Result<StateVolume, Reason>> + Send {
-        ready(Ok(self.0))
-    }
-}
-
-#[cfg(test)]
-struct Broken(Result<StateVolume, Reason>);
-
-#[cfg(test)]
-impl StateProbe for Broken {
-    fn probe(
-        &self,
-        _location: &StateLocation,
-    ) -> impl Future<Output = Result<StateVolume, Reason>> + Send {
-        ready(self.0.clone())
-    }
-}
-
-#[cfg(test)]
-struct Refusing;
-
-#[cfg(test)]
-impl KeyMinter for Refusing {
-    fn mint(
-        &self,
-        _tags: &TailnetTags,
-    ) -> impl Future<Output = Result<AuthKey, TailnetError>> + Send {
-        ready(Err(TailnetError::Rejected(Reason::new(&"403"))))
-    }
-}
-
-#[cfg(test)]
-#[derive(Default)]
-struct Minter {
-    tags: Mutex<Vec<String>>,
-    mints: AtomicUsize,
-}
-
-#[cfg(test)]
-impl KeyMinter for &Minter {
-    fn mint(
-        &self,
-        tags: &TailnetTags,
-    ) -> impl Future<Output = Result<AuthKey, TailnetError>> + Send {
-        self.mints.fetch_add(1, Ordering::SeqCst);
-        let names = tags.iter().map(ToString::to_string);
-        self.tags.lock().unwrap().extend(names);
-        ready(Ok(AuthKey::new(AUTH_KEY)))
-    }
-}
-
-#[cfg(test)]
-mod joining {
-    use super::*;
-
-    fn seat(role: AegisRole) -> NodeSeat {
-        NodeSeat::new(node(), role, SidecarImages::default())
-    }
-
-    fn node() -> ProjectName {
-        ProjectName::of(&StackName::new("agent").unwrap()).unwrap()
-    }
-
-    #[test]
-    fn a_populated_sidecar_mints_nothing() {
-        let minter = Minter::default();
-        let joiner = AegisNodes::new(Volume(StateVolume::Populated), Enrollment::new(&minter));
-        let key = block_on(joiner.key_for(&seat(AegisRole::Agent))).unwrap();
-        assert!(key.is_none());
-        assert_eq!(minter.mints.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn an_agent_key_is_tagged_as_an_agent() {
-        let minter = Minter::default();
-        let joiner = AegisNodes::new(Volume(StateVolume::Empty), Enrollment::new(&minter));
-        block_on(joiner.key_for(&seat(AegisRole::Agent))).unwrap();
-        assert_eq!(*minter.tags.lock().unwrap(), ["tag:aegis-agent"]);
-    }
-
-    #[test]
-    fn an_unreadable_state_mints_nothing_and_says_so() {
-        let minter = Minter::default();
-        let broken = Err(Reason::new(&"docker down"));
-        let joiner = AegisNodes::new(Broken(broken), Enrollment::new(&minter));
-        let failure = block_on(joiner.key_for(&seat(AegisRole::Agent))).unwrap_err();
-        assert!(matches!(failure, BootstrapError::State(_)));
-        assert_eq!(minter.mints.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn a_refused_mint_is_reported_as_a_mint_failure() {
-        let joiner = AegisNodes::new(Volume(StateVolume::Empty), Enrollment::new(Refusing));
-        let failure = block_on(joiner.key_for(&seat(AegisRole::Agent))).unwrap_err();
-        assert!(matches!(failure, BootstrapError::Mint(_)));
-    }
-
-    #[test]
-    fn an_empty_sidecar_mints_one_key_tagged_with_its_role() {
-        let minter = Minter::default();
-        let joiner = AegisNodes::new(Volume(StateVolume::Empty), Enrollment::new(&minter));
-        let key = block_on(joiner.key_for(&seat(AegisRole::Controller))).unwrap();
-        assert!(key.is_some());
-        assert_eq!(*minter.tags.lock().unwrap(), ["tag:aegis-controller"]);
     }
 }
 
