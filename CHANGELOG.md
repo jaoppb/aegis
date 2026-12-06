@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Changed
+
+- CLI adapters run `docker`, `git`, `sops`, `tailscale` and `age-keygen` through `Process` and `Clock` ports in `application` with one tokio implementation, so timeouts and process outcomes can be tested with fakes; behaviour is unchanged (#63, #169)
+
 ## [0.1.0] - 2026-11-30
 
 ### Added
