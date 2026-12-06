@@ -70,6 +70,14 @@ impl Remote {
         })
     }
 
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub(crate) fn branch(&self) -> &str {
+        &self.branch
+    }
+
     fn refspec(&self) -> String {
         format!("+refs/heads/{}", self.branch)
     }
@@ -136,6 +144,10 @@ impl GitCheckout {
 }
 
 impl<Run> GitCheckout<Run> {
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
+
     /// The working tree in `directory`, driven by the `program` executable, run by `runner`.
     #[must_use]
     pub fn with_runner<Name: Into<String>, Directory: Into<PathBuf>>(
@@ -164,7 +176,7 @@ impl<Run: Execute> GitCheckout<Run> {
             .variable("GIT_ALLOW_PROTOCOL", ALLOWED_PROTOCOLS)
     }
 
-    async fn step(&self, arguments: &[&str]) -> Result<(), GitError> {
+    pub(crate) async fn step(&self, arguments: &[&str]) -> Result<(), GitError> {
         let output = self
             .runner
             .execute(&self.request(arguments), GIT_TIMEOUT)
@@ -184,7 +196,7 @@ fn stdout_of(output: &ProcessOutput) -> Result<String, Reason> {
 }
 
 impl<Run: Execute> GitCheckout<Run> {
-    async fn capture(&self, arguments: &[&str]) -> Result<String, GitError> {
+    pub(crate) async fn capture(&self, arguments: &[&str]) -> Result<String, GitError> {
         let output = self
             .runner
             .execute(&self.request(arguments), GIT_TIMEOUT)
@@ -194,7 +206,7 @@ impl<Run: Execute> GitCheckout<Run> {
             .map_err(GitError::new)
     }
 
-    async fn detach(&self, commit: &CommitSha) -> Result<(), GitError> {
+    pub(crate) async fn detach(&self, commit: &CommitSha) -> Result<(), GitError> {
         let detach = [
             "checkout",
             "--quiet",
@@ -208,7 +220,7 @@ impl<Run: Execute> GitCheckout<Run> {
 
     /// Make sure the directory is the top of a git repository, starting over when it is missing
     /// or damaged. Only a `.git` directory is ever removed, never other files.
-    async fn prepare(&self) -> Result<(), GitError> {
+    pub(crate) async fn prepare(&self) -> Result<(), GitError> {
         let adoptable = is_adoptable(&self.directory).await;
         let failed = |error: std::io::Error| GitError::new(Reason::new(&error.kind()));
         adoptable

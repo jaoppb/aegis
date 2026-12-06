@@ -24,7 +24,7 @@ pub use deployment::{
     StackReport, StackReports,
 };
 pub use image::{
-    Digest, Image, ImageAddress, RegistryHost, Repository, TagName, TagNames, Unchecked,
+    Digest, Image, ImageAddress, RegistryHost, Repository, TagName, TagNames, Unchecked, retarget,
 };
 pub use peer::{AegisRole, Login, Logins, PeerIdentity};
 pub use policy::{
@@ -39,8 +39,8 @@ pub use state::{
     DesiredState, Host, Hosts, Stack, StackDefinition, StackIdentity, StackKind, Stacks,
 };
 pub use updates::{
-    Selection, ServiceRule, ServiceRules, TagPattern, UpdateLevel, UpdatePolicy, UpdateRule,
-    VersionRange,
+    CommitMode, Selection, ServiceRule, ServiceRules, TagPattern, UpdateLevel, UpdatePolicy,
+    UpdateRule, VersionRange,
 };
 pub use value::{
     ComposeSource, ContainerPath, DeclaredPath, HostName, HostPath, ImageRef, KeyPath, Line,

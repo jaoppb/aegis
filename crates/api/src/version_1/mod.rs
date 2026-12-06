@@ -21,5 +21,6 @@ pub use status::{
 };
 pub use sync::{HOST_SYNCS_PATH, HostSync, SYNCS_PATH, SyncRequest, SyncResponse, host_syncs_path};
 pub use updates::{
-    ServiceUpdate, UPDATES_PATH, UpdateKind, UpdateOutcome, UpdateSite, UpdatesStatus,
+    BumpKind, ServiceUpdate, StackBumped, UPDATES_PATH, UpdateKind, UpdateOutcome, UpdateSite,
+    UpdatesStatus,
 };

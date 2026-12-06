@@ -5,9 +5,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aegis_api::version_1::{
-    ServiceUpdate, UPDATES_PATH, UpdateKind, UpdateOutcome, UpdateSite, UpdatesStatus,
+    BumpKind, ServiceUpdate, StackBumped, UPDATES_PATH, UpdateKind, UpdateOutcome, UpdateSite,
+    UpdatesStatus,
 };
-use aegis_application::{Finding, Findings, Registry, UpdateScan, Verdict};
+use aegis_application::{
+    BumpOutcome, Bumper, Bumps, Finding, Findings, Forge, Goal, Publisher, Registry, StackBump,
+    UpdateScan, Verdict,
+};
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -19,6 +23,7 @@ use super::Shared;
 pub(super) struct Looked {
     when: Instant,
     findings: Findings,
+    bumps: Bumps,
 }
 
 impl Looked {
@@ -26,7 +31,12 @@ impl Looked {
         Self {
             when: Instant::now(),
             findings,
+            bumps: Bumps::default(),
         }
+    }
+
+    fn with_bumps(self, bumps: Bumps) -> Self {
+        Self { bumps, ..self }
     }
 
     /// The wire form: how long ago the look was and what it found.
@@ -35,8 +45,20 @@ impl Looked {
             .saturating_duration_since(self.when)
             .as_secs();
         let services = self.findings.iter().map(service_update).collect();
-        UpdatesStatus::new(ago, services)
+        let bumps = self.bumps.iter().map(stack_bumped).collect();
+        UpdatesStatus::new(ago, services).with_bumps(bumps)
     }
+}
+
+fn stack_bumped(bump: &StackBump) -> StackBumped {
+    let (host, stack) = (bump.host().to_string(), bump.stack().to_string());
+    let (kind, detail) = match bump.outcome() {
+        BumpOutcome::Proposed(url) => (BumpKind::Proposed, url.to_string()),
+        BumpOutcome::Waiting(url) => (BumpKind::Merging, url.to_string()),
+        BumpOutcome::Merged(url) => (BumpKind::Merged, url.to_string()),
+        BumpOutcome::Failed(reason) => (BumpKind::CommitFailed, reason.to_string()),
+    };
+    StackBumped::new(host, stack, kind).with_detail(detail)
 }
 
 fn service_update(finding: &Finding) -> ServiceUpdate {
@@ -88,16 +110,72 @@ pub(super) fn routes(shared: Arc<Shared>) -> Router {
         .with_state(shared)
 }
 
+/// The newest good commit and what the registries hold for its services.
+struct Seen {
+    goal: Goal,
+    findings: Findings,
+}
+
 /// Look at the registries for the services of the newest good commit and keep what was found.
+async fn look<Reg: Registry + Sync>(shared: &Shared, scan: &UpdateScan<Reg>) -> Option<Seen> {
+    let goal = shared.book().fleet.goal().cloned()?;
+    let findings = scan.scan(goal.outcome().state()).await;
+    *shared.looked() = Some(Looked::now(findings.clone()));
+    Some(Seen { goal, findings })
+}
+
+/// [`look`] and keep what was found.
 pub(super) async fn check<Reg: Registry + Sync>(shared: &Shared, scan: &UpdateScan<Reg>) {
-    let state = shared
-        .book()
-        .fleet
-        .goal()
-        .map(|goal| goal.outcome().state().clone());
-    let Some(desired) = state else { return };
-    let findings = scan.scan(&desired).await;
-    *shared.looked() = Some(Looked::now(findings));
+    drop(look(shared, scan).await);
+}
+
+/// What looking at the registries and putting newer images into git takes.
+#[derive(Debug)]
+pub struct Upkeep<Reg, Publish, Frg> {
+    scan: UpdateScan<Reg>,
+    bumper: Bumper<Reg, Publish, Frg>,
+}
+
+impl<Reg, Publish, Frg> Upkeep<Reg, Publish, Frg> {
+    /// An upkeep that looks with `scan` and puts what it finds into git with `bumper`.
+    #[must_use]
+    pub const fn new(scan: UpdateScan<Reg>, bumper: Bumper<Reg, Publish, Frg>) -> Self {
+        Self { scan, bumper }
+    }
+}
+
+/// [`look`], then put the newer images into pull requests and keep what came of it.
+pub(super) async fn check_bumping<Reg, Publish, Frg>(
+    shared: &Shared,
+    upkeep: &Upkeep<Reg, Publish, Frg>,
+) where
+    Reg: Registry + Sync,
+    Publish: Publisher + Sync,
+    Frg: Forge + Sync,
+{
+    let Some(seen) = look(shared, &upkeep.scan).await else {
+        return;
+    };
+    let bumps = upkeep.bumper.bump(&seen.goal, &seen.findings).await;
+    let mut looked = shared.looked();
+    *looked = looked.take().map(|kept| kept.with_bumps(bumps));
+}
+
+/// [`check_bumping`] every `interval`, forever.
+pub(super) async fn watch_bumping<Reg, Publish, Frg>(
+    shared: &Shared,
+    upkeep: &Upkeep<Reg, Publish, Frg>,
+    interval: Duration,
+) -> Infallible
+where
+    Reg: Registry + Sync,
+    Publish: Publisher + Sync,
+    Frg: Forge + Sync,
+{
+    loop {
+        check_bumping(shared, upkeep).await;
+        tokio::time::sleep(interval).await;
+    }
 }
 
 /// [`check`] every `interval`, forever.

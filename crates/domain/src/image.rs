@@ -145,6 +145,27 @@ fn hub_repository(path: &str) -> String {
     format!("library/{path}")
 }
 
+/// The reference `reference` becomes when it moves to `tag`, pinning `digest` when one is given.
+/// The registry and the repository stay as the person wrote them.
+///
+/// # Errors
+///
+/// Returns a [`ValueError`] when the new reference is not valid.
+pub fn retarget(
+    reference: &ImageRef,
+    tag: &TagName,
+    digest: Option<&Digest>,
+) -> Result<ImageRef, ValueError> {
+    let text = reference.as_str();
+    let named = text.split_once('@').map_or(text, |(name, _)| name);
+    let untagged = named
+        .rsplit_once(':')
+        .filter(|(_, last)| !last.contains('/'));
+    let name = untagged.map_or(named, |(name, _)| name);
+    let pin = digest.map_or_else(String::new, |found| format!("@{found}"));
+    ImageRef::new(format!("{name}:{tag}{pin}"))
+}
+
 /// A reference that holds a variable is only resolved by Compose.
 fn literal(text: &str) -> Result<(), Unchecked> {
     if text.contains('$') {
@@ -223,6 +244,30 @@ impl Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn moved(text: &str, tag: &str, digest: Option<&str>) -> String {
+        let digest = digest.map(|found| Digest::new(found).unwrap());
+        let reference = ImageRef::new(text).unwrap();
+        let tag = TagName::new(tag).unwrap();
+        retarget(&reference, &tag, digest.as_ref())
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn retargeting_replaces_the_tag_and_keeps_the_name_as_written() {
+        assert_eq!(moved("postgres:16", "17", None), "postgres:17");
+        let got = moved("localhost:5000/app:2", "3", None);
+        assert_eq!(got, "localhost:5000/app:3");
+        assert_eq!(moved("ghcr.io/o/a", "1", None), "ghcr.io/o/a:1");
+    }
+
+    #[test]
+    fn retargeting_replaces_or_drops_the_pinned_digest() {
+        let old = "postgres:16@sha256:aa";
+        assert_eq!(moved(old, "17", Some("sha256:bb")), "postgres:17@sha256:bb");
+        assert_eq!(moved(old, "17", None), "postgres:17");
+    }
 
     fn parse(text: &str) -> Result<Image, Unchecked> {
         let reference = ImageRef::new(text).map_err(|_| Unchecked::Malformed)?;

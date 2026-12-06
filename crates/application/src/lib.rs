@@ -3,11 +3,14 @@
 
 pub mod access;
 pub mod bootstrap;
+pub mod bump;
 pub mod clock;
 pub mod deploy;
+pub mod edit;
 pub mod enroll;
 pub mod execute;
 pub mod fleet;
+pub mod forge;
 pub mod handoff;
 pub mod link;
 pub mod loader;
@@ -39,16 +42,22 @@ pub use bootstrap::{
     FileText, HostFiles, HostKey, HostSide, ImageTag, Joined, Outcomes, RenderedFile, RepoUrl,
     SecretEncryptor, Sources, StackOutcome, StackRunner, Written,
 };
+pub use bump::{BumpOutcome, BumpPorts, Bumper, Bumps, StackBump};
 pub use clock::{Clock, Elapsed};
 pub use deploy::{
     BuiltServices, Checkout, ComposeError, ComposeRunner, DeployRequest, Environment, ExtraFiles,
     Extras, GitError, Target, Upstream,
 };
+pub use edit::{EditError, ImageEdit};
 pub use enroll::{
     Enroller, EnrollmentRequest, Grant, SidecarEnroller, SidecarIdentity, StateProbe, TailnetNames,
 };
 pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order};
+pub use forge::{
+    BranchName, Change, CommitMessage, Description, Forge, ForgeError, Merging, Proposal,
+    Publisher, PullNode, PullNumber, PullRequest, PullUrl, Replacement, Title,
+};
 pub use handoff::{
     Containers, HEALTHY_STREAK, Health, Hosting, ImageReference, Images, PROBE_ATTEMPTS,
     PROBE_INTERVAL, ServiceImage, Upgrade, Upgraded,
