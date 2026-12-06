@@ -140,6 +140,7 @@ impl NodeKeys for Keys {
 #[derive(Default)]
 struct Runner {
     started: Mutex<Vec<String>>,
+    cleared: Mutex<Vec<String>>,
     keys: Mutex<Vec<(String, Option<String>)>>,
     failing: Option<&'static str>,
     running: Option<()>,
@@ -162,6 +163,14 @@ impl StackRunner for &Runner {
         _stack: &StackName,
     ) -> impl Future<Output = Result<bool, BootstrapError>> + Send {
         ready(Ok(self.running.is_some()))
+    }
+
+    fn clear_stale(
+        &self,
+        stack: &StackName,
+    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+        self.cleared.lock().unwrap().push(stack.to_string());
+        ready(Ok(()))
     }
 
     fn start(
@@ -350,7 +359,15 @@ mod cases {
         let (files, runner) = (Files::unchanged(), Runner::running());
         let report = run(&files, &runner, Scenario::new(None, ControllerChoice::Skip));
         assert!(runner.started.lock().unwrap().is_empty());
+        assert!(runner.cleared.lock().unwrap().is_empty());
         assert!(report.is_noop());
+    }
+
+    #[test]
+    fn stale_containers_are_cleared_before_the_stack_is_brought_up() {
+        let (files, runner) = (Files::unchanged(), Runner::default());
+        run(&files, &runner, Scenario::new(None, ControllerChoice::Skip));
+        assert_eq!(*runner.cleared.lock().unwrap(), ["agent"]);
     }
 
     #[test]
