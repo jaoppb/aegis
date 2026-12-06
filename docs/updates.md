@@ -1,6 +1,6 @@
 # Image updates
 
-The controller looks at the registries for newer versions of the images a stack pins. It only detects: it changes no file and starts nothing. A stack says what counts as newer in the `[updates]` table of its `aegis.toml`, and an operator reads what the controller found with `aegis updates` ([cli.md](cli.md)) or `GET /v1/updates` ([controller.md](controller.md)).
+The controller looks at the registries for newer versions of the images a stack pins. It detects, and when a write remote is configured it also proposes the bump as a pull request ([Committing a bump](#committing-a-bump)); it never edits a running container. A stack says what counts as newer in the `[updates]` table of its `aegis.toml`, and an operator reads what the controller found with `aegis updates` ([cli.md](cli.md)) or `GET /v1/updates` ([controller.md](controller.md)).
 
 ## The policy
 
@@ -8,6 +8,7 @@ The controller looks at the registries for newer versions of the images a stack 
 [updates]
 policy = "minor"            # "manual" (the default), "patch", "minor" or "major"
 tag_pattern = "-alpine$"    # optional: a regular expression a candidate tag must match
+commit = "pr"               # "pr" (the default) or "merge": how a bump reaches git
 
 [updates.services.db]       # optional: replaces the stack's rule for the service `db`
 policy = "patch"
@@ -23,6 +24,7 @@ The stack's keys apply to every service of the stack; a `[updates.services.<name
 | `policy` | How far a tag may move: `patch` (`1.2.3` to `1.2.9`), `minor` (`1.2.3` to `1.9.0`), `major` (any newer version) or `manual` (never checked, the default). |
 | `range` | A semver range such as `^1.2` or `>=1, <3`: the newest tag inside it that is newer than the current one. Do not combine it with a `policy` other than `manual`; that is an error with its line. |
 | `tag_pattern` | A regular expression ([syntax](https://docs.rs/regex/latest/regex/#syntax)) a tag must match to be a candidate, such as `-alpine$` for the Alpine variants. |
+| `commit` | How a bump reaches git: `pr` (the default) opens a pull request that a person merges, `merge` opens one that merges itself ([Committing a bump](#committing-a-bump)). Any other value is an error with its line. |
 
 An empty `[updates]` table, a missing one and `policy = "manual"` all mean no check and no registry call. Unknown keys are an error, with their line, like everywhere in the file.
 
@@ -57,4 +59,17 @@ A name without a tag is `latest`. The digest is the one of the manifest the tag 
 
 The controller reads Docker Hub (`docker.io` and bare names), GHCR (`ghcr.io`) and any other registry that speaks the OCI distribution API, **anonymously**: it follows the registry's bearer-token challenge without credentials, so a private image is reported as `failed` (denied) and Docker Hub's anonymous rate limit applies. A registry on `localhost` or `127.0.0.1` is reached over plain HTTP; every other registry over HTTPS.
 
-It looks at the newest good commit once at start and then every `AEGIS_UPDATE_CHECK_SECS` (default `21600`, six hours; `0` turns it off; otherwise at least `60`), and keeps the last result in memory only, so a restart looks again ([controller.md](controller.md)). Committing a bump back to git is a separate step that is not part of this.
+It looks at the newest good commit once at start and then every `AEGIS_UPDATE_CHECK_SECS` (default `21600`, six hours; `0` turns it off; otherwise at least `60`), and keeps the last result in memory only, so a restart looks again ([controller.md](controller.md)). Committing a bump back to git is described next.
+
+## Committing a bump
+
+The controller never changes a running image in place. When a service has a `newer_tag` or `digest_changed` finding, it rewrites the pinned image in the stack's `compose.yaml` and puts the change into git; the normal sync then deploys the merged commit, so rolling back is `git revert`.
+
+- **What is rewritten.** `newer_tag` replaces the tag, and a digest the image pins is replaced by the digest the new tag points at. `digest_changed` replaces the digest. `unpinned`, `skipped`, `built`, `manual` and `failed` findings are never written. Only the `image:` value of the service changes; comments, quotes, order and every other byte of the file stay. A service whose `image:` is an anchor, an alias, an escaped or block string, duplicated, in flow style, or not the value that was checked is left as it is, and the pull request says so.
+- **One pull request per stack.** All the bumps of a stack (all its services) go into one commit on the branch `aegis/bump/<host>/<stack>`, built on the commit that was checked, and one pull request from that branch to the followed branch (`AEGIS_REPO_BRANCH`). A later look that finds more updates for the stack force-updates the branch and the title and text of the open pull request instead of opening another; a branch that already holds the same files is not pushed again. The controller keeps nothing on disk: it finds the open pull request by its branch.
+- **`commit = "pr"`** leaves the pull request for a person to review and merge. A pull request that was closed without merging is proposed again by the next look that still finds the update, so close it and change the policy (or `tag_pattern`) when a version is not wanted.
+- **`commit = "merge"`** asks GitHub to enable auto-merge on the pull request with a merge commit, so it merges once the repository's required checks pass (the repository must allow auto-merge). A repository with nothing to wait for merges the pull request at once. If GitHub refuses, the pull request stays open and `aegis updates` says why. A stack merges itself only when every service it bumps says `merge`; a service with `[updates.services.<name>]` replaces the whole rule, `commit` included, so it is `pr` unless it says `merge`.
+- **Credentials.** The controller needs a write remote (`AEGIS_PUSH_URL`, `AEGIS_PUSH_WORKDIR`) and a GitHub token file (`AEGIS_GITHUB_TOKEN_FILE`), all three together ([controller.md](controller.md#committing-image-bumps)). Without them it only detects. Only github.com repositories are supported.
+- **Result.** `GET /v1/updates` and `aegis updates` list, per stack, the pull request that was opened (`proposed`, `merging` or `merged`, with its address) or why the bump did not reach git (`commit_failed`). A failure in one stack never stops the others.
+
+A leaked write token can deploy anything the repository describes: give it access to this one repository only, with permission to write contents and pull requests, never the read key, and protect the followed branch so that nothing but a reviewed or checked pull request reaches it.

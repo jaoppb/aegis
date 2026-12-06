@@ -50,6 +50,7 @@ state = "purged"   # "active" (the default) or "purged", the tombstone
 
 [updates]
 policy = "manual"  # "manual" (the default), "patch", "minor" or "major"; see updates.md
+# commit = "pr"    # "pr" (the default) or "merge": how a bump reaches git; see updates.md
 ```
 
 A file may start with `version = 1`, the version of this format (only at the top level: inside a table it is an unknown key). The key is optional and a missing one means `1`; any other value (`0`, `2`, `"1"`) is an error that names the supported versions, so a later breaking change fails loudly on an older binary instead of being misread:
@@ -59,7 +60,7 @@ version = 1        # optional, absent means 1
 tags = ["tag:app"]
 ```
 
-An empty or missing file means no nodes, `state = "active"` and `policy = "manual"`; an empty `[lifecycle]` or `[updates]` table means the defaults. The `[updates]` keys (`policy`, `range`, `tag_pattern` and the `[updates.services.<name>]` tables) are in [updates.md](updates.md). Unknown keys are an error at any level, including inside a route, and are reported with their line. The keys of earlier builds are rejected with a hint that names the new one:
+An empty or missing file means no nodes, `state = "active"` and `policy = "manual"`; an empty `[lifecycle]` or `[updates]` table means the defaults. The `[updates]` keys (`policy`, `range`, `tag_pattern`, `commit` and the `[updates.services.<name>]` tables) are in [updates.md](updates.md). Unknown keys are an error at any level, including inside a route, and are reported with their line. The keys of earlier builds are rejected with a hint that names the new one:
 
 | Before | Now |
 |--------|-----|

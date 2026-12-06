@@ -81,7 +81,7 @@ The tailscale sidecar and Caddy boilerplate that each stack used to hand-write i
 - The agent mounts the Docker socket, so a compromised agent or controller means root (or rootless-user) control of the host.
 - Self-upgrade handoff: a bad agent release could stop reconciling, including the fix for itself. Needs a health-checked rollback.
 - Migration: hand-made tailnet nodes must be deleted before Aegis mints new ones, or hostnames become `vaultwarden-1` and certs and bookmarks break.
-- Committing back to git for updates gives the controller write access to the repo. A leaked token can deploy anything.
+- Committing back to git for updates gives the controller write access to the repo. A leaked token can deploy anything. The write remote and a repository-scoped GitHub token are optional and separate from the read key, and the controller only writes branches and pull requests (never the followed branch directly); protect that branch ([docs/updates.md](docs/updates.md#committing-a-bump)).
 - Parsing CLI output in the v0.1.0 adapters is brittle across docker, sops and tailscale versions. The flake needs to pin them.
 - Losing an age key makes that host's secrets unrecoverable unless a backup recipient is configured.
 
