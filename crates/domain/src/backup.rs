@@ -139,7 +139,7 @@ impl Interval {
         self.0
     }
 
-    fn overdue_after(self) -> Duration {
+    const fn overdue_after(self) -> Duration {
         self.0.saturating_mul(OVERDUE_INTERVALS)
     }
 }
@@ -154,11 +154,10 @@ impl Keep {
     /// # Errors
     ///
     /// Returns [`ValueError::ZeroKeep`] when `count` is zero.
-    pub const fn new(count: usize) -> Result<Self, ValueError> {
-        if count == 0 {
-            return Err(ValueError::ZeroKeep);
-        }
-        Ok(Self(count))
+    pub fn new(count: usize) -> Result<Self, ValueError> {
+        (count > 0)
+            .then_some(Self(count))
+            .ok_or(ValueError::ZeroKeep)
     }
 
     /// The number of archives kept.
@@ -286,16 +285,11 @@ pub struct BackupPolicy {
 }
 
 impl BackupPolicy {
-    /// A backup of `volumes` into `destination` on `schedule`, encrypted to `recipients`.
+    /// A backup into `destination` on `schedule`, encrypted to `recipients`, of no volume yet.
     #[must_use]
-    pub fn new(
-        destination: HostPath,
-        schedule: Schedule,
-        recipients: Recipients,
-        volumes: VolumeNames,
-    ) -> Self {
+    pub fn new(destination: HostPath, schedule: Schedule, recipients: Recipients) -> Self {
         let sources = Sources {
-            volumes,
+            volumes: VolumeNames::default(),
             consistency: Consistency::default(),
         };
         Self {
@@ -304,6 +298,16 @@ impl BackupPolicy {
             recipients,
             sources,
         }
+    }
+
+    /// The same policy that backs up `volumes`.
+    #[must_use]
+    pub fn backing_up(self, volumes: VolumeNames) -> Self {
+        let sources = Sources {
+            volumes,
+            ..self.sources
+        };
+        Self { sources, ..self }
     }
 
     /// The same policy with `consistency`.
@@ -355,21 +359,21 @@ impl BackupPolicy {
             .any(|volume| snapshot.age_of(volume).is_none_or(|age| age >= every))
     }
 
+    fn punctuality(&self, snapshot: &Snapshot) -> Punctuality {
+        let limit = self.schedule.every.overdue_after();
+        let late = |volume: &VolumeName| snapshot.age_of(volume).is_some_and(|age| age > limit);
+        let overdue = self.volumes().iter().find(|volume| late(volume));
+        overdue.map_or(Punctuality::OnTime, |_| Punctuality::Overdue)
+    }
+
     /// How the backups stand: the oldest newest archive of the volumes, the last failure, and
     /// whether any volume's newest archive is older than two intervals.
     #[must_use]
     pub fn standing(&self, snapshot: &Snapshot, failure: Option<Detail>) -> BackupStatus {
-        let limit = self.schedule.every.overdue_after();
-        let late = |volume: &VolumeName| snapshot.age_of(volume).is_some_and(|age| age > limit);
-        let punctuality = if self.volumes().iter().any(late) {
-            Punctuality::Overdue
-        } else {
-            Punctuality::OnTime
-        };
         BackupStatus {
             last_success: snapshot.oldest_newest(self.volumes()),
             failure,
-            punctuality,
+            punctuality: self.punctuality(snapshot),
         }
     }
 }
@@ -538,12 +542,8 @@ mod tests {
         let schedule = Schedule::new(Interval::parse("1h").unwrap(), Keep::new(2).unwrap());
         let recipients = Recipients::new(vec![Recipient::new("age1abc").unwrap()]);
         let names = volumes.iter().map(|name| volume(name)).collect();
-        BackupPolicy::new(
-            HostPath::new("/srv/backup").unwrap(),
-            schedule,
-            recipients,
-            names,
-        )
+        BackupPolicy::new(HostPath::new("/srv/backup").unwrap(), schedule, recipients)
+            .backing_up(names)
     }
 
     fn snapshot(files: &[&str], now: u64) -> Snapshot {

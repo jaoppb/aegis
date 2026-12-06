@@ -2,6 +2,7 @@
 //! validation rules built on them. It does no IO.
 
 pub mod access;
+pub mod backup;
 pub mod bootstrap;
 pub mod bump;
 pub mod clock;
@@ -36,6 +37,10 @@ pub mod updates;
 pub mod validate;
 
 pub use access::{AccessError, Admit, Authorizer, Caller, PeerAddress, WhoIs, WhoIsError};
+pub use backup::{
+    ArchiveJob, BackupDocker, Backups, Calendar, Failure, RETRY_AFTER, Subject, Tended, Vault,
+    VolumeSource,
+};
 pub use bootstrap::{
     AgeRecipient, AgentEndpoint, AgentEndpoints, AgentUrl, Bootstrap, BootstrapError,
     BootstrapPlan, BootstrapReport, ControllerChoice, ControllerSetup, ControllerUrl, Existing,

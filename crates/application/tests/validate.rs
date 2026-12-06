@@ -786,12 +786,8 @@ fn backing_up(volumes: &[&str], pre_service: Option<&str>) -> StackPolicy {
     let keys = Recipients::new(vec![Recipient::new("age1abc").unwrap()]);
     let names = volumes.iter().map(|text| VolumeName::new(*text).unwrap());
     let destination = HostPath::new("/srv/backup").unwrap();
-    let backup = BackupPolicy::new(
-        destination,
-        schedule,
-        keys,
-        VolumeNames::new(names.collect()),
-    );
+    let backup = BackupPolicy::new(destination, schedule, keys)
+        .backing_up(VolumeNames::new(names.collect()));
     let backup = match pre_service {
         Some(name) => {
             let word = ArgWord::new("true").unwrap();

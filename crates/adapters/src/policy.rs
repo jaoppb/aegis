@@ -354,7 +354,7 @@ impl Reader<'_> {
         let schedule = self.schedule(&path, raw.every, raw.keep)?;
         let recipients = self.recipients(&path.key("recipients"), raw.recipients)?;
         let volumes = self.volumes(&path.key("volumes"), raw.volumes)?;
-        let policy = BackupPolicy::new(destination, schedule, recipients, volumes);
+        let policy = BackupPolicy::new(destination, schedule, recipients).backing_up(volumes);
         let consistency = self.consistency(&path, raw.stop, raw.pre_command)?;
         Ok(policy.with_consistency(consistency))
     }
