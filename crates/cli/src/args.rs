@@ -1,18 +1,48 @@
 //! The command line: which command runs and the `--flag value` pairs it was given.
 //!
-//! Every command reads its own flags from [`Flags`], so a new command adds a variant to
-//! [`Invocation`] and changes nothing else here.
+//! The commands and their flags are declared once, as tables, and `clap` is built from them: it
+//! parses the command line, writes the help and the usage errors, and is the definition the shell
+//! completions and the man pages are generated from ([`command`]). Every command reads its own
+//! flags from [`Flags`], so a new command adds a table, a variant to [`Invocation`] and changes
+//! nothing else here.
 
 use std::collections::BTreeMap;
 
 use aegis_domain::ValueError;
+use clap::parser::ValueSource;
+use clap::{Arg, ArgAction, ArgMatches};
 
-/// The flags one command accepts: switches take no value, valued flags take one, and a command
-/// may take one path as its first word.
-struct Spec {
-    switches: &'static [&'static str],
-    valued: &'static [&'static str],
-    first: First,
+/// A flag: its name with the dashes, the name of its value (empty for a switch) and what it does.
+struct Opt {
+    name: &'static str,
+    value: &'static str,
+    help: &'static str,
+}
+
+impl Opt {
+    const fn switch(name: &'static str, help: &'static str) -> Self {
+        Self {
+            name,
+            value: "",
+            help,
+        }
+    }
+
+    const fn valued(name: &'static str, value: &'static str, help: &'static str) -> Self {
+        Self { name, value, help }
+    }
+
+    fn id(&self) -> &'static str {
+        self.name.trim_start_matches("--")
+    }
+
+    fn arg(&self) -> Arg {
+        let base = Arg::new(self.id()).long(self.id()).help(self.help);
+        match self.value {
+            "" => base.action(ArgAction::SetTrue),
+            value => base.action(ArgAction::Set).value_name(value),
+        }
+    }
 }
 
 /// What a command may take as its first word.
@@ -22,16 +52,34 @@ enum First {
     Flag,
     /// A path, then flags.
     Path,
+    /// One of the shells completions can be written for.
+    Shell,
 }
 
-/// The name a command's path argument goes by in [`Flags`].
+/// The flags one command accepts: switches take no value, valued flags take one, and a command
+/// may take one word first.
+struct Spec {
+    about: &'static str,
+    switches: &'static [Opt],
+    valued: &'static [Opt],
+    first: First,
+}
+
+/// The name a command's first word goes by in [`Flags`].
 const PATH: &str = "<path>";
 
-/// The flag that says where the controller is.
-const CONTROLLER_FLAG: &str = "--controller";
+/// The shells the completions are written for.
+const SHELLS: [&str; 3] = ["bash", "zsh", "fish"];
+
+const CONTROLLER: Opt = Opt::valued(
+    "--controller",
+    "URL",
+    "where the controller is (default: AEGIS_CONTROLLER)",
+);
 
 /// The flags of `aegis validate`: a path and nothing else.
 const VALIDATE: Spec = Spec {
+    about: "Check a checkout of the repository, offline",
     switches: &[],
     valued: &[],
     first: First::Path,
@@ -39,55 +87,91 @@ const VALIDATE: Spec = Spec {
 
 /// The flags of `aegis status`.
 const STATUS: Spec = Spec {
+    about: "Show the commit, hosts and stacks the controller knows",
     switches: &[],
-    valued: &[CONTROLLER_FLAG],
+    valued: &[CONTROLLER],
     first: First::Flag,
 };
 
 /// The flags of `aegis diff`: a path and the controller.
 const DIFF: Spec = Spec {
+    about: "Compare the checkout with what the hosts run",
     switches: &[],
-    valued: &[CONTROLLER_FLAG],
+    valued: &[CONTROLLER],
     first: First::Path,
 };
 
 /// The flags of `aegis sync`.
 const SYNC: Spec = Spec {
+    about: "Converge now, instead of at the next poll",
     switches: &[],
-    valued: &[CONTROLLER_FLAG, "--host", "--stack"],
+    valued: &[
+        CONTROLLER,
+        Opt::valued("--host", "NAME", "only this host"),
+        Opt::valued("--stack", "NAME", "only this stack"),
+    ],
     first: First::Flag,
 };
 
 /// The flags of `aegis bootstrap`.
 const BOOTSTRAP: Spec = Spec {
-    switches: &["--with-controller", "--allow-image-tag-mismatch"],
+    about: "Install Aegis on this host",
+    switches: &[
+        Opt::switch(
+            "--with-controller",
+            "also install the controller on this host",
+        ),
+        Opt::switch(
+            "--allow-image-tag-mismatch",
+            "go on although --image-tag is not the version of this aegis",
+        ),
+    ],
     first: First::Flag,
     valued: &[
-        "--repo",
-        "--host",
-        "--controller",
-        "--checkout",
-        "--stacks",
-        "--image-tag",
-        "--enroll-tags",
-        "--agents",
-        "--ssh-key-dir",
-        "--operators",
+        Opt::valued("--repo", "GIT_URL", "the repository of the stacks"),
+        Opt::valued("--host", "NAME", "the name of this host"),
+        CONTROLLER,
+        Opt::valued("--checkout", "DIR", "where the repository is checked out"),
+        Opt::valued("--stacks", "DIR", "where the stacks are installed"),
+        Opt::valued("--image-tag", "TAG", "the release of the images to install"),
+        Opt::valued(
+            "--enroll-tags",
+            "TAG,...",
+            "the tags the agents enroll with",
+        ),
+        Opt::valued("--agents", "HOST=URL,...", "where the other agents are"),
+        Opt::valued("--ssh-key-dir", "DIR", "where the SSH keys are kept"),
+        Opt::valued(
+            "--operators",
+            "LOGIN,...",
+            "the logins accepted as operators",
+        ),
     ],
+};
+
+/// The flags of `aegis completions`: the shell.
+const COMPLETIONS: Spec = Spec {
+    about: "Write the completions of a shell (bash, zsh or fish) to the standard output",
+    switches: &[],
+    valued: &[],
+    first: First::Shell,
+};
+
+/// The flags of `aegis man`.
+const MAN: Spec = Spec {
+    about: "Write the man pages, one per command, into a directory",
+    switches: &[],
+    valued: &[Opt::valued(
+        "--dir",
+        "DIR",
+        "the directory to write the pages into",
+    )],
+    first: First::Flag,
 };
 
 /// The command line is not one Aegis understands.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UsageError {
-    /// The first word is not a command.
-    #[error("unknown command `{0}`")]
-    UnknownCommand(String),
-    /// A word that is not a known flag.
-    #[error("unknown argument `{0}`")]
-    UnknownArgument(String),
-    /// A flag that needs a value has none.
-    #[error("{0} needs a value")]
-    MissingValue(String),
     /// A required flag is absent.
     #[error("{0} is required")]
     Required(&'static str),
@@ -114,6 +198,9 @@ pub enum UsageError {
         /// The version of this binary.
         version: String,
     },
+    /// The command line does not follow the command's definition; the text is the parser's own.
+    #[error("{0}")]
+    Refused(String),
     /// A flag holds a value that is not valid.
     #[error("{flag}: {cause}")]
     Invalid {
@@ -177,29 +264,12 @@ pub enum Invocation {
     Sync(Flags),
     /// Print the version of this binary.
     Version,
-    /// Print the usage.
-    Help,
-}
-
-fn collect(rest: &[String], spec: &Spec, flags: Flags) -> Result<Flags, UsageError> {
-    match rest {
-        [] => Ok(flags),
-        [switch, tail @ ..] if spec.switches.contains(&switch.as_str()) => {
-            collect(tail, spec, flags.with(switch, ""))
-        }
-        [name, value, tail @ ..] if spec.valued.contains(&name.as_str()) => {
-            collect(tail, spec, flags.with(name, value))
-        }
-        [name] if spec.valued.contains(&name.as_str()) => {
-            Err(UsageError::MissingValue(name.clone()))
-        }
-        [word, tail @ ..]
-            if spec.first == First::Path && !word.starts_with("--") && !flags.has(PATH) =>
-        {
-            collect(tail, spec, flags.with(PATH, word))
-        }
-        [other, ..] => Err(UsageError::UnknownArgument(other.clone())),
-    }
+    /// Print the usage: the help of the whole command line or of one command.
+    Help(String),
+    /// `aegis completions <shell>`.
+    Completions(Flags),
+    /// `aegis man --dir <dir>`.
+    Man(Flags),
 }
 
 /// A command by its name: the flags it accepts and what it makes of them.
@@ -209,7 +279,7 @@ struct Command {
     invoke: fn(Flags) -> Invocation,
 }
 
-const COMMANDS: [Command; 5] = [
+const COMMANDS: [Command; 7] = [
     Command {
         name: "bootstrap",
         spec: BOOTSTRAP,
@@ -235,12 +305,138 @@ const COMMANDS: [Command; 5] = [
         spec: SYNC,
         invoke: Invocation::Sync,
     },
+    Command {
+        name: "completions",
+        spec: COMPLETIONS,
+        invoke: Invocation::Completions,
+    },
+    Command {
+        name: "man",
+        spec: MAN,
+        invoke: Invocation::Man,
+    },
 ];
 
-fn version(rest: &[String]) -> Result<Invocation, UsageError> {
-    match rest {
-        [] => Ok(Invocation::Version),
-        [other, ..] => Err(UsageError::UnknownArgument(other.clone())),
+/// What the command line says after the program name, and the exit codes.
+const AFTER_HELP: &str = "status, diff and sync need the controller URL from --controller or \
+AEGIS_CONTROLLER, and call it with your Tailscale identity: your login must be listed in \
+AEGIS_OPERATORS on the controller.
+bootstrap reads AEGIS_TS_CLIENT_ID and AEGIS_TS_CLIENT_SECRET from the environment.
+
+exit codes: 0 clean, 1 a check found something, 2 the command could not complete";
+
+/// The word that asks for the release of this binary.
+const VERSION: &str = "version";
+
+impl Spec {
+    fn first_arg(&self) -> Option<Arg> {
+        match self.first {
+            First::Flag => None,
+            First::Path => Some(
+                Arg::new(PATH)
+                    .value_name("path")
+                    .help("the checkout (default: .)"),
+            ),
+            First::Shell => Some(
+                Arg::new(PATH)
+                    .value_name("shell")
+                    .required(true)
+                    .value_parser(SHELLS)
+                    .help("the shell to write the completions for"),
+            ),
+        }
+    }
+
+    fn options(&self) -> impl Iterator<Item = &Opt> {
+        self.switches.iter().chain(self.valued)
+    }
+}
+
+impl Command {
+    fn definition(&self) -> clap::Command {
+        let base = clap::Command::new(self.name).about(self.spec.about);
+        let with_first = match self.spec.first_arg() {
+            Some(first) => base.arg(first),
+            None => base,
+        };
+        self.spec
+            .options()
+            .fold(with_first, |each, flag| each.arg(flag.arg()))
+    }
+}
+
+/// The definition of the whole command line: the one `clap` parses, and the shell completions and
+/// the man pages are generated from.
+#[must_use]
+pub fn command() -> clap::Command {
+    let version_flag = Arg::new(VERSION)
+        .short('V')
+        .long(VERSION)
+        .action(ArgAction::SetTrue)
+        .help("Print the release of this aegis");
+    let root = clap::Command::new("aegis")
+        .about("GitOps for Docker Compose stacks")
+        .after_help(AFTER_HELP)
+        .disable_version_flag(true)
+        .arg(version_flag)
+        .subcommand(clap::Command::new(VERSION).about("Print the release of this aegis"));
+    COMMANDS
+        .iter()
+        .fold(root, |each, found| each.subcommand(found.definition()))
+}
+
+fn given(matches: &ArgMatches, name: &str) -> bool {
+    matches.value_source(name) == Some(ValueSource::CommandLine)
+}
+
+fn word(matches: &ArgMatches, name: &str) -> Option<String> {
+    matches.try_get_one::<String>(name).ok().flatten().cloned()
+}
+
+impl Flags {
+    fn taking(self, matches: &ArgMatches, flag: &Opt) -> Self {
+        self.with(flag.name, &word(matches, flag.id()).unwrap_or_default())
+    }
+}
+
+/// The flags of a command that were given on the command line.
+fn read(matches: &ArgMatches, spec: &Spec) -> Flags {
+    let first = word(matches, PATH).map(|each| Flags::default().with(PATH, &each));
+    spec.options()
+        .filter(|flag| given(matches, flag.id()))
+        .fold(first.unwrap_or_default(), |all, flag| {
+            all.taking(matches, flag)
+        })
+}
+
+/// What a command line without a command asks for: the release, or the help.
+fn bare(matches: &ArgMatches) -> Invocation {
+    if matches.get_flag(VERSION) {
+        return Invocation::Version;
+    }
+    Invocation::Help(command().render_help().to_string())
+}
+
+fn invocation(matches: &ArgMatches) -> Invocation {
+    let Some((name, inner)) = matches.subcommand() else {
+        return bare(matches);
+    };
+    COMMANDS
+        .iter()
+        .find(|each| each.name == name)
+        .map_or(Invocation::Version, |found| {
+            (found.invoke)(read(inner, &found.spec))
+        })
+}
+
+fn refused(failure: &clap::Error) -> Result<Invocation, UsageError> {
+    use clap::error::ErrorKind;
+    match failure.kind() {
+        ErrorKind::DisplayHelp => Ok(Invocation::Help(failure.render().to_string())),
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            Ok(Invocation::Help(failure.render().to_string()))
+        }
+        _ => Err(UsageError::Refused(failure.render().to_string())),
     }
 }
 
@@ -248,17 +444,13 @@ fn version(rest: &[String]) -> Result<Invocation, UsageError> {
 ///
 /// # Errors
 ///
-/// Returns a [`UsageError`] for an unknown command or flag, or a flag without its value.
+/// Returns a [`UsageError`] for an unknown command or flag, a flag without its value, or a word
+/// the command does not take.
 pub fn parse(arguments: &[String]) -> Result<Invocation, UsageError> {
-    let [command, rest @ ..] = arguments else {
-        return Ok(Invocation::Help);
-    };
-    let known = COMMANDS.iter().find(|each| each.name == command);
-    match known {
-        Some(found) => collect(rest, &found.spec, Flags::default()).map(found.invoke),
-        None if matches!(command.as_str(), "help" | "--help" | "-h") => Ok(Invocation::Help),
-        None if matches!(command.as_str(), "version" | "--version" | "-V") => version(rest),
-        None => Err(UsageError::UnknownCommand(command.clone())),
+    let line = std::iter::once("aegis".to_owned()).chain(arguments.iter().cloned());
+    match command().try_get_matches_from(line) {
+        Ok(matches) => Ok(invocation(&matches)),
+        Err(failure) => refused(&failure),
     }
 }
 
@@ -266,13 +458,20 @@ pub fn parse(arguments: &[String]) -> Result<Invocation, UsageError> {
 mod tests {
     use super::*;
 
+    fn refusal(line: &str) -> String {
+        match parse(&words(line)) {
+            Err(UsageError::Refused(text)) => text,
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+
     fn words(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()
     }
 
     #[test]
     fn no_command_prints_the_usage() {
-        assert_eq!(parse(&[]).unwrap(), Invocation::Help);
+        assert!(matches!(parse(&[]), Ok(Invocation::Help(_))));
     }
 
     #[test]
@@ -289,10 +488,7 @@ mod tests {
 
     #[test]
     fn an_unknown_command_is_refused() {
-        assert_eq!(
-            parse(&words("frobnicate")),
-            Err(UsageError::UnknownCommand("frobnicate".to_owned()))
-        );
+        assert!(refusal("frobnicate").contains("frobnicate"));
     }
 
     fn flags_of(line: &str) -> Flags {
@@ -318,18 +514,12 @@ mod tests {
 
     #[test]
     fn a_second_path_is_refused() {
-        assert_eq!(
-            parse(&words("validate a b")),
-            Err(UsageError::UnknownArgument("b".to_owned()))
-        );
+        assert!(refusal("validate a b").contains('b'));
     }
 
     #[test]
     fn status_and_sync_take_no_path_and_sync_takes_a_host_and_a_stack() {
-        assert_eq!(
-            parse(&words("status ./repo")),
-            Err(UsageError::UnknownArgument("./repo".to_owned()))
-        );
+        assert!(refusal("status ./repo").contains("./repo"));
         let flags = flags_of("sync --host h --stack web");
         assert_eq!(flags.value("--host"), Some("h"));
         assert_eq!(flags.value("--stack"), Some("web"));
@@ -337,18 +527,12 @@ mod tests {
 
     #[test]
     fn a_flag_of_another_command_is_refused_by_validate() {
-        assert_eq!(
-            parse(&words("validate --controller http://c")),
-            Err(UsageError::UnknownArgument("--controller".to_owned()))
-        );
+        assert!(refusal("validate --controller http://c").contains("--controller"));
     }
 
     #[test]
     fn an_unknown_flag_is_refused() {
-        assert_eq!(
-            parse(&words("bootstrap --force")),
-            Err(UsageError::UnknownArgument("--force".to_owned()))
-        );
+        assert!(refusal("bootstrap --force").contains("--force"));
     }
 
     #[test]
@@ -359,26 +543,41 @@ mod tests {
 
     #[test]
     fn the_version_command_takes_no_argument() {
-        assert_eq!(
-            parse(&words("version now")),
-            Err(UsageError::UnknownArgument("now".to_owned()))
-        );
+        assert!(refusal("version now").contains("now"));
     }
 
     #[test]
     fn a_bootstrap_flag_of_a_newer_binary_is_refused() {
-        assert_eq!(
-            parse(&words("bootstrap --repo r --host-network on")),
-            Err(UsageError::UnknownArgument("--host-network".to_owned()))
-        );
+        assert!(refusal("bootstrap --repo r --host-network on").contains("--host-network"));
     }
 
     #[test]
     fn a_valued_flag_without_a_value_is_refused() {
-        assert_eq!(
-            parse(&words("bootstrap --host")),
-            Err(UsageError::MissingValue("--host".to_owned()))
-        );
+        assert!(refusal("bootstrap --host").contains("--host"));
+    }
+
+    #[test]
+    fn completions_take_one_known_shell_and_man_takes_a_directory() {
+        let shell = match parse(&words("completions zsh")) {
+            Ok(Invocation::Completions(flags)) => flags,
+            other => panic!("not completions: {other:?}"),
+        };
+        assert_eq!(shell.path(), Some("zsh"));
+        assert!(refusal("completions elvish").contains("elvish"));
+        assert!(refusal("completions").contains("shell"));
+        let man = match parse(&words("man --dir pages")) {
+            Ok(Invocation::Man(flags)) => flags,
+            other => panic!("not man: {other:?}"),
+        };
+        assert_eq!(man.value("--dir"), Some("pages"));
+    }
+
+    #[test]
+    fn the_command_help_names_the_command() {
+        match parse(&words("sync --help")) {
+            Ok(Invocation::Help(text)) => assert!(text.contains("aegis sync")),
+            other => panic!("not help: {other:?}"),
+        }
     }
 
     #[test]
