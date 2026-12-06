@@ -137,6 +137,26 @@
         }
       );
 
+      overlays.default = import ./nix/overlay.nix self.packages;
+
+      nixosModules = {
+        default = import ./nix/module.nix self.overlays.default;
+        aegis-agent = import ./nix/agent.nix;
+        aegis-controller = import ./nix/controller.nix;
+      };
+
+      # `nix flake check` boots the VM test (it needs KVM); the other two only evaluate a module.
+      checks = forAllSystems (system:
+        let
+          pkgs = pkgsFor system;
+          module = self.nixosModules.default;
+        in
+        {
+          nixos-agent = import ./nix/test-agent.nix { inherit pkgs module; };
+          nixos-modules = import ./nix/test-modules.nix { inherit pkgs module nixpkgs; };
+        }
+      );
+
       devShells = forAllSystems (system:
         let
           pkgs = pkgsFor system;

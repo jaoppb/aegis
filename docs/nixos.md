@@ -1,0 +1,63 @@
+# Running Aegis on NixOS
+
+The flake exposes `nixosModules.default` (the agent and the controller), `overlays.default` and a VM test. They are an alternative to `aegis bootstrap` ([bootstrap.md](bootstrap.md)) and to the hand-installed units of [systemd.md](systemd.md), whose hardening the native services copy.
+
+## Use the flake
+
+```nix
+{
+  inputs.aegis.url = "github:jaoppb/aegis";
+
+  outputs = { nixpkgs, aegis, ... }: {
+    nixosConfigurations.jao-server = nixpkgs.lib.nixosSystem {
+      modules = [
+        aegis.nixosModules.default
+        {
+          services.aegis-agent = {
+            enable = true;
+            ageKeyFile = "/etc/aegis/age/keys.txt";
+            settings = {
+              listen = "100.64.0.7:7480";
+              host = "jao-server";
+              controller = "http://100.64.0.2:7480";
+            };
+          };
+        }
+      ];
+    };
+  };
+}
+```
+
+The module adds `overlays.default` to `nixpkgs.overlays`, which provides `pkgs.aegis` (the CLI, with its completions and man pages), `pkgs.aegis-agent`, `pkgs.aegis-controller` and the images `pkgs.aegis-agent-image` and `pkgs.aegis-controller-image`. Add the overlay yourself (`nixpkgs.overlays = [ aegis.overlays.default ]`) to use the packages without the module, for example `environment.systemPackages = [ pkgs.aegis ];`. Import `nixosModules.aegis-agent` or `nixosModules.aegis-controller` to take one role without the overlay, and set `package` and `image` yourself.
+
+## Options
+
+Both roles have the same options under `services.aegis-agent` and `services.aegis-controller`.
+
+| Option | Meaning |
+|--------|---------|
+| `enable` | Run the role. |
+| `mode` | `native` (default): a hardened systemd service running the Nix-built static binary, with `docker`, `sops`, `tailscale`, `git` and `ssh` of nixpkgs on its `PATH`. `container`: the Nix-built image, run by `virtualisation.oci-containers` with Docker (Podman is not supported) and the options of the container units in [systemd.md](systemd.md). |
+| `package`, `image` | The binary (native) and the image (container). |
+| `settings.*` | The non-secret `AEGIS_*` variables, typed: see [agent.md](agent.md) and [controller.md](controller.md) for each. Lists join with commas; `controller.settings.agents` is an attribute set of host to URL. |
+| `environmentFile` | A path read by systemd (or Docker) at start, never copied into the Nix store: put `AEGIS_TS_CLIENT_SECRET` here, written by sops-nix, agenix or by hand. |
+| `extraEnvironment` | More variables. They are in the store: no secrets. |
+| `openFirewall` | Open the TCP port of `settings.listen`. Leave it closed: the node is reached over the tailnet. |
+| `user`, `group` | Native mode. The agent defaults to the user `aegis`, which the module creates in the `docker` group; the controller defaults to a systemd `DynamicUser`. A user you name must exist (for the agent, with access to the Docker socket). |
+| `stateDirectory` | Agent: the directory with the checkout and `HOME` (default `/var/lib/aegis`). Controller: the name under `/var/lib` (default `aegis-controller`). |
+| `ageKeyFile` | Agent: the age key ([sops.md](sops.md)), a path outside the store. Container mode mounts it read-only. |
+
+The module turns on `virtualisation.docker` for the agent (and for either role in container mode).
+
+## What the module does not do
+
+- It does not clone the repository: the agent needs `settings.checkout` (default `/var/lib/aegis/repo`) to be a clone with an `origin` remote, owned by the agent's user, before it starts.
+- It does not run `tailscaled`: enable `services.tailscale` and give the node its tags ([tailscale-acl.md](tailscale-acl.md)). The services read `/var/run/tailscale`.
+- It does not hold secrets: the age key and the Tailscale OAuth secret stay on the host, outside the store.
+
+The agent's Docker socket is the host's root: see Hardening in [systemd.md](systemd.md).
+
+## Checks
+
+`nix flake check` builds two checks. `nixos-agent` is a `nixosTest` that boots a VM, enables `services.aegis-agent` from the module and waits for the agent to listen as the user `aegis` (it needs KVM). `nixos-modules` evaluates the controller in native mode and both roles in container mode.

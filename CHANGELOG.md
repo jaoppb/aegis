@@ -8,6 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Added
 
+- NixOS module and overlay: the flake exposes `nixosModules.default` (`services.aegis-agent` and `services.aegis-controller`, each as a hardened systemd service or an OCI container, with typed settings, secrets files, user and age key options), `overlays.default` (`pkgs.aegis`, `pkgs.aegis-agent`, `pkgs.aegis-controller` and the images) and a `nixosTest` that starts the agent from the module; see `docs/nixos.md` (#115, #184)
 - Shell completions and man pages: `aegis completions <bash|zsh|fish>` and `aegis man --dir <dir>` (one page per command) generate them from the command line's definition, the release archives and the flake's `aegis` package ship them in the `share/` layout packagers copy, and `just build-release` checks they are there. The command line is now parsed by `clap` (built from the same flag tables): the commands, flags and exit codes are unchanged, while `--help` and the usage errors are clap's (#113, #171)
 
 ### Fixed

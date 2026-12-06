@@ -1,0 +1,137 @@
+# `services.aegis-agent`: the per-host agent, as a hardened systemd service or an OCI container.
+{ config, lib, pkgs, ... }:
+let
+  cfg = config.services.aegis-agent;
+  helpers = import ./lib.nix { inherit lib; };
+  inherit (helpers) mkSetting renderEnvironment;
+
+  environment = renderEnvironment {
+    AEGIS_LISTEN = cfg.settings.listen;
+    AEGIS_HOST = cfg.settings.host;
+    AEGIS_CHECKOUT = cfg.settings.checkout;
+    AEGIS_CONTROLLER = cfg.settings.controller;
+    AEGIS_RESERVED = cfg.settings.reserved;
+    SOPS_AGE_KEY_FILE = if cfg.mode == "container" then "/etc/aegis/age/keys.txt" else cfg.ageKeyFile;
+  } // cfg.extraEnvironment;
+
+  # The CLIs the agent shells out to: the versions nixpkgs pins, like the image's `runtimeClis`.
+  cliPath = with pkgs; [ docker-client sops tailscale git openssh ];
+  # `docker compose` is a CLI plugin: point the client at the one nixpkgs ships.
+  dockerConfig = pkgs.writeTextDir "config.json" (builtins.toJSON {
+    cliPluginsExtraDirs = [ "${pkgs.docker-compose}/libexec/docker/cli-plugins" ];
+  });
+  image = cfg.image;
+in
+{
+  options.services.aegis-agent = helpers.commonOptions { role = "agent"; inherit pkgs; } // {
+    user = lib.mkOption {
+      type = lib.types.str;
+      default = "aegis";
+      description = "The user the agent runs as (native mode). `aegis` is created, in the `docker` group; any other user must exist and be able to use the Docker socket.";
+    };
+    group = lib.mkOption {
+      type = lib.types.str;
+      default = "aegis";
+      description = "The group the agent runs as (native mode).";
+    };
+    stateDirectory = lib.mkOption {
+      type = lib.types.path;
+      default = "/var/lib/aegis";
+      description = "Holds the checkout and the agent's HOME. Container mode mounts it at `/var/lib/aegis`.";
+    };
+    ageKeyFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      example = "/etc/aegis/age/keys.txt";
+      description = "The agent's age key (see docs/sops.md), as a path outside the Nix store. Container mode mounts it read-only.";
+    };
+    settings = {
+      listen = mkSetting lib.types.str "`AEGIS_LISTEN`: the socket address to serve on, normally the node's tailnet address.";
+      host = mkSetting lib.types.str "`AEGIS_HOST`: the host this agent deploys, the directory name under `hosts/`.";
+      checkout = lib.mkOption {
+        type = lib.types.str;
+        default = "/var/lib/aegis/repo";
+        description = "`AEGIS_CHECKOUT`: a git working tree of the repository with an `origin` remote, cloned beforehand. The module does not clone it.";
+      };
+      controller = mkSetting lib.types.str "`AEGIS_CONTROLLER`: the controller's base URL.";
+      reserved = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "`AEGIS_RESERVED`: the reserved `aegis/` stacks this host deploys.";
+      };
+    };
+  };
+
+  config = lib.mkIf cfg.enable (lib.mkMerge [
+    {
+      assertions = [
+        {
+          assertion = cfg.settings.listen != null && cfg.settings.host != null && cfg.settings.controller != null;
+          message = "services.aegis-agent.settings.listen, host and controller are required.";
+        }
+        {
+          assertion = cfg.mode != "container" || config.virtualisation.oci-containers.backend == "docker";
+          message = "services.aegis-agent.mode = \"container\" needs virtualisation.oci-containers.backend = \"docker\".";
+        }
+      ];
+      virtualisation.docker.enable = lib.mkDefault true;
+      networking.firewall.allowedTCPPorts = lib.optional (cfg.openFirewall && cfg.settings.listen != null)
+        (helpers.portOf cfg.settings.listen);
+    }
+
+    (lib.mkIf (cfg.mode == "native") {
+      users.users = lib.mkIf (cfg.user == "aegis") {
+        aegis = {
+          isSystemUser = true;
+          group = cfg.group;
+          home = cfg.stateDirectory;
+          extraGroups = [ "docker" ];
+        };
+      };
+      users.groups = lib.mkIf (cfg.group == "aegis") { aegis = { }; };
+
+      systemd.services.aegis-agent = {
+        description = "Aegis agent";
+        documentation = [ "https://github.com/jaoppb/aegis/blob/main/docs/nixos.md" ];
+        wantedBy = [ "multi-user.target" ];
+        wants = [ "network-online.target" ];
+        after = [ "network-online.target" "docker.service" "tailscaled.service" ];
+        requires = [ "docker.service" ];
+        path = cliPath;
+        environment = environment // {
+          HOME = cfg.stateDirectory;
+          XDG_RUNTIME_DIR = "/run/aegis-agent";
+          DOCKER_CONFIG = "${dockerConfig}";
+          SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+        } // cfg.extraEnvironment;
+        # Whoever can use the Docker socket controls the host: the docker group is the trust boundary.
+        serviceConfig = helpers.sandbox // {
+          ExecStart = lib.getExe' cfg.package "aegis-agent";
+          User = cfg.user;
+          Group = cfg.group;
+          SupplementaryGroups = [ "docker" ];
+          StateDirectory = lib.mkIf (cfg.stateDirectory == "/var/lib/aegis") "aegis";
+          RuntimeDirectory = "aegis-agent";
+          ReadWritePaths = [ cfg.stateDirectory "/run/aegis-agent" ];
+          ReadOnlyPaths = [ "-/var/run/tailscale" ];
+          EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
+        };
+      };
+    })
+
+    (lib.mkIf (cfg.mode == "container") {
+      virtualisation.oci-containers.containers.aegis-agent = {
+        image = "${image.imageName}:${image.imageTag}";
+        imageStream = image;
+        inherit environment;
+        environmentFiles = lib.optional (cfg.environmentFile != null) cfg.environmentFile;
+        extraOptions = helpers.containerOptions;
+        volumes = [
+          "/var/run/docker.sock:/var/run/docker.sock"
+          "/var/run/tailscale:/var/run/tailscale:ro"
+          "${cfg.stateDirectory}:/var/lib/aegis"
+        ] ++ lib.optional (cfg.ageKeyFile != null) "${cfg.ageKeyFile}:/etc/aegis/age/keys.txt:ro";
+      };
+    })
+  ]);
+}
