@@ -349,26 +349,22 @@ impl Reader<'_> {
 
     fn backup(&self, raw: RawBackup) -> Result<BackupPolicy, ParseError> {
         let path = KeyPath::root().key("backup");
+        let schedule = self.schedule(&path, &raw)?;
         let site = Site::of(path.key("destination"), &raw.destination);
         let destination = self.check(&site, HostPath::new(raw.destination.get_ref().as_str()))?;
-        let schedule = self.schedule(&path, raw.every, raw.keep)?;
+
         let recipients = self.recipients(&path.key("recipients"), raw.recipients)?;
         let volumes = self.volumes(&path.key("volumes"), raw.volumes)?;
         let policy = BackupPolicy::new(destination, schedule, recipients).backing_up(volumes);
-        let consistency = self.consistency(&path, raw.stop, raw.pre_command)?;
+        let consistency = self.consistency(raw.stop, raw.pre_command)?;
         Ok(policy.with_consistency(consistency))
     }
 
-    fn schedule(
-        &self,
-        path: &KeyPath,
-        every: Spanned<String>,
-        keep: Spanned<usize>,
-    ) -> Result<Schedule, ParseError> {
-        let site = Site::of(path.key("every"), &every);
-        let interval = self.check(&site, Interval::parse(every.get_ref()))?;
-        let site = Site::of(path.key("keep"), &keep);
-        let keep = self.check(&site, Keep::new(keep.into_inner()))?;
+    fn schedule(&self, path: &KeyPath, raw: &RawBackup) -> Result<Schedule, ParseError> {
+        let site = Site::of(path.key("every"), &raw.every);
+        let interval = self.check(&site, Interval::parse(raw.every.get_ref()))?;
+        let site = Site::of(path.key("keep"), &raw.keep);
+        let keep = self.check(&site, Keep::new(*raw.keep.get_ref()))?;
         Ok(Schedule::new(interval, keep))
     }
 
@@ -377,14 +373,9 @@ impl Reader<'_> {
         path: &KeyPath,
         names: Vec<Spanned<String>>,
     ) -> Result<Recipients, ParseError> {
-        let listed = names.into_iter().enumerate();
-        let keys: Result<Vec<Recipient>, ParseError> = listed
-            .map(|(position, name)| {
-                let site = Site::of(path.index(position), &name);
-                self.check(&site, Recipient::new(name.into_inner()))
-            })
-            .collect();
-        self.non_empty(path, keys?).map(Recipients::new)
+        let listed = entries(path, names).into_iter();
+        let keys = listed.map(|entry| self.check(&entry.site, Recipient::new(entry.text)));
+        non_empty(path, keys.collect::<Result<Vec<_>, _>>()?).map(Recipients::new)
     }
 
     fn volumes(
@@ -392,57 +383,34 @@ impl Reader<'_> {
         path: &KeyPath,
         names: Vec<Spanned<String>>,
     ) -> Result<VolumeNames, ParseError> {
-        let listed = names.into_iter().enumerate();
-        let volumes: Result<Vec<VolumeName>, ParseError> = listed
-            .map(|(position, name)| {
-                let site = Site::of(path.index(position), &name);
-                self.check(&site, VolumeName::new(name.into_inner()))
-            })
-            .collect();
-        self.non_empty(path, volumes?).map(VolumeNames::new)
-    }
-
-    /// A list that must name at least one item.
-    fn non_empty<T>(&self, path: &KeyPath, items: Vec<T>) -> Result<Vec<T>, ParseError> {
-        if items.is_empty() {
-            return Err(ParseError::InvalidValue {
-                path: path.clone(),
-                reason: ValueError::Empty.to_string(),
-                line: None,
-            });
-        }
-        Ok(items)
+        let listed = entries(path, names).into_iter();
+        let volumes = listed.map(|entry| self.check(&entry.site, VolumeName::new(entry.text)));
+        non_empty(path, volumes.collect::<Result<Vec<_>, _>>()?).map(VolumeNames::new)
     }
 
     fn consistency(
         &self,
-        path: &KeyPath,
         stop: Option<bool>,
         pre: Option<RawPreCommand>,
     ) -> Result<Consistency, ParseError> {
-        let stopping = if stop == Some(true) {
-            Stopping::Briefly
-        } else {
-            Stopping::Never
+        let stopping = match stop {
+            Some(true) => Stopping::Briefly,
+            Some(false) | None => Stopping::Never,
         };
         let consistency = Consistency::default().stopping(stopping);
         match pre {
-            Some(command) => Ok(consistency.running(self.pre_command(path, command)?)),
+            Some(command) => Ok(consistency.running(self.pre_command(command)?)),
             None => Ok(consistency),
         }
     }
 
-    fn pre_command(&self, path: &KeyPath, raw: RawPreCommand) -> Result<PreCommand, ParseError> {
-        let path = path.key("pre_command");
+    fn pre_command(&self, raw: RawPreCommand) -> Result<PreCommand, ParseError> {
+        let path = KeyPath::root().key("backup").key("pre_command");
         let service = self.service(path.key("service"), raw.service)?;
-        let words = raw.command.into_iter().enumerate();
-        let argv: Result<Vec<ArgWord>, ParseError> = words
-            .map(|(position, word)| {
-                let site = Site::of(path.key("command").index(position), &word);
-                self.check(&site, ArgWord::new(word.into_inner()))
-            })
-            .collect();
-        let argv = self.non_empty(&path.key("command"), argv?)?;
+        let words = path.key("command");
+        let listed = entries(&words, raw.command).into_iter();
+        let argv = listed.map(|entry| self.check(&entry.site, ArgWord::new(entry.text)));
+        let argv = non_empty(&words, argv.collect::<Result<Vec<_>, _>>()?)?;
         Ok(PreCommand::new(service, Argv::new(argv)))
     }
 
@@ -627,6 +595,32 @@ impl Reader<'_> {
         };
         self.check(&site, RoutePath::new("/".to_owned()))
     }
+}
+
+/// A string of a list and where it is written.
+struct Entry {
+    site: Site,
+    text: String,
+}
+
+/// The strings of the list at `path`, each with the site of its element.
+fn entries(path: &KeyPath, names: Vec<Spanned<String>>) -> Vec<Entry> {
+    let names = names.into_iter().enumerate();
+    let sited = names.map(|(position, name)| Entry {
+        site: Site::of(path.index(position), &name),
+        text: name.into_inner(),
+    });
+    sited.collect()
+}
+
+/// A list that must name at least one item.
+fn non_empty<Item>(path: &KeyPath, items: Vec<Item>) -> Result<Vec<Item>, ParseError> {
+    let empty = || ParseError::InvalidValue {
+        path: path.clone(),
+        reason: ValueError::Empty.to_string(),
+        line: None,
+    };
+    (!items.is_empty()).then_some(items).ok_or_else(empty)
 }
 
 const fn selection(raw: RawUpdate) -> Selection {
