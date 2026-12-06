@@ -91,6 +91,17 @@ where
     agent_routes(Arc::new(agent))
 }
 
+/// The restore routes of the agent of `host`.
+///
+/// They list the archives of a volume, serve them encrypted and restore a volume from a plain
+/// archive, for a test or an agent wired by hand. They drive the volumes with `docker` and read the
+/// stacks through `repository`.
+pub fn restore_routes(host: HostName, repository: Repository, docker: DockerBackup) -> Router {
+    let turn = Arc::new(Mutex::new(()));
+    let restorer = restoring::restorer(host.clone(), repository, docker);
+    restoring::routes(restoring::Restore::new(host, restorer, turn))
+}
+
 fn agent_routes<Run>(agent: Arc<Agent<Run>>) -> Router
 where
     Run: Reconcile + Send + Sync + 'static,

@@ -15,7 +15,7 @@ mod volume_address;
 mod volume_route;
 mod wire;
 
-pub use agent::{reconcile_routes, serve_agent, serve_agent_from_env};
+pub use agent::{reconcile_routes, restore_routes, serve_agent, serve_agent_from_env};
 pub use client::{ApiClient, ClientError, Upload};
 pub use controller::{AgentAddress, Binding, Hub, Upkeep};
 pub use controller_env::{REPOSITORY_REQUIRED, serve_controller_from_env};

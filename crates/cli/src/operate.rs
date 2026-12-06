@@ -2,10 +2,15 @@
 //! `updates` against the controller.
 
 use std::future::Future;
+use std::io::Write;
 use std::path::Path;
 
+use aegis_adapters::api::VolumeRoute;
 use aegis_adapters::api::{ApiClient, ClientError};
-use aegis_adapters::operator::{CheckoutError, Rendered, load_checkout_with};
+use aegis_adapters::operator::{
+    self, Answer, Asker, CheckoutError, Consent, Identity, IdentityError, Plan, Rendered,
+    RestoreError, Terms, Wanted, load_checkout_with,
+};
 use aegis_adapters::{BaseUrl, HostValueError, HostValues};
 use aegis_api::version_1::SyncRequest;
 use aegis_application::ControllerUrl;
@@ -31,6 +36,12 @@ pub enum Failure {
     /// The controller could not be called.
     #[error("{}", describe(.0))]
     Controller(ClientError),
+    /// The age identity cannot be used.
+    #[error("{0}")]
+    Identity(#[from] IdentityError),
+    /// The restore could not complete.
+    #[error("{0}")]
+    Restore(#[from] RestoreError),
     /// The async runtime could not start.
     #[error("cannot start the async runtime")]
     Runtime,
@@ -195,6 +206,97 @@ pub fn sync(flags: &Flags) -> Result<Rendered, Failure> {
     Ok(aegis_adapters::operator::sync(&response))
 }
 
+/// The environment variable that names the age identity file, when `--identity` does not.
+pub const IDENTITY_VAR: &str = "AEGIS_AGE_IDENTITY";
+
+/// How long a restored stack may take to be healthy when `--wait-timeout` does not say.
+const DEFAULT_WAIT: u64 = aegis_api::version_1::DEFAULT_WAIT_SECONDS;
+
+/// The volume `--host`, `--stack` and `--volume` name.
+fn volume_of(flags: &Flags) -> Result<VolumeRoute, UsageError> {
+    let host = host_of(flags)?.ok_or(UsageError::Required("--host"))?;
+    let stack = flags.required("--stack")?;
+    let stack = aegis_domain::StackName::new(stack).map_err(|cause| UsageError::Invalid {
+        flag: "--stack",
+        cause,
+    })?;
+    let volume = aegis_domain::VolumeName::new(flags.required("--volume")?).map_err(|cause| {
+        UsageError::Invalid {
+            flag: "--volume",
+            cause,
+        }
+    })?;
+    Ok(VolumeRoute::new(host, stack, volume))
+}
+
+/// The seconds `--wait-timeout` asks for.
+fn wait_of(flags: &Flags) -> Result<u64, UsageError> {
+    let Some(text) = flags.value("--wait-timeout") else {
+        return Ok(DEFAULT_WAIT);
+    };
+    let seconds = text.parse::<u64>().ok().filter(|count| *count > 0);
+    seconds.ok_or(UsageError::Needs {
+        flag: "--wait-timeout",
+        other: "a number of seconds above zero",
+    })
+}
+
+/// The age identity: `--identity`, or else `fallback` (the `AEGIS_AGE_IDENTITY` variable).
+fn identity_of(flags: &Flags, fallback: Option<String>) -> Result<Identity, Failure> {
+    let named = flags.value("--identity").map(str::to_owned).or(fallback);
+    let path = named.ok_or(UsageError::Required("--identity or AEGIS_AGE_IDENTITY"))?;
+    Ok(Identity::read(Path::new(&path))?)
+}
+
+/// Asks on the terminal, when there is one.
+struct Terminal;
+
+impl Asker for Terminal {
+    fn confirm(&self, question: &str) -> Answer {
+        let stdin = std::io::stdin();
+        let asked = std::io::IsTerminal::is_terminal(&stdin).then(|| ask(&stdin, question));
+        asked.unwrap_or(Answer::Nobody)
+    }
+}
+
+fn ask(stdin: &std::io::Stdin, question: &str) -> Answer {
+    let mut line = String::new();
+    let shown = write!(std::io::stderr(), "{question} [y/N] ");
+    let read = shown.and_then(|()| stdin.read_line(&mut line));
+    match read {
+        Ok(_) if line.trim().eq_ignore_ascii_case("y") => Answer::Confirmed,
+        Ok(_) => Answer::Declined,
+        Err(_) => Answer::Nobody,
+    }
+}
+
+/// `aegis restore --host H --stack S --volume V`: restore a volume from a backup archive, or with
+/// `--list` list the archives.
+///
+/// # Errors
+///
+/// Returns a [`Failure`] for an invalid flag, an identity that cannot be used, a restore the
+/// operator declines or a call that fails.
+pub fn restore(flags: &Flags) -> Result<Rendered, Failure> {
+    let route = volume_of(flags)?;
+    let controller = client(flags)?;
+    if flags.has("--list") {
+        return Ok(block_on(operator::list(&controller, &route))??);
+    }
+    let identity = identity_of(flags, std::env::var(IDENTITY_VAR).ok())?;
+    let wanted = flags
+        .value("--archive")
+        .map_or(Wanted::Newest, Wanted::parse);
+    let consent = if flags.has("--yes") {
+        Consent::Given
+    } else {
+        Consent::Ask
+    };
+    let terms = Terms::waiting(wait_of(flags)?).consenting(consent);
+    let plan = Plan::new(route, identity).taking(wanted).on(terms);
+    Ok(block_on(operator::restore(&controller, &plan, &Terminal))??)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +309,7 @@ mod tests {
                 Invocation::Status(flags)
                 | Invocation::Sync(flags)
                 | Invocation::Updates(flags)
+                | Invocation::Restore(flags)
                 | Invocation::Diff(flags)
                 | Invocation::Validate(flags),
             ) => flags,
@@ -266,5 +369,29 @@ mod tests {
         );
         let request = request_of(&flags("sync --stack web")).unwrap();
         assert_eq!(request, SyncRequest::only("web"));
+    }
+
+    #[test]
+    fn a_restore_names_the_host_the_stack_and_the_volume() {
+        let all = flags("restore --host h --stack web --volume data");
+        assert!(volume_of(&all).is_ok());
+        assert!(volume_of(&flags("restore --host h --stack web")).is_err());
+        assert!(volume_of(&flags("restore --host h --stack ../x --volume data")).is_err());
+    }
+
+    #[test]
+    fn the_wait_defaults_and_must_be_a_positive_number() {
+        assert_eq!(wait_of(&flags("restore")).unwrap(), DEFAULT_WAIT);
+        assert_eq!(wait_of(&flags("restore --wait-timeout 60")).unwrap(), 60);
+        assert!(wait_of(&flags("restore --wait-timeout 0")).is_err());
+        assert!(wait_of(&flags("restore --wait-timeout soon")).is_err());
+    }
+
+    #[test]
+    fn a_restore_without_an_identity_says_where_to_give_one() {
+        let missing = identity_of(&flags("restore"), None).unwrap_err();
+        assert!(missing.to_string().contains("AEGIS_AGE_IDENTITY"));
+        let unreadable = identity_of(&flags("restore"), Some("/nonexistent/key".to_owned()));
+        assert!(unreadable.is_err());
     }
 }
