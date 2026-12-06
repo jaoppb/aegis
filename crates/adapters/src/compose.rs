@@ -300,6 +300,10 @@ fn read_document(text: &str) -> Result<Option<RawCompose>, ParseError> {
         "keys Aegis does not support (remove them or use an `x-` extension key):",
         &allowlist::unsupported_keys(&document),
     )?;
+    refuse(
+        "devices other than `/dev/net/tun:/dev/net/tun` are not supported: remove",
+        &allowlist::other_devices(&document),
+    )?;
     serde_norway::from_value(document).map_err(|error| yaml(&error))
 }
 

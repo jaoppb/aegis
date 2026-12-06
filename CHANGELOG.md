@@ -9,6 +9,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 ### Added
 
 - Shell completions and man pages: `aegis completions <bash|zsh|fish>` and `aegis man --dir <dir>` (one page per command) generate them from the command line's definition, the release archives and the flake's `aegis` package ship them in the `share/` layout packagers copy, and `just build-release` checks they are there. The command line is now parsed by `clap` (built from the same flag tables): the commands, flags and exit codes are unchanged, while `--help` and the usage errors are clap's (#113, #171)
+- Detection of newer image tags and digests: `[updates]` in `aegis.toml` takes `policy` (`manual`, `patch`, `minor`, `major`), `range` (semver) and `tag_pattern` (regex), with `[updates.services.<name>]` overrides; the controller reads Docker Hub, GHCR and generic OCI registries anonymously every `AEGIS_UPDATE_CHECK_SECS` (default six hours, `0` off), skips `build:` services and serves the last result at `GET /v1/updates` to operators and to `aegis updates`; see `docs/updates.md` (#24, #187)
 
 ### Fixed
 
@@ -17,6 +18,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Changed
 
+- The tailscale sidecar's privileges are pinned: the generated `expose` override is checked before it is placed and fails the deploy unless only the sidecar has `devices: [/dev/net/tun:/dev/net/tun]` and `cap_add: [NET_ADMIN]` (no other privileged key, no host mount); `aegis bootstrap` renders the same two values (it drops `device_cgroup_rules` and the `/dev/net/tun` bind), and the compose allowlist accepts `devices` only for `/dev/net/tun`; see `docs/exposure.md` (#70, #176)
+- CLI adapters run `docker`, `git`, `sops`, `tailscale` and `age-keygen` through `Process` and `Clock` ports in `application` with one tokio implementation, so timeouts and process outcomes can be tested with fakes; behaviour is unchanged (#63, #169)
 - Error enums in `domain` and `application` derive `thiserror::Error` instead of hand-written `Display` and `Error` impls, with the same messages; errors that wrap another now expose it through `source()` (#62, #166)
 
 ## [0.1.0] - 2026-11-30

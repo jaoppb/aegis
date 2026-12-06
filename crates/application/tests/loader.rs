@@ -178,7 +178,7 @@ fn the_compose_file_is_kept_verbatim() {
 fn a_missing_policy_file_means_defaults() {
     let state = loaded(&[("hosts/host/stack/compose.yaml", "")]);
     let policy = state.hosts().as_slice()[0].stacks().as_slice()[0].policy();
-    assert_eq!(policy.update(), UpdatePolicy::Manual);
+    assert_eq!(policy.update(), &UpdatePolicy::default());
     assert_eq!(policy.state(), StackState::Active);
 }
 

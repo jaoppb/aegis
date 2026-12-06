@@ -387,7 +387,7 @@ fn the_new_keys_parse() {
     let found = policy::parse(text).unwrap();
     assert_eq!(found.tags().len(), 1);
     assert_eq!(found.state(), StackState::Purged);
-    assert_eq!(found.update(), UpdatePolicy::Manual);
+    assert_eq!(found.update(), &UpdatePolicy::default());
     assert_eq!(found.nodes().as_slice()[0].join().len(), 1);
 }
 
@@ -425,7 +425,7 @@ fn an_empty_file_means_no_nodes_active_and_manual() {
         assert!(found.nodes().is_empty(), "{text:?}");
         assert!(found.tags().is_empty());
         assert_eq!(found.state(), StackState::Active);
-        assert_eq!(found.update(), UpdatePolicy::Manual);
+        assert_eq!(found.update(), &UpdatePolicy::default());
     }
 }
 
@@ -872,11 +872,28 @@ fn an_oci_layout_build_context_is_refused() {
 }
 
 #[test]
-fn devices_and_volumes_from_are_refused() {
-    for key in ["devices: [/dev/x]", "volumes_from: ['container:x']"] {
-        let text = format!("services:\n  app:\n    {key}\n");
-        assert!(rejection(&text).contains("services.app."), "{key}");
+fn volumes_from_is_refused() {
+    let text = "services:\n  app:\n    volumes_from: ['container:x']\n";
+    assert!(rejection(text).contains("services.app."));
+}
+
+#[test]
+fn only_the_tun_device_is_accepted_as_a_device() {
+    let tun = "services:\n  app:\n    devices:\n      - /dev/net/tun:/dev/net/tun\n";
+    assert!(compose::parse(tun).is_ok());
+    for device in [
+        "/dev/sda:/dev/sda",
+        "/dev/net/tun",
+        "/dev/net/tun:/dev/net/tun:rwm",
+    ] {
+        let text = format!("services:\n  app:\n    devices: ['{device}']\n");
+        assert!(
+            rejection(&text).contains("`services.app.devices[0]`"),
+            "{device}"
+        );
     }
+    let long = "services:\n  app:\n    devices:\n      - {source: /dev/sda, target: /dev/sda}\n";
+    assert!(rejection(long).contains("`services.app.devices[0]`"));
 }
 
 #[test]

@@ -9,6 +9,7 @@ use aegis_application::{
     ControllerChoice, ControllerSetup, ControllerUrl, Enrollment, Existing, FileText, HostFiles,
     HostKey, HostSide, ImageTag, KeyMinter, NodeKeys, OwnerId, Reason, RenderedFile, RepoUrl,
     SecretEncryptor, Sources, StackRunner, StateProbe, StateVolume, TailnetError, Written,
+    sidecar_privileges,
 };
 use aegis_domain::{
     AegisRole, HostName, HostPath, Logins, ProjectName, Secret, StackName, TailnetTag, TailnetTags,
@@ -653,6 +654,25 @@ mod cases {
         assert!(compose.contains("TS_USERSPACE: \"false\""));
         assert!(compose.contains("condition: service_healthy"));
         assert!(compose.contains("healthcheck:"));
+    }
+
+    #[test]
+    fn the_rendered_sidecar_has_the_same_privileges_as_an_exposed_node() {
+        let (files, runner) = (Files::default(), Runner::default());
+        run(
+            &files,
+            &runner,
+            Scenario::new(Some(AUTH_KEY), ControllerChoice::Skip),
+        );
+        let compose = files.text_of("aegis/agent/compose.yaml");
+        assert!(compose.contains(&sidecar_privileges()), "{compose}");
+        assert!(!compose.contains("device_cgroup_rules"), "{compose}");
+        assert_eq!(
+            compose.matches("/dev/net/tun:/dev/net/tun").count(),
+            1,
+            "{compose}"
+        );
+        assert_eq!(compose.matches("NET_ADMIN").count(), 1, "{compose}");
     }
 }
 

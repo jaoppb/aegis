@@ -7,7 +7,8 @@ use aegis::exit::Exit;
 use aegis::run;
 use aegis_api::version_1::{
     Agent, Confirmation, ControllerStatus, FLEET_PATH, HostStatus, HostSync, SYNCS_PATH,
-    StackState, StackStatus, StatusReport, SyncResponse, TargetStatus,
+    ServiceUpdate, StackState, StackStatus, StatusReport, SyncResponse, TargetStatus, UPDATES_PATH,
+    UpdateKind, UpdateOutcome, UpdateSite, UpdatesStatus,
 };
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -220,6 +221,47 @@ fn sync_exits_two_for_a_bad_host_before_calling_anything() {
     let output = run(&words("sync --host ../x --controller http://127.0.0.1:1"));
     assert_eq!(output.exit(), Exit::Failed);
     assert!(output.err().contains("--host"));
+}
+
+#[cfg(test)]
+fn controller_with_update(kind: UpdateKind, detail: &str) -> String {
+    let outcome = UpdateOutcome::new(kind).with_detail(detail);
+    let service = ServiceUpdate::new(
+        UpdateSite::new("h", "web", "web"),
+        Some("nginx:1.27".to_owned()),
+        outcome,
+    );
+    let status = UpdatesStatus::new(5, vec![service]);
+    let routes = Router::new().route(UPDATES_PATH, get(move || async move { Json(status) }));
+    serve(routes)
+}
+
+#[test]
+fn updates_exits_one_and_names_the_newer_tag() {
+    let url = controller_with_update(UpdateKind::NewerTag, "1.28.0");
+    let output = run(&words(&format!("updates --controller {url}")));
+    assert_eq!(output.exit(), Exit::Found);
+    assert!(
+        output
+            .out()
+            .contains("h/web/web  nginx:1.27  newer tag: 1.28.0")
+    );
+}
+
+#[test]
+fn updates_exits_zero_when_everything_is_up_to_date() {
+    let url = controller_with_update(UpdateKind::UpToDate, "");
+    let output = run(&words(&format!("updates --controller {url}")));
+    assert_eq!(output.exit(), Exit::Clean);
+}
+
+#[test]
+fn updates_exits_two_when_the_controller_refuses_the_caller() {
+    let routes = Router::new().route(UPDATES_PATH, get(|| async { StatusCode::FORBIDDEN }));
+    let url = serve(routes);
+    let output = run(&words(&format!("updates --controller {url}")));
+    assert_eq!(output.exit(), Exit::Failed);
+    assert!(output.err().contains("AEGIS_OPERATORS"));
 }
 
 #[test]

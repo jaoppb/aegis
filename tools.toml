@@ -65,14 +65,6 @@ items = [
     { file = "spike.yml", label = "type:spike", title = "spike: " },
 ]
 
-[github.issues.rules]
-cycle = true
-labels = true
-membership = false
-milestone = true
-parent = false
-release = true
-
 # Pin rules for `tools actions check`; the workflows arrive with #6.
 [actions]
 latest_major = true

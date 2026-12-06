@@ -42,6 +42,23 @@ workflows-check:
     shellcheck scripts/*.sh scripts/tests/*.sh
     for t in scripts/tests/*.test.sh; do "$t"; done
 
+# Verify the systemd units under contrib/systemd with `systemd-analyze verify`, in a scratch root that holds stand-ins for the programs and units they name.
+units-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root="$(mktemp -d)"
+    trap 'rm -rf "$root"' EXIT
+    mkdir -p "$root/usr/bin" "$root/etc/systemd/system" "$root/etc/aegis"
+    for program in docker aegis-agent aegis-controller; do
+        printf '#!/bin/sh\n' > "$root/usr/bin/$program"
+        chmod +x "$root/usr/bin/$program"
+    done
+    for unit in docker tailscaled; do
+        printf '[Service]\nExecStart=/usr/bin/docker\n' > "$root/etc/systemd/system/$unit.service"
+    done
+    cp contrib/systemd/*.service "$root/etc/systemd/system/"
+    systemd-analyze verify --root="$root" --man=no "$root"/etc/systemd/system/aegis-*.service
+
 # Fail on a banned crate, a disallowed license, an unknown source or a duplicate crate version (deny.toml; no advisory database fetch).
 deny:
     cargo deny check bans licenses sources
@@ -51,7 +68,7 @@ deny-advisories:
     cargo deny check advisories
 
 # Run every check that needs no network: format, lint, workflow lint, dependency policy, architecture rules and tests.
-check-offline: fmt-check lint workflows-check deny arch-check test
+check-offline: fmt-check lint workflows-check units-check deny arch-check test
 
 # Build every release artifact the way release.yml does: the static musl binaries and the controller and agent images (each image is also streamed once), for the host architecture (needs nix, and network for the Nix caches and crate sources).
 build-release:
@@ -105,12 +122,12 @@ repo-sync:
     tools repo sync
 
 # Print the planned Project Status moves without writing (exits 1 when there are any).
-project-check:
-    tools project check
+project-cards-check:
+    tools project cards check
 
 # Write the planned Project Status moves (needs a token with Projects write).
-project-sync:
-    tools project sync
+project-cards-sync:
+    tools project cards sync
 
 # Fail when a live ruleset differs from its file under .github/rulesets/ (needs `gh` auth with admin read).
 ruleset-check:

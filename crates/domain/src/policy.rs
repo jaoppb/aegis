@@ -1,5 +1,6 @@
 //! The per-stack policy declared in an optional `aegis.toml`.
 
+use crate::updates::UpdatePolicy;
 use crate::value::{
     NodeLabel, Place, Port, RoutePath, ServiceName, TailnetTag, ValueError, collection,
 };
@@ -218,14 +219,6 @@ collection!(
     TailnetNode
 );
 
-/// How image updates are applied. A placeholder until the update policy is designed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum UpdatePolicy {
-    /// Updates are never proposed.
-    #[default]
-    Manual,
-}
-
 /// The lifecycle state of a stack.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum StackState {
@@ -254,10 +247,10 @@ pub struct StackPolicy {
 impl StackPolicy {
     /// A policy with the default update policy.
     #[must_use]
-    pub const fn new(nodes: TailnetNodes, tags: TailnetTags, state: StackState) -> Self {
+    pub fn new(nodes: TailnetNodes, tags: TailnetTags, state: StackState) -> Self {
         Self {
             nodes,
-            update: UpdatePolicy::Manual,
+            update: UpdatePolicy::default(),
             tags,
             state,
         }
@@ -277,8 +270,8 @@ impl StackPolicy {
 
     /// How image updates are applied.
     #[must_use]
-    pub const fn update(&self) -> UpdatePolicy {
-        self.update
+    pub const fn update(&self) -> &UpdatePolicy {
+        &self.update
     }
 
     /// The default ACL tags of the stack's nodes, which a node's own `tags` replace.

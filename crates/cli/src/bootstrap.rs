@@ -176,7 +176,7 @@ pub async fn run(flags: &Flags) -> Result<BootstrapReport, BootstrapFailure> {
     let api = TailscaleApi::new(oauth.credentials().clone()).map_err(BootstrapFailure::Tailnet)?;
     let host = HostSide::new(
         LocalHost::new(Layout::new(checkout, stacks.clone(), key)),
-        SopsEncrypt,
+        SopsEncrypt::new(),
     );
     let keys = AegisNodes::new(DockerStateProbe::default(), Enrollment::new(api));
     let bootstrap = Bootstrap::new(host, keys, ComposeStacks::new(stacks));
