@@ -568,9 +568,9 @@ mod tests {
             Interval::parse("7d").unwrap().length(),
             Duration::from_hours(168)
         );
-        for bad in ["", "h", "10", "1x", "-1h", "30s", "0m", "1 h"] {
-            assert_eq!(Interval::parse(bad), Err(ValueError::BadInterval), "{bad}");
-        }
+        let bad = ["", "h", "10", "1x", "-1h", "30s", "0m", "1 h"];
+        let refused = |text: &&str| Interval::parse(text) == Err(ValueError::BadInterval);
+        assert!(bad.iter().all(refused));
     }
 
     #[test]
