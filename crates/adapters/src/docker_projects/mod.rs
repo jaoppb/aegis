@@ -6,14 +6,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::time::Duration;
 
-use aegis_application::{Projects, Purger, Reason, SafePath, TAILSCALE_IMAGE};
+use aegis_application::{
+    Execute, ProcessOutput, ProcessRequest, Program, Projects, Purger, Reason, SafePath,
+    Surroundings, TAILSCALE_IMAGE,
+};
 use aegis_domain::{Detail, Leftover, Leftovers, ProjectName, Remains, Tombstone};
-use tokio::process::Command;
 
 use crate::cli;
+use crate::tokio_runtime::TokioRunner;
 
 /// How long one Docker query or delete may take.
 const DOCKER_TIMEOUT: Duration = Duration::from_mins(5);
@@ -24,29 +26,41 @@ const PROJECT_LABEL: &str = "com.docker.compose.project";
 /// The label of the directory Compose was run from.
 const DIRECTORY_LABEL: &str = "com.docker.compose.project.working_dir";
 
-/// The run of `docker`, ready to be started in the sandbox the adapters share.
-fn docker(program: &str) -> Command {
-    let mut command = Command::new(program);
-    cli::inherit_only(&mut command, &cli::COMPOSE_INHERITED);
-    command
+/// The `docker` executable and the runner that starts it in the sandbox the adapters share.
+#[derive(Debug, Clone)]
+struct Docker<Run> {
+    program: String,
+    runner: Run,
 }
 
-fn failure(output: &Output) -> Reason {
-    let stderr = String::from_utf8_lossy(&output.stderr);
+fn failure(output: &ProcessOutput) -> Reason {
+    let stderr = String::from_utf8_lossy(output.stderr());
     Reason::new(&format!(
         "docker exited with {}: {}",
-        output.status,
+        output.exit(),
         stderr.trim()
     ))
 }
 
-async fn succeed(command: Command) -> Result<Output, Reason> {
-    let output = cli::run(command, String::new(), DOCKER_TIMEOUT).await?;
-    output
-        .status
-        .success()
-        .then_some(output.clone())
-        .ok_or_else(|| failure(&output))
+impl<Run: Execute> Docker<Run> {
+    /// A run of `docker` with `arguments`.
+    fn request<Texts>(&self, arguments: Texts) -> ProcessRequest
+    where
+        Texts: IntoIterator,
+        Texts::Item: Into<String>,
+    {
+        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
+        ProcessRequest::new(Program::new(&self.program), surroundings).arguments(arguments)
+    }
+
+    async fn succeed(&self, request: ProcessRequest) -> Result<ProcessOutput, Reason> {
+        let output = self.runner.execute(&request, DOCKER_TIMEOUT).await?;
+        output
+            .exit()
+            .succeeded()
+            .then_some(output.clone())
+            .ok_or_else(|| failure(&output))
+    }
 }
 
 /// One container of a compose project.
@@ -106,8 +120,8 @@ impl Scope {
 
 /// Reads the projects of the host from the labels on its containers and volumes.
 #[derive(Debug, Clone)]
-pub struct DockerProjects {
-    program: String,
+pub struct DockerProjects<Run = TokioRunner> {
+    docker: Docker<Run>,
     scope: Scope,
 }
 
@@ -121,12 +135,27 @@ impl DockerProjects {
 
     /// The same with the `program` executable.
     #[must_use]
-    pub fn with_program<Program: Into<String>, Directory: Into<PathBuf>>(
-        program: Program,
+    pub fn with_program<Name: Into<String>, Directory: Into<PathBuf>>(
+        program: Name,
         directory: Directory,
     ) -> Self {
+        Self::with_runner(program, directory, TokioRunner::default())
+    }
+}
+
+impl<Run> DockerProjects<Run> {
+    /// The same with the `program` executable, run by `runner`.
+    #[must_use]
+    pub fn with_runner<Name: Into<String>, Directory: Into<PathBuf>>(
+        program: Name,
+        directory: Directory,
+        runner: Run,
+    ) -> Self {
         Self {
-            program: program.into(),
+            docker: Docker {
+                program: program.into(),
+                runner,
+            },
             scope: Scope {
                 directory: directory.into(),
                 own_container: None,
@@ -145,36 +174,33 @@ impl DockerProjects {
         };
         Self { scope, ..self }
     }
+}
 
+impl<Run: Execute> DockerProjects<Run> {
     async fn containers(&self) -> Result<Vec<Container>, Reason> {
         let format = format!(
             "{{{{.ID}}}}\t{{{{.Label \"{PROJECT_LABEL}\"}}}}\t{{{{.Label \"{DIRECTORY_LABEL}\"}}}}"
         );
-        let mut command = docker(&self.program);
-        command.args([
-            "ps",
-            "-a",
-            "--no-trunc",
-            "--filter",
-            &format!("label={PROJECT_LABEL}"),
-        ]);
-        command.args(["--format", &format]);
-        let output = succeed(command).await?;
-        Ok(parse_containers(&String::from_utf8_lossy(&output.stdout)))
+        let label = format!("label={PROJECT_LABEL}");
+        let arguments = ["ps", "-a", "--no-trunc", "--filter", &label];
+        let request = self
+            .docker
+            .request(arguments)
+            .arguments(["--format", &format]);
+        let output = self.docker.succeed(request).await?;
+        Ok(parse_containers(&String::from_utf8_lossy(output.stdout())))
     }
 
     async fn volumes(&self) -> Result<Vec<Labelled>, Reason> {
         let format = format!("{{{{.Name}}}}\t{{{{.Label \"{PROJECT_LABEL}\"}}}}");
-        let mut command = docker(&self.program);
-        command.args([
-            "volume",
-            "ls",
-            "--filter",
-            &format!("label={PROJECT_LABEL}"),
-        ]);
-        command.args(["--format", &format]);
-        let output = succeed(command).await?;
-        Ok(parse_volumes(&String::from_utf8_lossy(&output.stdout)))
+        let label = format!("label={PROJECT_LABEL}");
+        let arguments = ["volume", "ls", "--filter", &label];
+        let request = self
+            .docker
+            .request(arguments)
+            .arguments(["--format", &format]);
+        let output = self.docker.succeed(request).await?;
+        Ok(parse_volumes(&String::from_utf8_lossy(output.stdout())))
     }
 }
 
@@ -214,7 +240,7 @@ fn leftover(project: &str, volumes: &[&str]) -> Option<Leftover> {
     Some(Leftover::new(name, Remains::new(lines.collect())))
 }
 
-impl Projects for DockerProjects {
+impl<Run: Execute> Projects for DockerProjects<Run> {
     async fn leftovers(&self) -> Result<Leftovers, Reason> {
         let containers = self.containers().await?;
         let volumes = self.volumes().await?;
@@ -225,8 +251,8 @@ impl Projects for DockerProjects {
 /// Deletes the data of a purged stack with the `docker` CLI: its labelled volumes, and its host
 /// paths through a throw-away container, which also reaches files a rootless daemon owns.
 #[derive(Debug, Clone)]
-pub struct DockerPurger {
-    program: String,
+pub struct DockerPurger<Run = TokioRunner> {
+    docker: Docker<Run>,
 }
 
 impl Default for DockerPurger {
@@ -249,19 +275,43 @@ const HOST_ROOT: &str = "/host";
 impl DockerPurger {
     /// A purger that runs the `program` executable.
     #[must_use]
-    pub fn with_program<Program: Into<String>>(program: Program) -> Self {
+    pub fn with_program<Name: Into<String>>(program: Name) -> Self {
+        Self::with_runner(program, TokioRunner::default())
+    }
+}
+
+impl<Run> DockerPurger<Run> {
+    /// A purger that runs the `program` executable with `runner`.
+    #[must_use]
+    pub fn with_runner<Name: Into<String>>(program: Name, runner: Run) -> Self {
         Self {
-            program: program.into(),
+            docker: Docker {
+                program: program.into(),
+                runner,
+            },
         }
     }
+}
 
+impl<Run: Execute> DockerPurger<Run> {
     async fn labelled_volumes(&self, project: &ProjectName) -> Result<Vec<String>, Reason> {
-        let mut command = docker(&self.program);
-        command.args(["volume", "ls", "--quiet", "--filter"]);
-        command.arg(format!("label={PROJECT_LABEL}={project}"));
-        let output = succeed(command).await?;
-        let text = String::from_utf8_lossy(&output.stdout);
+        let label = format!("label={PROJECT_LABEL}={project}");
+        let request = self
+            .docker
+            .request(["volume", "ls", "--quiet", "--filter"])
+            .argument(label);
+        let output = self.docker.succeed(request).await?;
+        let text = String::from_utf8_lossy(output.stdout());
         Ok(text.lines().map(str::to_owned).collect())
+    }
+
+    async fn remove_named(&self, names: &[String]) -> Result<(), Reason> {
+        let request =
+            (!names.is_empty()).then(|| self.docker.request(["volume", "rm"]).arguments(names));
+        match request {
+            Some(request) => self.docker.succeed(request).await.map(drop),
+            None => Ok(()),
+        }
     }
 }
 
@@ -272,28 +322,22 @@ fn plain_volume(name: &str) -> Result<(), Reason> {
         .ok_or_else(|| Reason::new(&"a volume has an unusable name"))
 }
 
-async fn remove_named(program: &str, names: &[String]) -> Result<(), Reason> {
-    if names.is_empty() {
-        return Ok(());
-    }
-    let mut command = docker(program);
-    command.args(["volume", "rm"]).args(names);
-    succeed(command).await.map(drop)
-}
-
-impl Purger for DockerPurger {
+impl<Run: Execute> Purger for DockerPurger<Run> {
     async fn remove_volumes(&self, tombstone: &Tombstone) -> Result<(), Reason> {
         let names = self.labelled_volumes(tombstone.project()).await?;
         names.iter().try_for_each(|name| plain_volume(name))?;
-        remove_named(&self.program, &names).await
+        self.remove_named(&names).await
     }
 
     async fn remove_path(&self, _tombstone: &Tombstone, path: &SafePath) -> Result<(), Reason> {
-        let mut command = docker(&self.program);
-        command.args(["run", "--rm", "--network", "none", "--entrypoint", "sh"]);
-        command.args(["-v", &format!("/:{HOST_ROOT}"), TAILSCALE_IMAGE]);
-        command.args(["-c", REMOVE_SCRIPT, "sh", path.path().as_str(), HOST_ROOT]);
-        succeed(command).await.map(drop)
+        let host = format!("/:{HOST_ROOT}");
+        let sandbox = ["run", "--rm", "--network", "none", "--entrypoint", "sh"];
+        let request = self.docker.request(sandbox).arguments(["-v", &host]);
+        let request = request
+            .argument(TAILSCALE_IMAGE)
+            .arguments(["-c", REMOVE_SCRIPT]);
+        let request = request.arguments(["sh", path.path().as_str(), HOST_ROOT]);
+        self.docker.succeed(request).await.map(drop)
     }
 }
 

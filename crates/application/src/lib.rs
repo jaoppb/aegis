@@ -3,8 +3,10 @@
 
 pub mod access;
 pub mod bootstrap;
+pub mod clock;
 pub mod deploy;
 pub mod enroll;
+pub mod execute;
 pub mod fleet;
 pub mod link;
 pub mod loader;
@@ -14,6 +16,7 @@ pub mod owner;
 pub mod parse;
 pub mod placement;
 pub mod poll;
+pub mod process;
 pub mod purge;
 pub mod reconcile;
 pub mod rejoin;
@@ -32,6 +35,7 @@ pub use bootstrap::{
     FileText, HostFiles, HostKey, HostSide, ImageTag, Joined, NodeKeys, Outcomes, RenderedFile,
     RepoUrl, SecretEncryptor, Sources, StackOutcome, StackRunner, Written,
 };
+pub use clock::{Clock, Elapsed};
 pub use deploy::{
     BuiltServices, Checkout, ComposeError, ComposeRunner, DeployRequest, Environment, ExtraFiles,
     Extras, GitError, Target, Upstream,
@@ -39,6 +43,7 @@ pub use deploy::{
 pub use enroll::{
     Enroller, EnrollmentRequest, Grant, SidecarEnroller, SidecarIdentity, StateProbe, TailnetNames,
 };
+pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order};
 pub use link::{LinkWatch, Presence, TailnetLink};
 pub use loader::load_desired_state;
@@ -48,6 +53,7 @@ pub use owner::OwnerId;
 pub use parse::{ParseError, StackParser};
 pub use placement::{Misplaced, check_enrollment, knows_stack, node_count, purges_node};
 pub use poll::Poller;
+pub use process::{Exit, Process, ProcessOutput, ProcessRequest, Program, Surroundings};
 pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};
 pub use reconcile::{Reconcile, ReconcileError, ReconcilePorts, Reconciler, Repository};
 pub use rejoin::Rejoin;
