@@ -21,8 +21,8 @@ use aegis_api::version_1::{
     MAX_REPLY_BYTES, ReconcileRequest, StatusReport, TargetStatus,
 };
 use aegis_application::{
-    Caller, Fleet, Goal, Invalid, MintLimits, Notice, Observation, Order, Poller, Registry,
-    UpdateScan, Upstream,
+    Caller, Fleet, Forge, Goal, Invalid, MintLimits, Notice, Observation, Order, Poller, Publisher,
+    Registry, UpdateScan, Upstream,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, RepoPath};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
@@ -35,6 +35,7 @@ use super::wire::rejection_status;
 use super::{ApiClient, ClientError};
 use crate::http::BaseUrl;
 use updates::Looked;
+pub use updates::Upkeep;
 use vigil::Vigil;
 
 /// Where the agent of one host listens.
@@ -506,6 +507,31 @@ impl Hub {
         interval: Duration,
     ) -> Infallible {
         updates::watch(&self.shared, scan, interval).await
+    }
+
+    /// Look at the registries once like [`Hub::check_updates`], then put the newer images into
+    /// pull requests of the repository.
+    pub async fn bump_updates<Reg, Publish, Frg>(&self, upkeep: &Upkeep<Reg, Publish, Frg>)
+    where
+        Reg: Registry + Sync,
+        Publish: Publisher + Sync,
+        Frg: Forge + Sync,
+    {
+        updates::check_bumping(&self.shared, upkeep).await;
+    }
+
+    /// [`Hub::bump_updates`] every `interval`, forever.
+    pub async fn watch_bumping<Reg, Publish, Frg>(
+        &self,
+        upkeep: &Upkeep<Reg, Publish, Frg>,
+        interval: Duration,
+    ) -> Infallible
+    where
+        Reg: Registry + Sync,
+        Publish: Publisher + Sync,
+        Frg: Forge + Sync,
+    {
+        updates::watch_bumping(&self.shared, upkeep, interval).await
     }
 
     /// Look at the repository once and tell the hosts that have not confirmed the newest good

@@ -5,11 +5,13 @@ use std::fs::{create_dir_all, remove_dir_all, write};
 use std::future::{Future, ready};
 use std::path::PathBuf;
 
-use aegis_adapters::api::{ApiClient, Hub};
+use aegis_adapters::api::{ApiClient, Hub, Upkeep};
 use aegis_adapters::{BaseUrl, FsRepo, SerdeStackParser, SopsCheck};
-use aegis_api::version_1::{UpdateKind, UpdatesStatus};
+use aegis_api::version_1::{BumpKind, UpdateKind, UpdatesStatus};
 use aegis_application::{
-    GitError, Poller, Registry, RegistryError, Repository, UpdateScan, Upstream,
+    BranchName, BumpPorts, Bumper, Change, Forge, ForgeError, GitError, Merging, Poller, Proposal,
+    Publisher, PullNode, PullNumber, PullRequest, PullUrl, Registry, RegistryError, Repository,
+    UpdateScan, Upstream,
 };
 use aegis_domain::{CommitSha, Digest, ImageAddress, TagName, TagNames};
 use tokio::net::TcpListener;
@@ -44,6 +46,39 @@ impl Registry for Library {
         _tag: &TagName,
     ) -> impl Future<Output = Result<Digest, RegistryError>> + Send {
         ready(Ok(Digest::new("sha256:aa").unwrap()))
+    }
+}
+
+struct Pushed;
+
+#[cfg(test)]
+impl Publisher for Pushed {
+    fn publish(&self, _change: &Change) -> impl Future<Output = Result<(), GitError>> + Send {
+        ready(Ok(()))
+    }
+}
+
+struct Opened;
+
+#[cfg(test)]
+impl Forge for Opened {
+    fn propose(
+        &self,
+        _proposal: &Proposal,
+    ) -> impl Future<Output = Result<PullRequest, ForgeError>> + Send {
+        let url = PullUrl::new("https://forge.test/pull/3");
+        ready(Ok(PullRequest::new(
+            url,
+            PullNode::new("PR_3"),
+            PullNumber::new(3),
+        )))
+    }
+
+    fn merge_when_ready(
+        &self,
+        _request: &PullRequest,
+    ) -> impl Future<Output = Result<Merging, ForgeError>> + Send {
+        ready(Ok(Merging::Waiting))
     }
 }
 
@@ -114,6 +149,30 @@ fn a_look_lists_the_newer_tag_and_the_built_service() {
         assert_eq!(web.outcome().detail(), Some("1.28.0"));
         assert_eq!(web.site().host(), "h");
         assert_eq!(web.image(), Some("nginx:1.27.0"));
+        remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn a_bumping_look_lists_the_pull_request_it_opened_for_the_stack() {
+    block_on(async {
+        let root = checkout("bump");
+        let policy = "[updates]\npolicy = \"minor\"\ncommit = \"merge\"\n";
+        write(root.join("hosts/h/web/aegis.toml"), policy).unwrap();
+        let repository =
+            Repository::new(FsRepo::new(&root), SerdeStackParser::offline(), SopsCheck);
+        let hub = Hub::new(&[]).unwrap();
+        hub.tick(&Poller::new(Pinned, repository)).await;
+        let ports = BumpPorts::new(Library, Pushed, Opened);
+        let bumper = Bumper::new(ports, BranchName::new("main"));
+        hub.bump_updates(&Upkeep::new(UpdateScan::new(Library), bumper))
+            .await;
+        let status = read(&serve(&hub).await).await;
+        assert_eq!(status.bumps().len(), 1);
+        let bump = &status.bumps()[0];
+        assert_eq!((bump.host(), bump.stack()), ("h", "web"));
+        assert_eq!(bump.kind(), BumpKind::Merging);
+        assert_eq!(bump.detail(), "https://forge.test/pull/3");
         remove_dir_all(root).unwrap();
     });
 }

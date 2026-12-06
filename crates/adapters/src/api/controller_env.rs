@@ -2,16 +2,18 @@
 
 use std::convert::Infallible;
 use std::num::NonZeroU32;
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use aegis_application::{Allowance, MintLimits, Poller, Repository, UpdateScan};
-use aegis_domain::{HostName, Logins};
+use aegis_application::{
+    Allowance, BranchName, BumpPorts, Bumper, MintLimits, Poller, Repository, UpdateScan,
+};
+use aegis_domain::{HostName, Logins, Secret};
 use tokio::net::TcpListener;
 
 use super::agent::{invalid, required};
-use super::controller::{AgentAddress, Hub};
+use super::controller::{AgentAddress, Hub, Upkeep};
 use super::enroll::{EnrollDesks, enroll_desks_from_env};
 use super::server::{
     LISTEN_VAR, ListenAddress, Operated, ServeError, listen_from, serve_controller_for,
@@ -19,7 +21,10 @@ use super::server::{
 };
 use crate::git::Remote;
 use crate::http::BaseUrl;
-use crate::{FsRepo, GitFollower, OciRegistry, SerdeStackParser, SopsCheck, TailscaleWhois};
+use crate::{
+    FsRepo, GitFollower, GitPublisher, GithubForge, GithubRepo, OciRegistry, SerdeStackParser,
+    SopsCheck, TailscaleWhois,
+};
 
 const REPO_URL_VAR: &str = "AEGIS_REPO_URL";
 const REPO_BRANCH_VAR: &str = "AEGIS_REPO_BRANCH";
@@ -32,6 +37,9 @@ const MINT_PER_HOST_VAR: &str = "AEGIS_MINT_PER_HOST";
 const MINT_TOTAL_VAR: &str = "AEGIS_MINT_TOTAL";
 const MINT_WINDOW_VAR: &str = "AEGIS_MINT_WINDOW_SECS";
 const UPDATE_CHECK_VAR: &str = "AEGIS_UPDATE_CHECK_SECS";
+const PUSH_URL_VAR: &str = "AEGIS_PUSH_URL";
+const PUSH_WORKDIR_VAR: &str = "AEGIS_PUSH_WORKDIR";
+const TOKEN_FILE_VAR: &str = "AEGIS_GITHUB_TOKEN_FILE";
 
 /// The fewest seconds of the mint window, so the limits cannot be made meaningless.
 const MIN_MINT_WINDOW_SECS: u64 = 60;
@@ -69,6 +77,16 @@ struct Serving {
     listen: ListenAddress,
     enroll: EnrollDesks,
     update_check: Option<Duration>,
+    publishing: Option<Publishing>,
+}
+
+/// Where and how the controller puts newer images into git: the remote it may write, the
+/// repository on GitHub, the file of the token that may write it and the scratch clone it works in.
+struct Publishing {
+    remote: Remote,
+    repo: GithubRepo,
+    token_file: PathBuf,
+    workdir: PathBuf,
 }
 
 /// How often to look, which agents to tell, which people may operate the controller and how many
@@ -224,6 +242,7 @@ impl Settings {
             listen,
             enroll: enroll_desks_from_env()?,
             update_check: update_check_from(std::env::var(UPDATE_CHECK_VAR).ok().as_deref())?,
+            publishing: publishing_from_env(&branch)?,
         };
         Ok(Self {
             serving,
@@ -231,6 +250,14 @@ impl Settings {
             workdir: workdir_from(&required(WORKDIR_VAR)?)?,
             watch,
         })
+    }
+
+    async fn looking(&self) -> Result<Looking, ServeError> {
+        let scan = UpdateScan::new(OciRegistry::new()?);
+        match &self.serving.publishing {
+            Some(publishing) => bumping(publishing, self.remote.branch(), scan).await,
+            None => Ok(Looking::Only(scan)),
+        }
     }
 
     fn poller(&self) -> Arc<Poller<GitFollower>> {
@@ -244,23 +271,118 @@ impl Settings {
     }
 }
 
-/// Look at the registries every `interval`, or never when there is none.
-async fn watch_registries(
-    hub: &Hub,
-    scan: &UpdateScan<OciRegistry>,
-    interval: Option<Duration>,
-) -> Infallible {
-    match interval {
-        Some(every) => hub.watch_updates(scan, every).await,
-        None => std::future::pending().await,
+/// Detection that also puts newer images into pull requests against `branch`.
+async fn bumping(
+    publishing: &Publishing,
+    branch: &str,
+    scan: UpdateScan<OciRegistry>,
+) -> Result<Looking, ServeError> {
+    let publisher = GitPublisher::new(&publishing.workdir, publishing.remote.clone());
+    let token = token_from(&publishing.token_file).await?;
+    let forge = GithubForge::new(publishing.repo.clone(), token)?;
+    let ports = BumpPorts::new(OciRegistry::new()?, publisher, forge);
+    let bumper = Bumper::new(ports, BranchName::new(branch));
+    Ok(Looking::Bumping(Box::new(Upkeep::new(scan, bumper))))
+}
+
+/// What looks at the registries: detection only, or detection that also puts newer images into
+/// git.
+enum Looking {
+    Only(UpdateScan<OciRegistry>),
+    Bumping(Box<Upkeep<OciRegistry, GitPublisher, GithubForge>>),
+}
+
+impl Looking {
+    /// Look at the registries every `interval`, or never when there is none.
+    async fn watch(&self, hub: &Hub, interval: Option<Duration>) -> Infallible {
+        match (self, interval) {
+            (_, None) => std::future::pending().await,
+            (Self::Only(scan), Some(every)) => hub.watch_updates(scan, every).await,
+            (Self::Bumping(upkeep), Some(every)) => hub.watch_bumping(upkeep, every).await,
+        }
     }
 }
 
-async fn run(settings: Settings) -> Result<(), ServeError> {
-    let address = settings.serving.listen.socket();
-    let listener = TcpListener::bind(address)
+/// The three `AEGIS_PUSH_*` and `AEGIS_GITHUB_TOKEN_FILE` variables, which are set all together or
+/// not at all: without them the controller only detects newer images.
+fn publishing_from_env(branch: &str) -> Result<Option<Publishing>, ServeError> {
+    let read = |name: &'static str| std::env::var(name).ok();
+    let url = read(PUSH_URL_VAR);
+    let workdir = read(PUSH_WORKDIR_VAR);
+    let token = read(TOKEN_FILE_VAR);
+    if url.is_none() && workdir.is_none() && token.is_none() {
+        return Ok(None);
+    }
+    let missing =
+        |name: &'static str| invalid(name, &"must be set together with the other push variables");
+    let url = url.ok_or_else(|| missing(PUSH_URL_VAR))?;
+    let workdir = workdir.ok_or_else(|| missing(PUSH_WORKDIR_VAR))?;
+    let token = token.ok_or_else(|| missing(TOKEN_FILE_VAR))?;
+    let remote = Remote::new(&url, branch).map_err(|error| invalid(PUSH_URL_VAR, &error))?;
+    let repo = GithubRepo::from_url(&url).map_err(|error| invalid(PUSH_URL_VAR, &error))?;
+    Ok(Some(Publishing {
+        remote,
+        repo,
+        token_file: token_path_from(&token)?,
+        workdir: push_workdir_from(&workdir)?,
+    }))
+}
+
+/// `AEGIS_PUSH_WORKDIR`, which is wiped and rebuilt as needed, so it must be absolute.
+fn push_workdir_from(value: &str) -> Result<PathBuf, ServeError> {
+    workdir_from(value).map_err(|_| {
+        invalid(
+            PUSH_WORKDIR_VAR,
+            &"must be an absolute path below the root, without ..",
+        )
+    })
+}
+
+/// `AEGIS_GITHUB_TOKEN_FILE`, which must be an absolute path.
+fn token_path_from(value: &str) -> Result<PathBuf, ServeError> {
+    let file = PathBuf::from(value);
+    file.is_absolute()
+        .then_some(file)
+        .ok_or_else(|| invalid(TOKEN_FILE_VAR, &"must be an absolute path"))
+}
+
+/// The token in `file`, without surrounding whitespace.
+async fn token_from(file: &Path) -> Result<Secret, ServeError> {
+    let text = tokio::fs::read_to_string(file)
         .await
-        .map_err(|cause| ServeError::Bind { address, cause })?;
+        .map_err(|error| invalid(TOKEN_FILE_VAR, &error.kind()))?;
+    let token = text.trim();
+    let usable = !token.is_empty();
+    usable
+        .then(|| Secret::new(token))
+        .ok_or_else(|| invalid(TOKEN_FILE_VAR, &"the file is empty"))
+}
+
+/// What a loop that never ends answers when it ends anyway: nothing, as it cannot.
+const fn never_returns(never: Infallible) -> Result<(), ServeError> {
+    match never {}
+}
+
+/// What the controller needs before it serves: the socket and what looks at the registries.
+struct Ready {
+    listener: TcpListener,
+    looking: Looking,
+}
+
+async fn prepare(settings: &Settings) -> Result<Ready, ServeError> {
+    let listener = bind(settings).await?;
+    let looking = settings.looking().await?;
+    Ok(Ready { listener, looking })
+}
+
+async fn bind(settings: &Settings) -> Result<TcpListener, ServeError> {
+    let address = settings.serving.listen.socket();
+    let listener = TcpListener::bind(address).await;
+    listener.map_err(|cause| ServeError::Bind { address, cause })
+}
+
+async fn run(settings: Settings) -> Result<(), ServeError> {
+    let Ready { listener, looking } = prepare(&settings).await?;
     let hub = Hub::limited(&settings.watch.agents, settings.watch.limits)?;
     let poller = settings.poller();
     let enroll = settings.serving.enroll.routes(&hub.binding());
@@ -271,12 +393,11 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
         Operated::new(TailscaleWhois::new(), operators),
         routes,
     );
-    let scan = UpdateScan::new(OciRegistry::new()?);
-    let checks = watch_registries(&hub, &scan, settings.serving.update_check);
+    let checks = looking.watch(&hub, settings.serving.update_check);
     tokio::select! {
         done = served => done,
-        never = hub.run(&poller, settings.watch.interval) => match never {},
-        never = checks => match never {},
+        never = hub.run(&poller, settings.watch.interval) => never_returns(never),
+        never = checks => never_returns(never),
         lost = tailnet_lost() => Err(lost),
     }
 }
