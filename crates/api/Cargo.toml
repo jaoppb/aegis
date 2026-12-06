@@ -10,6 +10,9 @@ keywords = ["gitops", "docker-compose", "api"]
 categories = ["api-bindings"]
 publish.workspace = true
 
+[lib]
+name = "aegis_api"
+
 [lints]
 workspace = true
 

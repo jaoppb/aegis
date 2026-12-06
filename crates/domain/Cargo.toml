@@ -10,6 +10,9 @@ keywords.workspace = true
 categories = ["data-structures"]
 publish.workspace = true
 
+[lib]
+name = "aegis_domain"
+
 [lints]
 workspace = true
 
