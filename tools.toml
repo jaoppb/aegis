@@ -77,3 +77,18 @@ title = "Aegis"
 
 [workflow]
 extends = "builtin:tools"
+
+# `tools release`: the workspace version, its tag, the bump pull request and the release notes.
+[release]
+tag_prefix = "v"
+
+[release.version]
+source = "builtin:cargo"
+
+[release.bump]
+branch = "chore/{issue}"
+title = "chore: bump version to {version} (#{issue})"
+verify = ["just check", "just issues-check"]
+
+[release.changelog]
+file = "CHANGELOG.md"

@@ -99,7 +99,7 @@ images-ssh-check:
     cargo nextest run -p aegis-adapters --test image_ssh --run-ignored only
 
 # Run every check: `check-offline` plus the audits that need network.
-check: check-offline actions-check deny-advisories images-check
+check: check-offline actions-check deny-advisories images-check release-check
 
 # Audit the live GitHub repository settings, labels and milestones against tools.toml.
 repo-check:
@@ -172,6 +172,10 @@ ruleset-apply:
         echo "ruleset $name applied to $repo"
     done
 
-# Open a pull request that bumps the workspace version (major, minor, patch, X.Y.Z or X.Y.Z-rc.N): `just bump-version minor --issue 90 [--dry-run]`.
-bump-version target *args:
-    ./scripts/bump-version.sh {{ target }} {{ args }}
+# Open a pull request that bumps the workspace version (major, minor, patch, rc, final, X.Y.Z or X.Y.Z-rc.N): `just release-bump minor --issue 90 [--rc] [--dry-run]`.
+release-bump target *args:
+    tools release bump {{ target }} {{ args }}
+
+# Print the workspace version, its release tag and whether origin has the tag (needs network): proves the [release] table of tools.toml loads.
+release-check:
+    tools release check
