@@ -164,7 +164,8 @@ impl Minting {
 }
 
 /// A limit was reached: which one, and how long until a key may be minted again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("too many keys minted {scope}")]
 pub struct Exceeded {
     scope: Scope,
     retry_after: Duration,
@@ -183,14 +184,6 @@ impl Exceeded {
         self.retry_after
     }
 }
-
-impl fmt::Display for Exceeded {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "too many keys minted {}", self.scope)
-    }
-}
-
-impl std::error::Error for Exceeded {}
 
 #[derive(Debug, Clone)]
 struct Minted {

@@ -9,6 +9,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 ### Changed
 
 - CLI adapters run `docker`, `git`, `sops`, `tailscale` and `age-keygen` through `Process` and `Clock` ports in `application` with one tokio implementation, so timeouts and process outcomes can be tested with fakes; behaviour is unchanged (#63, #169)
+- Error enums in `domain` and `application` derive `thiserror::Error` instead of hand-written `Display` and `Error` impls, with the same messages; errors that wrap another now expose it through `source()` (#62, #166)
 
 ## [0.1.0] - 2026-11-30
 

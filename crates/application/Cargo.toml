@@ -15,6 +15,7 @@ workspace = true
 
 [dependencies]
 aegis-domain.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
