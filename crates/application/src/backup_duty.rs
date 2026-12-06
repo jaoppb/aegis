@@ -54,6 +54,12 @@ impl StackBackup {
 pub struct StackBackups(Vec<StackBackup>);
 
 impl StackBackups {
+    /// The `standings`, in order.
+    #[must_use]
+    pub const fn new(standings: Vec<StackBackup>) -> Self {
+        Self(standings)
+    }
+
     /// The standings in order.
     pub fn iter(&self) -> std::slice::Iter<'_, StackBackup> {
         self.0.iter()

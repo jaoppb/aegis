@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use aegis_api::version_1::{RECONCILIATIONS_PATH, ReconcileRequest, Role, StatusReport};
 use aegis_application::{
-    OrphanSweep, Purge, Reconcile, ReconcilePorts, Reconciler, Remover, Repository, SecretStore,
-    WhoIs,
+    Backups, Duty, OrphanSweep, Purge, Reconcile, ReconcilePorts, Reconciler, Remover, Repository,
+    SecretStore, WhoIs,
 };
 use aegis_domain::{CommitSha, HostName, HostPath, HostPaths, Report, ReservedStacks, StackName};
 use axum::extract::State;
@@ -21,14 +21,15 @@ use tokio::sync::Mutex;
 use super::server::{
     Guard, LISTEN_VAR, ListenAddress, Routes, ServeError, listen_from, serve_routes, tailnet_lost,
 };
+use super::upkeep::Upkeep;
 use super::wire::status_report;
 use super::{ApiClient, ControllerDesk};
 use crate::http::BaseUrl;
 use crate::{
-    DecryptingCompose, DockerCompose, DockerHosting, DockerProjects, DockerPurger, DockerRejoin,
-    DockerStateProbe, FsRepo, GitCheckout, HandingOffCompose, HostValues, RejoiningCompose,
-    SecretPorts, SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck, SopsDecrypt,
-    TailscaleWhois, TmpfsStore,
+    DecryptingCompose, DockerBackup, DockerCompose, DockerHosting, DockerProjects, DockerPurger,
+    DockerRejoin, DockerStateProbe, FsRepo, FsVault, GitCheckout, HandingOffCompose, HostValues,
+    RejoiningCompose, SecretPorts, SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck,
+    SopsDecrypt, SystemCalendar, TailscaleWhois, TmpfsStore,
 };
 
 /// The compose runner of the agent: `docker compose` behind the per-host SOPS decryption, with the
@@ -60,6 +61,10 @@ const CONTROLLER_VAR: &str = "AEGIS_CONTROLLER";
 const RESERVED_VAR: &str = "AEGIS_RESERVED";
 /// The container id Docker gives the agent as its hostname, so the agent never takes itself down.
 const CONTAINER_VAR: &str = "HOSTNAME";
+/// The image the volumes are copied in, which needs `sh`, `tar` and `age`.
+const BACKUP_IMAGE_VAR: &str = "AEGIS_BACKUP_IMAGE";
+/// How often the agent looks for backups that are due.
+const BACKUP_TICK: std::time::Duration = std::time::Duration::from_mins(1);
 
 /// What a reconcile handler needs: the reconciler, where to report, and a lock that lets one
 /// reconcile at a time touch the checkout.
@@ -67,6 +72,7 @@ struct Agent<Run> {
     reconciler: Run,
     controller: ApiClient,
     turn: Mutex<()>,
+    upkeep: Option<Upkeep>,
 }
 
 /// The `POST /v1/reconciliations` route: converge the host to the commit in the body, report to
@@ -79,10 +85,18 @@ where
         reconciler,
         controller,
         turn: Mutex::new(()),
+        upkeep: None,
     };
+    agent_routes(Arc::new(agent))
+}
+
+fn agent_routes<Run>(agent: Arc<Agent<Run>>) -> Router
+where
+    Run: Reconcile + Send + Sync + 'static,
+{
     Router::new()
         .route(RECONCILIATIONS_PATH, post(reconcile::<Run>))
-        .with_state(Arc::new(agent))
+        .with_state(agent)
 }
 
 /// A refused reconcile: a status and a short plain-text reason that holds no secrets.
@@ -155,6 +169,10 @@ where
     let focus = focus_of(&request)?;
     let whole = focus.is_none();
     let report = status_report(&converge(&agent, commit, focus).await?);
+    let report = match &agent.upkeep {
+        Some(upkeep) => upkeep.annotate(report).await,
+        None => report,
+    };
     // Reporting is best effort: the controller also gets the report as the answer. A report of one
     // stack is not pushed, because it would stand for the whole host.
     if whole {
@@ -258,12 +276,28 @@ impl Settings {
         Ok(Remover::new(sweep, purge))
     }
 
-    fn reconciler(&self) -> Result<Reconciler<GitCheckout, Compose, Removal>, ServeError> {
-        let repository = Repository::new(
+    fn repository(&self) -> Repository {
+        Repository::new(
             FsRepo::new(&self.checkout),
             SerdeStackParser::new(self.hosting.values.clone()),
             SopsCheck,
-        );
+        )
+    }
+
+    /// The backup duty: it reads the checkout like the reconciler and keeps archives out of it.
+    fn upkeep(&self) -> Result<Upkeep, ServeError> {
+        let image = std::env::var(BACKUP_IMAGE_VAR).ok();
+        let named = image.filter(|name| !name.trim().is_empty());
+        let docker = DockerBackup::default().with_image_from(named);
+        let backups = Backups::new(docker, FsVault, SystemCalendar);
+        let checkout = HostPath::new(self.checkout.to_string_lossy())
+            .map_err(|error| invalid(CHECKOUT_VAR, &error))?;
+        let duty = Duty::new(self.hosting.host.clone(), backups, self.repository());
+        Ok(Upkeep::new(duty.keeping_out_of(checkout)))
+    }
+
+    fn reconciler(&self) -> Result<Reconciler<GitCheckout, Compose, Removal>, ServeError> {
+        let repository = self.repository();
         let git = GitCheckout::new(&self.checkout);
         let ports = ReconcilePorts::new(git, self.compose()?, repository);
         let reconciler = Reconciler::new(self.hosting.host.clone(), ports);
@@ -294,6 +328,30 @@ where
     .await
 }
 
+/// Every [`BACKUP_TICK`], back up the stacks that are due, between reconciles, and push the report
+/// again when the standing of a backup changed.
+async fn keep_tending<Run>(agent: Arc<Agent<Run>>)
+where
+    Run: Send + Sync + 'static,
+{
+    loop {
+        tokio::time::sleep(BACKUP_TICK).await;
+        tend_once(&agent).await;
+    }
+}
+
+async fn tend_once<Run: Send + Sync>(agent: &Agent<Run>) {
+    let Some(upkeep) = &agent.upkeep else {
+        return;
+    };
+    let turn = agent.turn.lock().await;
+    let changed = upkeep.tend().await;
+    drop(turn);
+    if let Some(report) = changed {
+        agent.controller.report_status(&report).await.ok();
+    }
+}
+
 async fn run(settings: Settings) -> Result<(), ServeError> {
     let address = settings.listen.socket();
     let listener = TcpListener::bind(address)
@@ -302,7 +360,14 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
     let controller = ApiClient::new(settings.controller.clone())?;
     let swept = TmpfsStore::from_environment().sweep().await;
     swept.map_err(ServeError::Sweep)?;
-    let routes = reconcile_routes(settings.reconciler()?, controller);
+    let agent = Arc::new(Agent {
+        reconciler: settings.reconciler()?,
+        controller,
+        turn: Mutex::new(()),
+        upkeep: Some(settings.upkeep()?),
+    });
+    tokio::spawn(keep_tending(Arc::clone(&agent)));
+    let routes = agent_routes(agent);
     tokio::select! {
         done = serve_agent(listener, TailscaleWhois::new(), routes) => done,
         lost = tailnet_lost() => Err(lost),

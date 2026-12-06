@@ -73,6 +73,12 @@ impl<Run> DockerBackup<Run> {
         }
     }
 
+    /// The same backup with the image from the environment, when there is one.
+    #[must_use]
+    pub fn with_image_from(self, image: Option<String>) -> Self {
+        Self { image, ..self }
+    }
+
     fn request(&self) -> ProcessRequest {
         let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
         ProcessRequest::new(Program::new(&self.program), surroundings)
