@@ -2,13 +2,13 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
-Every pull request that changes consumer-visible behaviour, the release flow or the CI workflows adds an entry under `Unreleased` (one bullet, ending `(#issue, #PR)`), or carries the `skip-changelog` label. `just bump-version` moves `Unreleased` under the new version heading, and the Release workflow publishes that section as the GitHub release notes.
+Every pull request that changes consumer-visible behaviour, the release flow or the CI workflows adds an entry under `Unreleased` (one bullet, ending `(#issue, #167)`), or carries the `skip-changelog` label. `just bump-version` moves `Unreleased` under the new version heading, and the Release workflow publishes that section as the GitHub release notes.
 
 ## [Unreleased]
 
 ### Fixed
 
-- The repository loader no longer follows a symlink in any path component, so a committed symlinked directory cannot point existence checks or SOPS reads outside the checkout; `contains`, `list_dir` and `read_file` fail on a symlink anywhere below the root (#60, #PR)
+- The repository loader no longer follows a symlink in any path component, so a committed symlinked directory cannot point existence checks or SOPS reads outside the checkout; `contains`, `list_dir` and `read_file` fail on a symlink anywhere below the root (#60, #167)
 
 ## [0.1.0] - 2026-11-30
 
