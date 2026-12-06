@@ -1,6 +1,7 @@
 //! The desired state of a whole repository.
 
 use crate::compose::ComposeSummary;
+use crate::pins::ImagePins;
 use crate::policy::StackPolicy;
 use crate::value::{ComposeSource, HostName, StackName, collection};
 
@@ -144,13 +145,30 @@ collection!(
 pub struct DesiredState {
     hosts: Hosts,
     reserved: Stacks,
+    fleet: ImagePins,
 }
 
 impl DesiredState {
     /// The desired state of `hosts` and Aegis's own `reserved` stacks.
     #[must_use]
     pub const fn new(hosts: Hosts, reserved: Stacks) -> Self {
-        Self { hosts, reserved }
+        Self {
+            hosts,
+            reserved,
+            fleet: ImagePins::none(),
+        }
+    }
+
+    /// The same state, whose fleet pins these sidecar images.
+    #[must_use]
+    pub fn with_fleet_images(self, fleet: ImagePins) -> Self {
+        Self { fleet, ..self }
+    }
+
+    /// The sidecar images the whole fleet pins in `aegis/aegis.toml`; a stack's own pins win.
+    #[must_use]
+    pub const fn fleet_images(&self) -> &ImagePins {
+        &self.fleet
     }
 
     /// The hosts, in name order.
