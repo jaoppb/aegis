@@ -677,6 +677,17 @@ pub trait StackRunner {
         stack: &StackName,
         key: Option<&AuthKey>,
     ) -> impl Future<Output = Result<(), BootstrapError>> + Send;
+
+    /// Whether every service of the stack `stack` is already running (and healthy, where it has a
+    /// health check), so that bringing it up again would change nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BootstrapError::Run`] when Compose cannot tell.
+    fn is_running(
+        &self,
+        stack: &StackName,
+    ) -> impl Future<Output = Result<bool, BootstrapError>> + Send;
 }
 
 /// What happened to the node of a stack.
@@ -904,9 +915,41 @@ where
         let joined = node
             .as_ref()
             .map_or(Joined::ExistingNode, |_| Joined::NewNode);
-        let starting = self.runner.start(name, node.as_ref());
-        announced(&self.progress, Step::Start(name.clone()), starting).await?;
-        Ok(StackOutcome::new(stack.name().clone(), joined, files))
+        let outcome = StackOutcome::new(name.clone(), joined, files);
+        self.start_unless_settled(&outcome, node.as_ref()).await?;
+        Ok(outcome)
+    }
+
+    /// Bring the stack up, unless it needs nothing: unchanged files, no new node and every
+    /// service running, where `docker compose up` would only recreate containers over a
+    /// drifting config.
+    async fn start_unless_settled(
+        &self,
+        outcome: &StackOutcome,
+        key: Option<&AuthKey>,
+    ) -> Result<(), BootstrapError> {
+        match self.settled(outcome).await?.then_some(()) {
+            Some(()) => Ok(()),
+            None => self.bring_up(&outcome.stack, key).await,
+        }
+    }
+
+    async fn bring_up(
+        &self,
+        name: &StackName,
+        key: Option<&AuthKey>,
+    ) -> Result<(), BootstrapError> {
+        let starting = self.runner.start(name, key);
+        announced(&self.progress, Step::Start(name.clone()), starting).await
+    }
+
+    async fn settled(&self, outcome: &StackOutcome) -> Result<bool, BootstrapError> {
+        let name = &outcome.stack;
+        let checking = self.runner.is_running(name);
+        match outcome.is_noop().then_some(()) {
+            None => Ok(false),
+            Some(()) => announced(&self.progress, Step::Running(name.clone()), checking).await,
+        }
     }
 }
 

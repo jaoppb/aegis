@@ -142,10 +142,28 @@ struct Runner {
     started: Mutex<Vec<String>>,
     keys: Mutex<Vec<(String, Option<String>)>>,
     failing: Option<&'static str>,
+    running: Option<()>,
+}
+
+#[cfg(test)]
+impl Runner {
+    fn running() -> Self {
+        Self {
+            running: Some(()),
+            ..Self::default()
+        }
+    }
 }
 
 #[cfg(test)]
 impl StackRunner for &Runner {
+    fn is_running(
+        &self,
+        _stack: &StackName,
+    ) -> impl Future<Output = Result<bool, BootstrapError>> + Send {
+        ready(Ok(self.running.is_some()))
+    }
+
     fn start(
         &self,
         stack: &StackName,
@@ -250,6 +268,13 @@ fn run(files: &Files, runner: &Runner, scenario: Scenario) -> aegis_application:
 }
 
 #[cfg(test)]
+fn agent_compose() -> String {
+    let (files, runner) = (Files::default(), Runner::default());
+    run(&files, &runner, Scenario::new(None, ControllerChoice::Skip));
+    files.text_of("aegis/agent/compose.yaml")
+}
+
+#[cfg(test)]
 mod cases {
     use super::*;
 
@@ -311,6 +336,43 @@ mod cases {
         assert!(report.is_noop());
         assert!(report.to_string().contains("nothing to do"));
         assert!(report.to_string().contains(RECIPIENT));
+    }
+
+    #[test]
+    fn rendering_the_agent_stack_twice_gives_identical_files() {
+        let first = agent_compose();
+        let second = agent_compose();
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn a_keyless_rerun_of_a_running_stack_does_not_run_compose() {
+        let (files, runner) = (Files::unchanged(), Runner::running());
+        let report = run(&files, &runner, Scenario::new(None, ControllerChoice::Skip));
+        assert!(runner.started.lock().unwrap().is_empty());
+        assert!(report.is_noop());
+    }
+
+    #[test]
+    fn a_keyless_rerun_of_a_stack_that_is_not_running_brings_it_up() {
+        let (files, runner) = (Files::unchanged(), Runner::default());
+        run(&files, &runner, Scenario::new(None, ControllerChoice::Skip));
+        assert_eq!(*runner.started.lock().unwrap(), ["agent"]);
+    }
+
+    #[test]
+    fn changed_files_bring_a_running_stack_up_again() {
+        let (files, runner) = (Files::default(), Runner::running());
+        run(&files, &runner, Scenario::new(None, ControllerChoice::Skip));
+        assert_eq!(*runner.started.lock().unwrap(), ["agent"]);
+    }
+
+    #[test]
+    fn a_minted_key_brings_a_running_stack_up_again() {
+        let (files, runner) = (Files::unchanged(), Runner::running());
+        let scenario = Scenario::new(Some(AUTH_KEY), ControllerChoice::Skip);
+        run(&files, &runner, scenario);
+        assert_eq!(*runner.started.lock().unwrap(), ["agent"]);
     }
 
     #[test]
@@ -848,6 +910,8 @@ mod progress {
                 "end files of agent",
                 "begin sidecar state of agent",
                 "end sidecar state of agent",
+                "begin running services of agent",
+                "end running services of agent",
                 "begin docker compose up of agent",
                 "end docker compose up of agent",
             ]

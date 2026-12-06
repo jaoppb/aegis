@@ -17,6 +17,8 @@ pub enum Step {
     Files(StackName),
     /// Read the sidecar's state, and mint a key when it has none.
     NodeKey(StackName),
+    /// Check whether every service of a stack is already running.
+    Running(StackName),
     /// `docker compose up -d` for a stack.
     Start(StackName),
 }
@@ -28,6 +30,7 @@ impl fmt::Display for Step {
             Self::Checkout => write!(formatter, "checkout of the repository"),
             Self::Files(stack) => write!(formatter, "files of {stack}"),
             Self::NodeKey(stack) => write!(formatter, "sidecar state of {stack}"),
+            Self::Running(stack) => write!(formatter, "running services of {stack}"),
             Self::Start(stack) => write!(formatter, "docker compose up of {stack}"),
         }
     }
