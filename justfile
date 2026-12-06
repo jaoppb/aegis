@@ -66,6 +66,10 @@ pkgbuild-check:
 arch-update version:
     scripts/update-pkgbuilds.sh {{version}}
 
+# Open (or refresh) the pull request that carries the PKGBUILD update of a published release (X.Y.Z); run by release.yml after `just arch-update`, needs git and gh authenticated.
+arch-pr version:
+    scripts/open-arch-pr.sh {{version}}
+
 # Run every check that needs no network: format, lint, workflow lint, dependency policy, architecture rules and tests.
 check-offline: fmt-check lint workflows-check units-check versions-check deny arch-check test
 

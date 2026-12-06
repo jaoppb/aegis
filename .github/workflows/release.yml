@@ -281,4 +281,4 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          nix develop -c scripts/open-arch-pr.sh "${RELEASE_TAG#v}"
+          nix develop -c just arch-pr "${RELEASE_TAG#v}"
