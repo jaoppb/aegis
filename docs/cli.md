@@ -5,9 +5,9 @@
 | Command | What it does |
 |---------|--------------|
 | `aegis version` (also `aegis --version`, `aegis -V`) | Prints `aegis <release>`, such as `aegis 0.1.0-rc.5`, the release this binary was built as. `aegis bootstrap` installs images of this same release unless told otherwise ([bootstrap.md](bootstrap.md#image-tag-and-the-version-of-aegis)). |
-| `aegis validate [path]` | Loads and validates the checkout at `path` (default: the current directory), offline. |
+| `aegis validate [path] [--host-value NAME=VALUE]...` | Loads and validates the checkout at `path` (default: the current directory), offline. |
 | `aegis status` | Shows the commit the controller wants, what is wrong with it, and what each host reported. |
-| `aegis diff [path]` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
+| `aegis diff [path] [--host-value NAME=VALUE]...` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
 | `aegis sync [--host <name>] [--stack <name>]` | Fetches the repository and makes the agents converge now, instead of at the next poll. |
 | `aegis updates` | Shows the newer image tags and digests the controller found at its last look at the registries ([updates.md](updates.md)). |
 | `aegis completions <bash\|zsh\|fish>` | Writes the completion script of that shell to the standard output. An unknown shell exits `2`. |
@@ -74,6 +74,8 @@ invalid hosts/jao-server/broken
 ```
 
 A clean checkout prints `ok: <n> stacks`.
+
+A mount source that starts with `${AEGIS_HOST_HOME}`, `${AEGIS_HOST_DOCKER_SOCKET}` or another `AEGIS_HOST_*` variable ([agent.md](agent.md#host-specific-paths-and-ids)) is checked as the absolute host path it resolves to. Without a host, `validate` resolves them to stand-ins; `--host-value NAME=VALUE`, which may be repeated (and `diff` takes too), sets the real ones, such as `--host-value AEGIS_HOST_HOME=/home/jao`. A value that does not fit its variable (a uid that is no number, a relative path) exits `2`; a variable no host provides, such as `${AEGIS_HOST_HOM}`, rejects the stack.
 
 Every error of an `aegis.toml` is printed as `<file>:<line>: <reason>`. The reason is `invalid aegis.toml: <key path>: <message>` for a parse or value error (the key path is left out when there is none) and `<key path>: <message>` for a rule checked against `compose.yaml` or another route. The line and the key path are left out when none is known. A stack reports the first parse error of its `aegis.toml`, since the file is read in one pass; the rules are checked afterwards and may add several:
 

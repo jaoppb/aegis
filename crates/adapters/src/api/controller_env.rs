@@ -235,7 +235,11 @@ impl Settings {
 
     fn poller(&self) -> Arc<Poller<GitFollower>> {
         let git = GitFollower::new(&self.workdir, self.remote.clone());
-        let repository = Repository::new(FsRepo::new(&self.workdir), SerdeStackParser, SopsCheck);
+        let repository = Repository::new(
+            FsRepo::new(&self.workdir),
+            SerdeStackParser::offline(),
+            SopsCheck,
+        );
         Arc::new(Poller::new(git, repository))
     }
 }

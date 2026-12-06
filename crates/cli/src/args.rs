@@ -17,6 +17,14 @@ struct Opt {
     name: &'static str,
     value: &'static str,
     help: &'static str,
+    times: Times,
+}
+
+/// How often a flag may be given.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Times {
+    Once,
+    Repeated,
 }
 
 impl Opt {
@@ -25,23 +33,48 @@ impl Opt {
             name,
             value: "",
             help,
+            times: Times::Once,
         }
     }
 
     const fn valued(name: &'static str, value: &'static str, help: &'static str) -> Self {
-        Self { name, value, help }
+        Self {
+            name,
+            value,
+            help,
+            times: Times::Once,
+        }
+    }
+
+    /// A valued flag that may be given more than once.
+    const fn repeatable(name: &'static str, value: &'static str, help: &'static str) -> Self {
+        Self {
+            name,
+            value,
+            help,
+            times: Times::Repeated,
+        }
     }
 
     fn id(&self) -> &'static str {
         self.name.trim_start_matches("--")
     }
 
-    fn arg(&self) -> Arg {
-        let base = Arg::new(self.id()).long(self.id()).help(self.help);
-        match self.value {
-            "" => base.action(ArgAction::SetTrue),
-            value => base.action(ArgAction::Set).value_name(value),
+    fn action(&self) -> ArgAction {
+        match (self.value, self.times) {
+            ("", _) => ArgAction::SetTrue,
+            (_, Times::Repeated) => ArgAction::Append,
+            (_, Times::Once) => ArgAction::Set,
         }
+    }
+
+    fn arg(&self) -> Arg {
+        let base = Arg::new(self.id())
+            .long(self.id())
+            .help(self.help)
+            .action(self.action());
+        let names = Some(self.value).filter(|name| !name.is_empty());
+        names.into_iter().fold(base, Arg::value_name)
     }
 }
 
@@ -77,11 +110,18 @@ const CONTROLLER: Opt = Opt::valued(
     "where the controller is (default: AEGIS_CONTROLLER)",
 );
 
-/// The flags of `aegis validate`: a path and nothing else.
+/// The name of the flag that sets a host variable, which may be given more than once.
+pub const HOST_VALUE: &str = "--host-value";
+
+/// The flags of `aegis validate`: a path and the host values.
 const VALIDATE: Spec = Spec {
     about: "Check a checkout of the repository, offline",
     switches: &[],
-    valued: &[],
+    valued: &[Opt::repeatable(
+        HOST_VALUE,
+        "NAME=VALUE",
+        "the value of an AEGIS_HOST_* variable on the host (default: a stand-in)",
+    )],
     first: First::Path,
 };
 
@@ -97,7 +137,14 @@ const STATUS: Spec = Spec {
 const DIFF: Spec = Spec {
     about: "Compare the checkout with what the hosts run",
     switches: &[],
-    valued: &[CONTROLLER],
+    valued: &[
+        CONTROLLER,
+        Opt::repeatable(
+            HOST_VALUE,
+            "NAME=VALUE",
+            "the value of an AEGIS_HOST_* variable on the host (default: a stand-in)",
+        ),
+    ],
     first: First::Path,
 };
 
@@ -248,6 +295,11 @@ impl Flags {
     #[must_use]
     pub fn path(&self) -> Option<&str> {
         self.value(PATH)
+    }
+
+    /// The values of the repeatable flag `name`, in the order given.
+    pub fn values(&self, name: &str) -> impl Iterator<Item = &str> {
+        self.value(name).into_iter().flat_map(str::lines)
     }
 
     /// Whether the switch `name` was given.
@@ -405,8 +457,10 @@ fn given(matches: &ArgMatches, name: &str) -> bool {
     matches.value_source(name) == Some(ValueSource::CommandLine)
 }
 
+/// The value of `name`; a repeated flag gives its values one per line.
 fn word(matches: &ArgMatches, name: &str) -> Option<String> {
-    matches.try_get_one::<String>(name).ok().flatten().cloned()
+    let values = matches.try_get_many::<String>(name).ok().flatten()?;
+    Some(values.map(String::as_str).collect::<Vec<_>>().join("\n"))
 }
 
 impl Flags {

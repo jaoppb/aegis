@@ -100,6 +100,55 @@ fn validate_exits_one_when_a_stack_is_rejected() {
     assert!(output.out().contains("invalid hosts/h/broken"));
 }
 
+#[cfg(test)]
+const ROOTLESS: &str = "services:\n  agent:\n    image: x\n    volumes:\n      - ${AEGIS_HOST_HOME}/.local/share/docker:/data\n      - ${AEGIS_HOST_DOCKER_SOCKET}:/var/run/docker.sock\n";
+
+#[test]
+fn validate_accepts_host_variables_in_mount_sources_without_a_host() {
+    let root = repo("host-vars", &[("hosts/h/web/compose.yaml", ROOTLESS)]);
+    let output = run(&words(&format!("validate {}", root.display())));
+    assert_eq!(output.exit(), Exit::Clean, "{}", output.out());
+}
+
+#[test]
+fn validate_checks_the_path_a_host_value_resolves_to() {
+    let root = repo("host-value", &[("hosts/h/web/compose.yaml", ROOTLESS)]);
+    let line = format!(
+        "validate {} --host-value AEGIS_HOST_HOME=/home/jao --host-value AEGIS_HOST_UID=1001",
+        root.display()
+    );
+    assert_eq!(run(&words(&line)).exit(), Exit::Clean);
+}
+
+#[test]
+fn validate_rejects_a_host_value_that_is_not_an_absolute_path() {
+    let root = repo("bad-host-value", &[("hosts/h/web/compose.yaml", ROOTLESS)]);
+    let output = run(&words(&format!(
+        "validate {} --host-value AEGIS_HOST_HOME=jao",
+        root.display()
+    )));
+    assert_eq!(output.exit(), Exit::Failed);
+    assert!(output.err().contains("AEGIS_HOST_HOME"), "{}", output.err());
+}
+
+#[test]
+fn validate_rejects_a_stack_whose_resolved_mount_climbs_out() {
+    let escaping =
+        "services:\n  a:\n    image: x\n    volumes:\n      - ${AEGIS_HOST_HOME}/../etc:/data\n";
+    let root = repo("escaping", &[("hosts/h/web/compose.yaml", escaping)]);
+    let output = run(&words(&format!("validate {}", root.display())));
+    assert_eq!(output.exit(), Exit::Found);
+}
+
+#[test]
+fn validate_rejects_a_host_variable_that_does_not_exist() {
+    let typo = "services:\n  a:\n    image: x\n    volumes:\n      - ${AEGIS_HOST_HOM}/x:/data\n";
+    let root = repo("typo", &[("hosts/h/web/compose.yaml", typo)]);
+    let output = run(&words(&format!("validate {}", root.display())));
+    assert_eq!(output.exit(), Exit::Found);
+    assert!(output.out().contains("AEGIS_HOST_HOM"), "{}", output.out());
+}
+
 #[test]
 fn validate_exits_two_when_the_path_cannot_be_read() {
     let output = run(&words("validate /nonexistent/aegis-checkout"));

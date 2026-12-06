@@ -13,7 +13,7 @@ fn load(name: &str) -> Outcome {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
         .join(name);
-    load_desired_state(&FsRepo::new(root), &SerdeStackParser)
+    load_desired_state(&FsRepo::new(root), &SerdeStackParser::offline())
 }
 
 fn stack(name: &str) -> Option<Stack> {

@@ -4,14 +4,14 @@
 use std::future::Future;
 use std::path::Path;
 
-use aegis_adapters::BaseUrl;
 use aegis_adapters::api::{ApiClient, ClientError};
-use aegis_adapters::operator::{CheckoutError, Rendered, load_checkout};
+use aegis_adapters::operator::{CheckoutError, Rendered, load_checkout_with};
+use aegis_adapters::{BaseUrl, HostValueError, HostValues};
 use aegis_api::version_1::SyncRequest;
 use aegis_application::ControllerUrl;
 use aegis_domain::HostName;
 
-use crate::args::{Flags, UsageError};
+use crate::args::{Flags, HOST_VALUE, UsageError};
 
 /// The environment variable that says where the controller is, when `--controller` does not.
 pub const CONTROLLER_VAR: &str = "AEGIS_CONTROLLER";
@@ -25,6 +25,9 @@ pub enum Failure {
     /// The path is not a checkout of the repository.
     #[error("{0}")]
     Checkout(#[from] CheckoutError),
+    /// A `--host-value` is not valid.
+    #[error("{HOST_VALUE}: {0}")]
+    HostValue(#[from] HostValueError),
     /// The controller could not be called.
     #[error("{}", describe(.0))]
     Controller(ClientError),
@@ -99,13 +102,23 @@ fn checkout_path(flags: &Flags) -> &Path {
     Path::new(flags.path().unwrap_or("."))
 }
 
+/// The checkout `validate` and `diff` read, with the host variables resolved from `--host-value`
+/// and stand-ins for the others.
+fn load(flags: &Flags) -> Result<aegis_application::Outcome, Failure> {
+    let stand_ins = HostValues::stand_ins();
+    let values = flags
+        .values(HOST_VALUE)
+        .try_fold(stand_ins, HostValues::with_pair)?;
+    Ok(load_checkout_with(checkout_path(flags), values)?)
+}
+
 /// `aegis validate [path]`: offline validation of a checkout.
 ///
 /// # Errors
 ///
 /// Returns a [`Failure`] when `path` is not a checkout of the repository.
 pub fn validate(flags: &Flags) -> Result<Rendered, Failure> {
-    let outcome = load_checkout(checkout_path(flags))?;
+    let outcome = load(flags)?;
     Ok(aegis_adapters::operator::validate(&outcome))
 }
 
@@ -126,7 +139,7 @@ pub fn status(flags: &Flags) -> Result<Rendered, Failure> {
 ///
 /// Returns a [`Failure`] when `path` is not a checkout or the controller cannot be called.
 pub fn diff(flags: &Flags) -> Result<Rendered, Failure> {
-    let outcome = load_checkout(checkout_path(flags))?;
+    let outcome = load(flags)?;
     let controller = client(flags)?;
     let status = block_on(controller.controller_status())?.map_err(Failure::Controller)?;
     Ok(aegis_adapters::operator::diff(&outcome, &status))

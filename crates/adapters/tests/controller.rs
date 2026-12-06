@@ -66,7 +66,8 @@ impl World {
         let work = self.root.join("work");
         let remote = Remote::new(self.origin().to_str().unwrap(), "trunk").unwrap();
         let git = GitFollower::new(&work, remote);
-        let repository = Repository::new(FsRepo::new(&work), SerdeStackParser, SopsCheck);
+        let repository =
+            Repository::new(FsRepo::new(&work), SerdeStackParser::offline(), SopsCheck);
         Poller::new(git, repository)
     }
 

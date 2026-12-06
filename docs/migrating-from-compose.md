@@ -58,6 +58,8 @@ Names change when the project does. A named volume `data` of the old project `va
 - **Keep the old named volume.** Declare it `external: true` with its old full name. Aegis never purges an external volume, so this also means Aegis never cleans it up.
 - **Copy into the new volume.** Stop the old stack, create `aegis-<stack>_<volume>` and copy the data into it with a throw-away container. Do this before the first reconcile, so the app never starts on an empty volume.
 
+A hand-written stack that mounts the rootless socket or something under the home interpolates `${UID}` and `${HOME}`, or hard-codes `1000` and `/home/jao`. Write `${AEGIS_HOST_UID}`, `${AEGIS_HOST_HOME}` and `${AEGIS_HOST_DOCKER_SOCKET}` instead, so the stack names no user and no host ([agent.md](agent.md#host-specific-paths-and-ids)); `aegis validate --host-value AEGIS_HOST_HOME=/home/jao` checks the paths it resolves to. A plain `${HOME}` or `${UID}` in a mount source is rejected.
+
 Whichever you choose, back the data up first. After a copy, compare the old and new contents (file counts and sizes, or start the app and look at the data) before you remove the old volume.
 
 ### 4. Encrypt the secrets
