@@ -1,17 +1,20 @@
 //! Behaviour of the backup use case through its ports, with in-memory fakes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aegis_application::{
-    ArchiveJob, BackupDocker, Backups, Calendar, Failure, RETRY_AFTER, Reason, Subject, Vault,
+    ArchiveJob, BackupDocker, Backups, Calendar, DirEntry, Duty, EncryptionCheck, EntryKind,
+    EntryName, Failure, ParseError, RETRY_AFTER, Reason, RepoSource, Repository, SourceError,
+    StackParser, Subject, Vault,
 };
 use aegis_domain::{
-    Archive, Archives, ArgWord, Argv, BackupPolicy, Consistency, Detail, HostPath, Interval, Keep,
-    Moment, PreCommand, ProjectName, Punctuality, Recipient, Recipients, Schedule, ServiceName,
-    StackName, Stopping, VolumeName, VolumeNames,
+    Archive, Archives, ArgWord, Argv, BackupPolicy, ComposeSummary, Consistency, Detail, HostName,
+    HostPath, Interval, Keep, Moment, PreCommand, ProjectName, Punctuality, Recipient, Recipients,
+    RepoPath, Schedule, ServiceName, Services, StackName, StackPolicy, Stopping, VolumeName,
+    VolumeNames, Volumes,
 };
 
 /// The files of the backup folder and the calls Docker received, in order.
@@ -408,4 +411,182 @@ fn backups_older_than_two_intervals_are_overdue() {
     world.clock.store(1000 + 7100, Ordering::SeqCst);
     let fresh = block_on(tend(&world, &policy(&["data"], 3), None));
     assert_eq!(fresh.status().punctuality(), Punctuality::OnTime);
+}
+
+#[cfg(test)]
+struct MemoryRepo(Vec<(&'static str, &'static str)>);
+
+#[cfg(test)]
+impl RepoSource for MemoryRepo {
+    fn contains(&self, path: &RepoPath) -> Result<bool, SourceError> {
+        let prefix = format!("{path}/");
+        let found = self
+            .0
+            .iter()
+            .any(|(key, _)| *key == path.as_str() || key.starts_with(&prefix));
+        Ok(found)
+    }
+
+    fn list_dir(&self, path: &RepoPath) -> Result<Vec<DirEntry>, SourceError> {
+        let prefix = format!("{path}/");
+        let rests = self
+            .0
+            .iter()
+            .filter_map(|(key, _)| key.strip_prefix(&prefix));
+        let entries: BTreeMap<String, EntryKind> = rests.map(entry_of).collect();
+        let entries = entries.into_iter();
+        Ok(entries
+            .map(|(name, kind)| DirEntry::new(EntryName::new(name), kind))
+            .collect())
+    }
+
+    fn read_file(&self, path: &RepoPath) -> Result<String, SourceError> {
+        let missing = || SourceError::new(path.clone(), Reason::new(&"not found"));
+        let found = self.0.iter().find(|(key, _)| *key == path.as_str());
+        found
+            .map(|(_, text)| (*text).to_owned())
+            .ok_or_else(missing)
+    }
+}
+
+#[cfg(test)]
+fn entry_of(rest: &str) -> (String, EntryKind) {
+    rest.split_once('/').map_or_else(
+        || (rest.to_owned(), EntryKind::Other),
+        |(head, _)| (head.to_owned(), EntryKind::Directory),
+    )
+}
+
+#[cfg(test)]
+fn data_compose() -> ComposeSummary {
+    let data = VolumeName::new("data").unwrap();
+    ComposeSummary::new(Services::default(), Volumes::new(vec![data]))
+}
+
+#[cfg(test)]
+fn inside_policy() -> StackPolicy {
+    let schedule = Schedule::new(Interval::parse("1h").unwrap(), Keep::new(1).unwrap());
+    let keys = Recipients::new(vec![Recipient::new("age1abc").unwrap()]);
+    let destination = HostPath::new("/checkout/backups").unwrap();
+    let names = VolumeNames::new(vec![VolumeName::new("data").unwrap()]);
+    let backup = BackupPolicy::new(destination, schedule, keys).backing_up(names);
+    StackPolicy::default().with_backup(backup)
+}
+
+#[cfg(test)]
+fn declared_policy() -> StackPolicy {
+    StackPolicy::default().with_backup(policy(&["data"], 2))
+}
+
+#[cfg(test)]
+struct Declares;
+
+#[cfg(test)]
+impl StackParser for Declares {
+    fn parse_compose(&self, _text: &str) -> Result<ComposeSummary, ParseError> {
+        Ok(data_compose())
+    }
+
+    fn parse_policy(&self, text: &str) -> Result<StackPolicy, ParseError> {
+        match text {
+            "inside" => Ok(inside_policy()),
+            "backup" => Ok(declared_policy()),
+            _ => Ok(StackPolicy::default()),
+        }
+    }
+}
+
+#[cfg(test)]
+struct Anything;
+
+#[cfg(test)]
+impl EncryptionCheck for Anything {
+    fn is_encrypted(&self, _file: &RepoPath, _text: &str) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+fn duty(
+    world: &Harness,
+    files: Vec<(&'static str, &'static str)>,
+) -> Duty<FakeDocker, FakeVault, FakeCalendar> {
+    let repository = Repository::new(MemoryRepo(files), Declares, Anything);
+    let backups = Backups::new(
+        FakeDocker(Arc::clone(&world.world)),
+        FakeVault(Arc::clone(&world.world)),
+        FakeCalendar(Arc::clone(&world.clock)),
+    );
+    Duty::new(HostName::new("box").unwrap(), backups, repository)
+}
+
+#[cfg(test)]
+const LAYOUT: [(&str, &str); 5] = [
+    ("hosts/box/vault/compose.yaml", "x"),
+    ("hosts/box/vault/aegis.toml", "backup"),
+    ("hosts/box/plain/compose.yaml", "x"),
+    ("hosts/other/web/compose.yaml", "x"),
+    ("hosts/other/web/aegis.toml", "backup"),
+];
+
+#[test]
+fn the_duty_backs_up_only_the_stacks_of_its_host_that_declare_backups() {
+    let world = harness(5000, &[]);
+    let round =
+        block_on(duty(&world, LAYOUT.to_vec()).tend(&aegis_application::Failures::default()));
+    assert_eq!(calls(&world), ["archive data"]);
+    let directory = RepoPath::new("hosts/box/vault").unwrap();
+    let status = round.backups().of(&directory).unwrap();
+    assert_eq!(status.last_success(), Some(Moment::from_seconds(5000)));
+    assert!(
+        round
+            .backups()
+            .of(&RepoPath::new("hosts/box/plain").unwrap())
+            .is_none()
+    );
+    assert!(
+        round
+            .backups()
+            .of(&RepoPath::new("hosts/other/web").unwrap())
+            .is_none()
+    );
+}
+
+#[test]
+fn the_duty_remembers_a_failure_for_the_next_round_and_waits_before_retrying() {
+    let world = harness(5000, &[]);
+    fail(&world, "archive");
+    let duty = duty(&world, LAYOUT.to_vec());
+    let first = block_on(duty.tend(&aegis_application::Failures::default()));
+    let directory = RepoPath::new("hosts/box/vault").unwrap();
+    assert!(first.backups().of(&directory).unwrap().failure().is_some());
+    world.clock.store(5060, Ordering::SeqCst);
+    let second = block_on(duty.tend(first.failures()));
+    assert_eq!(calls(&world).len(), 1, "no retry after a minute");
+    assert_eq!(second.failures(), first.failures());
+}
+
+#[test]
+fn a_destination_inside_the_checkout_is_refused_and_nothing_is_copied() {
+    let world = harness(5000, &[]);
+    let files = vec![
+        ("hosts/box/vault/compose.yaml", "x"),
+        ("hosts/box/vault/aegis.toml", "inside"),
+    ];
+    let checkout = HostPath::new("/checkout").unwrap();
+    let duty = duty(&world, files).keeping_out_of(checkout);
+    let round = block_on(duty.tend(&aegis_application::Failures::default()));
+    assert!(calls(&world).is_empty());
+    let directory = RepoPath::new("hosts/box/vault").unwrap();
+    let reason = round
+        .backups()
+        .of(&directory)
+        .unwrap()
+        .failure()
+        .unwrap()
+        .as_str();
+    assert!(
+        reason.contains("inside the repository checkout"),
+        "{reason}"
+    );
 }

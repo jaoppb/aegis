@@ -307,6 +307,13 @@ where
     Store: Vault + Sync,
     Time: Calendar + Sync,
 {
+    /// The standing of `subject` when it is not backed up at all for `reason`, which is reported as
+    /// its failure.
+    #[must_use]
+    pub fn refuse(&self, subject: &Subject<'_>, reason: &Reason) -> Tended {
+        broken(subject, reason, self.time.now())
+    }
+
     async fn visit(&self, subject: &Subject<'_>, moment: Moment) -> Result<Tended, Reason> {
         let folder = subject.folder().map_err(|error| invalid(&error))?;
         let visit = Visit {
