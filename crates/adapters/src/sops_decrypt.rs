@@ -4,16 +4,17 @@
 //! and nothing it prints is ever kept: a failure names the file and the reason (an exit status, a
 //! launch error or the refusal of a foreign key group), never the output.
 
-use std::process::Output;
 use std::time::Duration;
 
-use aegis_application::{DecryptError, Reason, SecretDecryptor};
+use aegis_application::{
+    DecryptError, Execute, ProcessOutput, ProcessRequest, Program, Reason, SecretDecryptor,
+    Surroundings,
+};
 use aegis_domain::{HostPath, Secret};
 use serde_norway::Value;
-use tokio::process::Command;
 
-use crate::cli;
 use crate::sops::Layout;
+use crate::tokio_runtime::TokioRunner;
 
 /// How long one decryption may take; an `age-plugin` or a key command may be slow.
 const SOPS_TIMEOUT: Duration = Duration::from_mins(1);
@@ -237,8 +238,9 @@ fn is_age_only(layout: Layout, text: &str) -> bool {
 
 /// Runs `sops decrypt` with the age key of the agent's own host.
 #[derive(Debug, Clone)]
-pub struct SopsDecrypt {
+pub struct SopsDecrypt<Run = TokioRunner> {
     program: String,
+    runner: Run,
 }
 
 impl Default for SopsDecrypt {
@@ -250,19 +252,29 @@ impl Default for SopsDecrypt {
 impl SopsDecrypt {
     /// Decrypt with the `program` executable.
     #[must_use]
-    pub fn with_program<Program: Into<String>>(program: Program) -> Self {
+    pub fn with_program<Name: Into<String>>(program: Name) -> Self {
+        Self::with_runner(program, TokioRunner::default())
+    }
+}
+
+impl<Run> SopsDecrypt<Run> {
+    /// Decrypt with the `program` executable, run by `runner`.
+    #[must_use]
+    pub fn with_runner<Name: Into<String>>(program: Name, runner: Run) -> Self {
         Self {
             program: program.into(),
+            runner,
         }
     }
 
-    fn command(&self, file: &HostPath, layout: Layout) -> Command {
+    fn request(&self, file: &HostPath, layout: Layout) -> ProcessRequest {
         let format = layout.sops_type();
-        let mut command = Command::new(&self.program);
-        cli::inherit_only(&mut command, &INHERITED);
-        command.args(["decrypt", "--input-type", format, "--output-type", format]);
-        command.arg(file.as_str());
-        command
+        let request =
+            ProcessRequest::new(Program::new(&self.program), Surroundings::only(&INHERITED));
+        let request = request.arguments(["decrypt", "--input-type", format]);
+        request
+            .arguments(["--output-type", format])
+            .argument(file.as_str())
     }
 }
 
@@ -272,15 +284,15 @@ fn failed(file: &HostPath, cause: &impl std::fmt::Display) -> DecryptError {
     )))
 }
 
-fn plaintext(file: &HostPath, output: &Output) -> Result<Secret, DecryptError> {
-    if !output.status.success() {
-        return Err(failed(file, &output.status));
+fn plaintext(file: &HostPath, output: &ProcessOutput) -> Result<Secret, DecryptError> {
+    if !output.exit().succeeded() {
+        return Err(failed(file, &output.exit()));
     }
-    let text = std::str::from_utf8(&output.stdout).map_err(|_| failed(file, &"not UTF-8"))?;
+    let text = std::str::from_utf8(output.stdout()).map_err(|_| failed(file, &"not UTF-8"))?;
     Ok(Secret::new(text))
 }
 
-impl SecretDecryptor for SopsDecrypt {
+impl<Run: Execute> SecretDecryptor for SopsDecrypt<Run> {
     async fn decrypt(&self, file: &HostPath) -> Result<Secret, DecryptError> {
         let present = tokio::fs::try_exists(file.as_str()).await;
         let present = present.map_err(|cause| failed(file, &cause.kind()))?;
@@ -291,9 +303,9 @@ impl SecretDecryptor for SopsDecrypt {
         is_age_only(layout, &text)
             .then_some(())
             .ok_or_else(|| failed(file, &"only age recipients are accepted"))?;
-        let output = cli::run(self.command(file, layout), String::new(), SOPS_TIMEOUT)
-            .await
-            .map_err(|reason| failed(file, &reason))?;
+        let request = self.request(file, layout);
+        let output = self.runner.execute(&request, SOPS_TIMEOUT).await;
+        let output = output.map_err(|reason| failed(file, &reason))?;
         plaintext(file, &output)
     }
 }
