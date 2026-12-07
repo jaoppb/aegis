@@ -913,3 +913,65 @@ mod progress {
         assert_eq!(heard.last().unwrap(), "begin docker compose up of agent");
     }
 }
+
+#[cfg(test)]
+#[derive(Default)]
+struct Decisions(Mutex<Vec<aegis_application::Event>>);
+
+#[cfg(test)]
+impl aegis_application::Events for Decisions {
+    fn record(&self, event: &aegis_application::Event) {
+        self.0.lock().unwrap().push(event.clone());
+    }
+}
+
+#[cfg(test)]
+mod decisions {
+    use aegis_application::{BootstrapEvent, Event, Joined};
+
+    use super::*;
+
+    fn decided(files: &Files, keys: Keys, runner: &Runner) -> Vec<Event> {
+        let heard = Decisions::default();
+        let host = HostSide::new(files, Cipher);
+        let bootstrap = Bootstrap::new(host, keys, runner).with_events(&heard);
+        block_on(bootstrap.run(&plan(ControllerChoice::Skip))).unwrap();
+        heard.0.lock().unwrap().clone()
+    }
+
+    fn agent() -> StackName {
+        StackName::new("agent").unwrap()
+    }
+
+    #[test]
+    fn a_fresh_run_reports_a_prepared_stack_and_its_start() {
+        let files = Files::default();
+        let heard = decided(&files, Keys(Some("key")), &Runner::default());
+        let prepared = BootstrapEvent::Prepared {
+            stack: agent(),
+            files: Written::Changed,
+            node: Joined::NewNode,
+        };
+        let started = BootstrapEvent::Started { stack: agent() };
+        assert_eq!(
+            heard,
+            [Event::Bootstrap(prepared), Event::Bootstrap(started)]
+        );
+    }
+
+    #[test]
+    fn a_rerun_reports_the_start_it_skipped() {
+        let files = Files::unchanged();
+        let heard = decided(&files, Keys(None), &Runner::running());
+        let prepared = BootstrapEvent::Prepared {
+            stack: agent(),
+            files: Written::Unchanged,
+            node: Joined::ExistingNode,
+        };
+        let skipped = BootstrapEvent::StartSkipped { stack: agent() };
+        assert_eq!(
+            heard,
+            [Event::Bootstrap(prepared), Event::Bootstrap(skipped)]
+        );
+    }
+}

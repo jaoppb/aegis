@@ -21,6 +21,7 @@ pub use account::{
 };
 pub use report::{BootstrapReport, Joined, Outcomes, StackOutcome};
 
+use crate::events::{BootstrapEvent, Event, Events, Quiet};
 use crate::nodes::{NodeKeys, NodeSeat};
 use crate::progress::{Progress, Silent, Step, announced};
 use crate::render::{self, Content, PlannedFile, RenderedStack, Stacks};
@@ -746,51 +747,108 @@ impl<Files, Cipher> HostSide<Files, Cipher> {
     }
 }
 
+/// Who hears the bootstrap: the person watching its steps, and the log of its decisions.
+#[derive(Debug)]
+struct Voices<Reporter, Recorder> {
+    progress: Reporter,
+    events: Recorder,
+}
+
+impl<Reporter, Recorder: Events> Voices<Reporter, Recorder> {
+    fn decided(&self, event: BootstrapEvent) {
+        self.events.record(&Event::Bootstrap(event));
+    }
+
+    fn decided_each(&self, events: impl IntoIterator<Item = BootstrapEvent>) {
+        tell_each(&self.events, events);
+    }
+}
+
+fn tell_each<Recorder: Events>(
+    recorder: &Recorder,
+    events: impl IntoIterator<Item = BootstrapEvent>,
+) {
+    for event in events {
+        recorder.record(&Event::Bootstrap(event));
+    }
+}
+
 /// The use case: install the agent, and the controller when asked, from the images.
 #[derive(Debug)]
-pub struct Bootstrap<Files, Cipher, Keys, Runner, Reporter = Silent> {
+pub struct Bootstrap<Files, Cipher, Keys, Runner, Reporter = Silent, Recorder = Quiet> {
     host: HostSide<Files, Cipher>,
     keys: Keys,
     runner: Runner,
-    progress: Reporter,
+    voices: Voices<Reporter, Recorder>,
 }
 
 impl<Files, Cipher, Keys, Runner> Bootstrap<Files, Cipher, Keys, Runner> {
-    /// A bootstrap built on the given ports, which says nothing about its steps.
+    /// A bootstrap built on the given ports, which says nothing about its steps or decisions.
     #[must_use]
     pub const fn new(host: HostSide<Files, Cipher>, keys: Keys, runner: Runner) -> Self {
         Self {
             host,
             keys,
             runner,
-            progress: Silent,
+            voices: Voices {
+                progress: Silent,
+                events: Quiet,
+            },
         }
     }
 }
 
-impl<Files, Cipher, Keys, Runner> Bootstrap<Files, Cipher, Keys, Runner, Silent> {
+impl<Files, Cipher, Keys, Runner, Recorder>
+    Bootstrap<Files, Cipher, Keys, Runner, Silent, Recorder>
+{
     /// Tell `progress` when each step begins and ends.
     #[must_use]
     pub fn with_progress<Reporter: Progress>(
         self,
         progress: Reporter,
-    ) -> Bootstrap<Files, Cipher, Keys, Runner, Reporter> {
+    ) -> Bootstrap<Files, Cipher, Keys, Runner, Reporter, Recorder> {
         Bootstrap {
             host: self.host,
             keys: self.keys,
             runner: self.runner,
-            progress,
+            voices: Voices {
+                progress,
+                events: self.voices.events,
+            },
         }
     }
 }
 
-impl<Files, Cipher, Keys, Runner, Reporter> Bootstrap<Files, Cipher, Keys, Runner, Reporter>
+impl<Files, Cipher, Keys, Runner, Reporter, Recorder>
+    Bootstrap<Files, Cipher, Keys, Runner, Reporter, Recorder>
+{
+    /// Report each decision of the bootstrap to `events`.
+    #[must_use]
+    pub fn with_events<Next: Events>(
+        self,
+        events: Next,
+    ) -> Bootstrap<Files, Cipher, Keys, Runner, Reporter, Next> {
+        Bootstrap {
+            host: self.host,
+            keys: self.keys,
+            runner: self.runner,
+            voices: Voices {
+                progress: self.voices.progress,
+                events,
+            },
+        }
+    }
+}
+
+impl<Files, Cipher, Keys, Runner, Reporter, Recorder>
+    Bootstrap<Files, Cipher, Keys, Runner, Reporter, Recorder>
 where
     Files: HostFiles + HostAccount + Sync,
     Cipher: SecretEncryptor + Sync,
     Keys: NodeKeys + Sync,
     Runner: StackRunner + Sync,
     Reporter: Progress + Sync,
+    Recorder: Events + Sync,
 {
     /// Install what `plan` asks for. Running it again changes nothing that already exists: the age
     /// key, the sidecar's node and the encrypted credentials are reused.
@@ -810,7 +868,7 @@ where
     pub async fn run(&self, plan: &BootstrapPlan) -> Result<BootstrapReport, BootstrapError> {
         let account = self.settle_account().await?;
         let key = announced(
-            &self.progress,
+            &self.voices.progress,
             Step::AgeKey,
             self.host.files.ensure_age_key(),
         )
@@ -819,7 +877,7 @@ where
         let images = SidecarImages::of(self.host.files.fleet_images().await?);
         let stacks = render::stacks(plan, &images, &identity)?;
         let fetching = self.host.files.ensure_checkout(plan.sources().repo());
-        let checkout = announced(&self.progress, Step::Checkout, fetching);
+        let checkout = announced(&self.voices.progress, Step::Checkout, fetching);
         let (fetched, prepared) = join(checkout, prepare_all(self, stacks, &key)).await;
         fetched?;
         let prepared = prepared?;
@@ -836,19 +894,32 @@ where
     ) -> Result<Prepared, BootstrapError> {
         let name = stack.name();
         let writing = write_files(&self.host, stack, key);
-        let files = announced(&self.progress, Step::Files(name.clone()), writing).await?;
+        let files = announced(&self.voices.progress, Step::Files(name.clone()), writing).await?;
         let seat = NodeSeat::new(
             stack.project().clone(),
             stack.role(),
             stack.images().clone(),
         );
         let minting = self.keys.key_for(&seat);
-        let node = announced(&self.progress, Step::NodeKey(name.clone()), minting).await?;
+        let node = announced(&self.voices.progress, Step::NodeKey(name.clone()), minting).await?;
         let joined = node
             .as_ref()
             .map_or(Joined::ExistingNode, |_| Joined::NewNode);
         let outcome = StackOutcome::new(name.clone(), joined, files);
+        self.decide_start(outcome, node).await
+    }
+
+    /// Report the prepared stack, and whether it is already running, so it needs no start.
+    async fn decide_start(
+        &self,
+        outcome: StackOutcome,
+        node: Option<AuthKey>,
+    ) -> Result<Prepared, BootstrapError> {
+        self.voices.decided(outcome.prepared());
         let settled = self.settled(&outcome).await?;
+        let skipped = settled.then(|| outcome.stack().clone());
+        let event = skipped.map(|stack| BootstrapEvent::StartSkipped { stack });
+        self.voices.decided_each(event);
         Ok(Prepared::new(
             outcome,
             (!settled).then_some(Start::new(node)),
@@ -869,7 +940,19 @@ where
     ) -> Result<(), BootstrapError> {
         self.runner.clear_stale(name).await?;
         let starting = self.runner.start(name, key);
-        announced(&self.progress, Step::Start(name.clone()), starting).await
+        announced(&self.voices.progress, Step::Start(name.clone()), starting).await?;
+        self.voices.decided(BootstrapEvent::Started {
+            stack: name.clone(),
+        });
+        Ok(())
+    }
+
+    async fn running(
+        &self,
+        name: &StackName,
+        checking: impl Future<Output = Result<bool, BootstrapError>> + Send,
+    ) -> Result<bool, BootstrapError> {
+        announced(&self.voices.progress, Step::Running(name.clone()), checking).await
     }
 
     async fn settled(&self, outcome: &StackOutcome) -> Result<bool, BootstrapError> {
@@ -877,7 +960,7 @@ where
         let checking = self.runner.is_running(name);
         match outcome.is_noop().then_some(()) {
             None => Ok(false),
-            Some(()) => announced(&self.progress, Step::Running(name.clone()), checking).await,
+            Some(()) => self.running(name, checking).await,
         }
     }
 }
@@ -904,8 +987,8 @@ impl Start {
 }
 
 /// Start the prepared stacks that need it, in order, and stop at the first failure.
-async fn start_all<Files, Cipher, Keys, Runner, Reporter>(
-    bootstrap: &Bootstrap<Files, Cipher, Keys, Runner, Reporter>,
+async fn start_all<Files, Cipher, Keys, Runner, Reporter, Recorder>(
+    bootstrap: &Bootstrap<Files, Cipher, Keys, Runner, Reporter, Recorder>,
     prepared: Vec<Prepared>,
 ) -> Result<Outcomes, BootstrapError>
 where
@@ -914,6 +997,7 @@ where
     Keys: NodeKeys + Sync,
     Runner: StackRunner + Sync,
     Reporter: Progress + Sync,
+    Recorder: Events + Sync,
 {
     let mut outcomes = Outcomes::default();
     for item in prepared {
@@ -925,8 +1009,8 @@ where
 
 /// Prepare every stack at once. All of them run to completion, and the first error in stack
 /// order is the one returned.
-async fn prepare_all<Files, Cipher, Keys, Runner, Reporter>(
-    bootstrap: &Bootstrap<Files, Cipher, Keys, Runner, Reporter>,
+async fn prepare_all<Files, Cipher, Keys, Runner, Reporter, Recorder>(
+    bootstrap: &Bootstrap<Files, Cipher, Keys, Runner, Reporter, Recorder>,
     stacks: Stacks,
     key: &HostKey,
 ) -> Result<Vec<Prepared>, BootstrapError>
@@ -936,6 +1020,7 @@ where
     Keys: NodeKeys + Sync,
     Runner: StackRunner + Sync,
     Reporter: Progress + Sync,
+    Recorder: Events + Sync,
 {
     let stacks: Vec<RenderedStack> = stacks.into_iter().collect();
     let preparing = stacks.iter().map(|stack| bootstrap.prepare(stack, key));

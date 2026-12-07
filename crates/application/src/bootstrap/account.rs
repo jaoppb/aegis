@@ -8,6 +8,7 @@ use aegis_domain::HostPath;
 
 use super::{Bootstrap, BootstrapError, HostFiles, HostKey, HostSide, SecretEncryptor};
 use crate::bootstrap::StackRunner;
+use crate::events::Events;
 use crate::nodes::NodeKeys;
 use crate::owner::{GroupId, OwnerId};
 use crate::progress::Progress;
@@ -357,13 +358,15 @@ async fn settle<Files: HostAccount + Sync>(
         .ok_or(BootstrapError::NotOwned(remaining))
 }
 
-impl<Files, Cipher, Keys, Runner, Reporter> Bootstrap<Files, Cipher, Keys, Runner, Reporter>
+impl<Files, Cipher, Keys, Runner, Reporter, Recorder>
+    Bootstrap<Files, Cipher, Keys, Runner, Reporter, Recorder>
 where
     Files: HostFiles + HostAccount + Sync,
     Cipher: SecretEncryptor + Sync,
     Keys: NodeKeys + Sync,
     Runner: StackRunner + Sync,
     Reporter: Progress + Sync,
+    Recorder: Events + Sync,
 {
     pub(super) async fn settle_account(&self) -> Result<AgentAccount, BootstrapError> {
         settle(&self.host.files, self.host.policy).await
