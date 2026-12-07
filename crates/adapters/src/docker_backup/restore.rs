@@ -35,17 +35,6 @@ fn volume_name(source: &aegis_application::VolumeSource) -> String {
     format!("{}_{}", source.project(), source.volume())
 }
 
-/// The folder and the file name of a path.
-fn split(path: &HostPath) -> Result<(String, String), Reason> {
-    let path = Path::new(path.as_str());
-    let folder = path.parent().and_then(Path::to_str);
-    let file = path.file_name().and_then(std::ffi::OsStr::to_str);
-    match (folder, file) {
-        (Some(folder), Some(file)) => Ok((folder.to_owned(), file.to_owned())),
-        _ => Err(Reason::new(&"the file has no folder or no name")),
-    }
-}
-
 /// Where a spool file is: the folder to mount and the file in it.
 struct Spooled {
     folder: String,
@@ -54,8 +43,16 @@ struct Spooled {
 
 impl Spooled {
     fn of(path: &HostPath) -> Result<Self, Reason> {
-        let (folder, file) = split(path)?;
-        Ok(Self { folder, file })
+        let path = Path::new(path.as_str());
+        let folder = path.parent().and_then(Path::to_str);
+        let file = path.file_name().and_then(std::ffi::OsStr::to_str);
+        match (folder, file) {
+            (Some(folder), Some(file)) => Ok(Self {
+                folder: folder.to_owned(),
+                file: file.to_owned(),
+            }),
+            _ => Err(Reason::new(&"the file has no folder or no name")),
+        }
     }
 }
 
