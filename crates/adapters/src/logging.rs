@@ -6,7 +6,7 @@
 
 use std::future::Future;
 
-use aegis_application::{BootstrapEvent, Event, Events, LookEvent, ReconcileEvent};
+use aegis_application::{BootstrapEvent, Event, Events, LookEvent, ReconcileEvent, SyncEvent};
 use aegis_domain::HostName;
 use tracing::Instrument;
 use tracing_subscriber::EnvFilter;
@@ -154,6 +154,7 @@ impl Events for Tracing {
         match event {
             Event::Reconcile(each) => reconciled(each),
             Event::Look(each) => looked(each),
+            Event::Sync(each) => synced(each),
             Event::Bootstrap(each) => bootstrapped(each),
         }
     }
@@ -230,6 +231,20 @@ fn looked(event: &LookEvent) {
         }
         LookEvent::Unreachable => {
             tracing::warn!(target: EVENT_TARGET, "remote unreachable");
+        }
+    }
+}
+
+fn synced(event: &SyncEvent) {
+    match event {
+        SyncEvent::Skipped { host, kind } => {
+            tracing::debug!(target: EVENT_TARGET, %host, kind = ?kind, "agent call skipped");
+        }
+        SyncEvent::Recorded { host } => {
+            tracing::info!(target: EVENT_TARGET, %host, "report recorded");
+        }
+        SyncEvent::Failed { host } => {
+            tracing::warn!(target: EVENT_TARGET, %host, "agent call failed");
         }
     }
 }

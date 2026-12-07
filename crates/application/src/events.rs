@@ -6,7 +6,7 @@
 //! no payload, so no event can hold a secret, nor the arguments or output of `sops`, `tailscale`
 //! or `docker`. The `event-field` architecture rule fails the build when a field is anything else.
 
-use aegis_domain::{CommitSha, NodeLabel, RepoPath, StackName, TombstoneError};
+use aegis_domain::{CommitSha, HostName, NodeLabel, RepoPath, StackName, TombstoneError};
 
 use crate::bootstrap::{Joined, Written};
 
@@ -125,6 +125,37 @@ pub enum LookEvent {
     Unreachable,
 }
 
+/// Why an agent was not called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipKind {
+    /// The controller has no agent for the host.
+    NoAgent,
+    /// A call to the agent is already running.
+    Running,
+}
+
+/// A decision of the controller while it tells agents to converge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncEvent {
+    /// The agent of `host` was not called, for `kind`.
+    Skipped {
+        /// The host.
+        host: HostName,
+        /// Why.
+        kind: SkipKind,
+    },
+    /// The agent of `host` answered and its report was recorded.
+    Recorded {
+        /// The host.
+        host: HostName,
+    },
+    /// The call to the agent of `host` failed.
+    Failed {
+        /// The host.
+        host: HostName,
+    },
+}
+
 /// A decision of `aegis bootstrap`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BootstrapEvent {
@@ -156,6 +187,8 @@ pub enum Event {
     Reconcile(ReconcileEvent),
     /// From a look at the repository.
     Look(LookEvent),
+    /// From the controller telling agents to converge.
+    Sync(SyncEvent),
     /// From a bootstrap.
     Bootstrap(BootstrapEvent),
 }

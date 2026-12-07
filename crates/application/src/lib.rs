@@ -37,6 +37,7 @@ pub mod restore;
 pub mod secrets;
 pub mod sidecar;
 pub mod source;
+pub mod syncer;
 pub mod tailnet;
 pub mod updates;
 pub mod validate;
@@ -67,10 +68,11 @@ pub use enroll::{
     StateProbe, TailnetNames,
 };
 pub use events::{
-    BootstrapEvent, Count, Event, Events, LookEvent, PurgeKind, Quiet, ReconcileEvent, SweepSkip,
+    BootstrapEvent, Count, Event, Events, LookEvent, PurgeKind, Quiet, ReconcileEvent, SkipKind,
+    SweepSkip, SyncEvent,
 };
 pub use execute::{Execute, Executor};
-pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order};
+pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order, Unsyncable};
 pub use forge::{
     BranchName, Change, CommitMessage, Description, Forge, ForgeError, Merging, Proposal,
     Publisher, PullNode, PullNumber, PullRequest, PullUrl, Replacement, Replacements, Title,
@@ -109,6 +111,10 @@ pub use sidecar::{
     key_variable_of, sidecar_privileges, state_volume_of, tailscale_service_of,
 };
 pub use source::{DirEntry, EntryKind, EntryName, Reason, RepoSource, SourceError};
+pub use syncer::{
+    AgentCalls, Answer, Assignment, CallFailure, Claims, Confirmed, Reconciliation, Synced,
+    SyncedHosts, Syncer, Tasks,
+};
 pub use tailnet::{
     AuthKey, DeviceId, DeviceRef, EnrollError, Enrolled, Enrollment, KeyMinter, NodeRemover,
     StateVolume, TagError, TailnetError,

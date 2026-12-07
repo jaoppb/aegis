@@ -82,6 +82,20 @@ pub enum Notice {
     Unreachable(Reason),
 }
 
+/// Why there is no commit to sync the hosts to.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Unsyncable {
+    /// The remote could not be fetched.
+    #[error("{0}")]
+    Unreachable(Reason),
+    /// The newest commit cannot be read.
+    #[error("commit {0} cannot be read")]
+    Unloadable(CommitSha),
+    /// No commit has loaded yet.
+    #[error("no commit has loaded yet")]
+    Unloaded,
+}
+
 /// The hosts that still have to converge to a commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Order {
@@ -171,6 +185,24 @@ impl Fleet {
     #[must_use]
     pub fn is_confirmed(&self, host: &HostName) -> bool {
         self.confirmed.iter().any(|known| known == host)
+    }
+
+    /// The commit a sync should bring the hosts to: the goal, unless the remote cannot be fetched
+    /// or the newest commit cannot be read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unsyncable`] when the notice is not clear or no commit has loaded.
+    pub fn target(&self) -> Result<CommitSha, Unsyncable> {
+        match &self.notice {
+            Notice::Unreachable(reason) => Err(Unsyncable::Unreachable(reason.clone())),
+            Notice::Unloadable(found) => Err(Unsyncable::Unloadable(found.commit().clone())),
+            Notice::Clear => self
+                .goal
+                .as_ref()
+                .map(|goal| goal.commit().clone())
+                .ok_or(Unsyncable::Unloaded),
+        }
     }
 
     /// The commit every host should be at, once one has loaded.

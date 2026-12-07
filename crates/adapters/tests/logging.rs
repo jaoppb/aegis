@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex};
 
 use aegis_adapters::logging::{Defaults, Format, LoggingError, Tracing, settings};
 use aegis_application::{
-    BootstrapEvent, Count, Event, Events, Joined, LookEvent, PurgeKind, ReconcileEvent, SweepSkip,
-    Written,
+    BootstrapEvent, Count, Event, Events, Joined, LookEvent, PurgeKind, ReconcileEvent, SkipKind,
+    SweepSkip, SyncEvent, Written,
 };
-use aegis_domain::{CommitSha, NodeLabel, RepoPath, StackName, TombstoneError};
+use aegis_domain::{CommitSha, HostName, NodeLabel, RepoPath, StackName, TombstoneError};
 use tracing::field::{Field, Visit};
 use tracing::{Level, Subscriber};
 use tracing_subscriber::Layer;
@@ -195,6 +195,22 @@ fn a_look_is_info_when_it_loads_and_a_warning_when_it_cannot() {
         seen(&Event::Look(LookEvent::Unreachable)).level,
         Level::WARN
     );
+}
+
+#[test]
+fn a_sync_decision_names_its_host_and_is_loud_only_when_a_call_failed() {
+    let host = || HostName::new("alpha").unwrap();
+    let skipped = SyncEvent::Skipped {
+        host: host(),
+        kind: SkipKind::Running,
+    };
+    let recorded = SyncEvent::Recorded { host: host() };
+    let failed = SyncEvent::Failed { host: host() };
+    assert_eq!(seen(&Event::Sync(skipped)).level, Level::DEBUG);
+    assert_eq!(seen(&Event::Sync(recorded)).level, Level::INFO);
+    let found = seen(&Event::Sync(failed));
+    assert_eq!(found.level, Level::WARN);
+    assert!(found.fields.contains(&"host".to_owned()));
 }
 
 #[test]
