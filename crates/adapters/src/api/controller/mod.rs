@@ -5,6 +5,7 @@
 //! again and tells every agent again, and a reconcile is idempotent.
 
 mod binding;
+mod orchestration;
 mod restore;
 mod sync;
 mod updates;
@@ -18,25 +19,24 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use super::Routes;
+use super::wire::rejection_status;
+use super::{ApiClient, ClientError};
+use crate::http::BaseUrl;
 use aegis_api::version_1::{
     Agent, Confirmation, ControllerStatus, FLEET_PATH, HOST_STATUS_PATH, HostStatus, InvalidCommit,
-    MAX_REPLY_BYTES, ReconcileRequest, StatusReport, TargetStatus,
+    MAX_REPLY_BYTES, StatusReport, TargetStatus,
 };
 use aegis_application::{
-    Caller, Fleet, Forge, Goal, Invalid, MintLimits, Notice, Observation, Observe, Order,
-    Publisher, Registry, UpdateScan,
+    Answer, CallFailure, Caller, Confirmed, FailureKind, Fleet, Forge, Goal, Invalid, MintLimits,
+    Notice, Observe, Publisher, Registry, UpdateScan,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, RepoPath, Secret};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
-use tracing::Instrument;
-
-use super::Routes;
-use super::wire::rejection_status;
-use super::{ApiClient, ClientError};
-use crate::http::BaseUrl;
+use orchestration::{Orchestrator, Traced, orchestrator};
 use updates::Looked;
 pub use updates::Upkeep;
 use vigil::Vigil;
@@ -66,19 +66,11 @@ struct Book {
 
 impl Book {
     /// Keep what an agent reported, and count it as a confirmation when it is for the target.
-    fn record(&mut self, verified: Verified) {
-        self.fleet.acknowledge(&verified.host, &verified.commit);
-        self.failures.remove(&verified.host);
-        self.reports.insert(verified.host, verified.report);
-    }
-
-    /// The call to `host` is over: its `outcome` is recorded like a reconcile of the poll, or
-    /// there is none to record (the report was for one stack) and the host is only freed.
-    fn conclude(&mut self, host: &HostName, outcome: Option<Result<Verified, String>>) {
-        match outcome {
-            Some(answer) => self.settle(host, answer),
-            None => self.release(host),
-        }
+    fn record(&mut self, confirmed: &Confirmed<StatusReport>) {
+        self.fleet.acknowledge(confirmed.host(), confirmed.commit());
+        self.failures.remove(confirmed.host());
+        let host = confirmed.host().clone();
+        self.reports.insert(host, confirmed.report().clone());
     }
 
     /// The call to `host` is over, and a new one may start.
@@ -87,11 +79,11 @@ impl Book {
     }
 
     /// The reconcile call to `host` ended: either its report counts, or the reason is kept.
-    fn settle(&mut self, host: &HostName, outcome: Result<Verified, String>) {
+    fn settle(&mut self, host: &HostName, answer: Answer<StatusReport>) {
         self.release(host);
-        match outcome {
-            Ok(verified) => self.record(verified),
-            Err(reason) => drop(self.failures.insert(host.clone(), reason)),
+        match answer {
+            Ok(confirmed) => self.record(&confirmed),
+            Err(failure) => drop(self.failures.insert(host.clone(), failure.to_string())),
         }
     }
 }
@@ -100,8 +92,6 @@ impl Book {
 struct Shared {
     book: Mutex<Book>,
     agents: BTreeMap<HostName, ApiClient>,
-    /// Held while the repository is fetched, so a poll and a sync never fetch at the same time.
-    fetching: tokio::sync::Mutex<()>,
     /// What the controller remembers besides the book.
     memory: Memory,
 }
@@ -122,6 +112,21 @@ impl std::fmt::Debug for Shared {
 }
 
 impl Shared {
+    /// What a reconcile answer is worth: a report about the host that was asked, or why not.
+    fn judge(
+        &self,
+        host: &HostName,
+        answer: Result<StatusReport, ClientError>,
+    ) -> Answer<StatusReport> {
+        let report =
+            answer.map_err(|error| CallFailure::new(kind_of(&error), &describe(&error)))?;
+        let asked = report.host() == host.as_str();
+        let other = || CallFailure::new(FailureKind::WrongHost, &"the agent reported another host");
+        asked.then_some(()).ok_or_else(other)?;
+        self.verify(report)
+            .map_err(|status| CallFailure::new(FailureKind::Unverified, &status))
+    }
+
     fn book(&self) -> MutexGuard<'_, Book> {
         self.book.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -153,16 +158,12 @@ impl Shared {
     }
 
     /// A report about a known host and a well-formed commit.
-    fn verify(&self, report: StatusReport) -> Result<Verified, StatusCode> {
+    fn verify(&self, report: StatusReport) -> Result<Confirmed<StatusReport>, StatusCode> {
         let host = HostName::new(report.host()).map_err(|_| StatusCode::BAD_REQUEST)?;
         let commit = CommitSha::new(report.commit()).map_err(|_| StatusCode::BAD_REQUEST)?;
         let known = self.agents.contains_key(&host);
         known.then_some(()).ok_or(StatusCode::NOT_FOUND)?;
-        Ok(Verified {
-            host,
-            commit,
-            report,
-        })
+        Ok(Confirmed::new(host, commit, report))
     }
 
     /// The whole fleet, as an operator sees it.
@@ -223,13 +224,6 @@ fn confirmation_of(book: &Book, host: &HostName) -> Confirmation {
     })
 }
 
-/// A report that passed the checks, with the host and commit it names.
-struct Verified {
-    host: HostName,
-    commit: CommitSha,
-    report: StatusReport,
-}
-
 /// The host a request is for: the host in the path of the route, which must be the host the
 /// calling agent serves (`403` for a caller that serves none, or serves another host).
 struct OwnHost(HostName);
@@ -258,22 +252,20 @@ fn accept(shared: &Shared, host: &HostName, report: StatusReport) -> Result<(), 
     let agreed = report.host() == host.as_str();
     agreed.then_some(()).ok_or(StatusCode::BAD_REQUEST)?;
     let verified = shared.verify(report)?;
-    shared.book().record(verified);
+    shared.book().record(&verified);
     Ok(())
 }
 
-/// What a reconcile answer is worth: a report about the host that was asked, or why not.
-fn judge(
-    shared: &Shared,
-    host: &HostName,
-    answer: Result<StatusReport, ClientError>,
-) -> Result<Verified, String> {
-    let report = answer.map_err(|error| describe(&error))?;
-    let asked = report.host() == host.as_str();
-    asked
-        .then_some(())
-        .ok_or_else(|| "the agent reported another host".to_owned())?;
-    shared.verify(report).map_err(|status| status.to_string())
+/// What kind of failure a call came to, for the log.
+fn kind_of(error: &ClientError) -> FailureKind {
+    match error {
+        ClientError::Rejected(_) | ClientError::Refused(..) => FailureKind::Status,
+        ClientError::Transport(cause) if cause.is_timeout() => FailureKind::Timeout,
+        ClientError::Transport(cause) if cause.is_connect() => FailureKind::Unreachable,
+        ClientError::TooLarge => FailureKind::TooLarge,
+        ClientError::Undecodable => FailureKind::Undecodable,
+        ClientError::Transport(_) => FailureKind::Other,
+    }
 }
 
 /// Why a call failed, without the agent's URL: the status is readable by every agent.
@@ -315,72 +307,6 @@ fn own_target(goal: &Goal, host: &HostName) -> TargetStatus {
     TargetStatus::new(goal.commit().as_str(), own.map(rejection_status).collect())
 }
 
-/// What came of asking the agent of a host to reconcile.
-enum Asked {
-    /// The agent was not called, for this reason.
-    Skipped(&'static str),
-    /// The agent answered, or the call failed: what the answer is worth.
-    Answered(Result<Verified, String>),
-}
-
-/// Ask the agent of `host` to reconcile `request`, unless the host has no agent or a call to it is
-/// already running. The host stays claimed until the caller records the answer with
-/// [`Book::settle`] or frees it with [`Book::release`].
-async fn ask(shared: &Shared, host: &HostName, request: &ReconcileRequest) -> Asked {
-    let Some(client) = shared.agents.get(host) else {
-        return skipped(host, "the host has no agent");
-    };
-    if !shared.book().flying.insert(host.clone()) {
-        return skipped(host, "a reconcile is already running on this host");
-    }
-    let answer = client.reconcile(request).await;
-    let judged = judge(shared, host, answer);
-    log_answer(host, &judged);
-    Asked::Answered(judged)
-}
-
-/// The agent of `host` was not called, for a fixed `reason`.
-fn skipped(host: &HostName, reason: &'static str) -> Asked {
-    tracing::debug!(%host, reason, "agent call skipped");
-    Asked::Skipped(reason)
-}
-
-/// Log how a call to the agent of `host` ended. The reason is one of the fixed texts of
-/// [`describe`] or a status, never the agent's URL or its answer.
-fn log_answer(host: &HostName, judged: &Result<Verified, String>) {
-    match judged {
-        Ok(_) => tracing::info!(%host, "report recorded"),
-        Err(reason) => tracing::warn!(%host, reason = %reason, "agent call failed"),
-    }
-}
-
-/// One reconcile call of the poll, run in its own task, so a slow deploy on one host delays neither
-/// the others nor the next poll.
-async fn poll_call(shared: Arc<Shared>, host: HostName, request: ReconcileRequest) {
-    let span = tracing::info_span!("converge", %host, commit = request.commit());
-    if let Asked::Answered(outcome) = ask(&shared, &host, &request).instrument(span).await {
-        shared.book().settle(&host, outcome);
-    }
-}
-
-/// Start the call to `host` in a task of its own. The task does nothing when the host has no agent
-/// or a call to it is already running (see [`ask`]), so a call for an older commit that is still
-/// running holds the host back until it ends.
-fn launch(shared: &Arc<Shared>, host: &HostName, commit: &CommitSha) {
-    let request = ReconcileRequest::new(commit.as_str());
-    drop(tokio::spawn(poll_call(
-        Arc::clone(shared),
-        host.clone(),
-        request,
-    )));
-}
-
-/// Start telling every host of `order` to converge.
-fn converge(shared: &Arc<Shared>, order: &Order) {
-    let hosts = order.hosts().iter();
-    hosts.for_each(|host| launch(shared, host, order.commit()));
-}
-
 async fn receive(
     State(shared): State<Arc<Shared>>,
     OwnHost(host): OwnHost,
@@ -407,6 +333,7 @@ async fn snapshot(
 /// The controller: what it knows of the repository and the fleet, and the way it tells agents.
 pub struct Hub {
     shared: Arc<Shared>,
+    syncer: Arc<Orchestrator>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -443,16 +370,15 @@ impl Hub {
         let shared = Shared {
             book: Mutex::new(book),
             agents: clients.0,
-            fetching: tokio::sync::Mutex::new(()),
             memory: Memory {
                 vigil: Mutex::new(Vigil::new(limits)),
                 looked: Mutex::new(None),
                 wake: tokio::sync::Notify::new(),
             },
         };
-        Ok(Self {
-            shared: Arc::new(shared),
-        })
+        let shared = Arc::new(shared);
+        let syncer = Arc::new(orchestrator(&shared));
+        Ok(Self { shared, syncer })
     }
 
     /// How the routes of the sidecar enrolment and of the node deletion bind a request to the
@@ -515,7 +441,7 @@ impl Hub {
     where
         Obs: Observe + Send + Sync + 'static,
     {
-        sync::routes(Arc::clone(&self.shared), poller)
+        sync::routes(Arc::clone(&self.syncer), Arc::clone(&self.shared), poller)
     }
 
     /// The restore routes, which carry an operator's calls to the agent of the host: the archives
@@ -575,8 +501,7 @@ impl Hub {
     /// Look at the repository once and tell the hosts that have not confirmed the newest good
     /// commit to converge to it. A failed fetch or an unreadable commit changes nothing that runs.
     pub async fn tick<Obs: Observe + Sync>(&self, poller: &Obs) {
-        let order = look(&self.shared, poller).await;
-        tell(&self.shared, order);
+        self.syncer.poll(&Traced::new(poller)).await;
     }
 
     /// The routes that take webhooks, to be served on a listener of their own, outside the tailnet
@@ -615,32 +540,6 @@ fn client_for(address: &AgentAddress) -> Result<Ready, ClientError> {
         host: address.host.clone(),
         client,
     })
-}
-
-/// Tell the hosts of `order`, when there is one, to converge.
-fn tell(shared: &Arc<Shared>, order: Option<Order>) {
-    if let Some(due) = order {
-        converge(shared, &due);
-    }
-}
-
-/// Fetch and load the repository, never at the same time as another look, and say whom to tell
-/// about the goal it found.
-async fn look<Obs: Observe + Sync>(shared: &Arc<Shared>, poller: &Obs) -> Option<Order> {
-    let _fetching = shared.fetching.lock().await;
-    let observation = poller
-        .observe()
-        .instrument(tracing::info_span!("look"))
-        .await;
-    plan(shared, observation)
-}
-
-/// Take in what the repository looked like, and say whom to tell about the goal.
-fn plan(shared: &Arc<Shared>, observation: Observation) -> Option<Order> {
-    let mapped = shared.mapped();
-    let mut book = shared.book();
-    book.fleet.observe(observation);
-    book.fleet.order(&mapped)
 }
 
 async fn forever<Obs: Observe + Sync>(hub: &Hub, poller: &Obs, interval: Duration) -> Infallible {

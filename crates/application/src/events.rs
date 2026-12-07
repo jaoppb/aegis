@@ -6,7 +6,7 @@
 //! no payload, so no event can hold a secret, nor the arguments or output of `sops`, `tailscale`
 //! or `docker`. The `event-field` architecture rule fails the build when a field is anything else.
 
-use aegis_domain::{CommitSha, NodeLabel, RepoPath, StackName, TombstoneError};
+use aegis_domain::{CommitSha, HostName, NodeLabel, RepoPath, StackName, TombstoneError};
 
 use crate::bootstrap::{Joined, Written};
 
@@ -125,6 +125,60 @@ pub enum LookEvent {
     Unreachable,
 }
 
+/// Why an agent was not called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipKind {
+    /// The controller has no agent for the host.
+    NoAgent,
+    /// A call to the agent is already running.
+    Running,
+}
+
+/// Why a call to an agent gave no report that counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    /// The agent answered with an error status.
+    Status,
+    /// The agent did not answer in time.
+    Timeout,
+    /// The agent could not be reached.
+    Unreachable,
+    /// The agent's reply was larger than the controller takes.
+    TooLarge,
+    /// The agent's reply could not be read.
+    Undecodable,
+    /// The agent reported another host than the one asked.
+    WrongHost,
+    /// The report failed the controller's checks.
+    Unverified,
+    /// Any other failure of the call.
+    Other,
+}
+
+/// A decision of the controller while it tells agents to converge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncEvent {
+    /// The agent of `host` was not called, for `kind`.
+    Skipped {
+        /// The host.
+        host: HostName,
+        /// Why.
+        kind: SkipKind,
+    },
+    /// The agent of `host` answered and its report was recorded.
+    Recorded {
+        /// The host.
+        host: HostName,
+    },
+    /// The call to the agent of `host` failed, for `kind`.
+    Failed {
+        /// The host.
+        host: HostName,
+        /// Why.
+        kind: FailureKind,
+    },
+}
+
 /// A decision of `aegis bootstrap`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BootstrapEvent {
@@ -156,6 +210,8 @@ pub enum Event {
     Reconcile(ReconcileEvent),
     /// From a look at the repository.
     Look(LookEvent),
+    /// From the controller telling agents to converge.
+    Sync(SyncEvent),
     /// From a bootstrap.
     Bootstrap(BootstrapEvent),
 }

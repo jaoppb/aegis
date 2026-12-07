@@ -4,22 +4,23 @@
 use std::sync::Arc;
 
 use aegis_api::version_1::{
-    HOST_SYNCS_PATH, HostSync, ReconcileRequest, SYNCS_PATH, SyncRequest, SyncResponse,
+    HOST_SYNCS_PATH, HostSync, SYNCS_PATH, StatusReport, SyncRequest, SyncResponse,
 };
-use aegis_application::{Notice, Observe};
-use aegis_domain::{CommitSha, HostName, StackName};
+use aegis_application::{Assignment, Observe, Setback, SkipKind, Synced, Unsyncable};
+use aegis_domain::{HostName, HostNames, StackName};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
-use tokio::task::JoinHandle;
 use tracing::Instrument;
 
-use super::{Asked, Shared, Verified, ask, look};
+use super::Shared;
+use super::orchestration::{Orchestrator, Traced};
 use crate::api::refusal::Refusal;
 
 /// What a sync handler works with: the controller's state and the poller that fetches.
 struct Syncing<Obs> {
+    syncer: Arc<Orchestrator>,
     shared: Arc<Shared>,
     poller: Arc<Obs>,
 }
@@ -27,6 +28,7 @@ struct Syncing<Obs> {
 impl<Obs> Clone for Syncing<Obs> {
     fn clone(&self) -> Self {
         Self {
+            syncer: Arc::clone(&self.syncer),
             shared: Arc::clone(&self.shared),
             poller: Arc::clone(&self.poller),
         }
@@ -34,14 +36,22 @@ impl<Obs> Clone for Syncing<Obs> {
 }
 
 /// The routes of the sync resource, to be served behind the operator check.
-pub(super) fn routes<Obs>(shared: Arc<Shared>, poller: Arc<Obs>) -> Router
+pub(super) fn routes<Obs>(
+    syncer: Arc<Orchestrator>,
+    shared: Arc<Shared>,
+    poller: Arc<Obs>,
+) -> Router
 where
     Obs: Observe + Send + Sync + 'static,
 {
     Router::new()
         .route(SYNCS_PATH, post(sync_all::<Obs>))
         .route(HOST_SYNCS_PATH, post(sync_host::<Obs>))
-        .with_state(Syncing { shared, poller })
+        .with_state(Syncing {
+            syncer,
+            shared,
+            poller,
+        })
 }
 
 /// The stack a request limits the sync to, when it names one.
@@ -52,101 +62,54 @@ fn stack_of(request: &SyncRequest) -> Result<Option<StackName>, Refusal> {
         .map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error))
 }
 
-/// Look at the repository now and give the commit the agents should converge to. A remote that
-/// cannot be fetched, or a commit that cannot be read, is no commit to sync to.
-async fn refresh<Obs>(syncing: &Syncing<Obs>) -> Result<CommitSha, Refusal>
-where
-    Obs: Observe + Send + Sync + 'static,
-{
-    look(&syncing.shared, &syncing.poller).await;
-    let book = syncing.shared.book();
-    match book.fleet.notice() {
-        Notice::Unreachable(reason) => Err(Refusal::new(StatusCode::BAD_GATEWAY, reason)),
-        Notice::Unloadable(found) => Err(Refusal::new(
-            StatusCode::CONFLICT,
-            &format!("commit {} cannot be read", found.commit()),
-        )),
-        Notice::Clear => book
-            .fleet
-            .goal()
-            .map(|goal| goal.commit().clone())
-            .ok_or_else(|| Refusal::new(StatusCode::CONFLICT, &"no commit has loaded yet")),
-    }
-}
-
-/// Ask the agent of `host` to converge, and say how it went. A whole-host sync is recorded like a
-/// reconcile of the poll; a sync of one stack only frees the host, because its report does not
-/// stand for the host.
-async fn converge(shared: Arc<Shared>, host: HostName, request: ReconcileRequest) -> HostSync {
-    let span = tracing::info_span!("converge", %host, commit = request.commit());
-    match ask(&shared, &host, &request).instrument(span).await {
-        Asked::Skipped(reason) => HostSync::failed(host.as_str(), reason),
-        Asked::Answered(outcome) => {
-            let sync = summary(&host, &outcome);
-            let recorded = request.stack().is_none().then_some(outcome);
-            shared.book().conclude(&host, recorded);
-            sync
-        }
-    }
-}
-
-fn summary(host: &HostName, outcome: &Result<Verified, String>) -> HostSync {
-    match outcome {
-        Ok(verified) => HostSync::done(host.as_str(), verified.report.clone()),
-        Err(reason) => HostSync::failed(host.as_str(), reason.clone()),
-    }
-}
-
-/// A host's sync that was started and has not answered yet.
-struct Pending {
-    host: HostName,
-    task: JoinHandle<HostSync>,
-}
-
-/// Sync `hosts` at the same time and collect the answers in the order of `hosts`.
-async fn converge_all(
-    shared: &Arc<Shared>,
-    hosts: Vec<HostName>,
-    request: &ReconcileRequest,
-) -> SyncResponse {
-    let start = |host: HostName| {
-        let call = converge(Arc::clone(shared), host.clone(), request.clone());
-        Pending {
-            host,
-            task: tokio::spawn(call.instrument(tracing::Span::current())),
-        }
+/// Why there is no commit to sync to: a remote that cannot be fetched is a bad gateway, anything
+/// else a conflict with the state of the repository.
+fn refusal_of(error: &Unsyncable) -> Refusal {
+    let status = match error {
+        Unsyncable::Unreachable(_) => StatusCode::BAD_GATEWAY,
+        Unsyncable::Unloadable(_) | Unsyncable::Unloaded => StatusCode::CONFLICT,
     };
-    let pending: Vec<Pending> = hosts.into_iter().map(start).collect();
-    let mut done = Vec::new();
-    for each in pending {
-        let name = each.host;
-        let failed = || HostSync::failed(name.as_str(), "the sync task failed");
-        done.push(each.task.await.unwrap_or_else(|_| failed()));
+    Refusal::new(status, error)
+}
+
+/// What an operator reads of a host whose sync has no report.
+fn words(setback: &Setback) -> String {
+    match setback {
+        Setback::Skipped(SkipKind::NoAgent) => "the host has no agent".to_owned(),
+        Setback::Skipped(SkipKind::Running) => {
+            "a reconcile is already running on this host".to_owned()
+        }
+        Setback::Failed(failure) => failure.to_string(),
+        Setback::Lost => "the sync task failed".to_owned(),
     }
-    SyncResponse::new(done)
+}
+
+fn summary(synced: &Synced<StatusReport>) -> HostSync {
+    let host = synced.host().as_str();
+    match synced.result() {
+        Ok(report) => HostSync::done(host, report.clone()),
+        Err(setback) => HostSync::failed(host, words(setback)),
+    }
 }
 
 async fn run<Obs>(
     syncing: &Syncing<Obs>,
-    hosts: Vec<HostName>,
+    hosts: HostNames,
     request: &SyncRequest,
 ) -> Result<Json<SyncResponse>, Refusal>
 where
     Obs: Observe + Send + Sync + 'static,
 {
-    let stack = stack_of(request)?;
-    let syncing_span = tracing::info_span!("sync");
-    async {
-        let commit = refresh(syncing).await?;
-        let reconcile = ReconcileRequest::new(commit.as_str());
-        let reconcile = match &stack {
-            Some(name) => reconcile.only(name.as_str()),
-            None => reconcile,
-        };
-        Ok(Json(converge_all(&syncing.shared, hosts, &reconcile).await))
-    }
-    .instrument(syncing_span)
-    .await
+    let assignment = Assignment::new(hosts).only(stack_of(request)?);
+    let synced = syncing
+        .syncer
+        .sync(&Traced::new(&syncing.poller), &assignment)
+        .instrument(tracing::info_span!("sync"))
+        .await
+        .map_err(|error| refusal_of(&error))?;
+    Ok(Json(SyncResponse::new(
+        synced.iter().map(summary).collect(),
+    )))
 }
 
 async fn sync_all<Obs>(
@@ -156,7 +119,7 @@ async fn sync_all<Obs>(
 where
     Obs: Observe + Send + Sync + 'static,
 {
-    let hosts = syncing.shared.agents.keys().cloned().collect();
+    let hosts = syncing.shared.mapped();
     run(&syncing, hosts, &request).await
 }
 
@@ -178,5 +141,5 @@ where
         )
     });
     found?;
-    run(&syncing, vec![host], &request).await
+    run(&syncing, HostNames::from_iter([host]), &request).await
 }
