@@ -230,11 +230,9 @@ fn a_newer_tag_and_a_moved_digest_become_one_pull_request_for_the_stack() {
         let change = &changes[0];
         assert_eq!(change.branch().as_str(), "aegis/bump/alpha/web");
         assert_eq!(change.base().as_str(), "abcdef0");
-        assert_eq!(
-            change.replacement().path().as_str(),
-            "hosts/alpha/web/compose.yaml"
-        );
-        let text = change.replacement().content().as_str();
+        let file = change.replacements().iter().next().unwrap();
+        assert_eq!(file.path().as_str(), "hosts/alpha/web/compose.yaml");
+        let text = file.content().as_str();
         assert!(text.contains("image: postgres:16.4\n"));
         assert!(text.contains("image: redis:7@sha256:bb\n"));
         let opened = pulls.opened.lock().unwrap().clone();

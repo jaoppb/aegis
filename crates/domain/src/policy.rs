@@ -252,6 +252,7 @@ struct Upkeep {
     update: UpdatePolicy,
     backup: Option<BackupPolicy>,
     images: ImagePins,
+    pinned: ImagePins,
 }
 
 impl StackPolicy {
@@ -290,16 +291,36 @@ impl StackPolicy {
     #[must_use]
     pub fn with_images(self, images: ImagePins) -> Self {
         let upkeep = Upkeep {
+            pinned: images.clone(),
             images,
             ..self.upkeep
         };
         Self { upkeep, ..self }
     }
 
-    /// The sidecar images the stack pins.
+    /// The same policy whose sidecar images take `fleet`'s for every image the stack leaves
+    /// unpinned. The pins the stack's own `aegis.toml` holds stay as they are
+    /// ([`StackPolicy::pinned`]).
+    #[must_use]
+    pub fn with_fleet_images(self, fleet: &ImagePins) -> Self {
+        let upkeep = Upkeep {
+            images: self.upkeep.images.or(fleet),
+            ..self.upkeep
+        };
+        Self { upkeep, ..self }
+    }
+
+    /// The sidecar images the stack runs: its own pins, else the fleet's.
     #[must_use]
     pub const fn images(&self) -> &ImagePins {
         &self.upkeep.images
+    }
+
+    /// The sidecar images the stack's own `aegis.toml` pins, with the rule that keeps them
+    /// current.
+    #[must_use]
+    pub const fn pinned(&self) -> &ImagePins {
+        &self.upkeep.pinned
     }
 
     /// The scheduled backups of the stack's named volumes, when it declares any.

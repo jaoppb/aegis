@@ -34,7 +34,7 @@ pub use image::{
     Digest, Image, ImageAddress, RegistryHost, Repository, TagName, TagNames, Unchecked, retarget,
 };
 pub use peer::{AegisRole, Login, Logins, PeerIdentity};
-pub use pins::{ImagePins, pinned_image};
+pub use pins::{ImagePins, Sidecar, pinned_image};
 pub use policy::{
     PathHandling, Route, Routes, ServiceNames, StackPolicy, StackState, TailnetNode, TailnetNodes,
     TailnetTags,

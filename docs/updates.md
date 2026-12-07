@@ -40,7 +40,7 @@ The newest such tag is the finding.
 
 ## What the controller finds
 
-For each service of each stack of each host (the controller does not look at Aegis's own `aegis/` stacks or at the sidecar images it injects, which an operator pins and bumps by hand, see [exposure.md](exposure.md#the-sidecar-images)), the finding is one of:
+For each service of each stack of each host (the controller does not look at Aegis's own `aegis/` stacks; the sidecar images it injects have their own policy, see [Sidecar images](#sidecar-images)), the finding is one of:
 
 | Kind | Meaning |
 |------|---------|
@@ -73,3 +73,33 @@ The controller never changes a running image in place. When a service has a `new
 - **Result.** `GET /v1/updates` and `aegis updates` list, per stack, the pull request that was opened (`proposed`, `merging` or `merged`, with its address) or why the bump did not reach git (`commit_failed`). A failure in one stack never stops the others.
 
 A leaked write token can deploy anything the repository describes: give it access to this one repository only, with permission to write contents and pull requests, never the read key, and protect the followed branch so that nothing but a reviewed or checked pull request reaches it.
+
+## Sidecar images
+
+The images an operator pins for the sidecars Aegis adds (`tailscale` and `caddy`, see [exposure.md](exposure.md#the-sidecar-images)) are kept current by their own rule, `[images.updates]`, under the `[images]` table of the file that pins them: the fleet file `aegis/aegis.toml` or a stack's `aegis.toml`.
+
+```toml
+[images]
+tailscale = "tailscale/tailscale:v1.104.7"
+caddy = "caddy:2.11.9"
+
+[images.updates]
+policy = "minor"    # "manual" (the default), "patch", "minor" or "major"
+commit = "pr"       # "pr" (the default) or "merge"
+```
+
+`[images.updates]` takes the keys of `[updates]` (`policy`, `range`, `tag_pattern`, `commit`, with the same meaning, [The policy](#the-policy)) and one rule covers both images of its file; there is no per-image rule. A rule governs only the pins of its own file:
+
+- a rule in the fleet file bumps the fleet's pins, and a rule in a stack bumps that stack's pins;
+- a stack's pin is never bumped by the fleet's rule, and a stack with a pin and no rule stays manual;
+- a rule in a file with no pin does nothing, and the image Aegis ships with is never bumped: it is the default for a host with nothing configured, and a release of Aegis changes it.
+
+Without `[images.updates]` (or with `policy = "manual"`) nothing is checked and no registry is asked. Detection is the one of [What the controller finds](#what-the-controller-finds): a `newer_tag` or `digest_changed` finding of a pin is written, and `unpinned`, `skipped` and `failed` ones never are. It runs in the same look as the stacks' (every `AEGIS_UPDATE_CHECK_SECS`) and needs the write remote and the token of [Committing a bump](#committing-a-bump); without them it does not run.
+
+Each file that has an update gets its own pull request, never mixed into the pull request of a stack's services: `aegis/bump/images/fleet` for the fleet file and `aegis/bump/images/<host>/<stack>` for a stack's `aegis.toml`, force-updated while it is open like the others. Only the value of the pin changes; comments, quotes and every other byte stay. A pin that is not a plain quoted string in the `[images]` table is left as it is and the pull request says so. `commit = "merge"` asks for auto-merge as for services.
+
+### The agent's own sidecar
+
+The rendered `aegis/agent` and `aegis/controller` stacks hold the image of their `tailscale` sidecar as a literal ([bootstrap.md](bootstrap.md#sidecar-images)), so a pin in the fleet file alone would never reach them. The pull request of a fleet `tailscale` bump therefore also rewrites the `image:` of the `tailscale` service in `aegis/agent/compose.yaml` and `aegis/controller/compose.yaml` to the new image, whatever it held, and leaves the rest of those files as they are. After the merge, the sync deploys them as any other change, and the deploy of the agent's own stack goes through the self-upgrade handoff ([agent.md](agent.md)): the agent never recreates its own sidecar in the middle of a reconcile, and the helper puts the previous images back when the new containers are not healthy. A `caddy` bump touches no Aegis stack, because they run no Caddy.
+
+`GET /v1/updates` and `aegis updates` do not list sidecar findings or their pull requests yet: the pull request is the report.

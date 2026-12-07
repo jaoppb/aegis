@@ -1,14 +1,45 @@
 //! The images an operator pins for the sidecars Aegis adds, by tag.
 
 use crate::image::Image;
+use crate::updates::{Selection, UpdateRule};
 use crate::value::{ImageRef, ValueError};
 
-/// The sidecar images an `aegis.toml` pins: the tailscale sidecar and the reverse proxy. An image
-/// that is not pinned is the one Aegis ships with.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// A sidecar Aegis adds to a stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sidecar {
+    /// The tailscale node of the stack.
+    Tailscale,
+    /// The reverse proxy in front of the stack's routes.
+    Caddy,
+}
+
+impl Sidecar {
+    /// The key of `[images]` that pins this sidecar's image.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Tailscale => "tailscale",
+            Self::Caddy => "caddy",
+        }
+    }
+}
+
+/// The sidecar images an `aegis.toml` pins: the tailscale sidecar and the reverse proxy.
+///
+/// An image that is not pinned is the one Aegis ships with. The pins carry the rule that keeps
+/// them current: the `[images.updates]` of the file that holds them, manual unless it says
+/// otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImagePins {
     tailscale: Option<ImageRef>,
     caddy: Option<ImageRef>,
+    updates: UpdateRule,
+}
+
+impl Default for ImagePins {
+    fn default() -> Self {
+        Self::none()
+    }
 }
 
 impl ImagePins {
@@ -18,13 +49,30 @@ impl ImagePins {
         Self {
             tailscale: None,
             caddy: None,
+            updates: UpdateRule::new(Selection::Manual),
         }
     }
 
     /// Pins that pin `tailscale` and `caddy`, each when it is given.
     #[must_use]
     pub const fn pinning(tailscale: Option<ImageRef>, caddy: Option<ImageRef>) -> Self {
-        Self { tailscale, caddy }
+        Self {
+            tailscale,
+            caddy,
+            updates: UpdateRule::new(Selection::Manual),
+        }
+    }
+
+    /// The same pins, kept current under `updates`.
+    #[must_use]
+    pub fn with_updates(self, updates: UpdateRule) -> Self {
+        Self { updates, ..self }
+    }
+
+    /// The rule that keeps these pins current.
+    #[must_use]
+    pub const fn updates(&self) -> &UpdateRule {
+        &self.updates
     }
 
     /// The same pins that also pin the tailscale sidecar to `image`.
@@ -42,6 +90,15 @@ impl ImagePins {
         Self {
             caddy: Some(image),
             ..self
+        }
+    }
+
+    /// The pinned image of `sidecar`, if any.
+    #[must_use]
+    pub const fn of(&self, sidecar: Sidecar) -> Option<&ImageRef> {
+        match sidecar {
+            Sidecar::Tailscale => self.tailscale(),
+            Sidecar::Caddy => self.caddy(),
         }
     }
 
@@ -63,7 +120,8 @@ impl ImagePins {
         self.tailscale.is_none() && self.caddy.is_none()
     }
 
-    /// These pins, with `fallback` supplying every image these leave unpinned.
+    /// These pins, with `fallback` supplying every image these leave unpinned. The rule stays
+    /// these pins' own.
     #[must_use]
     pub fn or(&self, fallback: &Self) -> Self {
         Self {
@@ -72,6 +130,7 @@ impl ImagePins {
                 .clone()
                 .or_else(|| fallback.tailscale.clone()),
             caddy: self.caddy.clone().or_else(|| fallback.caddy.clone()),
+            updates: self.updates.clone(),
         }
     }
 }

@@ -107,12 +107,32 @@ impl Replacement {
     }
 }
 
+/// The files one commit rewrites, in the order they were added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replacements(Vec<Replacement>);
+
+impl Replacements {
+    /// The files, in order.
+    pub fn iter(&self) -> std::slice::Iter<'_, Replacement> {
+        self.0.iter()
+    }
+}
+
+impl<'files> IntoIterator for &'files Replacements {
+    type Item = &'files Replacement;
+    type IntoIter = std::slice::Iter<'files, Replacement>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 /// One commit on a branch of its own, made on top of a commit of the repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     base: CommitSha,
     branch: BranchName,
-    replacement: Replacement,
+    replacements: Replacements,
     message: CommitMessage,
 }
 
@@ -123,9 +143,16 @@ impl Change {
         Self {
             base,
             branch,
-            replacement,
+            replacements: Replacements(vec![replacement]),
             message: CommitMessage::new(""),
         }
+    }
+
+    /// The same change that also rewrites the file of `replacement`.
+    #[must_use]
+    pub fn with_replacement(mut self, replacement: Replacement) -> Self {
+        self.replacements.0.push(replacement);
+        self
     }
 
     /// The same change with the commit `message`.
@@ -146,10 +173,10 @@ impl Change {
         &self.branch
     }
 
-    /// The file and its new text.
+    /// The files and their new text.
     #[must_use]
-    pub const fn replacement(&self) -> &Replacement {
-        &self.replacement
+    pub const fn replacements(&self) -> &Replacements {
+        &self.replacements
     }
 
     /// The commit message.

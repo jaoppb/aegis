@@ -194,6 +194,10 @@ impl<Reg> UpdateScan<Reg> {
     pub const fn new(registry: Reg) -> Self {
         Self { registry }
     }
+
+    pub(crate) const fn registry(&self) -> &Reg {
+        &self.registry
+    }
 }
 
 impl<Reg: Registry + Sync> UpdateScan<Reg> {
@@ -267,11 +271,21 @@ async fn verdict_of<Reg: Registry + Sync>(registry: &Reg, target: &Target<'_>) -
     let Some(reference) = target.source.image() else {
         return Verdict::Manual;
     };
-    if target.rule.is_manual() {
+    image_verdict(registry, target.rule, reference).await
+}
+
+/// What the registry says about `reference` under `rule`: nothing is asked when the rule is
+/// manual.
+pub(crate) async fn image_verdict<Reg: Registry + Sync>(
+    registry: &Reg,
+    rule: &UpdateRule,
+    reference: &ImageRef,
+) -> Verdict {
+    if rule.is_manual() {
         return Verdict::Manual;
     }
     match Image::parse(reference) {
-        Ok(image) => check(registry, target.rule, &image).await,
+        Ok(image) => check(registry, rule, &image).await,
         Err(reason) => Verdict::Skipped(reason),
     }
 }

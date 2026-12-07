@@ -195,3 +195,32 @@ fn the_bump_branch_loads_as_a_normal_commit_with_the_new_image() {
         assert_eq!(service.source().image().unwrap().as_str(), "postgres:17");
     });
 }
+
+#[test]
+fn a_change_of_several_files_is_one_commit_that_holds_all_of_them() {
+    block_on(async {
+        let fixture = Fixture::new("several").await;
+        let branch = "aegis/bump/images/fleet";
+        let toml = Replacement::new(
+            RepoPath::new("aegis/aegis.toml").unwrap(),
+            ComposeSource::new("[images]\ncaddy = \"caddy:2.12.0\"\n"),
+        );
+        let change = fixture.change("postgres:17", branch).with_replacement(toml);
+        fixture.publisher().publish(&change).await.unwrap();
+        let head = fixture.head_of(branch).await;
+        let compose = git(
+            &fixture.origin,
+            &["show", &format!("{head}:hosts/alpha/web/compose.yaml")],
+        )
+        .await;
+        let fleet = git(
+            &fixture.origin,
+            &["show", &format!("{head}:aegis/aegis.toml")],
+        )
+        .await;
+        assert!(compose.contains("postgres:17"));
+        assert!(fleet.contains("caddy:2.12.0"));
+        let parent = git(&fixture.origin, &["rev-parse", &format!("{head}^")]).await;
+        assert_eq!(parent, fixture.base);
+    });
+}

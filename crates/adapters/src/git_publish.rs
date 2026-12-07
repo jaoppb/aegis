@@ -1,9 +1,9 @@
 //! The `git` CLI adapter of the [`Publisher`] port: it commits a change in a scratch clone and
 //! pushes it to a branch of the write remote.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use aegis_application::{Change, Execute, GitError, Publisher, Reason};
+use aegis_application::{Change, Execute, GitError, Publisher, Reason, Replacement};
 
 use crate::git::{GitCheckout, Remote};
 use crate::tokio_runtime::TokioRunner;
@@ -59,6 +59,30 @@ fn failed(error: &std::io::Error) -> GitError {
     GitError::new(Reason::new(&error.kind()))
 }
 
+/// Write the file of `replacement` into the clone at `directory`, creating its directories.
+async fn write_file(directory: &Path, replacement: &Replacement) -> Result<(), GitError> {
+    let file = directory.join(replacement.path().as_str());
+    let parent = file.parent().unwrap_or(directory);
+    let made = tokio::fs::create_dir_all(parent).await;
+    made.map_err(|error| failed(&error))?;
+    let written = tokio::fs::write(&file, replacement.content().as_str()).await;
+    written.map_err(|error| failed(&error))
+}
+
+/// Write every file of `change` into the scratch clone and stage it.
+async fn write_all<Run: Execute>(
+    publisher: &GitPublisher<Run>,
+    change: &Change,
+) -> Result<(), GitError> {
+    let git = &publisher.checkout;
+    for replacement in change.replacements() {
+        write_file(git.directory(), replacement).await?;
+        let add = ["add", "--", replacement.path().as_str()];
+        git.step(&add).await?;
+    }
+    Ok(())
+}
+
 impl<Run: Execute> GitPublisher<Run> {
     /// Bring the scratch clone to the base of the change with every remote branch fetched.
     async fn base(&self, change: &Change) -> Result<(), GitError> {
@@ -73,12 +97,7 @@ impl<Run: Execute> GitPublisher<Run> {
 
     async fn commit(&self, change: &Change) -> Result<(), GitError> {
         let git = &self.checkout;
-        let replacement = change.replacement();
-        let file = git.directory().join(replacement.path().as_str());
-        let written = tokio::fs::write(&file, replacement.content().as_str()).await;
-        written.map_err(|error| failed(&error))?;
-        git.step(&["add", "--", replacement.path().as_str()])
-            .await?;
+        write_all(self, change).await?;
         let message = change.message().as_str();
         let commit = ["commit", "--quiet", "--no-gpg-sign", "-m", message];
         let arguments: Vec<&str> = IDENTITY.iter().chain(commit.iter()).copied().collect();
