@@ -10,6 +10,7 @@ pub mod clock;
 pub mod deploy;
 pub mod edit;
 pub mod enroll;
+pub mod events;
 pub mod execute;
 pub mod fleet;
 pub mod forge;
@@ -65,6 +66,9 @@ pub use enroll::{
     Enroller, EnrollmentRequest, Grant, SidecarEnroller, SidecarIdentity, StateLocation,
     StateProbe, TailnetNames,
 };
+pub use events::{
+    BootstrapEvent, Count, Event, Events, LookEvent, PurgeKind, Quiet, ReconcileEvent, SweepSkip,
+};
 pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order};
 pub use forge::{
@@ -85,7 +89,7 @@ pub use parse::{ParseError, StackParser};
 pub use pin_edit::{PinEdit, PinEditError};
 pub use pin_updates::{PinFinding, PinFindings, PinHome, StackSite};
 pub use placement::{Misplaced, check_enrollment, knows_stack, node_count, purges_node};
-pub use poll::Poller;
+pub use poll::{Observe, Poller};
 pub use process::{Exit, Printed, Process, ProcessOutput, ProcessRequest, Program, Surroundings};
 pub use progress::{Progress, Silent, Step};
 pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};

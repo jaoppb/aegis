@@ -1,0 +1,7 @@
+//! An event that carries a failure detail.
+
+use aegis_domain::Detail;
+
+/// What a look found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failed(Detail);

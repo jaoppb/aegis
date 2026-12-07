@@ -13,6 +13,7 @@ use aegis_domain::{
 use crate::deploy::{
     BuiltServices, Checkout, ComposeRunner, DeployRequest, Extras, GitError, Target,
 };
+use crate::events::{Count, Event, Events, PurgeKind, Quiet, ReconcileEvent, SweepSkip};
 use crate::loader::load_desired_state;
 use crate::outcome::Outcome;
 use crate::parse::StackParser;
@@ -71,20 +72,36 @@ impl Repository {
 
 /// The ports a reconcile works through.
 #[derive(Debug)]
-pub struct ReconcilePorts<Git, Docker> {
+pub struct ReconcilePorts<Git, Docker, Recorder = Quiet> {
     git: Git,
     compose: Docker,
     repository: Repository,
+    events: Recorder,
 }
 
 impl<Git, Docker> ReconcilePorts<Git, Docker> {
-    /// The ports: `git` moves the checkout, `compose` runs stacks, `repository` reads them.
+    /// The ports: `git` moves the checkout, `compose` runs stacks, `repository` reads them. The
+    /// decisions of the reconcile go unreported until [`ReconcilePorts::with_events`].
     #[must_use]
     pub const fn new(git: Git, compose: Docker, repository: Repository) -> Self {
         Self {
             git,
             compose,
             repository,
+            events: Quiet,
+        }
+    }
+}
+
+impl<Git, Docker, Recorder> ReconcilePorts<Git, Docker, Recorder> {
+    /// The same ports that report each decision of the reconcile to `events`.
+    #[must_use]
+    pub fn with_events<Next: Events>(self, events: Next) -> ReconcilePorts<Git, Docker, Next> {
+        ReconcilePorts {
+            git: self.git,
+            compose: self.compose,
+            repository: self.repository,
+            events,
         }
     }
 }
@@ -116,18 +133,18 @@ pub trait Reconcile {
 
 /// Reconciles the stacks of one host.
 #[derive(Debug)]
-pub struct Reconciler<Git, Docker, Removing = Retain> {
+pub struct Reconciler<Git, Docker, Removing = Retain, Recorder = Quiet> {
     host: HostName,
-    ports: ReconcilePorts<Git, Docker>,
+    ports: ReconcilePorts<Git, Docker, Recorder>,
     reserved: ReservedStacks,
     removal: Removing,
 }
 
-impl<Git, Docker> Reconciler<Git, Docker, Retain> {
+impl<Git, Docker, Recorder> Reconciler<Git, Docker, Retain, Recorder> {
     /// A reconciler for `host` working through `ports`. It keeps removed stacks running as they
     /// are and refuses tombstones until [`Reconciler::with_removal`] gives it removal.
     #[must_use]
-    pub const fn new(host: HostName, ports: ReconcilePorts<Git, Docker>) -> Self {
+    pub const fn new(host: HostName, ports: ReconcilePorts<Git, Docker, Recorder>) -> Self {
         Self {
             host,
             ports,
@@ -137,11 +154,14 @@ impl<Git, Docker> Reconciler<Git, Docker, Retain> {
     }
 }
 
-impl<Git, Docker, Removing> Reconciler<Git, Docker, Removing> {
+impl<Git, Docker, Removing, Recorder> Reconciler<Git, Docker, Removing, Recorder> {
     /// The same reconciler that takes removed stacks down and carries out tombstones with
     /// `removal`.
     #[must_use]
-    pub fn with_removal<Next: Removal>(self, removal: Next) -> Reconciler<Git, Docker, Next> {
+    pub fn with_removal<Next: Removal>(
+        self,
+        removal: Next,
+    ) -> Reconciler<Git, Docker, Next, Recorder> {
         Reconciler {
             host: self.host,
             ports: self.ports,
@@ -166,11 +186,12 @@ impl<Git, Docker, Removing> Reconciler<Git, Docker, Removing> {
     }
 }
 
-impl<Git, Docker, Removing> Reconcile for Reconciler<Git, Docker, Removing>
+impl<Git, Docker, Removing, Recorder> Reconcile for Reconciler<Git, Docker, Removing, Recorder>
 where
     Git: Checkout + Sync,
     Docker: ComposeRunner + Sync,
     Removing: Removal + Sync,
+    Recorder: Events + Sync,
 {
     async fn reconcile(&self, commit: CommitSha) -> Result<Report, ReconcileError> {
         self.converge(commit, None).await
@@ -185,11 +206,12 @@ where
     }
 }
 
-impl<Git, Docker, Removing> Reconciler<Git, Docker, Removing>
+impl<Git, Docker, Removing, Recorder> Reconciler<Git, Docker, Removing, Recorder>
 where
     Git: Checkout + Sync,
     Docker: ComposeRunner + Sync,
     Removing: Removal + Sync,
+    Recorder: Events + Sync,
 {
     /// Move to `commit`, then deploy the stacks of the scope: all of them, or only `only`.
     async fn converge(
@@ -202,8 +224,13 @@ where
         let outcome = self.ports.repository.load();
         let scope = self.scope(only);
         let units = units(&outcome, &scope);
-        let mut stacks = deploy_all(&self.ports.compose, &units, &commit).await;
-        stacks.extend(invalid(&outcome, &scope));
+        let run = Run {
+            compose: &self.ports.compose,
+            events: &self.ports.events,
+            commit: &commit,
+        };
+        let mut stacks = deploy_all(&run, &units).await;
+        stacks.extend(invalid(&outcome, &scope, &self.ports.events));
         stacks.extend(self.removals(&outcome, &scope).await);
         let origin = Origin::new(self.host.clone(), commit);
         Ok(Report::new(origin, stacks.into_iter().collect()))
@@ -217,6 +244,7 @@ where
             removal: &self.removal,
             outcome,
             scope,
+            events: &self.ports.events,
         };
         let mut reports = purge_all(&pass).await;
         reports.extend(sweep(&pass).await);
@@ -224,14 +252,24 @@ where
     }
 }
 
-/// One reconcile's removal: what removes, what the repository says and which host it is.
-struct Pass<'pass, Removing> {
+/// One reconcile's removal: what removes, what the repository says, which host it is and who hears
+/// the decisions.
+struct Pass<'pass, Removing, Recorder> {
     removal: &'pass Removing,
     outcome: &'pass Outcome,
     scope: &'pass Scope<'pass>,
+    events: &'pass Recorder,
 }
 
-async fn purge_all<Removing: Removal + Sync>(pass: &Pass<'_, Removing>) -> Vec<StackReport> {
+impl<Removing, Recorder: Events> Pass<'_, Removing, Recorder> {
+    fn report(&self, event: ReconcileEvent) {
+        self.events.record(&Event::Reconcile(event));
+    }
+}
+
+async fn purge_all<Removing: Removal + Sync, Recorder: Events + Sync>(
+    pass: &Pass<'_, Removing, Recorder>,
+) -> Vec<StackReport> {
     let mut reports = Vec::new();
     for attempt in tombstones(pass.outcome, pass.scope) {
         reports.push(purge_one(pass, attempt).await);
@@ -239,38 +277,73 @@ async fn purge_all<Removing: Removal + Sync>(pass: &Pass<'_, Removing>) -> Vec<S
     reports
 }
 
-async fn purge_one<Removing: Removal + Sync>(
-    pass: &Pass<'_, Removing>,
+async fn purge_one<Removing: Removal + Sync, Recorder: Events + Sync>(
+    pass: &Pass<'_, Removing, Recorder>,
     attempt: Result<Tombstone, Refused>,
 ) -> StackReport {
     match attempt {
         Ok(tombstone) => carry_out(pass, tombstone).await,
-        Err(refused) => refused.report(),
+        Err(refused) => {
+            pass.report(ReconcileEvent::PurgeRefused {
+                directory: refused.directory.clone(),
+                reason: refused.reason.clone(),
+            });
+            refused.report()
+        }
     }
 }
 
-async fn carry_out<Removing: Removal + Sync>(
-    pass: &Pass<'_, Removing>,
+async fn carry_out<Removing: Removal + Sync, Recorder: Events + Sync>(
+    pass: &Pass<'_, Removing, Recorder>,
     tombstone: Tombstone,
 ) -> StackReport {
     let directory = tombstone.directory().clone();
     if paths_unverifiable(pass.outcome, &tombstone, pass.scope) {
         let reason = "stacks of this host are rejected, so their paths are unknown";
+        pass.report(ReconcileEvent::PurgeDeferred {
+            directory: directory.clone(),
+        });
         return StackReport::new(directory, Deployment::Failed(Detail::new(reason)));
     }
     let taken = taken_by_others(pass.outcome, &tombstone);
-    let tombstone = keeping_held_nodes(pass.outcome, tombstone);
+    let tombstone = keeping_held_nodes(pass, tombstone);
     let deployment = pass.removal.purge(&tombstone, &taken).await;
+    let outcome = purge_kind(&deployment);
+    pass.report(ReconcileEvent::Purged {
+        directory: directory.clone(),
+        outcome,
+    });
     StackReport::new(directory, deployment)
 }
 
-async fn sweep<Removing: Removal + Sync>(pass: &Pass<'_, Removing>) -> StackReports {
-    let whole = pass.scope.only.is_none();
-    if !whole || !sweep_is_safe(pass.outcome, pass.scope) {
+const fn purge_kind(deployment: &Deployment) -> PurgeKind {
+    match deployment {
+        Deployment::Purged => PurgeKind::Purged,
+        _ => PurgeKind::Failed,
+    }
+}
+
+async fn sweep<Removing: Removal + Sync, Recorder: Events + Sync>(
+    pass: &Pass<'_, Removing, Recorder>,
+) -> StackReports {
+    if pass.scope.only.is_some() {
+        pass.report(ReconcileEvent::SweepSkipped {
+            cause: SweepSkip::Scoped,
+        });
+        return StackReports::default();
+    }
+    if !sweep_is_safe(pass.outcome, pass.scope) {
+        pass.report(ReconcileEvent::SweepSkipped {
+            cause: SweepSkip::UnsafeRejection,
+        });
         return StackReports::default();
     }
     let declared = declared_projects(pass.outcome, pass.scope);
-    pass.removal.orphans(&declared).await
+    let swept = pass.removal.orphans(&declared).await;
+    pass.report(ReconcileEvent::Swept {
+        projects: Count::of(swept.len()),
+    });
+    swept
 }
 
 /// Whether a rejected stack of the host, or of Aegis's reserved directory, might share a path
@@ -288,14 +361,23 @@ fn paths_unverifiable(outcome: &Outcome, tombstone: &Tombstone, scope: &Scope<'_
     !tombstone.paths().is_empty() && outcome.rejected().iter().any(unknown)
 }
 
-/// The tombstone without the nodes that must stay (see [`node_is_held`]).
-fn keeping_held_nodes(outcome: &Outcome, tombstone: Tombstone) -> Tombstone {
+/// The tombstone without the nodes that must stay (see [`node_is_held`]), each reported.
+fn keeping_held_nodes<Removing, Recorder: Events>(
+    pass: &Pass<'_, Removing, Recorder>,
+    tombstone: Tombstone,
+) -> Tombstone {
     let held: Vec<NodeLabel> = tombstone
         .nodes()
         .iter()
-        .filter(|node| node_is_held(outcome, node))
+        .filter(|node| node_is_held(pass.outcome, node))
         .cloned()
         .collect();
+    for node in &held {
+        pass.report(ReconcileEvent::NodeHeld {
+            directory: tombstone.directory().clone(),
+            node: node.clone(),
+        });
+    }
     held.iter().fold(tombstone, Tombstone::keeping_node)
 }
 
@@ -465,27 +547,38 @@ fn unit_stacks(host: &Host) -> impl Iterator<Item = Unit<'_>> {
     })
 }
 
-async fn deploy_all<Docker: ComposeRunner + Sync>(
-    compose: &Docker,
+/// One reconcile's deploys: what runs the stacks, who hears the decisions and the commit.
+struct Run<'run, Docker, Recorder> {
+    compose: &'run Docker,
+    events: &'run Recorder,
+    commit: &'run CommitSha,
+}
+
+async fn deploy_all<Docker: ComposeRunner + Sync, Recorder: Events + Sync>(
+    run: &Run<'_, Docker, Recorder>,
     units: &[Unit<'_>],
-    commit: &CommitSha,
 ) -> Vec<StackReport> {
     let mut reports = Vec::new();
     for unit in units {
-        reports.push(deploy(compose, unit, commit).await);
+        reports.push(deploy(run, unit).await);
     }
     reports
 }
 
-async fn deploy<Docker: ComposeRunner + Sync>(
-    compose: &Docker,
+async fn deploy<Docker: ComposeRunner + Sync, Recorder: Events + Sync>(
+    run: &Run<'_, Docker, Recorder>,
     unit: &Unit<'_>,
-    commit: &CommitSha,
 ) -> StackReport {
-    let deployment = match request_for(unit, commit) {
-        Ok(request) => run_stack(compose, &request).await,
+    let deployment = match request_for(unit, run.commit) {
+        Ok(request) => run_stack(run.compose, &request).await,
         Err(error) => Deployment::Failed(Detail::new(&error.to_string())),
     };
+    let directory = unit.directory.clone();
+    let event = match deployment {
+        Deployment::Running => ReconcileEvent::Deployed { directory },
+        _ => ReconcileEvent::DeployFailed { directory },
+    };
+    run.events.record(&Event::Reconcile(event));
     StackReport::new(unit.directory.clone(), deployment)
 }
 
@@ -515,7 +608,11 @@ fn built_by(stack: &Stack) -> BuiltServices {
 }
 
 /// The rejected stacks of `host`, reported as invalid.
-fn invalid(outcome: &Outcome, scope: &Scope<'_>) -> StackReports {
+fn invalid<Recorder: Events>(
+    outcome: &Outcome,
+    scope: &Scope<'_>,
+    events: &Recorder,
+) -> StackReports {
     let own = outcome
         .rejected()
         .iter()
@@ -523,6 +620,10 @@ fn invalid(outcome: &Outcome, scope: &Scope<'_>) -> StackReports {
         .filter(|rejection| scope.names(rejection.directory()));
     own.map(|rejection| {
         let violations = rejection.violations().clone();
+        events.record(&Event::Reconcile(ReconcileEvent::Rejected {
+            directory: rejection.directory().clone(),
+            violations: Count::of(violations.len()),
+        }));
         StackReport::new(
             rejection.directory().clone(),
             Deployment::Invalid(violations),

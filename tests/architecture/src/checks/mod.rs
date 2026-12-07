@@ -1,5 +1,6 @@
 //! The rule families. Each exposes `check`, which returns its violations in a workspace.
 
+pub mod events;
 pub mod exceptions;
 pub mod fields;
 pub mod manifests;
@@ -18,6 +19,7 @@ pub fn run_all(workspace: &Workspace) -> Report {
     violations.extend(tuples::check(workspace));
     violations.extend(names::check(workspace));
     violations.extend(exceptions::check(workspace));
+    violations.extend(events::check(workspace));
     violations.extend(manifests::check(workspace));
     Report::new(violations)
 }

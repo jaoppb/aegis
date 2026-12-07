@@ -4,6 +4,8 @@ use std::fmt;
 
 use aegis_domain::StackName;
 
+use crate::events::BootstrapEvent;
+
 use super::{AgeRecipient, Written};
 
 /// What happened to the node of a stack.
@@ -38,6 +40,15 @@ impl StackOutcome {
     #[must_use]
     pub const fn stack(&self) -> &StackName {
         &self.stack
+    }
+
+    /// The event that reports this outcome.
+    pub(super) fn prepared(&self) -> BootstrapEvent {
+        BootstrapEvent::Prepared {
+            stack: self.stack.clone(),
+            files: self.files,
+            node: self.joined,
+        }
     }
 
     /// Whether the stack needed anything: a new node or changed files.

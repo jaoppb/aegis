@@ -6,11 +6,8 @@ use std::future::Future;
 
 use aegis_domain::HostPath;
 
-use super::{Bootstrap, BootstrapError, HostFiles, HostKey, HostSide, SecretEncryptor};
-use crate::bootstrap::StackRunner;
-use crate::nodes::NodeKeys;
+use super::{BootstrapError, HostKey, HostSide};
 use crate::owner::{GroupId, OwnerId};
-use crate::progress::Progress;
 
 /// The name of the user and of its group.
 pub const ACCOUNT_NAME: &str = "aegis";
@@ -339,7 +336,7 @@ pub trait HostAccount {
 
 /// The user to run as, once an existing install is usable by it: refuse what a person has to fix,
 /// and fix the rest when `--chown` was given.
-async fn settle<Files: HostAccount + Sync>(
+pub(super) async fn settle<Files: HostAccount + Sync>(
     files: &Files,
     policy: AccountPolicy,
 ) -> Result<AgentAccount, BootstrapError> {
@@ -355,19 +352,6 @@ async fn settle<Files: HostAccount + Sync>(
     usable
         .then_some(account)
         .ok_or(BootstrapError::NotOwned(remaining))
-}
-
-impl<Files, Cipher, Keys, Runner, Reporter> Bootstrap<Files, Cipher, Keys, Runner, Reporter>
-where
-    Files: HostFiles + HostAccount + Sync,
-    Cipher: SecretEncryptor + Sync,
-    Keys: NodeKeys + Sync,
-    Runner: StackRunner + Sync,
-    Reporter: Progress + Sync,
-{
-    pub(super) async fn settle_account(&self) -> Result<AgentAccount, BootstrapError> {
-        settle(&self.host.files, self.host.policy).await
-    }
 }
 
 impl<Files, Cipher> HostSide<Files, Cipher> {

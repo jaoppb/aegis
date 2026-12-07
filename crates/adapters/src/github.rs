@@ -152,7 +152,9 @@ impl GithubForge {
     async fn send(&self, request: RequestBuilder) -> Result<Response, ForgeError> {
         let protected = self.api.is_protected();
         protected.then_some(()).ok_or(ForgeError::Denied)?;
-        let response = request.send().await.map_err(|_| ForgeError::Unreachable)?;
+        let response = crate::http::BaseUrl::send(request)
+            .await
+            .map_err(|_| ForgeError::Unreachable)?;
         accepted(response).await
     }
 

@@ -7,6 +7,7 @@ use aegis_adapters::DockerStateProbe;
 use aegis_adapters::bootstrap::{
     ComposeStacks, CredentialsError, Layout, LineProgress, LocalHost, OAuthEnvironment, SopsEncrypt,
 };
+use aegis_adapters::logging::{Tracing, bootstrapping};
 use aegis_adapters::tailscale::TailscaleApi;
 use aegis_application::{
     AccountPolicy, AegisNodes, AgentEndpoints, Bootstrap, BootstrapError, BootstrapPlan,
@@ -203,8 +204,9 @@ pub async fn run(flags: &Flags) -> Result<BootstrapReport, BootstrapFailure> {
     let host = HostSide::new(LocalHost::new(layout), SopsEncrypt::new()).with_policy(policy(flags));
     let keys = AegisNodes::new(DockerStateProbe::default(), Enrollment::new(api));
     let bootstrap = Bootstrap::new(host, keys, ComposeStacks::new(stacks))
-        .with_progress(LineProgress::stderr());
-    Ok(bootstrap.run(&plan).await?)
+        .with_progress(LineProgress::stderr())
+        .with_events(Tracing);
+    Ok(Box::pin(bootstrapping(plan.host(), bootstrap.run(&plan))).await?)
 }
 
 #[cfg(test)]

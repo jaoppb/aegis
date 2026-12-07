@@ -6,24 +6,25 @@ use std::sync::Arc;
 use aegis_api::version_1::{
     HOST_SYNCS_PATH, HostSync, ReconcileRequest, SYNCS_PATH, SyncRequest, SyncResponse,
 };
-use aegis_application::{Notice, Poller, Upstream};
+use aegis_application::{Notice, Observe};
 use aegis_domain::{CommitSha, HostName, StackName};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
 use tokio::task::JoinHandle;
+use tracing::Instrument;
 
 use super::{Asked, Shared, Verified, ask, look};
 use crate::api::refusal::Refusal;
 
 /// What a sync handler works with: the controller's state and the poller that fetches.
-struct Syncing<Up> {
+struct Syncing<Obs> {
     shared: Arc<Shared>,
-    poller: Arc<Poller<Up>>,
+    poller: Arc<Obs>,
 }
 
-impl<Up> Clone for Syncing<Up> {
+impl<Obs> Clone for Syncing<Obs> {
     fn clone(&self) -> Self {
         Self {
             shared: Arc::clone(&self.shared),
@@ -33,13 +34,13 @@ impl<Up> Clone for Syncing<Up> {
 }
 
 /// The routes of the sync resource, to be served behind the operator check.
-pub(super) fn routes<Up>(shared: Arc<Shared>, poller: Arc<Poller<Up>>) -> Router
+pub(super) fn routes<Obs>(shared: Arc<Shared>, poller: Arc<Obs>) -> Router
 where
-    Up: Upstream + Send + Sync + 'static,
+    Obs: Observe + Send + Sync + 'static,
 {
     Router::new()
-        .route(SYNCS_PATH, post(sync_all::<Up>))
-        .route(HOST_SYNCS_PATH, post(sync_host::<Up>))
+        .route(SYNCS_PATH, post(sync_all::<Obs>))
+        .route(HOST_SYNCS_PATH, post(sync_host::<Obs>))
         .with_state(Syncing { shared, poller })
 }
 
@@ -53,9 +54,9 @@ fn stack_of(request: &SyncRequest) -> Result<Option<StackName>, Refusal> {
 
 /// Look at the repository now and give the commit the agents should converge to. A remote that
 /// cannot be fetched, or a commit that cannot be read, is no commit to sync to.
-async fn refresh<Up>(syncing: &Syncing<Up>) -> Result<CommitSha, Refusal>
+async fn refresh<Obs>(syncing: &Syncing<Obs>) -> Result<CommitSha, Refusal>
 where
-    Up: Upstream + Send + Sync + 'static,
+    Obs: Observe + Send + Sync + 'static,
 {
     look(&syncing.shared, &syncing.poller).await;
     let book = syncing.shared.book();
@@ -77,7 +78,8 @@ where
 /// reconcile of the poll; a sync of one stack only frees the host, because its report does not
 /// stand for the host.
 async fn converge(shared: Arc<Shared>, host: HostName, request: ReconcileRequest) -> HostSync {
-    match ask(&shared, &host, &request).await {
+    let span = tracing::info_span!("converge", %host, commit = request.commit());
+    match ask(&shared, &host, &request).instrument(span).await {
         Asked::Skipped(reason) => HostSync::failed(host.as_str(), reason),
         Asked::Answered(outcome) => {
             let sync = summary(&host, &outcome);
@@ -111,7 +113,7 @@ async fn converge_all(
         let call = converge(Arc::clone(shared), host.clone(), request.clone());
         Pending {
             host,
-            task: tokio::spawn(call),
+            task: tokio::spawn(call.instrument(tracing::Span::current())),
         }
     };
     let pending: Vec<Pending> = hosts.into_iter().map(start).collect();
@@ -124,42 +126,47 @@ async fn converge_all(
     SyncResponse::new(done)
 }
 
-async fn run<Up>(
-    syncing: &Syncing<Up>,
+async fn run<Obs>(
+    syncing: &Syncing<Obs>,
     hosts: Vec<HostName>,
     request: &SyncRequest,
 ) -> Result<Json<SyncResponse>, Refusal>
 where
-    Up: Upstream + Send + Sync + 'static,
+    Obs: Observe + Send + Sync + 'static,
 {
     let stack = stack_of(request)?;
-    let commit = refresh(syncing).await?;
-    let reconcile = ReconcileRequest::new(commit.as_str());
-    let reconcile = match &stack {
-        Some(name) => reconcile.only(name.as_str()),
-        None => reconcile,
-    };
-    Ok(Json(converge_all(&syncing.shared, hosts, &reconcile).await))
+    let syncing_span = tracing::info_span!("sync");
+    async {
+        let commit = refresh(syncing).await?;
+        let reconcile = ReconcileRequest::new(commit.as_str());
+        let reconcile = match &stack {
+            Some(name) => reconcile.only(name.as_str()),
+            None => reconcile,
+        };
+        Ok(Json(converge_all(&syncing.shared, hosts, &reconcile).await))
+    }
+    .instrument(syncing_span)
+    .await
 }
 
-async fn sync_all<Up>(
-    State(syncing): State<Syncing<Up>>,
+async fn sync_all<Obs>(
+    State(syncing): State<Syncing<Obs>>,
     Json(request): Json<SyncRequest>,
 ) -> Result<Json<SyncResponse>, Refusal>
 where
-    Up: Upstream + Send + Sync + 'static,
+    Obs: Observe + Send + Sync + 'static,
 {
     let hosts = syncing.shared.agents.keys().cloned().collect();
     run(&syncing, hosts, &request).await
 }
 
-async fn sync_host<Up>(
-    State(syncing): State<Syncing<Up>>,
+async fn sync_host<Obs>(
+    State(syncing): State<Syncing<Obs>>,
     Path(name): Path<String>,
     Json(request): Json<SyncRequest>,
 ) -> Result<Json<SyncResponse>, Refusal>
 where
-    Up: Upstream + Send + Sync + 'static,
+    Obs: Observe + Send + Sync + 'static,
 {
     let host =
         HostName::new(name).map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error))?;

@@ -68,6 +68,12 @@ What counts as a finding:
 
 An `orphaned` or `purged` stack is the expected outcome of removing a stack ([agent.md](agent.md)), so it is listed by `status`, `diff` and `sync` and never makes them exit `1`.
 
+## Logging
+
+| Variable | Meaning |
+|----------|---------|
+| `AEGIS_LOG`, `AEGIS_LOG_FORMAT` | The log level (default `warn`) and format (`human` or `json`) on standard error, see [logging.md](logging.md). A value that is not valid exits `2`. |
+
 ## Reaching the controller
 
 `status`, `diff` and `sync` call the controller at `--controller <url>`, or at `AEGIS_CONTROLLER` when the flag is absent, such as `http://100.64.0.2:7480`. There is no configuration file.
