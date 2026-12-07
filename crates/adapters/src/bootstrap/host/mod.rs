@@ -92,15 +92,24 @@ impl Layout {
         self
     }
 
-    /// The same layout with the state directory, the tmpfiles.d file and the Docker socket at
-    /// other places, which tests use.
+    /// The same layout whose state directory (`/var/lib/aegis`) is `state`, which tests use.
     #[must_use]
-    pub fn with_system(mut self, state: PathBuf, tmpfiles: PathBuf, socket: PathBuf) -> Self {
-        self.extra.system = System {
-            state,
-            tmpfiles,
-            socket,
-        };
+    pub fn with_state(mut self, state: PathBuf) -> Self {
+        self.extra.system.state = state;
+        self
+    }
+
+    /// The same layout whose tmpfiles.d file is `file`, which tests use.
+    #[must_use]
+    pub fn with_tmpfiles(mut self, file: PathBuf) -> Self {
+        self.extra.system.tmpfiles = file;
+        self
+    }
+
+    /// The same layout whose Docker socket is `socket`, which tests use.
+    #[must_use]
+    pub fn with_socket(mut self, socket: PathBuf) -> Self {
+        self.extra.system.socket = socket;
         self
     }
 

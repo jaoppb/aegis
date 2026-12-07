@@ -178,7 +178,10 @@ fn policy(flags: &Flags) -> AccountPolicy {
 /// user who ran an earlier bootstrap, and the ssh key directory when there is one.
 fn layout(flags: &Flags, checkout: PathBuf, stacks: PathBuf) -> Layout {
     let layout = Layout::new(checkout, stacks, Layout::default_key());
-    let layout = Layout::invoker_key().map_or(layout.clone(), |key| layout.with_legacy_key(key));
+    let layout = match Layout::invoker_key() {
+        Some(key) => layout.with_legacy_key(key),
+        None => layout,
+    };
     match flags.value("--ssh-key-dir") {
         Some(directory) => layout.with_ssh_key_dir(PathBuf::from(directory)),
         None => layout,
@@ -232,6 +235,14 @@ mod tests {
 
     const REQUIRED: &str =
         "bootstrap --repo git@host:r.git --host jao-server --controller http://c:7480";
+
+    #[test]
+    fn the_user_is_created_only_when_the_flag_says_so() {
+        let plain = policy(&flags(REQUIRED));
+        let asked = policy(&flags(&format!("{REQUIRED} --create-user --chown")));
+        assert_eq!(plain, AccountPolicy::refusing());
+        assert_eq!(asked, AccountPolicy::refusing().creating().handing_over());
+    }
 
     #[test]
     fn the_defaults_fill_what_the_flags_leave_out() {

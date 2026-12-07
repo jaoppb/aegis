@@ -41,7 +41,9 @@ impl Recorder {
 #[cfg(test)]
 fn line(request: &ProcessRequest) -> String {
     let arguments = request.argument_list().as_slice().iter();
-    let arguments: Vec<&str> = arguments.map(|argument| argument.as_str()).collect();
+    let arguments: Vec<&str> = arguments
+        .map(aegis_application::process::Argument::as_str)
+        .collect();
     format!("{} {}", request.program().as_str(), arguments.join(" "))
 }
 
@@ -93,7 +95,10 @@ fn host(root: &Path, runner: Recorder) -> LocalHost<Recorder> {
     let layout = Layout::new(root.join("state/repo"), root.join("state/stacks"), key);
     let socket = root.join("docker.sock");
     block_on(tokio::fs::write(&socket, "")).unwrap();
-    let system = layout.with_system(root.join("state"), root.join("tmpfiles.conf"), socket);
+    let system = layout
+        .with_state(root.join("state"))
+        .with_tmpfiles(root.join("tmpfiles.conf"))
+        .with_socket(socket);
     LocalHost::with_runner(system, runner)
 }
 
@@ -101,7 +106,11 @@ fn host(root: &Path, runner: Recorder) -> LocalHost<Recorder> {
 #[cfg(test)]
 fn stranger(root: &Path) -> AgentAccount {
     let uid = block_on(tokio::fs::metadata(root)).unwrap().uid();
-    AgentAccount::new(OwnerId::new(uid + 1), GroupId::new(964), GroupId::new(963))
+    AgentAccount::new(
+        OwnerId::new(uid.saturating_add(1)),
+        GroupId::new(964),
+        GroupId::new(963),
+    )
 }
 
 #[cfg(test)]
@@ -215,8 +224,11 @@ mod fixes {
             root.join("state/stacks"),
             root.join("state/key"),
         )
-        .with_ssh_key_dir(keys.clone());
-        let system = layout.with_system(root.join("state"), root.join("t.conf"), root.join("s"));
+        .with_ssh_key_dir(keys);
+        let system = layout
+            .with_state(root.join("state"))
+            .with_tmpfiles(root.join("t.conf"))
+            .with_socket(root.join("s"));
         let local = LocalHost::with_runner(system, Recorder::default());
         assert!(block_on(local.fixes(&mine(&root))).unwrap().is_empty());
         let stranger = block_on(local.fixes(&stranger(&root))).unwrap();
@@ -227,10 +239,8 @@ mod fixes {
         ));
     }
 
-    #[test]
-    fn an_age_key_left_in_the_old_place_is_offered_a_copy_to_the_new_one() {
-        let root = scratch("legacy");
-        lay_out(&root);
+    fn legacy_host(root: &Path) -> (LocalHost<Recorder>, PathBuf, PathBuf) {
+        lay_out(root);
         let old = root.join("root-home/keys.txt");
         block_on(tokio::fs::create_dir_all(old.parent().unwrap())).unwrap();
         block_on(tokio::fs::write(&old, "key")).unwrap();
@@ -240,9 +250,21 @@ mod fixes {
             root.join("state/stacks"),
             key.clone(),
         )
-        .with_legacy_key(old.clone());
-        let system = layout.with_system(root.join("state"), root.join("t.conf"), root.join("s"));
-        let local = LocalHost::with_runner(system, Recorder::default());
+        .with_legacy_key(old.clone())
+        .with_state(root.join("state"))
+        .with_tmpfiles(root.join("t.conf"))
+        .with_socket(root.join("s"));
+        (
+            LocalHost::with_runner(layout, Recorder::default()),
+            old,
+            key,
+        )
+    }
+
+    #[test]
+    fn an_age_key_left_in_the_old_place_is_offered_a_copy_to_the_new_one() {
+        let root = scratch("legacy");
+        let (local, old, key) = legacy_host(&root);
         let fixes = block_on(local.fixes(&mine(&root))).unwrap();
         let expected = format!(
             "\n  install -D -m 0600 -o aegis -g aegis '{}' '{}'",
@@ -250,6 +272,12 @@ mod fixes {
             key.display()
         );
         assert_eq!(fixes.to_string(), expected);
+    }
+
+    #[test]
+    fn an_age_key_that_is_already_in_the_new_place_is_never_copied_over() {
+        let root = scratch("legacy-kept");
+        let (local, _old, key) = legacy_host(&root);
         block_on(tokio::fs::create_dir_all(key.parent().unwrap())).unwrap();
         block_on(tokio::fs::write(&key, "key")).unwrap();
         assert!(block_on(local.fixes(&mine(&root))).unwrap().is_empty());

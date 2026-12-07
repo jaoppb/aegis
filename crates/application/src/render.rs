@@ -392,20 +392,17 @@ fn agents_of(plan: &BootstrapPlan, setup: &ControllerSetup) -> Result<String, Va
     Ok(entries.collect::<Vec<_>>().join(","))
 }
 
-/// The sidecar text and the user a controller stack is rendered around.
-struct Around<'host> {
-    side: String,
-    account: &'host AgentAccount,
-}
-
 fn controller_document(
     plan: &BootstrapPlan,
     setup: &ControllerSetup,
-    around: &Around<'_>,
+    rendering: &Rendering<'_>,
 ) -> Result<String, ValueError> {
+    let name = StackName::new("controller")?;
+    let side = sidecar(&node_of(plan, &name)?, rendering.images);
+    let account = rendering.host.account();
     let filled = Template::new(CONTROLLER.to_owned())
         .with("IMAGE", &image(CONTROLLER_IMAGE, plan.image()))
-        .with("USER", &around.account.user())
+        .with("USER", &account.user())
         .with("ENV_FILE", CONTROLLER_ENV)
         .with("TAGS", &setup.enroll_tags())
         .with("REPO", plan.sources().repo().as_str())
@@ -415,8 +412,8 @@ fn controller_document(
         .with_fragment("OPERATORS", &operators_line(setup))
         .with_fragment("SSH_MOUNT", &ssh_mount(plan.sources())?);
     let text = filled.0;
-    let head = format!("services:\n{}{text}", around.side);
-    Ok(format!("{head}{}", volumes(around.account)))
+    let head = format!("services:\n{side}{text}");
+    Ok(format!("{head}{}", volumes(account)))
 }
 
 fn compose_file(directory: &str, text: String) -> Result<PlannedFile, ValueError> {
@@ -431,11 +428,17 @@ fn node_of(plan: &BootstrapPlan, stack: &StackName) -> Result<HostName, ValueErr
     HostName::new(format!("{}-aegis-{stack}", plan.host()))
 }
 
+/// What every stack of a bootstrap is rendered with: its sidecar images and the host's identity.
+struct Rendering<'host> {
+    images: &'host SidecarImages,
+    host: &'host HostIdentity,
+}
+
 fn agent_stack(
     plan: &BootstrapPlan,
-    images: &SidecarImages,
-    host: &HostIdentity,
+    rendering: &Rendering<'_>,
 ) -> Result<RenderedStack, ValueError> {
+    let (images, host) = (rendering.images, rendering.host);
     let name = StackName::new("agent")?;
     let side = sidecar(&node_of(plan, &name)?, images);
     let file = compose_file("aegis/agent", agent_document(plan, host, &side)?)?;
@@ -454,16 +457,12 @@ fn agent_stack(
 fn controller_stack(
     plan: &BootstrapPlan,
     setup: &ControllerSetup,
-    images: &SidecarImages,
-    account: &AgentAccount,
+    rendering: &Rendering<'_>,
 ) -> Result<RenderedStack, ValueError> {
+    let images = rendering.images;
     let name = StackName::new("controller")?;
-    let side = sidecar(&node_of(plan, &name)?, images);
-    let around = Around { side, account };
-    let compose = compose_file(
-        "aegis/controller",
-        controller_document(plan, setup, &around)?,
-    )?;
+    let document = controller_document(plan, setup, rendering)?;
+    let compose = compose_file("aegis/controller", document)?;
     let env = PlannedFile {
         path: RepoPath::new(format!("aegis/controller/{CONTROLLER_ENV}"))?,
         content: Content::Encrypted(setup.credentials().clone()),
@@ -491,11 +490,12 @@ pub fn stacks(
     images: &SidecarImages,
     host: &HostIdentity,
 ) -> Result<Stacks, ValueError> {
+    let rendering = Rendering { images, host };
     let mut rendered = Vec::new();
     if let ControllerChoice::Install(setup) = plan.controller() {
-        rendered.push(controller_stack(plan, setup, images, host.account())?);
+        rendered.push(controller_stack(plan, setup, &rendering)?);
     }
-    rendered.push(agent_stack(plan, images, host)?);
+    rendered.push(agent_stack(plan, &rendering)?);
     Ok(Stacks(rendered))
 }
 

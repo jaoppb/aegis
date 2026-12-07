@@ -28,7 +28,7 @@ fn ssh_runs_as_the_host_user_bootstrap_names_in_a_mounted_passwd() {
     let passwd = std::env::temp_dir().join(format!("aegis-passwd-{}", std::process::id()));
     let line = "root:x:0:0:root:/var/lib/aegis/home:/sbin/nologin\n\
                 aegis:x:964:964:aegis:/var/lib/aegis/home:/sbin/nologin\n";
-    std::fs::write(&passwd, line).expect("a scratch passwd");
+    block_on(tokio::fs::write(&passwd, line)).expect("a scratch passwd");
     let mount = format!("{}:/etc/passwd:ro", passwd.display());
     let failures: Vec<String> = IMAGES
         .iter()
@@ -39,12 +39,21 @@ fn ssh_runs_as_the_host_user_bootstrap_names_in_a_mounted_passwd() {
                 .map(|why| format!("{package}: {why}"))
         })
         .collect();
-    std::fs::remove_file(&passwd).ok();
+    block_on(tokio::fs::remove_file(&passwd)).ok();
     assert!(
         failures.is_empty(),
         "ssh fails as uid 964 in:\n{}",
         failures.join("\n")
     );
+}
+
+#[cfg(test)]
+fn block_on<Output>(future: impl std::future::Future<Output = Output>) -> Output {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(future)
 }
 
 fn ssh_in(package: &str) -> Result<(), String> {

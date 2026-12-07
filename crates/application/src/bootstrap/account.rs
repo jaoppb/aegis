@@ -199,17 +199,21 @@ impl Fix {
     }
 }
 
+fn chown_line(path: &HostPath) -> String {
+    format!("chown -R {ACCOUNT_NAME}:{ACCOUNT_NAME} '{path}'")
+}
+
+fn install_line(source: &HostPath, target: &HostPath) -> String {
+    format!("install -D -m 0600 -o {ACCOUNT_NAME} -g {ACCOUNT_NAME} '{source}' '{target}'")
+}
+
 impl fmt::Display for Fix {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Own(path) | Self::OwnElsewhere(path) => {
-                write!(formatter, "chown -R {ACCOUNT_NAME}:{ACCOUNT_NAME} '{path}'")
-            }
-            Self::CopyKey(from, to) => write!(
-                formatter,
-                "install -D -m 0600 -o {ACCOUNT_NAME} -g {ACCOUNT_NAME} '{from}' '{to}'"
-            ),
-        }
+        let line = match self {
+            Self::Own(path) | Self::OwnElsewhere(path) => chown_line(path),
+            Self::CopyKey(source, target) => install_line(source, target),
+        };
+        formatter.write_str(&line)
     }
 }
 
@@ -333,6 +337,26 @@ pub trait HostAccount {
     ) -> impl Future<Output = Result<(), BootstrapError>> + Send;
 }
 
+/// The user to run as, once an existing install is usable by it: refuse what a person has to fix,
+/// and fix the rest when `--chown` was given.
+async fn settle<Files: HostAccount + Sync>(
+    files: &Files,
+    policy: AccountPolicy,
+) -> Result<AgentAccount, BootstrapError> {
+    let account = files.account(policy.create()).await?;
+    let found = files.fixes(&account).await?;
+    let remaining = if policy.applies() {
+        files.apply(&found.automatic(), &account).await?;
+        found.manual()
+    } else {
+        found
+    };
+    let usable = remaining.is_empty();
+    usable
+        .then_some(account)
+        .ok_or(BootstrapError::NotOwned(remaining))
+}
+
 impl<Files, Cipher, Keys, Runner, Reporter> Bootstrap<Files, Cipher, Keys, Runner, Reporter>
 where
     Files: HostFiles + HostAccount + Sync,
@@ -341,24 +365,8 @@ where
     Runner: StackRunner + Sync,
     Reporter: Progress + Sync,
 {
-    /// The user to run as, once an existing install is usable by it: refuse what a person has to
-    /// fix, and fix the rest when `--chown` was given.
     pub(super) async fn settle_account(&self) -> Result<AgentAccount, BootstrapError> {
-        let files = &self.host.files;
-        let account = files.account(self.host.policy.create()).await?;
-        let fixes = files.fixes(&account).await?;
-        if fixes.is_empty() {
-            return Ok(account);
-        }
-        if !self.host.policy.applies() {
-            return Err(BootstrapError::NotOwned(fixes));
-        }
-        files.apply(&fixes.automatic(), &account).await?;
-        let manual = fixes.manual();
-        if manual.is_empty() {
-            return Ok(account);
-        }
-        Err(BootstrapError::NotOwned(manual))
+        settle(&self.host.files, self.host.policy).await
     }
 }
 
@@ -372,7 +380,7 @@ impl<Files, Cipher> HostSide<Files, Cipher> {
 }
 
 impl AccountPolicy {
-    const fn applies(&self) -> bool {
+    const fn applies(self) -> bool {
         matches!(self.handover, Handover::Apply)
     }
 }
