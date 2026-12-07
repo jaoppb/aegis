@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use aegis_adapters::api::{ApiClient, Hub, Upkeep};
 use aegis_adapters::{BaseUrl, FsRepo, SerdeStackParser, SopsCheck};
-use aegis_api::version_1::{BumpKind, UpdateKind, UpdatesStatus};
+use aegis_api::version_1::{BumpKind, PinHome, PinSidecar, UpdateKind, UpdatesStatus};
 use aegis_application::{
     BranchName, BumpPorts, Bumper, Change, Forge, ForgeError, GitError, Merging, Poller, Proposal,
     Publisher, PullNode, PullNumber, PullRequest, PullUrl, Registry, RegistryError, Repository,
@@ -173,6 +173,33 @@ fn a_bumping_look_lists_the_pull_request_it_opened_for_the_stack() {
         assert_eq!((bump.host(), bump.stack()), ("h", "web"));
         assert_eq!(bump.kind(), BumpKind::Merging);
         assert_eq!(bump.detail(), "https://forge.test/pull/3");
+        remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn a_detect_only_look_lists_the_pins_their_candidate_and_the_built_in_image() {
+    block_on(async {
+        let root = checkout("pins");
+        let images = "[images]\ntailscale = \"tailscale/tailscale:v1.27.0\"\n\n[images.updates]\npolicy = \"minor\"\n";
+        create_dir_all(root.join("aegis")).unwrap();
+        write(root.join("aegis/aegis.toml"), images).unwrap();
+        let repository =
+            Repository::new(FsRepo::new(&root), SerdeStackParser::offline(), SopsCheck);
+        let hub = Hub::new(&[]).unwrap();
+        hub.tick(&Poller::new(Pinned, repository)).await;
+        hub.check_updates(&UpdateScan::new(Library)).await;
+        let status = read(&serve(&hub).await).await;
+        let pins = status.pins();
+        assert_eq!(pins.len(), 2);
+        assert_eq!(*pins[0].site().home(), PinHome::Fleet);
+        assert_eq!(pins[0].site().sidecar(), PinSidecar::Tailscale);
+        assert_eq!(pins[0].policy(), "minor");
+        assert_eq!(pins[0].outcome().kind(), UpdateKind::NewerTag);
+        assert_eq!(pins[0].outcome().detail(), Some("1.28.0"));
+        assert_eq!(pins[1].site().sidecar(), PinSidecar::Caddy);
+        assert_eq!(pins[1].outcome().kind(), UpdateKind::BuiltIn);
+        assert_eq!(pins[1].outcome().detail(), None);
         remove_dir_all(root).unwrap();
     });
 }

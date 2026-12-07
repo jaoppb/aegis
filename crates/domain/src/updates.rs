@@ -79,6 +79,19 @@ pub enum Selection {
 }
 
 impl Selection {
+    /// How the selection reads in an `aegis.toml`: `manual`, `patch`, `minor`, `major` or
+    /// `range <range>`.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self {
+            Self::Manual => "manual".to_owned(),
+            Self::Level(UpdateLevel::Patch) => "patch".to_owned(),
+            Self::Level(UpdateLevel::Minor) => "minor".to_owned(),
+            Self::Level(UpdateLevel::Major) => "major".to_owned(),
+            Self::Range(range) => format!("range {}", range.0),
+        }
+    }
+
     fn allows(&self, current: &Version, found: &Version) -> bool {
         found > current && within(self, current, found)
     }
@@ -214,6 +227,12 @@ impl UpdateRule {
             pattern: Some(pattern),
             ..self
         }
+    }
+
+    /// How the rule's selection reads: see [`Selection::label`].
+    #[must_use]
+    pub fn policy(&self) -> String {
+        self.selection.label()
     }
 
     /// Whether the rule never checks anything.

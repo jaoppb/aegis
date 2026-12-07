@@ -1,6 +1,8 @@
 //! `aegis updates`: the newer images the controller found at its last look at the registries.
 
-use aegis_api::version_1::{BumpKind, ServiceUpdate, StackBumped, UpdateKind, UpdatesStatus};
+use aegis_api::version_1::{
+    BumpKind, PinHome, PinSidecar, PinUpdate, ServiceUpdate, StackBumped, UpdateKind, UpdatesStatus,
+};
 
 use super::page::{Page, Rendered};
 
@@ -18,6 +20,9 @@ pub fn updates(status: &UpdatesStatus) -> Rendered {
     }
     for service in status.services() {
         service_line(&mut page, service);
+    }
+    for pin in status.pins() {
+        pin_line(&mut page, pin);
     }
     for bump in status.bumps() {
         bump_line(&mut page, bump);
@@ -39,6 +44,28 @@ fn bump_line(page: &mut Page, bump: &StackBumped) {
         bump.detail()
     );
     page.flag(bump.kind() == BumpKind::CommitFailed, text);
+}
+
+fn pin_line(page: &mut Page, pin: &PinUpdate) {
+    let place = match pin.site().home() {
+        PinHome::Fleet => "fleet".to_owned(),
+        PinHome::Stack { host, stack } => format!("{host}/{stack}"),
+    };
+    let sidecar = match pin.site().sidecar() {
+        PinSidecar::Tailscale => "tailscale",
+        PinSidecar::Caddy => "caddy",
+    };
+    let outcome = pin.outcome();
+    let detail = outcome
+        .detail()
+        .map_or_else(String::new, |text| format!(": {text}"));
+    let text = format!(
+        "{place}  {sidecar}  {}  sidecar pin ({}): {}{detail}",
+        pin.image(),
+        pin.policy(),
+        describe(outcome.kind()),
+    );
+    page.flag(is_finding(outcome.kind()), text);
 }
 
 fn service_line(page: &mut Page, service: &ServiceUpdate) {
@@ -64,6 +91,7 @@ const fn describe(kind: UpdateKind) -> &'static str {
     match kind {
         UpdateKind::Manual => "manual",
         UpdateKind::Built => "built here, not checked",
+        UpdateKind::BuiltIn => "built-in image, not bumped",
         UpdateKind::Skipped => "not checked",
         UpdateKind::UpToDate => "up to date",
         UpdateKind::NewerTag => "newer tag",
@@ -130,6 +158,41 @@ mod tests {
             updates(&UpdatesStatus::new(1, failed)).finding(),
             Finding::Found
         );
+    }
+
+    fn pin(home: PinHome, kind: UpdateKind, detail: Option<&str>) -> PinUpdate {
+        let outcome = detail.map_or_else(
+            || UpdateOutcome::new(kind),
+            |text| UpdateOutcome::new(kind).with_detail(text),
+        );
+        let site = aegis_api::version_1::PinSite::new(home, PinSidecar::Caddy);
+        PinUpdate::new(site, "caddy:2.11.0", outcome).with_policy("minor")
+    }
+
+    #[test]
+    fn a_sidecar_pin_with_a_newer_tag_is_a_finding_marked_as_a_pin() {
+        let stack = PinHome::Stack {
+            host: "h".to_owned(),
+            stack: "web".to_owned(),
+        };
+        let newer = pin(stack, UpdateKind::NewerTag, Some("2.12.0"));
+        let shown = updates(&UpdatesStatus::new(1, vec![]).with_pins(vec![newer]));
+        assert_eq!(shown.finding(), Finding::Found);
+        assert!(
+            shown
+                .text()
+                .contains("h/web  caddy  caddy:2.11.0  sidecar pin (minor): newer tag: 2.12.0")
+        );
+    }
+
+    #[test]
+    fn a_built_in_sidecar_image_is_listed_and_never_a_finding() {
+        let built_in = pin(PinHome::Fleet, UpdateKind::BuiltIn, None);
+        let shown = updates(&UpdatesStatus::new(1, vec![]).with_pins(vec![built_in]));
+        assert_eq!(shown.finding(), Finding::Clean);
+        assert!(shown.text().contains(
+            "fleet  caddy  caddy:2.11.0  sidecar pin (minor): built-in image, not bumped"
+        ));
     }
 
     #[test]

@@ -19,7 +19,7 @@ pub const KEY_VARIABLE: &str = "AEGIS_TS_AUTHKEY";
 pub const TAILSCALE_IMAGE: &str = "tailscale/tailscale:v1.104.7";
 
 /// The image of the reverse proxy that Aegis ships with.
-const CADDY_IMAGE: &str = "caddy:2.11.9";
+pub(crate) const CADDY_IMAGE: &str = "caddy:2.11.9";
 
 /// Every third-party image Aegis pins by tag, so an audit can check that each one still resolves
 /// on its registry.
