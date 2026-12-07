@@ -88,11 +88,11 @@ pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};
 pub use reconcile::{Reconcile, ReconcileError, ReconcilePorts, Reconciler, Repository};
 pub use rejoin::Rejoin;
 pub use removal::{NodeDeleter, Projects, Purger, Refusal, SafePath, Teardown};
+pub use render::RUNTIME_DIRECTORY;
 pub use restore::{
     Content, Listing, Patience, RestoreDocker, RestoreError, RestorePorts, RestoreTarget,
     RestoreTicket, RestoreVerdict, Restorer,
 };
-pub use render::RUNTIME_DIRECTORY;
 pub use secrets::{DecryptError, SecretDecryptor, SecretStore, Slot, StoreError};
 pub use sidecar::{
     Caddyfile, Exposure, KEY_VARIABLE, KeyUse, OverrideYaml, PINNED_IMAGES, RenderedSidecar,
