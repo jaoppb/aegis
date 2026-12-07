@@ -10,7 +10,7 @@ use crate::sidecar_guard;
 use aegis_application::{
     ComposeError, ComposeRunner, DeployRequest, Enrolled, EnrollmentRequest, Exposure, ExtraFiles,
     Grant, KeyUse, Reason, SecretStore, SidecarEnroller, SidecarIdentity, SidecarSpec, Slot,
-    StateProbe, TaggedNode, key_variable_of, state_volume_of,
+    StateLocation, StateProbe, TaggedNode, key_variable_of, state_volume_of,
 };
 use aegis_domain::{HostPath, ProjectName, Secret, SlotName, StackName, TailnetNode};
 
@@ -73,7 +73,9 @@ where
         let hostname = asked.node().hostname();
         let volume = state_volume_of(hostname)
             .map_err(|error| failure("cannot name the state volume", &error))?;
-        let state = self.probe.probe(project, &volume).await;
+        let location = StateLocation::new(project.clone(), volume);
+        let location = location.with_images(asked.images().clone());
+        let state = self.probe.probe(&location).await;
         let state = state.map_err(|error| failure("cannot check the sidecar state", &error))?;
         let stack = StackName::new(project.stack_name())
             .map_err(|error| failure("cannot name the stack", &error))?;
@@ -95,7 +97,8 @@ where
         asked: &TaggedNode,
     ) -> Result<DeployRequest, ComposeError> {
         let grant = self.grant(request, asked).await?;
-        let spec = SidecarSpec::new(asked.node(), grant.tailnet().clone());
+        let spec = SidecarSpec::new(asked.node(), grant.tailnet().clone())
+            .with_images(asked.images().clone());
         let rendered = spec.render(key_use(&grant));
         let hostname = asked.node().hostname();
         sidecar_guard::check(rendered.compose().as_str(), hostname)

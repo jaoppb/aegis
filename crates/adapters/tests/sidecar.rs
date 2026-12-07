@@ -11,12 +11,11 @@ use aegis_adapters::{DecryptingCompose, SecretPorts, SidecarCompose, SidecarPort
 use aegis_application::{
     AuthKey, BuiltServices, ComposeError, ComposeRunner, DecryptError, DeployRequest, EnrollError,
     Enrolled, EnrollmentRequest, Environment, Exposure, ExtraFiles, Extras, Grant, Reason,
-    SecretDecryptor, SidecarEnroller, StateProbe, StateVolume, Target,
+    SecretDecryptor, SidecarEnroller, StateLocation, StateProbe, StateVolume, Target,
 };
 use aegis_domain::{
     CommitSha, HostPath, NodeLabel, Port, ProjectName, RepoPath, Route, RoutePath, Routes, Secret,
     ServiceName, StackName, TailnetName, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
-    VolumeName,
 };
 use serde_norway::Value;
 
@@ -33,10 +32,9 @@ struct PerVolume(Vec<&'static str>);
 impl StateProbe for PerVolume {
     fn probe(
         &self,
-        _project: &ProjectName,
-        volume: &VolumeName,
+        location: &StateLocation,
     ) -> impl Future<Output = Result<StateVolume, Reason>> + Send {
-        let known = self.0.contains(&volume.as_str());
+        let known = self.0.contains(&location.volume().as_str());
         let state = [StateVolume::Empty, StateVolume::Populated][usize::from(known)];
         ready(Ok(state))
     }
@@ -46,8 +44,7 @@ impl StateProbe for PerVolume {
 impl StateProbe for Probe {
     fn probe(
         &self,
-        _project: &ProjectName,
-        _volume: &VolumeName,
+        _location: &StateLocation,
     ) -> impl Future<Output = Result<StateVolume, Reason>> + Send {
         ready(self.0.map_err(|text| Reason::new(&text)))
     }

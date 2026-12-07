@@ -152,6 +152,28 @@ For each node the agent adds a compose override (merged after the stack's own `c
 
 - for each service of `join`, `network_mode: service:tailscale-<hostname>` and `depends_on` the sidecar with `restart: true`, so Compose restarts the service when it restarts the sidecar (Caddy has the same); `restart` under `depends_on` needs Docker Compose 2.17 or later.
 
+### The sidecar images
+
+The sidecars run `tailscale/tailscale` and `caddy`, which track their own upstream releases and security fixes, so Aegis does not tie them to its own release: an operator pins them in git with an `[images]` table and bumps them with a commit. Each key is optional and takes a tagged image reference (a digest may follow the tag, as in `caddy:2.11.9@sha256:...`); a bare name and the `latest` tag are refused, because an image that moves is no pin.
+
+```toml
+[images]
+tailscale = "tailscale/tailscale:v1.104.7"
+caddy = "caddy:2.11.9"
+```
+
+The table has two homes, and the first that pins an image wins:
+
+1. a stack's own `aegis.toml`, for that stack only;
+2. the fleet file `aegis/aegis.toml` of the repository, for every stack (the reserved `aegis/` directory holds Aegis's own stacks in subdirectories, and this file beside them holds nothing but `[images]`);
+3. the image Aegis ships with (`tailscale/tailscale:v1.104.7` and `caddy:2.11.9` in this release), when nothing pins one.
+
+An image is a pin of the stack, of the fleet or the built-in one, one at a time: pinning `caddy` in a stack leaves its `tailscale` at the fleet's. The pins reach the override the agent renders (and `aegis diff` shows), the throw-away container of the state check and the one that deletes a purged stack's paths, so a host that mirrors the images pulls nothing else. The rendered `aegis/agent` and `aegis/controller` stacks of `aegis bootstrap` take them from the fleet file too ([bootstrap.md](bootstrap.md#sidecar-images)).
+
+A pin that cannot be read is an error, never a silent fall back to the built-in image: a stack file with a bad `[images]` is rejected like any other invalid `aegis.toml`, and a broken fleet file (reported against the `aegis` directory by `aegis validate` and the controller) rejects every stack that runs a sidecar until it is fixed, so no sidecar is recreated on an image nobody chose. Changing a pin recreates the sidecar on the next reconcile, as a changed image always does; the tailnet node and its state volume stay.
+
+Nothing yet detects newer sidecar tags or commits a bump for you: the sidecar images are outside the update policy of [updates.md](updates.md), which only reads the images a stack's own `compose.yaml` names. Bump a pin by editing the file and merging the commit, and check that the tag exists first, for example with `docker manifest inspect tailscale/tailscale:v1.104.7`. `just images-check` does the same for the images Aegis ships with.
+
 ### A sidecar that restarts outside Compose
 
 A container that shares a sidecar's network namespace keeps the namespace the sidecar had when it started. When the sidecar restarts outside Compose (a crash that its `restart: unless-stopped` policy recovers, or a `docker restart`), it gets a new namespace and the containers that joined the old one stay "running" with no `tailscale0` and no listeners. `restart: true` does not cover this, and a later `docker compose up -d` leaves those containers alone. So after every deploy of a stack with nodes, the agent finds the running containers of the stack's project whose network mode names the running sidecar (`container:<sidecar id>`) and that started before the sidecar's latest start, and restarts only those. It never touches a container that does not join an Aegis sidecar of that project, and a repair that fails fails the stack's deploy with the node's name. The repair runs on each reconcile, so a recovery takes at most one poll interval. A sidecar that keeps crashing makes the agent restart its services on every reconcile.
@@ -213,5 +235,5 @@ A body that is not this JSON, or has no `stack`, gets the framework's `415` or `
 - The state check starts a throw-away container that mounts the volume, so Docker creates it without Compose's labels and Compose prints a warning about it on the first deploy. It is harmless.
 - A deploy that fails before the node joins leaves the volume empty, so the next deploy mints another key; the unused single-use key expires after an hour.
 - The auth key stays in the sidecar container's environment (`docker inspect`) until the container is recreated; it is single-use, so it cannot enrol a second node.
-- The sidecar and Caddy images are pinned by tag, not by digest. `just images-check` (in `just check` and CI) fails when a pinned tag does not resolve on its registry.
+- The built-in sidecar and Caddy images are pinned by tag, not by digest, and an `[images]` pin may be either ([The sidecar images](#the-sidecar-images)). `just images-check` (in `just check` and CI) fails when a built-in tag does not resolve on its registry; it does not look at the pins of your repository.
 - A stack with nodes may not declare the volumes `tailscale-state-<hostname>` or `tailscale-socket-<hostname>` of a node, which Compose would merge into the injected ones.

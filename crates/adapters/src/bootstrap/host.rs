@@ -9,7 +9,7 @@ use aegis_application::{
     AgeRecipient, BootstrapError, Execute, Existing, FileText, HostFiles, HostKey, OwnerId,
     ProcessRequest, Program, Reason, RenderedFile, RepoUrl, Surroundings, Written,
 };
-use aegis_domain::HostPath;
+use aegis_domain::{HostPath, ImagePins};
 use tokio::io::AsyncWriteExt;
 
 use crate::cli;
@@ -230,6 +230,10 @@ impl<Run: Execute> HostFiles for LocalHost<Run> {
     async fn ensure_checkout(&self, repo: &RepoUrl) -> Result<(), BootstrapError> {
         let done = checkout(&self.runner, repo, &self.layout.checkout).await;
         done.map_err(BootstrapError::Checkout)
+    }
+
+    async fn fleet_images(&self) -> Result<ImagePins, BootstrapError> {
+        super::fleet::pinned_by(&self.layout.checkout).await
     }
 
     async fn write(

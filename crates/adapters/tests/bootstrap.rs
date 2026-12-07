@@ -10,13 +10,12 @@ use aegis_adapters::bootstrap::{ComposeStacks, Layout, LocalHost, SopsEncrypt};
 use aegis_adapters::{FsRepo, SerdeStackParser, SopsCheck};
 use aegis_application::{
     AuthKey, Bootstrap, BootstrapError, BootstrapPlan, ControllerChoice, ControllerSetup,
-    ControllerUrl, Existing, FileText, HostFiles, HostKey, HostSide, ImageTag, NodeKeys, OwnerId,
-    RenderedFile, RepoUrl, SecretEncryptor, Sources, StackRunner, Written, load_desired_state,
-    validate_desired_state,
+    ControllerUrl, Existing, FileText, HostFiles, HostKey, HostSide, ImageTag, NodeKeys, NodeSeat,
+    OwnerId, RenderedFile, RepoUrl, SecretEncryptor, Sources, StackRunner, Written,
+    load_desired_state, validate_desired_state,
 };
 use aegis_domain::{
-    AegisRole, HostName, HostPath, ProjectName, RepoPath, Secret, StackName, TailnetTag,
-    TailnetTags,
+    HostName, HostPath, ImagePins, ImageRef, RepoPath, Secret, StackName, TailnetTag, TailnetTags,
 };
 
 #[cfg(test)]
@@ -400,6 +399,10 @@ impl HostFiles for Disk {
         ready(Ok(()))
     }
 
+    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, BootstrapError>> + Send {
+        self.host.fleet_images()
+    }
+
     fn write(
         &self,
         file: &RenderedFile,
@@ -416,8 +419,7 @@ struct Joined;
 impl NodeKeys for Joined {
     fn key_for(
         &self,
-        _project: &ProjectName,
-        _role: AegisRole,
+        _seat: &NodeSeat,
     ) -> impl Future<Output = Result<Option<AuthKey>, BootstrapError>> + Send {
         ready(Ok(None))
     }
@@ -588,5 +590,46 @@ mod rendered {
         let stacks = render_to_disk(&root, ControllerChoice::Skip);
         assert!(stacks.join("aegis/agent/compose.yaml").exists());
         assert!(!stacks.join("aegis/controller").exists());
+    }
+
+    #[test]
+    fn a_checkout_without_a_fleet_file_pins_nothing() {
+        let root = scratch("no-fleet");
+        let found = block_on(host_in(&root).fleet_images()).unwrap();
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn the_fleet_file_of_the_checkout_pins_the_sidecar_images() {
+        let root = scratch("fleet");
+        let aegis = root.join("repo/aegis");
+        block_on(tokio::fs::create_dir_all(&aegis)).unwrap();
+        block_on(tokio::fs::write(
+            aegis.join("aegis.toml"),
+            "[images]\ntailscale = \"tailscale/tailscale:v9.9.9\"\n",
+        ))
+        .unwrap();
+        let found = block_on(host_in(&root).fleet_images()).unwrap();
+        let wanted = ImageRef::new("tailscale/tailscale:v9.9.9").unwrap();
+        assert_eq!(found.tailscale(), Some(&wanted));
+        assert_eq!(found.caddy(), None);
+    }
+
+    #[test]
+    fn an_invalid_fleet_file_stops_the_bootstrap_instead_of_falling_back() {
+        let root = scratch("bad-fleet");
+        let aegis = root.join("repo/aegis");
+        block_on(tokio::fs::create_dir_all(&aegis)).unwrap();
+        block_on(tokio::fs::write(
+            aegis.join("aegis.toml"),
+            "[images]\ncaddy = \"caddy:latest\"\n",
+        ))
+        .unwrap();
+        let failure = block_on(host_in(&root).fleet_images()).unwrap_err();
+        assert!(matches!(failure, BootstrapError::Fleet(_)), "{failure}");
+        assert!(
+            failure.to_string().contains("aegis/aegis.toml"),
+            "{failure}"
+        );
     }
 }

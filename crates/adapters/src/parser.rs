@@ -1,7 +1,7 @@
 //! The [`StackParser`] over `serde_norway` (compose) and `toml` (policy).
 
 use aegis_application::{ParseError, StackParser};
-use aegis_domain::{ComposeSummary, StackPolicy};
+use aegis_domain::{ComposeSummary, ImagePins, StackPolicy};
 
 use crate::host_values::HostValues;
 use crate::{compose, policy};
@@ -34,5 +34,9 @@ impl StackParser for SerdeStackParser {
 
     fn parse_policy(&self, text: &str) -> Result<StackPolicy, ParseError> {
         policy::parse(text)
+    }
+
+    fn parse_fleet(&self, text: &str) -> Result<ImagePins, ParseError> {
+        policy::parse_fleet(text)
     }
 }

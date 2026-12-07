@@ -10,7 +10,7 @@ use crate::bootstrap::{
     HostKey, ImageTag, Sources,
 };
 use crate::sidecar::{
-    KEY_VARIABLE, STATE_DIRECTORY, STATE_VOLUME, TAILSCALE_IMAGE, sidecar_privileges,
+    KEY_VARIABLE, STATE_DIRECTORY, STATE_VOLUME, SidecarImages, sidecar_privileges,
 };
 
 /// The Aegis images, without their tag.
@@ -183,6 +183,7 @@ impl<'items> IntoIterator for &'items PlannedFiles {
 pub struct RenderedStack {
     identity: Identity,
     files: PlannedFiles,
+    images: SidecarImages,
 }
 
 impl RenderedStack {
@@ -202,6 +203,12 @@ impl RenderedStack {
     #[must_use]
     pub const fn role(&self) -> AegisRole {
         self.identity.role
+    }
+
+    /// The images of the stack's sidecar.
+    #[must_use]
+    pub const fn images(&self) -> &SidecarImages {
+        &self.images
     }
 
     /// The files of the stack.
@@ -289,10 +296,10 @@ fn operators_line(setup: &ControllerSetup) -> String {
     )
 }
 
-fn sidecar(node: &HostName) -> String {
+fn sidecar(node: &HostName, images: &SidecarImages) -> String {
     let template = Template::new(SIDECAR.to_owned());
     let filled = template
-        .with("TAILSCALE", TAILSCALE_IMAGE)
+        .with("TAILSCALE", images.tailscale())
         .with("NODE", node.as_str())
         .with("KEY", KEY_VARIABLE)
         .with("STATE_DIRECTORY", STATE_DIRECTORY)
@@ -331,12 +338,8 @@ fn agent_text(plan: &BootstrapPlan, key: &HostKey) -> Result<String, ValueError>
     Ok(filled.0)
 }
 
-fn agent_document(
-    plan: &BootstrapPlan,
-    key: &HostKey,
-    node: &HostName,
-) -> Result<String, ValueError> {
-    let head = format!("services:\n{}{}", sidecar(node), agent_text(plan, key)?);
+fn agent_document(plan: &BootstrapPlan, key: &HostKey, side: &str) -> Result<String, ValueError> {
+    let head = format!("services:\n{side}{}", agent_text(plan, key)?);
     Ok(format!("{head}{}", volumes()))
 }
 
@@ -356,7 +359,7 @@ fn agents_of(plan: &BootstrapPlan, setup: &ControllerSetup) -> Result<String, Va
 fn controller_document(
     plan: &BootstrapPlan,
     setup: &ControllerSetup,
-    node: &HostName,
+    side: &str,
 ) -> Result<String, ValueError> {
     let filled = Template::new(CONTROLLER.to_owned())
         .with("IMAGE", &image(CONTROLLER_IMAGE, plan.image()))
@@ -369,7 +372,7 @@ fn controller_document(
         .with_fragment("OPERATORS", &operators_line(setup))
         .with_fragment("SSH_MOUNT", &ssh_mount(plan.sources())?);
     let text = filled.0;
-    let head = format!("services:\n{}{}", sidecar(node), text);
+    let head = format!("services:\n{side}{text}");
     Ok(format!("{head}{}", volumes()))
 }
 
@@ -385,10 +388,14 @@ fn node_of(plan: &BootstrapPlan, stack: &StackName) -> Result<HostName, ValueErr
     HostName::new(format!("{}-aegis-{stack}", plan.host()))
 }
 
-fn agent_stack(plan: &BootstrapPlan, key: &HostKey) -> Result<RenderedStack, ValueError> {
+fn agent_stack(
+    plan: &BootstrapPlan,
+    images: &SidecarImages,
+    key: &HostKey,
+) -> Result<RenderedStack, ValueError> {
     let name = StackName::new("agent")?;
-    let node = node_of(plan, &name)?;
-    let file = compose_file("aegis/agent", agent_document(plan, key, &node)?)?;
+    let side = sidecar(&node_of(plan, &name)?, images);
+    let file = compose_file("aegis/agent", agent_document(plan, key, &side)?)?;
     let identity = Identity {
         project: ProjectName::of(&name)?,
         name,
@@ -397,16 +404,18 @@ fn agent_stack(plan: &BootstrapPlan, key: &HostKey) -> Result<RenderedStack, Val
     Ok(RenderedStack {
         identity,
         files: PlannedFiles(vec![file]),
+        images: images.clone(),
     })
 }
 
 fn controller_stack(
     plan: &BootstrapPlan,
     setup: &ControllerSetup,
+    images: &SidecarImages,
 ) -> Result<RenderedStack, ValueError> {
     let name = StackName::new("controller")?;
-    let node = node_of(plan, &name)?;
-    let compose = compose_file("aegis/controller", controller_document(plan, setup, &node)?)?;
+    let side = sidecar(&node_of(plan, &name)?, images);
+    let compose = compose_file("aegis/controller", controller_document(plan, setup, &side)?)?;
     let env = PlannedFile {
         path: RepoPath::new(format!("aegis/controller/{CONTROLLER_ENV}"))?,
         content: Content::Encrypted(setup.credentials().clone()),
@@ -420,20 +429,25 @@ fn controller_stack(
     Ok(RenderedStack {
         identity,
         files: PlannedFiles(vec![compose, env]),
+        images: images.clone(),
     })
 }
 
-/// The stacks `plan` installs.
+/// The stacks `plan` installs, whose sidecars run `images`.
 ///
 /// # Errors
 ///
 /// Returns a [`ValueError`] when a value derived from the plan cannot be used in a compose file.
-pub fn stacks(plan: &BootstrapPlan, key: &HostKey) -> Result<Stacks, ValueError> {
+pub fn stacks(
+    plan: &BootstrapPlan,
+    images: &SidecarImages,
+    key: &HostKey,
+) -> Result<Stacks, ValueError> {
     let mut rendered = Vec::new();
     if let ControllerChoice::Install(setup) = plan.controller() {
-        rendered.push(controller_stack(plan, setup)?);
+        rendered.push(controller_stack(plan, setup, images)?);
     }
-    rendered.push(agent_stack(plan, key)?);
+    rendered.push(agent_stack(plan, images, key)?);
     Ok(Stacks(rendered))
 }
 

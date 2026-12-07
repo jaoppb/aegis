@@ -6,23 +6,49 @@
 use std::fmt;
 
 use aegis_domain::{
-    NodeLabel, PathHandling, Route, RoutePath, Routes, ServiceName, StackPolicy, TailnetName,
-    TailnetNode, TailnetNodes, TailnetTags, ValueError, VolumeName,
+    ImagePins, ImageRef, NodeLabel, PathHandling, Route, RoutePath, Routes, ServiceName,
+    StackPolicy, TailnetName, TailnetNode, TailnetNodes, TailnetTags, ValueError, VolumeName,
 };
 
 /// The name of the environment variable that carries a minted auth key to Compose. The key of a
 /// stack's node travels in [`key_variable_of`] that node.
 pub const KEY_VARIABLE: &str = "AEGIS_TS_AUTHKEY";
 
-/// The image of the tailscale sidecar. The agent also runs it to look into the state volume.
+/// The image of the tailscale sidecar that Aegis ships with: the default when nothing pins another
+/// ([`SidecarImages`]). The agent also runs the sidecar's image to look into the state volume.
 pub const TAILSCALE_IMAGE: &str = "tailscale/tailscale:v1.104.7";
 
-/// The image of the reverse proxy.
+/// The image of the reverse proxy that Aegis ships with.
 const CADDY_IMAGE: &str = "caddy:2.11.9";
 
 /// Every third-party image Aegis pins by tag, so an audit can check that each one still resolves
 /// on its registry.
 pub const PINNED_IMAGES: [&str; 2] = [TAILSCALE_IMAGE, CADDY_IMAGE];
+
+/// The images the sidecars of a stack run: the ones its `aegis.toml` or the fleet file pins, and
+/// for each one that nothing pins, the image Aegis ships with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SidecarImages(ImagePins);
+
+impl SidecarImages {
+    /// The images `pins` names, with the built-in image for each one it leaves unpinned.
+    #[must_use]
+    pub const fn of(pins: ImagePins) -> Self {
+        Self(pins)
+    }
+
+    /// The image of the tailscale sidecar.
+    #[must_use]
+    pub fn tailscale(&self) -> &str {
+        self.0.tailscale().map_or(TAILSCALE_IMAGE, ImageRef::as_str)
+    }
+
+    /// The image of the reverse proxy.
+    #[must_use]
+    pub fn caddy(&self) -> &str {
+        self.0.caddy().map_or(CADDY_IMAGE, ImageRef::as_str)
+    }
+}
 
 /// The compose service that runs tailscale.
 pub const TAILSCALE_SERVICE: &str = "tailscale";
@@ -101,20 +127,33 @@ pub fn state_volume_of(node: &NodeLabel) -> Result<VolumeName, ValueError> {
 pub struct Exposure {
     nodes: TailnetNodes,
     tags: TailnetTags,
+    images: SidecarImages,
 }
 
 impl Exposure {
-    /// The `nodes` a stack runs, tagged `tags` unless a node sets its own.
+    /// The `nodes` a stack runs, tagged `tags` unless a node sets its own, with the sidecar
+    /// images Aegis ships with.
     #[must_use]
-    pub const fn new(nodes: TailnetNodes, tags: TailnetTags) -> Self {
-        Self { nodes, tags }
+    pub fn new(nodes: TailnetNodes, tags: TailnetTags) -> Self {
+        Self {
+            nodes,
+            tags,
+            images: SidecarImages::default(),
+        }
+    }
+
+    /// The same exposure whose sidecars run `images`.
+    #[must_use]
+    pub fn with_images(self, images: SidecarImages) -> Self {
+        Self { images, ..self }
     }
 
     /// The exposure `policy` asks for, if it declares a node.
     #[must_use]
     pub fn of(policy: &StackPolicy) -> Option<Self> {
         let nodes = policy.nodes();
-        let asked = Self::new(nodes.clone(), policy.tags().clone());
+        let images = SidecarImages::of(policy.images().clone());
+        let asked = Self::new(nodes.clone(), policy.tags().clone()).with_images(images);
         (!nodes.is_empty()).then_some(asked)
     }
 
@@ -133,7 +172,7 @@ impl Exposure {
 
     fn tagged(&self, node: &TailnetNode) -> TaggedNode {
         let tags = node.effective_tags(&self.tags);
-        TaggedNode::new(node.clone(), tags.clone())
+        TaggedNode::new(node.clone(), tags.clone()).with_images(self.images.clone())
     }
 
     /// The default ACL tags, which a node that sets its own `tags` does not carry.
@@ -148,13 +187,30 @@ impl Exposure {
 pub struct TaggedNode {
     node: TailnetNode,
     tags: TailnetTags,
+    images: SidecarImages,
 }
 
 impl TaggedNode {
-    /// The `node`, tagged `tags`.
+    /// The `node`, tagged `tags`, with the sidecar images Aegis ships with.
     #[must_use]
-    pub const fn new(node: TailnetNode, tags: TailnetTags) -> Self {
-        Self { node, tags }
+    pub fn new(node: TailnetNode, tags: TailnetTags) -> Self {
+        Self {
+            node,
+            tags,
+            images: SidecarImages::default(),
+        }
+    }
+
+    /// The same node whose sidecars run `images`.
+    #[must_use]
+    pub fn with_images(self, images: SidecarImages) -> Self {
+        Self { images, ..self }
+    }
+
+    /// The images of the node's sidecars.
+    #[must_use]
+    pub const fn images(&self) -> &SidecarImages {
+        &self.images
     }
 
     /// The node.
@@ -238,16 +294,24 @@ impl RenderedSidecar {
 pub struct SidecarSpec {
     node: TailnetNode,
     tailnet: TailnetName,
+    images: SidecarImages,
 }
 
 impl SidecarSpec {
-    /// The sidecar that serves `node` as a node of `tailnet`.
+    /// The sidecar that serves `node` as a node of `tailnet`, with the images Aegis ships with.
     #[must_use]
     pub fn new(node: &TailnetNode, tailnet: TailnetName) -> Self {
         Self {
             node: node.clone(),
             tailnet,
+            images: SidecarImages::default(),
         }
+    }
+
+    /// The same sidecar, running `images`.
+    #[must_use]
+    pub fn with_images(self, images: SidecarImages) -> Self {
+        Self { images, ..self }
     }
 
     /// The address the node is served at, such as `vaultwarden.taildfab0.ts.net`.
@@ -285,7 +349,8 @@ impl SidecarSpec {
     }
 
     fn caddy_service(&self, caddyfile: Option<&Caddyfile>) -> String {
-        caddyfile.map_or_else(String::new, |_| caddy_service(self.node.hostname()))
+        let node = self.node.hostname();
+        caddyfile.map_or_else(String::new, |_| caddy_service(node, self.images.caddy()))
     }
 
     /// The services that join the node's network namespace.
@@ -311,13 +376,14 @@ impl SidecarSpec {
         let node = self.node.hostname();
         let service = tailscale_service_of(node);
         let state = state_volume_name(node);
+        let tailscale_image = self.images.tailscale();
         let key_line = match key {
             KeyUse::Fresh => format!("      TS_AUTHKEY: \"${{{}}}\"\n", key_variable_of(node)),
             KeyUse::Reused => String::new(),
         };
         format!(
             "  {service}:
-    image: {TAILSCALE_IMAGE}
+    image: {tailscale_image}
     hostname: {service}
     restart: unless-stopped
     environment:
@@ -453,12 +519,12 @@ pub fn sidecar_privileges() -> String {
     format!("    devices:\n      - {TUN_DEVICE}\n    cap_add:\n      - {SIDECAR_CAPABILITY}")
 }
 
-fn caddy_service(node: &NodeLabel) -> String {
+fn caddy_service(node: &NodeLabel, image: &str) -> String {
     let service = caddy_service_of(node);
     let sidecar = tailscale_service_of(node);
     format!(
         "  {service}:
-    image: {CADDY_IMAGE}
+    image: {image}
     restart: unless-stopped
     network_mode: service:{sidecar}
     depends_on:

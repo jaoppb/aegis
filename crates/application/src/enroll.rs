@@ -8,6 +8,7 @@ use aegis_domain::{
     NodeLabel, ProjectName, StackName, TailnetName, TailnetTag, TailnetTags, VolumeName,
 };
 
+use crate::sidecar::SidecarImages;
 use crate::source::Reason;
 use crate::tailnet::{
     EnrollError, Enrolled, Enrollment, KeyMinter, StateVolume, TagError, TailnetError,
@@ -112,17 +113,61 @@ pub trait SidecarEnroller {
     ) -> impl Future<Output = Result<Grant, EnrollError>> + Send;
 }
 
+/// A sidecar's state volume: the compose volume of a project, and the images the sidecar runs,
+/// one of which the check runs to look into it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateLocation {
+    project: ProjectName,
+    volume: VolumeName,
+    images: SidecarImages,
+}
+
+impl StateLocation {
+    /// The compose volume `volume` of `project`, whose sidecar runs the images Aegis ships with.
+    #[must_use]
+    pub fn new(project: ProjectName, volume: VolumeName) -> Self {
+        Self {
+            project,
+            volume,
+            images: SidecarImages::default(),
+        }
+    }
+
+    /// The same location, whose sidecar runs `images`.
+    #[must_use]
+    pub fn with_images(self, images: SidecarImages) -> Self {
+        Self { images, ..self }
+    }
+
+    /// The compose project.
+    #[must_use]
+    pub const fn project(&self) -> &ProjectName {
+        &self.project
+    }
+
+    /// The compose volume.
+    #[must_use]
+    pub const fn volume(&self) -> &VolumeName {
+        &self.volume
+    }
+
+    /// The images the sidecar runs.
+    #[must_use]
+    pub const fn images(&self) -> &SidecarImages {
+        &self.images
+    }
+}
+
 /// What the agent finds in a project's sidecar state volume.
 pub trait StateProbe {
-    /// The state of the sidecar whose identity lives in the compose volume `volume` of `project`.
+    /// The state of the sidecar whose identity lives in `location`.
     ///
     /// # Errors
     ///
     /// Returns a [`Reason`] when the volume could not be inspected.
     fn probe(
         &self,
-        project: &ProjectName,
-        volume: &VolumeName,
+        location: &StateLocation,
     ) -> impl Future<Output = Result<StateVolume, Reason>> + Send;
 }
 

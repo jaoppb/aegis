@@ -1,12 +1,13 @@
 //! The sidecar override and Caddyfile rendered for each tailnet node of a stack.
 
 use aegis_application::{
-    Exposure, KeyUse, SidecarSpec, is_sidecar_service, is_sidecar_volume, key_variable_of,
-    sidecar_privileges, state_volume_of,
+    Exposure, KeyUse, SidecarImages, SidecarSpec, TAILSCALE_IMAGE, is_sidecar_service,
+    is_sidecar_volume, key_variable_of, sidecar_privileges, state_volume_of,
 };
 use aegis_domain::{
-    NodeLabel, PathHandling, Port, Route, RoutePath, Routes, ServiceName, ServiceNames,
-    StackPolicy, StackState, TailnetName, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
+    ImagePins, ImageRef, NodeLabel, PathHandling, Port, Route, RoutePath, Routes, ServiceName,
+    ServiceNames, StackPolicy, StackState, TailnetName, TailnetNode, TailnetNodes, TailnetTag,
+    TailnetTags,
 };
 
 #[cfg(test)]
@@ -355,4 +356,57 @@ fn the_privileges_of_a_sidecar_are_the_tun_device_and_net_admin_and_nothing_else
         sidecar_privileges(),
         "    devices:\n      - /dev/net/tun:/dev/net/tun\n    cap_add:\n      - NET_ADMIN"
     );
+}
+
+#[cfg(test)]
+fn pinned(tailscale: &str, caddy: &str) -> SidecarImages {
+    let image = |text: &str| ImageRef::new(text).unwrap();
+    let pins = ImagePins::none().with_tailscale(image(tailscale));
+    SidecarImages::of(pins.with_caddy(image(caddy)))
+}
+
+#[test]
+fn with_nothing_pinned_the_override_runs_the_images_aegis_ships_with() {
+    let text = spec(&web("app")).render(KeyUse::Fresh);
+    let yaml = text.compose().as_str();
+    assert!(
+        yaml.contains(&format!("image: {TAILSCALE_IMAGE}")),
+        "{yaml}"
+    );
+    assert!(yaml.contains("image: caddy:2.11.9"), "{yaml}");
+}
+
+#[test]
+fn pinned_images_replace_the_built_in_ones_in_the_override() {
+    let images = pinned("tailscale/tailscale:v9.9.9", "caddy:9.9.9");
+    let text = spec(&web("app")).with_images(images).render(KeyUse::Fresh);
+    let yaml = text.compose().as_str();
+    assert!(yaml.contains("image: tailscale/tailscale:v9.9.9"), "{yaml}");
+    assert!(yaml.contains("image: caddy:9.9.9"), "{yaml}");
+    assert!(!yaml.contains(TAILSCALE_IMAGE), "{yaml}");
+}
+
+#[test]
+fn pinning_one_image_leaves_the_other_at_its_built_in_value() {
+    let caddy = ImageRef::new("caddy:9.9.9").unwrap();
+    let images = SidecarImages::of(ImagePins::none().with_caddy(caddy));
+    let text = spec(&web("app")).with_images(images).render(KeyUse::Fresh);
+    let yaml = text.compose().as_str();
+    assert!(
+        yaml.contains(&format!("image: {TAILSCALE_IMAGE}")),
+        "{yaml}"
+    );
+    assert!(yaml.contains("image: caddy:9.9.9"), "{yaml}");
+}
+
+#[test]
+fn the_exposure_of_a_policy_carries_the_images_it_pins() {
+    let caddy = ImageRef::new("caddy:9.9.9").unwrap();
+    let pins = ImagePins::none().with_caddy(caddy);
+    let nodes = TailnetNodes::new(vec![web("app")]);
+    let policy = StackPolicy::new(nodes, tags(), StackState::Active).with_images(pins);
+    let exposure = Exposure::of(&policy).unwrap();
+    let asked = exposure.each();
+    assert_eq!(asked[0].images().caddy(), "caddy:9.9.9");
+    assert_eq!(asked[0].images().tailscale(), TAILSCALE_IMAGE);
 }
