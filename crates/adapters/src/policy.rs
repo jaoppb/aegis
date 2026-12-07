@@ -63,12 +63,14 @@ struct RawPolicy {
     updates: Option<RawUpdates>,
 }
 
-/// The `[images]` table: the sidecar images, each a tagged reference.
+/// The `[images]` table: the sidecar images, each a tagged reference, and the rule that keeps
+/// them current.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawImages {
     tailscale: Option<Spanned<String>>,
     caddy: Option<Spanned<String>>,
+    updates: Option<RawRule>,
 }
 
 /// The fleet file `aegis/aegis.toml`, which holds only the `[images]` table.
@@ -216,7 +218,7 @@ pub fn parse(text: &str) -> Result<StackPolicy, ParseError> {
     let reader = Reader { text, starts };
     let policy = reader.policy(raw, commit)?;
     let policy = match images {
-        Some(declared) => policy.with_images(reader.images(&declared)?),
+        Some(declared) => policy.with_images(reader.images(declared)?),
         None => policy,
     };
     match backup {
@@ -240,7 +242,7 @@ pub fn parse_fleet(text: &str) -> Result<ImagePins, ParseError> {
         starts: BTreeMap::new(),
     };
     raw.images
-        .map_or_else(|| Ok(ImagePins::none()), |images| reader.images(&images))
+        .map_or_else(|| Ok(ImagePins::none()), |images| reader.images(images))
 }
 
 /// Take the `images` table out of the document and read it on its own, so the top-level struct
@@ -433,11 +435,15 @@ impl Reader<'_> {
         Ok(policy.with_update(update))
     }
 
-    fn images(&self, raw: &RawImages) -> Result<ImagePins, ParseError> {
+    fn images(&self, raw: RawImages) -> Result<ImagePins, ParseError> {
         let path = KeyPath::root().key("images");
         let tailscale = self.pin(path.key("tailscale"), raw.tailscale.as_ref())?;
         let caddy = self.pin(path.key("caddy"), raw.caddy.as_ref())?;
-        Ok(ImagePins::pinning(tailscale, caddy))
+        let pins = ImagePins::pinning(tailscale, caddy);
+        match raw.updates {
+            Some(rule) => Ok(pins.with_updates(self.rule(&path.key("updates"), rule)?)),
+            None => Ok(pins),
+        }
     }
 
     fn pin(

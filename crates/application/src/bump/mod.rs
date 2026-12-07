@@ -1,8 +1,8 @@
 //! Turns the newer images a scan found into pull requests that rewrite the pinned image in git.
 
 use aegis_domain::{
-    CommitMode, CommitSha, ComposeSource, DesiredState, Digest, HostName, Image, RepoPath, Stack,
-    StackKind, StackName, TagName, Unchecked, ValueError, retarget,
+    CommitMode, CommitSha, ComposeSource, DesiredState, Digest, HostName, Image, ImageRef,
+    RepoPath, Stack, StackKind, StackName, TagName, Unchecked, ValueError, retarget,
 };
 
 use crate::deploy::GitError;
@@ -12,6 +12,7 @@ use crate::forge::{
     BranchName, Change, CommitMessage, Description, Forge, ForgeError, Merging, Proposal,
     Publisher, PullRequest, PullUrl, Replacement, Title,
 };
+use crate::pin_edit::PinEditError;
 use crate::source::Reason;
 use crate::updates::{Finding, Findings, Registry, RegistryError, Verdict};
 
@@ -116,6 +117,8 @@ enum BumpError {
     Unchecked(Unchecked),
     #[error("{0}")]
     Edit(EditError),
+    #[error("{0}")]
+    Pin(PinEditError),
     #[error("no service of the stack could be rewritten: {0}")]
     Nothing(Reason),
     #[error("a new image reference is not valid")]
@@ -125,6 +128,10 @@ enum BumpError {
     #[error("{0}")]
     Forge(ForgeError),
 }
+
+mod pin;
+
+pub use pin::{PinBump, PinBumps};
 
 /// What a bump needs from outside.
 #[derive(Debug)]
@@ -420,12 +427,21 @@ where
         let reference = finding
             .image()
             .ok_or(BumpError::Unchecked(Unchecked::Malformed))?;
-        let image = Image::parse(reference).map_err(BumpError::Unchecked)?;
-        let pin = self.pin_of(&image, finding.verdict()).await?;
-        let moved = retarget(reference, &pin.tag, pin.digest.as_ref());
-        let onto = moved.map_err(BumpError::Value)?;
+        let onto = self.onto_of(reference, finding.verdict()).await?;
         let service = finding.site().service().clone();
         Ok(ImageEdit::new(service, reference.clone(), onto))
+    }
+
+    /// The image `reference` becomes under `verdict`.
+    async fn onto_of(
+        &self,
+        reference: &ImageRef,
+        verdict: &Verdict,
+    ) -> Result<ImageRef, BumpError> {
+        let image = Image::parse(reference).map_err(BumpError::Unchecked)?;
+        let pin = self.pin_of(&image, verdict).await?;
+        let moved = retarget(reference, &pin.tag, pin.digest.as_ref());
+        moved.map_err(BumpError::Value)
     }
 
     async fn pin_of(&self, image: &Image, verdict: &Verdict) -> Result<Pin, BumpError> {

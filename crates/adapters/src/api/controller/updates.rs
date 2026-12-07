@@ -144,6 +144,18 @@ impl<Reg, Publish, Frg> Upkeep<Reg, Publish, Frg> {
     }
 }
 
+/// Put the newer sidecar images that the files of `goal` pin under a rule into pull requests.
+/// What came of it is the pull request itself; the status of `GET /v1/updates` does not list it.
+async fn keep_pins_current<Reg, Publish, Frg>(upkeep: &Upkeep<Reg, Publish, Frg>, goal: &Goal)
+where
+    Reg: Registry + Sync,
+    Publish: Publisher + Sync,
+    Frg: Forge + Sync,
+{
+    let pins = upkeep.scan.scan_pins(goal.outcome().state()).await;
+    drop(upkeep.bumper.bump_pins(goal, &pins).await);
+}
+
 /// [`look`], then put the newer images into pull requests and keep what came of it.
 pub(super) async fn check_bumping<Reg, Publish, Frg>(
     shared: &Shared,
@@ -157,6 +169,7 @@ pub(super) async fn check_bumping<Reg, Publish, Frg>(
         return;
     };
     let bumps = upkeep.bumper.bump(&seen.goal, &seen.findings).await;
+    keep_pins_current(upkeep, &seen.goal).await;
     let mut looked = shared.looked();
     *looked = looked.take().map(|kept| kept.with_bumps(bumps));
 }

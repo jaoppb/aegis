@@ -21,6 +21,8 @@ pub mod nodes;
 pub mod outcome;
 pub mod owner;
 pub mod parse;
+pub mod pin_edit;
+pub mod pin_updates;
 pub mod placement;
 pub mod poll;
 pub mod process;
@@ -51,7 +53,7 @@ pub use bootstrap::{
     ImageTag, Joined, Outcomes, RenderedFile, RepoUrl, STATE_ROOT, SecretEncryptor, Sources,
     StackOutcome, StackRunner, Written,
 };
-pub use bump::{BumpOutcome, BumpPorts, Bumper, Bumps, StackBump};
+pub use bump::{BumpOutcome, BumpPorts, Bumper, Bumps, PinBump, PinBumps, StackBump};
 pub use clock::{Clock, Elapsed};
 pub use deploy::{
     BuiltServices, Checkout, ComposeError, ComposeRunner, DeployRequest, Environment, ExtraFiles,
@@ -66,7 +68,7 @@ pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order};
 pub use forge::{
     BranchName, Change, CommitMessage, Description, Forge, ForgeError, Merging, Proposal,
-    Publisher, PullNode, PullNumber, PullRequest, PullUrl, Replacement, Title,
+    Publisher, PullNode, PullNumber, PullRequest, PullUrl, Replacement, Replacements, Title,
 };
 pub use handoff::{
     Containers, HEALTHY_STREAK, Health, Hosting, ImageReference, Images, PROBE_ATTEMPTS,
@@ -79,6 +81,8 @@ pub use nodes::{AegisNodes, NodeKeys, NodeSeat};
 pub use outcome::Outcome;
 pub use owner::{GroupId, OwnerId};
 pub use parse::{ParseError, StackParser};
+pub use pin_edit::{PinEdit, PinEditError};
+pub use pin_updates::{PinFinding, PinFindings, PinHome, StackSite};
 pub use placement::{Misplaced, check_enrollment, knows_stack, node_count, purges_node};
 pub use poll::Poller;
 pub use process::{Exit, Printed, Process, ProcessOutput, ProcessRequest, Program, Surroundings};

@@ -172,7 +172,7 @@ An image is a pin of the stack, of the fleet or the built-in one, one at a time:
 
 A pin that cannot be read is an error, never a silent fall back to the built-in image: a stack file with a bad `[images]` is rejected like any other invalid `aegis.toml`, and a broken fleet file (reported against the `aegis` directory by `aegis validate` and the controller) rejects every stack that runs a sidecar until it is fixed, so no sidecar is recreated on an image nobody chose. Changing a pin recreates the sidecar on the next reconcile, as a changed image always does; the tailnet node and its state volume stay.
 
-Nothing yet detects newer sidecar tags or commits a bump for you: the sidecar images are outside the update policy of [updates.md](updates.md), which only reads the images a stack's own `compose.yaml` names. Bump a pin by editing the file and merging the commit, and check that the tag exists first, for example with `docker manifest inspect tailscale/tailscale:v1.104.7`. `just images-check` does the same for the images Aegis ships with.
+A pin stays as it is until you change it, unless the file that holds it has an `[images.updates]` rule: then the controller detects newer tags and digests and commits the bump back through a pull request ([updates.md](updates.md#sidecar-images)). To bump a pin by hand, edit the file and merge the commit, and check that the tag exists first, for example with `docker manifest inspect tailscale/tailscale:v1.104.7`. `just images-check` does the same for the images Aegis ships with, which are never bumped by the rule.
 
 ### A sidecar that restarts outside Compose
 
