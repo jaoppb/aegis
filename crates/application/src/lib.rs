@@ -10,6 +10,7 @@ pub mod clock;
 pub mod deploy;
 pub mod edit;
 pub mod enroll;
+pub mod events;
 pub mod execute;
 pub mod fleet;
 pub mod forge;
@@ -64,6 +65,9 @@ pub use edit::{EditError, ImageEdit};
 pub use enroll::{
     Enroller, EnrollmentRequest, Grant, SidecarEnroller, SidecarIdentity, StateLocation,
     StateProbe, TailnetNames,
+};
+pub use events::{
+    BootstrapEvent, Count, Event, Events, LookEvent, PurgeKind, Quiet, ReconcileEvent, SweepSkip,
 };
 pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order};
