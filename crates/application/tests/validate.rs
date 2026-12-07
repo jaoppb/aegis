@@ -8,11 +8,11 @@ use aegis_application::{
 };
 use aegis_domain::{
     Access, Build, ComposeSource, ComposeSummary, ContainerPath, DeclaredPath, DesiredState,
-    EnvFile, EnvFiles, Host, HostName, HostPath, Hosts, Line, Mount, Mounts, NodeLabel, Place,
-    Port, Presence, Problem, Rejection, Rejections, RepoPath, Route, RoutePath, Service,
-    ServiceName, ServiceNames, ServiceSource, Services, Stack, StackDefinition, StackIdentity,
-    StackKind, StackName, StackPolicy, StackState, Stacks, TailnetNode, TailnetNodes, TailnetTags,
-    Violations, VolumeName, Volumes,
+    EnvFile, EnvFiles, Host, HostName, HostPath, Hosts, ImagePins, ImageRef, Line, Mount, Mounts,
+    NodeLabel, Place, Port, Presence, Problem, Rejection, Rejections, RepoPath, Route, RoutePath,
+    Service, ServiceName, ServiceNames, ServiceSource, Services, Stack, StackDefinition,
+    StackIdentity, StackKind, StackName, StackPolicy, StackState, Stacks, TailnetNode,
+    TailnetNodes, TailnetTags, Violations, VolumeName, Volumes,
 };
 
 /// A repository of files; a file is "encrypted" when its text starts with `ENC`.
@@ -184,6 +184,18 @@ fn a_rejected_stack_leaves_the_state() {
     let outcome = validated(&[], vec![], vec![env("b", Presence::Required)]).unwrap();
     assert!(outcome.state().hosts().as_slice()[0].stacks().is_empty());
     assert_eq!(outcome.rejected().len(), 1);
+}
+
+#[test]
+fn validation_keeps_the_fleet_pins_and_the_fleet_file() {
+    let outcome = outcome_of(service(vec![], vec![]).unwrap()).unwrap();
+    let pins = ImagePins::pinning(None, Some(ImageRef::new("caddy:2.11.0").unwrap()));
+    let state = outcome.state().clone().with_fleet_images(pins.clone());
+    let state = state.with_fleet_source(ComposeSource::new("[images]\n"));
+    let outcome = Outcome::new(state, Rejections::default());
+    let kept = validate_desired_state(&outcome, &Memory::with(&[]), &Prefix);
+    assert_eq!(kept.state().fleet_images(), &pins);
+    assert!(kept.state().fleet_source().is_some());
 }
 
 #[cfg(test)]
