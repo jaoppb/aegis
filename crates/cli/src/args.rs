@@ -180,6 +180,11 @@ const BOOTSTRAP: Spec = Spec {
             "--allow-image-tag-mismatch",
             "go on although --image-tag is not the version of this aegis",
         ),
+        Opt::switch("--create-user", "create the aegis user when it is missing"),
+        Opt::switch(
+            "--chown",
+            "hand the files of an earlier install to the aegis user",
+        ),
     ],
     first: First::Flag,
     valued: &[
