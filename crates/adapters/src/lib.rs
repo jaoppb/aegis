@@ -24,6 +24,7 @@ mod handoff;
 mod host_values;
 pub(crate) mod http;
 mod link_watch;
+pub mod logging;
 pub mod operator;
 mod parser;
 pub mod policy;
