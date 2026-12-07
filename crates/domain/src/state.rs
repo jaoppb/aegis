@@ -35,6 +35,7 @@ pub struct StackDefinition {
     policy: StackPolicy,
     compose_source: ComposeSource,
     compose: ComposeSummary,
+    policy_source: Option<ComposeSource>,
 }
 
 impl StackDefinition {
@@ -49,6 +50,16 @@ impl StackDefinition {
             policy,
             compose_source,
             compose,
+            policy_source: None,
+        }
+    }
+
+    /// The same definition whose `aegis.toml` reads `text`.
+    #[must_use]
+    pub fn with_policy_source(self, text: ComposeSource) -> Self {
+        Self {
+            policy_source: Some(text),
+            ..self
         }
     }
 }
@@ -92,6 +103,12 @@ impl Stack {
     #[must_use]
     pub const fn compose_source(&self) -> &ComposeSource {
         &self.definition.compose_source
+    }
+
+    /// The `aegis.toml` exactly as written in the repository, when the stack has one.
+    #[must_use]
+    pub const fn policy_source(&self) -> Option<&ComposeSource> {
+        self.definition.policy_source.as_ref()
     }
 
     /// What the domain reasons about in the compose file.
@@ -146,6 +163,7 @@ pub struct DesiredState {
     hosts: Hosts,
     reserved: Stacks,
     fleet: ImagePins,
+    fleet_source: Option<ComposeSource>,
 }
 
 impl DesiredState {
@@ -156,6 +174,7 @@ impl DesiredState {
             hosts,
             reserved,
             fleet: ImagePins::none(),
+            fleet_source: None,
         }
     }
 
@@ -163,6 +182,21 @@ impl DesiredState {
     #[must_use]
     pub fn with_fleet_images(self, fleet: ImagePins) -> Self {
         Self { fleet, ..self }
+    }
+
+    /// The same state, whose fleet file `aegis/aegis.toml` reads `text`.
+    #[must_use]
+    pub fn with_fleet_source(self, text: ComposeSource) -> Self {
+        Self {
+            fleet_source: Some(text),
+            ..self
+        }
+    }
+
+    /// The fleet file exactly as written in the repository, when there is one.
+    #[must_use]
+    pub const fn fleet_source(&self) -> Option<&ComposeSource> {
+        self.fleet_source.as_ref()
     }
 
     /// The sidecar images the whole fleet pins in `aegis/aegis.toml`; a stack's own pins win.

@@ -525,3 +525,43 @@ fn a_broken_fleet_file_is_reported_and_rejects_the_stacks_that_run_a_sidecar() {
         ["plain"]
     );
 }
+
+#[test]
+fn the_text_of_the_fleet_file_and_of_a_stack_file_is_kept_as_written() {
+    let files = [
+        ("aegis/aegis.toml", "fleet"),
+        ("hosts/host/stack/compose.yaml", ""),
+        ("hosts/host/stack/aegis.toml", "own-caddy"),
+    ];
+    let state = loaded(&files);
+    assert_eq!(
+        state
+            .fleet_source()
+            .map(aegis_domain::ComposeSource::as_str),
+        Some("fleet")
+    );
+    let source = only_stack(&state).policy_source();
+    assert_eq!(
+        source.map(aegis_domain::ComposeSource::as_str),
+        Some("own-caddy")
+    );
+}
+
+#[test]
+fn a_stack_keeps_the_pins_of_its_own_file_apart_from_the_fleets() {
+    let files = [
+        ("aegis/aegis.toml", "fleet"),
+        ("hosts/host/stack/compose.yaml", ""),
+        ("hosts/host/stack/aegis.toml", "own-caddy"),
+    ];
+    let state = loaded(&files);
+    let own = pins(None, Some(OWN_CADDY));
+    assert_eq!(only_stack(&state).policy().pinned(), &own);
+}
+
+#[test]
+fn a_repository_without_those_files_keeps_no_text() {
+    let state = loaded(&[("hosts/host/stack/compose.yaml", "")]);
+    assert!(state.fleet_source().is_none());
+    assert!(only_stack(&state).policy_source().is_none());
+}
