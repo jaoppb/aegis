@@ -107,9 +107,13 @@
           contents = [ binary pkgs.cacert ] ++ runtimeClis pkgs;
           # sops and compose write temporary files. OpenSSH looks its own uid up before anything
           # else, so the image needs a user database: root, with the HOME the daemons run in.
+          # `aegis bootstrap` mounts a passwd and group that name the host's `aegis` user over
+          # these two files, and runs the containers as that uid, which the image does not know in
+          # advance: HOME and the controller's work directory are writable by any uid (sticky, so
+          # one uid cannot remove another's files).
           extraCommands = ''
             mkdir -m 1777 tmp
-            mkdir -p -m 0700 var/lib/aegis/home
+            mkdir -p -m 1777 var/lib/aegis/home var/lib/aegis/work
             mkdir -p etc
             echo 'root:x:0:0:root:/var/lib/aegis/home:/sbin/nologin' > etc/passwd
             echo 'root:x:0:' > etc/group

@@ -45,10 +45,12 @@ pub use backup::{
 };
 pub use backup_duty::{Duty, Failures, Round, StackBackup, StackBackups};
 pub use bootstrap::{
-    AgeRecipient, AgentEndpoint, AgentEndpoints, AgentUrl, Bootstrap, BootstrapError,
-    BootstrapPlan, BootstrapReport, ControllerChoice, ControllerSetup, ControllerUrl, Existing,
-    FileText, HostFiles, HostKey, HostSide, ImageTag, Joined, Outcomes, RenderedFile, RepoUrl,
-    SecretEncryptor, Sources, StackOutcome, StackRunner, Written,
+    ACCOUNT_NAME, AccountPolicy, AgeRecipient, AgentAccount, AgentEndpoint, AgentEndpoints,
+    AgentUrl, Bootstrap, BootstrapError, BootstrapPlan, BootstrapReport, CONTAINER_HOME,
+    CREATE_COMMAND, ControllerChoice, ControllerSetup, ControllerUrl, CreateUser, Existing,
+    FileText, Fix, Fixes, Handover, HostAccount, HostFiles, HostIdentity, HostKey, HostSide,
+    ImageTag, Joined, Outcomes, RenderedFile, RepoUrl, STATE_ROOT, SecretEncryptor, Sources,
+    StackOutcome, StackRunner, Written,
 };
 pub use bump::{BumpOutcome, BumpPorts, Bumper, Bumps, StackBump};
 pub use clock::{Clock, Elapsed};
@@ -76,11 +78,11 @@ pub use loader::load_desired_state;
 pub use mint_limit::{Allowance, Exceeded, MintLimiter, MintLimits, Minting, Scope};
 pub use nodes::{AegisNodes, NodeKeys, NodeSeat};
 pub use outcome::Outcome;
-pub use owner::OwnerId;
+pub use owner::{GroupId, OwnerId};
 pub use parse::{ParseError, StackParser};
 pub use placement::{Misplaced, check_enrollment, knows_stack, node_count, purges_node};
 pub use poll::Poller;
-pub use process::{Exit, Process, ProcessOutput, ProcessRequest, Program, Surroundings};
+pub use process::{Exit, Printed, Process, ProcessOutput, ProcessRequest, Program, Surroundings};
 pub use progress::{Progress, Silent, Step};
 pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};
 pub use reconcile::{Reconcile, ReconcileError, ReconcilePorts, Reconciler, Repository};
@@ -90,6 +92,7 @@ pub use restore::{
     Content, Listing, Patience, RestoreDocker, RestoreError, RestorePorts, RestoreTarget,
     RestoreTicket, RestoreVerdict, Restorer,
 };
+pub use render::RUNTIME_DIRECTORY;
 pub use secrets::{DecryptError, SecretDecryptor, SecretStore, Slot, StoreError};
 pub use sidecar::{
     Caddyfile, Exposure, KEY_VARIABLE, KeyUse, OverrideYaml, PINNED_IMAGES, RenderedSidecar,
