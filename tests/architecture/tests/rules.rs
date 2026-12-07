@@ -144,18 +144,10 @@ mod cases {
 
     #[test]
     fn event_fields_are_identifiers_counts_and_closed_kinds() {
-        let failing = [
-            ("event_free_text.rs.txt", "a String"),
-            ("event_detail.rs.txt", "a Detail"),
-        ];
-        for (name, why) in failing {
-            let found = rules(&rust(EVENTS, &fixture(name)));
-            assert_eq!(found, vec![Rule::EventField], "{why}");
-        }
-        assert_eq!(
-            rules(&rust(EVENTS, &fixture("event_allowed.rs.txt"))),
-            Vec::new()
-        );
+        let events = |name: &str| rules(&rust(EVENTS, &fixture(name)));
+        assert_eq!(events("event_free_text.rs.txt"), vec![Rule::EventField]);
+        assert_eq!(events("event_detail.rs.txt"), vec![Rule::EventField]);
+        assert_eq!(events("event_allowed.rs.txt"), Vec::new());
     }
 
     #[test]
