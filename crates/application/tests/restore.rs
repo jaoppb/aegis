@@ -12,9 +12,9 @@ use aegis_application::{
     VolumeSource,
 };
 use aegis_domain::{
-    Archive, Archives, BackupPolicy, ComposeSummary, HostName, HostPath, Interval, Keep, Moment,
-    PreCommand, ProjectName, Recipient, Recipients, RepoPath, Schedule, Services, StackName,
-    StackPolicy, VolumeName, VolumeNames, Volumes,
+    Archive, Archives, BackupPolicy, ComposeSummary, HostName, HostPath, ImagePins, Interval, Keep,
+    Moment, PreCommand, ProjectName, Recipient, Recipients, RepoPath, Schedule, Services,
+    StackName, StackPolicy, VolumeName, VolumeNames, Volumes,
 };
 
 /// What the fake Docker holds and was asked.
@@ -288,6 +288,10 @@ impl StackParser for Declares {
             "backup" => Ok(declared_policy()),
             _ => Ok(StackPolicy::default()),
         }
+    }
+
+    fn parse_fleet(&self, _text: &str) -> Result<ImagePins, ParseError> {
+        Ok(ImagePins::none())
     }
 }
 
