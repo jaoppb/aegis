@@ -195,7 +195,7 @@ fn unavailable(cause: &impl std::fmt::Display) -> TailnetError {
 }
 
 async fn transmit(request: RequestBuilder) -> Result<Response, TailnetError> {
-    let sent = request.send().await;
+    let sent = crate::http::BaseUrl::send(request).await;
     sent.map_err(|failure| unavailable(&failure.without_url()))
 }
 

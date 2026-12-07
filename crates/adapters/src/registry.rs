@@ -129,7 +129,9 @@ impl OciRegistry {
             Some(bearer) => request.header(AUTHORIZATION, format!("Bearer {bearer}")),
             None => request,
         };
-        request.send().await.map_err(|_| RegistryError::Unreachable)
+        crate::http::BaseUrl::send(request)
+            .await
+            .map_err(|_| RegistryError::Unreachable)
     }
 
     /// Answer `call`, asking for an anonymous token first when the registry challenges it.
@@ -156,10 +158,7 @@ impl OciRegistry {
         repository: &str,
     ) -> Result<String, RegistryError> {
         let url = challenge.url(repository).ok_or(RegistryError::Unexpected)?;
-        let response = self
-            .http
-            .get(url)
-            .send()
+        let response = crate::http::BaseUrl::send(self.http.get(url))
             .await
             .map_err(|_| RegistryError::Unreachable)?;
         let body: Token = accepted(response)?

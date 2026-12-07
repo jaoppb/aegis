@@ -3,6 +3,9 @@
 use std::net::IpAddr;
 use std::time::Duration;
 
+use reqwest::{RequestBuilder, Response};
+use tracing::Instrument;
+
 /// How long a call may take before it fails.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -34,6 +37,22 @@ impl BaseUrl {
             .build()
     }
 
+    /// Send `builder` inside an `http` span that names the method and the URL path, and records the
+    /// answer's status. The host, the query and the headers stay out of the span: they can carry a
+    /// credential.
+    pub(crate) async fn send(builder: RequestBuilder) -> reqwest::Result<Response> {
+        let (client, request) = builder.build_split();
+        let request = request?;
+        let span = tracing::debug_span!(
+            "http",
+            method = %request.method(),
+            path = request.url().path(),
+            status = tracing::field::Empty,
+        );
+        let answer = client.execute(request).instrument(span.clone()).await;
+        answer.inspect(|response| record_status(&span, response))
+    }
+
     pub(crate) fn join(&self, path: &str) -> String {
         format!("{}{path}", self.0)
     }
@@ -43,6 +62,10 @@ impl BaseUrl {
     pub(crate) fn is_protected(&self) -> bool {
         reqwest::Url::parse(&self.0).is_ok_and(|url| is_protected_url(&url))
     }
+}
+
+fn record_status(span: &tracing::Span, response: &Response) {
+    span.record("status", response.status().as_u16());
 }
 
 fn is_protected_url(url: &reqwest::Url) -> bool {

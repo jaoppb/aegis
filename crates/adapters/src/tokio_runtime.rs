@@ -10,6 +10,7 @@ use aegis_application::{
 };
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, ChildStdin, Command};
+use tracing::Instrument;
 
 /// Runs a program with a [`Process`] on `tokio` and a [`Clock`] on its timer.
 pub type TokioRunner = Executor<TokioProcess, TokioClock>;
@@ -36,16 +37,36 @@ pub struct TokioProcess;
 
 impl Process for TokioProcess {
     async fn run(&self, request: &ProcessRequest) -> Result<ProcessOutput, Reason> {
-        let child = command_of(request)
-            .spawn()
-            .map_err(|failure| kind(&failure))?;
-        let output = feed_and_wait(child, request.stdin().as_bytes().to_vec()).await?;
-        Ok(ProcessOutput::new(
-            exit_of(output.status),
-            Printed::new(output.stdout),
-            Printed::new(output.stderr),
-        ))
+        let span = tracing::debug_span!(
+            "process",
+            program = request.program().as_str(),
+            exit = tracing::field::Empty,
+        );
+        let result = execute(request).instrument(span.clone()).await;
+        record_exit(&span, &result);
+        result
     }
+}
+
+/// Put how the program ended on its span, when it ran.
+fn record_exit(span: &tracing::Span, result: &Result<ProcessOutput, Reason>) {
+    if let Ok(output) = result {
+        span.record("exit", tracing::field::display(output.exit()));
+    }
+}
+
+/// Spawn the program and wait for it. The span around it holds the program name only: never the
+/// arguments, the environment, the input or the output.
+async fn execute(request: &ProcessRequest) -> Result<ProcessOutput, Reason> {
+    let child = command_of(request)
+        .spawn()
+        .map_err(|failure| kind(&failure))?;
+    let output = feed_and_wait(child, request.stdin().as_bytes().to_vec()).await?;
+    Ok(ProcessOutput::new(
+        exit_of(output.status),
+        Printed::new(output.stdout),
+        Printed::new(output.stderr),
+    ))
 }
 
 fn command_of(request: &ProcessRequest) -> Command {

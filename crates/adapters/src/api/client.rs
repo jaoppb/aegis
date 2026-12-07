@@ -76,7 +76,7 @@ impl ApiClient {
     ///
     /// The same as [`ApiClient::health`].
     pub async fn controller_status(&self) -> Result<ControllerStatus, ClientError> {
-        let response = self.http.get(self.base.join(FLEET_PATH)).send().await?;
+        let response = BaseUrl::send(self.http.get(self.base.join(FLEET_PATH))).await?;
         Ok(accepted(response)?.json().await?)
     }
 
@@ -87,7 +87,7 @@ impl ApiClient {
     /// The same as [`ApiClient::health`]; the controller answers `403` to a caller that is no
     /// operator.
     pub async fn updates(&self) -> Result<UpdatesStatus, ClientError> {
-        let response = self.http.get(self.base.join(UPDATES_PATH)).send().await?;
+        let response = BaseUrl::send(self.http.get(self.base.join(UPDATES_PATH))).await?;
         Ok(accepted(response)?.json().await?)
     }
 
@@ -98,7 +98,7 @@ impl ApiClient {
     /// Returns [`ClientError::Rejected`] when the server refuses the caller, and
     /// [`ClientError::Transport`] when the call or the answer fails.
     pub async fn health(&self) -> Result<Health, ClientError> {
-        let response = self.http.get(self.base.join(HEALTH_PATH)).send().await?;
+        let response = BaseUrl::send(self.http.get(self.base.join(HEALTH_PATH))).await?;
         Ok(accepted(response)?.json().await?)
     }
 
@@ -114,7 +114,7 @@ impl ApiClient {
             .http
             .post(self.base.join(RECONCILIATIONS_PATH))
             .json(request);
-        let response = accepted(call.timeout(RECONCILE_TIMEOUT).send().await?)?;
+        let response = accepted(BaseUrl::send(call.timeout(RECONCILE_TIMEOUT)).await?)?;
         capped_json(response).await
     }
 
@@ -135,7 +135,7 @@ impl ApiClient {
             |name| host_syncs_path(name.as_str()),
         );
         let call = self.http.post(self.base.join(&path)).json(request);
-        let response = accepted(call.timeout(SYNC_TIMEOUT).send().await?)?;
+        let response = accepted(BaseUrl::send(call.timeout(SYNC_TIMEOUT)).await?)?;
         Ok(response.json().await?)
     }
 
@@ -146,7 +146,7 @@ impl ApiClient {
     /// The same as [`ApiClient::health`].
     pub async fn report_status(&self, report: &StatusReport) -> Result<(), ClientError> {
         let url = self.base.join(&host_status_path(report.host()));
-        accepted(self.http.put(url).json(report).send().await?).map(drop)
+        accepted(BaseUrl::send(self.http.put(url).json(report)).await?).map(drop)
     }
 
     /// Ask the controller to enrol the node of `request`.
@@ -167,7 +167,7 @@ impl ApiClient {
     /// The same as [`ApiClient::health`].
     pub async fn delete_node(&self, hostname: &NodeLabel) -> Result<(), ClientError> {
         let url = self.base.join(&node_path(hostname.as_str()));
-        let response = self.http.delete(url).send().await?;
+        let response = BaseUrl::send(self.http.delete(url)).await?;
         match response.status() {
             StatusCode::NOT_FOUND => gone(response).await,
             _ => accepted(response).map(drop),
@@ -180,11 +180,7 @@ impl ApiClient {
     ///
     /// The same as [`ApiClient::health`]; a refusal carries the reason the server gave.
     pub async fn archives(&self, route: &VolumeRoute) -> Result<ArchiveListing, ClientError> {
-        let response = self
-            .http
-            .get(self.base.join(&route.archives()))
-            .send()
-            .await?;
+        let response = BaseUrl::send(self.http.get(self.base.join(&route.archives()))).await?;
         Ok(explained(response).await?.json().await?)
     }
 
@@ -196,7 +192,7 @@ impl ApiClient {
     /// The same as [`ApiClient::archives`].
     pub async fn archive(&self, route: &VolumeRoute, name: &str) -> Result<Response, ClientError> {
         let call = self.http.get(self.base.join(&route.archive(name)));
-        explained(call.timeout(TRANSFER_TIMEOUT).send().await?).await
+        explained(BaseUrl::send(call.timeout(TRANSFER_TIMEOUT)).await?).await
     }
 
     /// Restore a volume from the plain archive in `upload` and say how it went.
@@ -212,7 +208,7 @@ impl ApiClient {
         let call = self.http.post(self.base.join(&route.restorations()));
         let call = call.header(WAIT_HEADER, upload.wait_seconds.to_string());
         let call = call.body(upload.body).timeout(TRANSFER_TIMEOUT);
-        let response = explained(call.send().await?).await?;
+        let response = explained(BaseUrl::send(call).await?).await?;
         capped_json(response).await
     }
 
@@ -222,7 +218,7 @@ impl ApiClient {
         body: &Body,
     ) -> Result<Response, ClientError> {
         let call = self.http.post(self.base.join(path)).json(body);
-        accepted(call.send().await?)
+        accepted(BaseUrl::send(call).await?)
     }
 }
 
