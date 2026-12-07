@@ -68,8 +68,8 @@ pub use enroll::{
     StateProbe, TailnetNames,
 };
 pub use events::{
-    BootstrapEvent, Count, Event, Events, LookEvent, PurgeKind, Quiet, ReconcileEvent, SkipKind,
-    SweepSkip, SyncEvent,
+    BootstrapEvent, Count, Event, Events, FailureKind, LookEvent, PurgeKind, Quiet, ReconcileEvent,
+    SkipKind, SweepSkip, SyncEvent,
 };
 pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order, Unsyncable};
@@ -112,8 +112,8 @@ pub use sidecar::{
 };
 pub use source::{DirEntry, EntryKind, EntryName, Reason, RepoSource, SourceError};
 pub use syncer::{
-    AgentCalls, Answer, Assignment, CallFailure, Claims, Confirmed, Reconciliation, Synced,
-    SyncedHosts, Syncer, Tasks,
+    AgentCalls, Answer, Assignment, CallFailure, Claims, Confirmed, Reconciliation, Setback,
+    Synced, SyncedHosts, Syncer, Tasks,
 };
 pub use tailnet::{
     AuthKey, DeviceId, DeviceRef, EnrollError, Enrolled, Enrollment, KeyMinter, NodeRemover,

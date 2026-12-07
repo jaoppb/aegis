@@ -2,12 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use aegis_application::{
-    AgentCalls, Answer, Assignment, CallFailure, Claims, Confirmed, Event, Events, Fleet, Goal,
-    Observation, Observe, Order, Outcome, Reason, Reconciliation, SkipKind, SyncEvent, Syncer,
-    Tasks, Unsyncable,
+    AgentCalls, Answer, Assignment, CallFailure, Claims, Confirmed, Event, Events, FailureKind,
+    Fleet, Goal, Observation, Observe, Order, Outcome, Reason, Reconciliation, Setback, SkipKind,
+    SyncEvent, Syncer, Tasks, Unsyncable,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, StackName};
 use futures_util::FutureExt;
@@ -63,7 +64,8 @@ impl AgentCalls for Agents {
         let report = format!("report of {host}");
         let confirmed = Confirmed::new(host.clone(), request.commit().clone(), report);
         let broken = self.broken.contains(host);
-        let failure = broken.then(|| CallFailure::new(&"the agent is unreachable"));
+        let failure =
+            broken.then(|| CallFailure::new(FailureKind::Unreachable, &"the agent is unreachable"));
         std::future::ready(failure.map_or(Ok(confirmed), Err))
     }
 }
@@ -74,6 +76,7 @@ impl AgentCalls for Agents {
 struct Told {
     settled: BTreeMap<HostName, Result<String, String>>,
     released: Vec<HostName>,
+    taken: Vec<CommitSha>,
     flying: BTreeSet<HostName>,
 }
 
@@ -98,6 +101,15 @@ impl Book {
         }
     }
 
+    /// Remember the commit a look found, in the order the looks were taken in.
+    fn take(&self, observation: &Observation) {
+        let found = match observation {
+            Observation::Loaded(goal) => Some(goal.commit().clone()),
+            _ => None,
+        };
+        self.told.lock().unwrap().taken.extend(found);
+    }
+
     fn busy(self, name: &str) -> Self {
         self.told.lock().unwrap().flying.insert(host(name));
         self
@@ -107,11 +119,9 @@ impl Book {
 #[cfg(test)]
 impl Claims for Shelf {
     type Report = String;
-    type Fetching = ();
-
-    async fn fetching(&self) -> Self::Fetching {}
 
     fn take_in(&self, observation: Observation) -> Option<Order> {
+        self.0.take(&observation);
         let mut fleet = self.0.fleet.lock().unwrap();
         fleet.observe(observation);
         fleet.order(&self.0.mapped)
@@ -144,10 +154,19 @@ impl Claims for Shelf {
 
 /// Starts work on the test runtime.
 #[cfg(test)]
-struct Spawn;
+#[derive(Default)]
+struct Spawn {
+    turn: Arc<tokio::sync::Mutex<()>>,
+}
 
 #[cfg(test)]
 impl Tasks for Spawn {
+    type Turn = tokio::sync::OwnedMutexGuard<()>;
+
+    fn turn(&self) -> impl Future<Output = Self::Turn> + Send {
+        Arc::clone(&self.turn).lock_owned()
+    }
+
     fn start<Work, Output>(&self, work: Work) -> impl Future<Output = Option<Output>> + Send
     where
         Work: Future<Output = Output> + Send + 'static,
@@ -193,8 +212,32 @@ type Wired = Arc<Syncer<Agents, Shelf, Spawn, Ear>>;
 
 #[cfg(test)]
 fn wired(agents: Agents, book: &Arc<Book>, heard: &Arc<Heard>) -> Wired {
-    let syncer = Syncer::new(agents, Shelf(Arc::clone(book)), Spawn);
+    let syncer = Syncer::new(agents, Shelf(Arc::clone(book)), Spawn::default());
     Arc::new(syncer.with_events(Ear(Arc::clone(heard))))
+}
+
+/// A repository whose first look is slow and whose later looks are quick, each finding a commit
+/// of its own.
+#[cfg(test)]
+#[derive(Default)]
+struct Sequence(AtomicUsize);
+
+#[cfg(test)]
+async fn found_after(delay: usize) -> Observation {
+    for _ in 0..delay {
+        tokio::task::yield_now().await;
+    }
+    let commit = CommitSha::new(format!("abc123{delay}")).unwrap();
+    Observation::Loaded(Goal::new(commit, Outcome::default()))
+}
+
+#[cfg(test)]
+impl Observe for Sequence {
+    fn observe(&self) -> impl Future<Output = Observation> + Send {
+        let number = self.0.fetch_add(1, Ordering::SeqCst);
+        let delay = [20, 0].get(number).copied().unwrap_or_default();
+        found_after(delay)
+    }
 }
 
 #[cfg(test)]
@@ -284,6 +327,7 @@ async fn a_failed_call_is_kept_with_its_reason_and_reported_case() {
     assert_eq!(kept, Err("the agent is unreachable".to_owned()));
     let failed = SyncEvent::Failed {
         host: host("alpha"),
+        kind: FailureKind::Unreachable,
     };
     assert!(heard.0.lock().unwrap().contains(&Event::Sync(failed)));
 }
@@ -317,10 +361,8 @@ async fn a_sync_answers_every_host_in_the_order_it_was_given_case() {
         .map(|each| (each.host().as_str().to_owned(), each.result().clone()))
         .collect();
     assert_eq!(outcomes[0].0, "beta");
-    assert_eq!(
-        outcomes[0].1.as_ref().unwrap_err().to_string(),
-        "the agent is unreachable"
-    );
+    let unreachable = CallFailure::new(FailureKind::Unreachable, &"the agent is unreachable");
+    assert_eq!(outcomes[0].1, Err(Setback::Failed(unreachable)));
     assert_eq!(outcomes[1].1.as_ref().unwrap(), "report of alpha");
     assert_eq!(book.told.lock().unwrap().settled.len(), 2);
 }
@@ -345,10 +387,7 @@ async fn a_sync_names_the_busy_host_as_failed_without_calling_it_case() {
     let syncer = wired(Agents::serving(&["alpha"]), &book, &heard);
     let answers = syncer.sync(&loaded(), &everyone(&["alpha"])).await.unwrap();
     let failure = answers.iter().next().unwrap().result().clone().unwrap_err();
-    assert_eq!(
-        failure.to_string(),
-        "a reconcile is already running on this host"
-    );
+    assert_eq!(failure, Setback::Skipped(SkipKind::Running));
 }
 
 #[cfg(test)]
@@ -404,4 +443,23 @@ fn a_sync_names_the_busy_host_as_failed_without_calling_it() {
 #[test]
 fn a_sync_without_a_reachable_remote_has_no_commit_to_sync_to() {
     block_on(a_sync_without_a_reachable_remote_has_no_commit_to_sync_to_case());
+}
+
+#[cfg(test)]
+async fn two_looks_at_once_are_taken_in_the_order_they_fetched_case() {
+    let book = Arc::new(Book::mapping(&["alpha"]));
+    let heard = Arc::new(Heard::default());
+    let syncer = wired(Agents::serving(&["alpha"]), &book, &heard);
+    let repository = Sequence::default();
+    let slow = syncer.look(&repository);
+    let quick = syncer.look(&repository);
+    futures_util::future::join(slow, quick).await;
+    let taken = book.told.lock().unwrap().taken.clone();
+    let commits: Vec<_> = taken.iter().map(CommitSha::as_str).collect();
+    assert_eq!(commits, vec!["abc12320", "abc1230"]);
+}
+
+#[test]
+fn two_looks_at_once_are_taken_in_the_order_they_fetched() {
+    block_on(two_looks_at_once_are_taken_in_the_order_they_fetched_case());
 }

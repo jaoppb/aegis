@@ -6,7 +6,7 @@ use std::sync::Arc;
 use aegis_api::version_1::{
     HOST_SYNCS_PATH, HostSync, SYNCS_PATH, StatusReport, SyncRequest, SyncResponse,
 };
-use aegis_application::{Assignment, Observe, Synced, Unsyncable};
+use aegis_application::{Assignment, Observe, Setback, SkipKind, Synced, Unsyncable};
 use aegis_domain::{HostName, HostNames, StackName};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -72,11 +72,23 @@ fn refusal_of(error: &Unsyncable) -> Refusal {
     Refusal::new(status, error)
 }
 
+/// What an operator reads of a host whose sync has no report.
+fn words(setback: &Setback) -> String {
+    match setback {
+        Setback::Skipped(SkipKind::NoAgent) => "the host has no agent".to_owned(),
+        Setback::Skipped(SkipKind::Running) => {
+            "a reconcile is already running on this host".to_owned()
+        }
+        Setback::Failed(failure) => failure.to_string(),
+        Setback::Lost => "the sync task failed".to_owned(),
+    }
+}
+
 fn summary(synced: &Synced<StatusReport>) -> HostSync {
     let host = synced.host().as_str();
     match synced.result() {
         Ok(report) => HostSync::done(host, report.clone()),
-        Err(failure) => HostSync::failed(host, failure.to_string()),
+        Err(setback) => HostSync::failed(host, words(setback)),
     }
 }
 

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use aegis_api::version_1::{ReconcileRequest, StatusReport};
 use aegis_application::{
-    AgentCalls, Answer, CallFailure, Claims, Observation, Observe, Order, Reconciliation, Syncer,
-    Tasks, Unsyncable,
+    AgentCalls, Answer, CallFailure, Claims, FailureKind, Observation, Observe, Order,
+    Reconciliation, Syncer, Tasks, Unsyncable,
 };
 use aegis_domain::{CommitSha, HostName};
 use futures_util::FutureExt;
@@ -24,7 +24,7 @@ pub(super) type Orchestrator = Syncer<Agents, Ledger, TokioTasks, Tracing>;
 pub(super) fn orchestrator(shared: &Arc<Shared>) -> Orchestrator {
     let agents = Agents(Arc::clone(shared));
     let ledger = Ledger(Arc::clone(shared));
-    Syncer::new(agents, ledger, TokioTasks).with_events(Tracing)
+    Syncer::new(agents, ledger, TokioTasks::default()).with_events(Tracing)
 }
 
 /// The agents the controller can reach.
@@ -38,7 +38,7 @@ impl AgentCalls for Agents {
     }
 
     async fn reconcile(&self, host: &HostName, request: &Reconciliation) -> Answer<StatusReport> {
-        let unknown = || CallFailure::new(&"the host has no agent");
+        let unknown = || CallFailure::new(FailureKind::Other, &"the host has no agent");
         let client = self.0.agents.get(host).ok_or_else(unknown)?;
         let wire = wire_request(request);
         let span = tracing::info_span!("converge", %host, commit = request.commit().as_str());
@@ -60,11 +60,6 @@ pub(super) struct Ledger(Arc<Shared>);
 
 impl Claims for Ledger {
     type Report = StatusReport;
-    type Fetching = OwnedMutexGuard<()>;
-
-    fn fetching(&self) -> impl Future<Output = Self::Fetching> + Send {
-        Arc::clone(&self.0.fetching).lock_owned()
-    }
 
     fn take_in(&self, observation: Observation) -> Option<Order> {
         let mapped = self.0.mapped();
@@ -90,11 +85,19 @@ impl Claims for Ledger {
     }
 }
 
-/// Starts work on the `tokio` runtime.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct TokioTasks;
+/// Starts work on the `tokio` runtime, and hands out the turn to look at the repository.
+#[derive(Debug, Clone, Default)]
+pub(super) struct TokioTasks {
+    turn: Arc<tokio::sync::Mutex<()>>,
+}
 
 impl Tasks for TokioTasks {
+    type Turn = OwnedMutexGuard<()>;
+
+    fn turn(&self) -> impl Future<Output = Self::Turn> + Send {
+        Arc::clone(&self.turn).lock_owned()
+    }
+
     fn start<Work, Output>(&self, work: Work) -> impl Future<Output = Option<Output>> + Send
     where
         Work: Future<Output = Output> + Send + 'static,

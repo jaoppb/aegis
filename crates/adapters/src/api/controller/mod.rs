@@ -28,8 +28,8 @@ use aegis_api::version_1::{
     MAX_REPLY_BYTES, StatusReport, TargetStatus,
 };
 use aegis_application::{
-    Answer, CallFailure, Caller, Confirmed, Fleet, Forge, Goal, Invalid, MintLimits, Notice,
-    Observe, Publisher, Registry, UpdateScan,
+    Answer, CallFailure, Caller, Confirmed, FailureKind, Fleet, Forge, Goal, Invalid, MintLimits,
+    Notice, Observe, Publisher, Registry, UpdateScan,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, RepoPath, Secret};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
@@ -92,8 +92,6 @@ impl Book {
 struct Shared {
     book: Mutex<Book>,
     agents: BTreeMap<HostName, ApiClient>,
-    /// Held while the repository is fetched, so a poll and a sync never fetch at the same time.
-    fetching: Arc<tokio::sync::Mutex<()>>,
     /// What the controller remembers besides the book.
     memory: Memory,
 }
@@ -120,13 +118,13 @@ impl Shared {
         host: &HostName,
         answer: Result<StatusReport, ClientError>,
     ) -> Answer<StatusReport> {
-        let report = answer.map_err(|error| CallFailure::new(&describe(&error)))?;
+        let report =
+            answer.map_err(|error| CallFailure::new(kind_of(&error), &describe(&error)))?;
         let asked = report.host() == host.as_str();
-        asked
-            .then_some(())
-            .ok_or_else(|| CallFailure::new(&"the agent reported another host"))?;
+        let other = || CallFailure::new(FailureKind::WrongHost, &"the agent reported another host");
+        asked.then_some(()).ok_or_else(other)?;
         self.verify(report)
-            .map_err(|status| CallFailure::new(&status))
+            .map_err(|status| CallFailure::new(FailureKind::Unverified, &status))
     }
 
     fn book(&self) -> MutexGuard<'_, Book> {
@@ -258,6 +256,18 @@ fn accept(shared: &Shared, host: &HostName, report: StatusReport) -> Result<(), 
     Ok(())
 }
 
+/// What kind of failure a call came to, for the log.
+fn kind_of(error: &ClientError) -> FailureKind {
+    match error {
+        ClientError::Rejected(_) | ClientError::Refused(..) => FailureKind::Status,
+        ClientError::Transport(cause) if cause.is_timeout() => FailureKind::Timeout,
+        ClientError::Transport(cause) if cause.is_connect() => FailureKind::Unreachable,
+        ClientError::TooLarge => FailureKind::TooLarge,
+        ClientError::Undecodable => FailureKind::Undecodable,
+        ClientError::Transport(_) => FailureKind::Other,
+    }
+}
+
 /// Why a call failed, without the agent's URL: the status is readable by every agent.
 fn describe(error: &ClientError) -> String {
     match error {
@@ -360,7 +370,6 @@ impl Hub {
         let shared = Shared {
             book: Mutex::new(book),
             agents: clients.0,
-            fetching: Arc::new(tokio::sync::Mutex::new(())),
             memory: Memory {
                 vigil: Mutex::new(Vigil::new(limits)),
                 looked: Mutex::new(None),

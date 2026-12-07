@@ -13,38 +13,52 @@ use aegis_domain::{CommitSha, HostName, HostNames, StackName};
 use futures_util::FutureExt;
 use futures_util::future::join_all;
 
-use crate::events::{Event, Events, Quiet, SkipKind, SyncEvent};
+use crate::events::{Event, Events, FailureKind, Quiet, SkipKind, SyncEvent};
 use crate::fleet::{Observation, Order, Unsyncable};
 use crate::poll::Observe;
 use crate::source::Reason;
 
 /// Why a call to an agent gave no report that counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CallFailure(Reason);
+pub struct CallFailure {
+    kind: FailureKind,
+    reason: Reason,
+}
 
 impl CallFailure {
-    /// A failure described by `cause`, which must hold no secret nor the agent's address.
+    /// A failure of `kind`, described by `cause`, which must hold no secret nor the agent's
+    /// address.
     #[must_use]
-    pub fn new(cause: &impl fmt::Display) -> Self {
-        Self(Reason::new(cause))
-    }
-
-    fn skipped(kind: SkipKind) -> Self {
-        match kind {
-            SkipKind::NoAgent => Self::new(&"the host has no agent"),
-            SkipKind::Running => Self::new(&"a reconcile is already running on this host"),
+    pub fn new(kind: FailureKind, cause: &impl fmt::Display) -> Self {
+        Self {
+            kind,
+            reason: Reason::new(cause),
         }
     }
 
-    fn lost() -> Self {
-        Self::new(&"the sync task failed")
+    /// What kind of failure it was.
+    #[must_use]
+    pub const fn kind(&self) -> FailureKind {
+        self.kind
     }
 }
 
 impl fmt::Display for CallFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
+        self.reason.fmt(formatter)
     }
+}
+
+/// Why a host's sync has no report: the agent was not called, the call failed, or its task died.
+/// The caller words each for the operator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Setback {
+    /// The agent was not called, for this reason.
+    Skipped(SkipKind),
+    /// The call failed.
+    Failed(CallFailure),
+    /// The task that made the call died.
+    Lost,
 }
 
 /// A report that passed the checks, with the host and commit it names.
@@ -153,13 +167,13 @@ impl Assignment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Synced<Report> {
     host: HostName,
-    result: Result<Report, CallFailure>,
+    result: Result<Report, Setback>,
 }
 
 impl<Report> Synced<Report> {
     /// The sync of `host` ended as `result` says.
     #[must_use]
-    pub const fn new(host: HostName, result: Result<Report, CallFailure>) -> Self {
+    pub const fn new(host: HostName, result: Result<Report, Setback>) -> Self {
         Self { host, result }
     }
 
@@ -170,7 +184,7 @@ impl<Report> Synced<Report> {
     }
 
     /// The report of its agent, or why there is none.
-    pub const fn result(&self) -> &Result<Report, CallFailure> {
+    pub const fn result(&self) -> &Result<Report, Setback> {
         &self.result
     }
 }
@@ -213,11 +227,6 @@ pub trait AgentCalls {
 pub trait Claims {
     /// What an agent reports.
     type Report: Send + 'static;
-    /// Proof that a look at the repository is the only one running.
-    type Fetching: Send;
-
-    /// Wait until no other look is fetching the repository.
-    fn fetching(&self) -> impl Future<Output = Self::Fetching> + Send;
 
     /// Take in what a look found, and say whom to tell about the goal.
     fn take_in(&self, observation: Observation) -> Option<Order>;
@@ -240,8 +249,16 @@ pub trait Claims {
     fn release(&self, host: &HostName);
 }
 
-/// Starts work in a task of its own, so it runs to its end even when nobody waits for it.
+/// What the runtime lends the use case: tasks of their own, and the one turn to look at the
+/// repository.
 pub trait Tasks {
+    /// Proof that it is this look's turn: no other look fetches or takes in until it is dropped.
+    type Turn: Send;
+
+    /// Wait for the turn to look at the repository, so a newer look is never overwritten by an
+    /// older one that finished later.
+    fn turn(&self) -> impl Future<Output = Self::Turn> + Send;
+
     /// Start `work` now. The future that comes back gives its result, or `None` when the task
     /// died; dropping it leaves the task running.
     fn start<Work, Output>(&self, work: Work) -> impl Future<Output = Option<Output>> + Send
@@ -304,7 +321,7 @@ where
     /// Look at the repository, never at the same time as another look, and say whom to tell about
     /// the goal it found.
     pub async fn look<Obs: Observe + Sync>(&self, observer: &Obs) -> Option<Order> {
-        let _fetching = self.claims.fetching().await;
+        let _turn = self.tasks.turn().await;
         let observation = observer.observe().await;
         self.claims.take_in(observation)
     }
@@ -364,14 +381,14 @@ where
         let named = host.clone();
         self.tasks
             .start(call)
-            .map(move |done| Synced::new(named, done.unwrap_or_else(|| Err(CallFailure::lost()))))
+            .map(move |done| Synced::new(named, done.unwrap_or_else(|| Err(Setback::Lost))))
     }
 
     async fn sync_call(
         this: Arc<Self>,
         host: HostName,
         request: Reconciliation,
-    ) -> Result<Calls::Report, CallFailure> {
+    ) -> Result<Calls::Report, Setback> {
         this.converge(&host, &request).await
     }
 
@@ -382,15 +399,15 @@ where
         &self,
         host: &HostName,
         request: &Reconciliation,
-    ) -> Result<Calls::Report, CallFailure> {
+    ) -> Result<Calls::Report, Setback> {
         let answer = match self.ask(host, request).await {
-            Asked::Skipped(kind) => return Err(CallFailure::skipped(kind)),
+            Asked::Skipped(kind) => return Err(Setback::Skipped(kind)),
             Asked::Answered(answer) => answer,
         };
         let summary = answer
             .as_ref()
             .map(|confirmed| confirmed.report().clone())
-            .map_err(Clone::clone);
+            .map_err(|failure| Setback::Failed(failure.clone()));
         let recorded = request.stack().is_none().then_some(answer);
         self.conclude(host, recorded);
         summary
@@ -424,7 +441,10 @@ where
         let host = host.clone();
         let event = match &answer {
             Ok(_) => SyncEvent::Recorded { host },
-            Err(_) => SyncEvent::Failed { host },
+            Err(failure) => SyncEvent::Failed {
+                host,
+                kind: failure.kind(),
+            },
         };
         self.events.record(&Event::Sync(event));
         Asked::Answered(answer)

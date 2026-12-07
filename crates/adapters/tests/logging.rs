@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use aegis_adapters::logging::{Defaults, Format, LoggingError, Tracing, settings};
 use aegis_application::{
-    BootstrapEvent, Count, Event, Events, Joined, LookEvent, PurgeKind, ReconcileEvent, SkipKind,
-    SweepSkip, SyncEvent, Written,
+    BootstrapEvent, Count, Event, Events, FailureKind, Joined, LookEvent, PurgeKind,
+    ReconcileEvent, SkipKind, SweepSkip, SyncEvent, Written,
 };
 use aegis_domain::{CommitSha, HostName, NodeLabel, RepoPath, StackName, TombstoneError};
 use tracing::field::{Field, Visit};
@@ -205,12 +205,16 @@ fn a_sync_decision_names_its_host_and_is_loud_only_when_a_call_failed() {
         kind: SkipKind::Running,
     };
     let recorded = SyncEvent::Recorded { host: host() };
-    let failed = SyncEvent::Failed { host: host() };
+    let failed = SyncEvent::Failed {
+        host: host(),
+        kind: FailureKind::Timeout,
+    };
     assert_eq!(seen(&Event::Sync(skipped)).level, Level::DEBUG);
     assert_eq!(seen(&Event::Sync(recorded)).level, Level::INFO);
     let found = seen(&Event::Sync(failed));
     assert_eq!(found.level, Level::WARN);
     assert!(found.fields.contains(&"host".to_owned()));
+    assert!(found.fields.contains(&"kind".to_owned()));
 }
 
 #[test]

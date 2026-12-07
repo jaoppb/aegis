@@ -134,6 +134,27 @@ pub enum SkipKind {
     Running,
 }
 
+/// Why a call to an agent gave no report that counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    /// The agent answered with an error status.
+    Status,
+    /// The agent did not answer in time.
+    Timeout,
+    /// The agent could not be reached.
+    Unreachable,
+    /// The agent's reply was larger than the controller takes.
+    TooLarge,
+    /// The agent's reply could not be read.
+    Undecodable,
+    /// The agent reported another host than the one asked.
+    WrongHost,
+    /// The report failed the controller's checks.
+    Unverified,
+    /// Any other failure of the call.
+    Other,
+}
+
 /// A decision of the controller while it tells agents to converge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncEvent {
@@ -149,10 +170,12 @@ pub enum SyncEvent {
         /// The host.
         host: HostName,
     },
-    /// The call to the agent of `host` failed.
+    /// The call to the agent of `host` failed, for `kind`.
     Failed {
         /// The host.
         host: HostName,
+        /// Why.
+        kind: FailureKind,
     },
 }
 

@@ -243,8 +243,8 @@ fn synced(event: &SyncEvent) {
         SyncEvent::Recorded { host } => {
             tracing::info!(target: EVENT_TARGET, %host, "report recorded");
         }
-        SyncEvent::Failed { host } => {
-            tracing::warn!(target: EVENT_TARGET, %host, "agent call failed");
+        SyncEvent::Failed { host, kind } => {
+            tracing::warn!(target: EVENT_TARGET, %host, kind = ?kind, "agent call failed");
         }
     }
 }
