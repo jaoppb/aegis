@@ -27,6 +27,7 @@ aegis-api = { path = "crates/api", package = "aegis-gitops-api", version = "=0.1
 aegis-domain = { path = "crates/domain", package = "aegis-gitops-domain", version = "=0.1.0" }
 aegis-application = { path = "crates/application", package = "aegis-gitops-application", version = "=0.1.0" }
 aegis-adapters = { path = "crates/adapters", package = "aegis-gitops-adapters", version = "=0.1.0" }
+age = { version = "=0.13.0", default-features = false, features = ["legacy-decrypt"] }
 arch-lint = "=0.11.0"
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 clap = { version = "=4.6.10", default-features = false, features = ["error-context", "help", "std", "suggestions", "usage"] }
@@ -36,7 +37,7 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["all
 hmac = { version = "=0.13.0", default-features = false }
 proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
 regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode"] }
-reqwest = { version = "=0.13.5", default-features = false, features = ["form", "json", "rustls-no-provider"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["form", "json", "rustls-no-provider", "stream"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 semver = { version = "=1.0.28", default-features = false, features = ["std"] }
 sha2 = { version = "=0.11.3", default-features = false }

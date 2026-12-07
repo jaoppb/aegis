@@ -123,8 +123,16 @@ severity = "error"
 # their tests, and the command line tests, build scratch checkouts the same way.
 # The secret variable reader (`secret_variable.rs`) reads a credential file once, while the process
 # builds its configuration from the environment, before the server serves a request.
+# `aegis restore` reads the age identity file once (`operator/identity.rs`), before it calls the
+# controller, in a one-shot command like `validate`; the agent's spool file of a restore is removed
+# by a `Drop`, which cannot await, with one unlink (`api/restoring.rs`). The tests of the restore
+# build scratch volumes and archives with the same blocking calls.
 [rules.no-sync-io]
 exclude_files = [
+    "crates/adapters/src/api/restoring.rs",
+    "crates/adapters/src/operator/identity.rs",
+    "crates/adapters/tests/docker_restore.rs",
+    "crates/adapters/tests/restore_api.rs",
     "crates/adapters/src/secret_variable.rs",
     "crates/adapters/src/filesystem.rs",
     "crates/adapters/src/operator/checkout.rs",

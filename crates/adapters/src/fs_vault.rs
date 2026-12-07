@@ -42,9 +42,18 @@ async fn forget(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Whether `name` is a file no run is working on any more: a half-written archive, or the spool of
+/// a restore that was cut short.
+fn is_stale(name: &str) -> bool {
+    Archive::is_partial(name) || name.starts_with(SPOOL_PREFIX)
+}
+
+/// The start of the name of the file a restore spools its archive to.
+pub const SPOOL_PREFIX: &str = ".restore-";
+
 /// Delete the half-written files an earlier run left: runs never overlap, so any is stale.
 async fn clear_partials(folder: &Path, names: &[String]) -> Result<(), Reason> {
-    for name in names.iter().filter(|name| Archive::is_partial(name)) {
+    for name in names.iter().filter(|name| is_stale(name)) {
         let gone = forget(&folder.join(name)).await;
         gone.map_err(|error| context("cannot delete a half-written archive", &error))?;
     }

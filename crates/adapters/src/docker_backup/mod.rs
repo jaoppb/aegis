@@ -15,6 +15,8 @@ use aegis_domain::{ArgWord, PreCommand, ProjectName};
 use crate::cli;
 use crate::tokio_runtime::TokioRunner;
 
+mod restore;
+
 /// How long a stop, a start or a pre-command may take.
 const CONTROL_TIMEOUT: Duration = Duration::from_mins(5);
 

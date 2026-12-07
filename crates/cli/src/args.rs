@@ -160,6 +160,44 @@ const SYNC: Spec = Spec {
     first: First::Flag,
 };
 
+/// The flags of `aegis restore`.
+const RESTORE: Spec = Spec {
+    about: "Restore a volume of a stack from one of its backup archives",
+    switches: &[
+        Opt::switch(
+            "--list",
+            "list the archives of the volume instead of restoring",
+        ),
+        Opt::switch("--yes", "overwrite a volume that holds data without asking"),
+    ],
+    valued: &[
+        CONTROLLER,
+        Opt::valued("--host", "NAME", "the host the stack runs on"),
+        Opt::valued("--stack", "NAME", "the stack"),
+        Opt::valued(
+            "--volume",
+            "NAME",
+            "the volume, by its name in compose.yaml",
+        ),
+        Opt::valued(
+            "--archive",
+            "TIME",
+            "the archive to restore: its time in Unix seconds or its file name (default: newest)",
+        ),
+        Opt::valued(
+            "--identity",
+            "FILE",
+            "the age identity file that decrypts the archive (default: AEGIS_AGE_IDENTITY)",
+        ),
+        Opt::valued(
+            "--wait-timeout",
+            "SECONDS",
+            "how long the restored stack may take to be healthy (default: 300)",
+        ),
+    ],
+    first: First::Flag,
+};
+
 /// The flags of `aegis updates`.
 const UPDATES: Spec = Spec {
     about: "Show the newer images the controller found",
@@ -329,6 +367,8 @@ pub enum Invocation {
     Sync(Flags),
     /// `aegis updates`.
     Updates(Flags),
+    /// `aegis restore`.
+    Restore(Flags),
     /// Print the version of this binary.
     Version,
     /// Print the usage: the help of the whole command line or of one command.
@@ -346,7 +386,7 @@ struct Command {
     invoke: fn(Flags) -> Invocation,
 }
 
-const COMMANDS: [Command; 8] = [
+const COMMANDS: [Command; 9] = [
     Command {
         name: "bootstrap",
         spec: BOOTSTRAP,
@@ -371,6 +411,11 @@ const COMMANDS: [Command; 8] = [
         name: "sync",
         spec: SYNC,
         invoke: Invocation::Sync,
+    },
+    Command {
+        name: "restore",
+        spec: RESTORE,
+        invoke: Invocation::Restore,
     },
     Command {
         name: "updates",

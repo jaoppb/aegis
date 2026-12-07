@@ -9,6 +9,7 @@
 | `aegis status` | Shows the commit the controller wants, what is wrong with it, and what each host reported. |
 | `aegis diff [path] [--host-value NAME=VALUE]...` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
 | `aegis sync [--host <name>] [--stack <name>]` | Fetches the repository and makes the agents converge now, instead of at the next poll. |
+| `aegis restore --host <name> --stack <name> --volume <name> [--list] [--archive <time>] [--identity <file>] [--wait-timeout <s>] [--yes]` | Restores a volume from a backup archive, decrypted on this machine, and rolls back when the stack is not healthy on it; `--list` shows the archives ([backups.md](backups.md#restoring-with-aegis-restore)). |
 | `aegis updates` | Shows the newer image tags and digests the controller found at its last look at the registries ([updates.md](updates.md)). |
 | `aegis completions <bash\|zsh\|fish>` | Writes the completion script of that shell to the standard output. An unknown shell exits `2`. |
 | `aegis man --dir <dir>` | Writes one man page per command into the existing directory `dir`: `aegis.1`, `aegis-sync.1`, and so on. |
