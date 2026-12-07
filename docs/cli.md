@@ -64,7 +64,7 @@ What counts as a finding:
 | `status` | no commit has loaded, the newest commit cannot be read, the remote cannot be fetched, a host has no agent address, has not confirmed the target commit or has a failing agent, or a stack is rejected, `failed` or `invalid`. |
 | `diff` | a stack of the checkout is not `running` on its host (or a tombstoned one is not `purged`), a host the checkout declares stacks for has not reported, a host is at another commit than the controller's target, the controller has no target commit yet, an override cannot be rendered, a stack is rejected in the checkout, or a stack still `running`, `failed` or `invalid` on a host is not in the checkout. |
 | `sync` | a host could not be synced, a stack failed or is invalid after the sync, or the sync reached no host. |
-| `updates` | a service has a newer tag, a pinned digest that moved, or an image the registry could not answer for, or a stack's bump did not reach git. A controller that has not looked yet, an unpinned image, a manual or built service are listed and never make it exit `1`. |
+| `updates` | a service or a sidecar pin has a newer tag, a pinned digest that moved, or an image the registry could not answer for, or a stack's bump did not reach git. A controller that has not looked yet, an unpinned image, a manual or built service, a manual or built-in sidecar pin are listed and never make it exit `1`. |
 
 An `orphaned` or `purged` stack is the expected outcome of removing a stack ([agent.md](agent.md)), so it is listed by `status`, `diff` and `sync` and never makes them exit `1`.
 
@@ -164,6 +164,13 @@ jao-server/web/app  nginx:1.27.0  newer tag: 1.28.0
 jao-server/web/db  postgres:16.1  no digest pinned, the tag is now: sha256:0f3c...
 jao-server/web/job  (no image)  built here, not checked
 jao-server/web  pull request open: https://github.com/me/stacks/pull/12
+```
+
+The sidecar image pins follow the services, one line per pin, marked as sidecar pins, with the file that holds it (`fleet` or `host/stack`), the sidecar, the image and its policy; the image Aegis ships with for a sidecar the fleet file leaves unpinned reads `built-in image, not bumped` ([updates.md](updates.md#what-the-controller-lists)):
+
+```text
+fleet  tailscale  tailscale/tailscale:v1.104.7  sidecar pin (minor): newer tag: v1.105.0
+fleet  caddy  caddy:2.11.9  sidecar pin (manual): built-in image, not bumped
 ```
 
 When the controller puts newer images into git ([updates.md](updates.md#committing-a-bump)), one line per stack follows the services with the pull request it opened (`pull request open`, `pull request open, merges itself when its checks pass` or `pull request merged`, with its address) or `newer images not put into git` and the reason.

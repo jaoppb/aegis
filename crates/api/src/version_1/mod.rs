@@ -28,7 +28,7 @@ pub use status::{
 };
 pub use sync::{HOST_SYNCS_PATH, HostSync, SYNCS_PATH, SyncRequest, SyncResponse, host_syncs_path};
 pub use updates::{
-    BumpKind, ServiceUpdate, StackBumped, UPDATES_PATH, UpdateKind, UpdateOutcome, UpdateSite,
-    UpdatesStatus,
+    BumpKind, PinHome, PinSidecar, PinSite, PinUpdate, ServiceUpdate, StackBumped, UPDATES_PATH,
+    UpdateKind, UpdateOutcome, UpdateSite, UpdatesStatus,
 };
 pub use webhook::{EVENT_HEADER, MAX_WEBHOOK_BYTES, SIGNATURE_HEADER, WEBHOOKS_PATH};

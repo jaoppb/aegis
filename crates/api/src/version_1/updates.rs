@@ -17,6 +17,8 @@ pub enum UpdateKind {
     Manual,
     /// The service is built from the repository.
     Built,
+    /// A sidecar image no file pins: the one Aegis ships with, never checked and never bumped.
+    BuiltIn,
     /// The image cannot be checked; the detail says why.
     Skipped,
     /// Nothing newer exists.
@@ -146,6 +148,117 @@ impl ServiceUpdate {
     }
 }
 
+/// The file that holds a sidecar pin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum PinHome {
+    /// The fleet file `aegis/aegis.toml`.
+    Fleet,
+    /// The `aegis.toml` of a stack of a host.
+    Stack {
+        /// The host.
+        host: String,
+        /// The stack.
+        stack: String,
+    },
+}
+
+/// A sidecar Aegis adds to a stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PinSidecar {
+    /// The tailscale node.
+    Tailscale,
+    /// The reverse proxy.
+    Caddy,
+}
+
+/// Which sidecar, pinned in which file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinSite {
+    home: PinHome,
+    sidecar: PinSidecar,
+}
+
+impl PinSite {
+    /// The pin of `sidecar` in `home`.
+    #[must_use]
+    pub const fn new(home: PinHome, sidecar: PinSidecar) -> Self {
+        Self { home, sidecar }
+    }
+
+    /// The file that holds the pin.
+    #[must_use]
+    pub const fn home(&self) -> &PinHome {
+        &self.home
+    }
+
+    /// The sidecar.
+    #[must_use]
+    pub const fn sidecar(&self) -> PinSidecar {
+        self.sidecar
+    }
+}
+
+/// What the controller found for one sidecar image: the current pin, the newest candidate (the
+/// `detail` of a `newer_tag` or `digest_changed` outcome) and the policy that governs it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinUpdate {
+    site: PinSite,
+    image: String,
+    policy: String,
+    outcome: UpdateOutcome,
+}
+
+impl PinUpdate {
+    /// The `outcome` for the pin at `site` that names `image`, under the policy `manual` until
+    /// [`PinUpdate::with_policy`] says another.
+    #[must_use]
+    pub fn new<Text: Into<String>>(site: PinSite, image: Text, outcome: UpdateOutcome) -> Self {
+        Self {
+            site,
+            image: image.into(),
+            policy: "manual".to_owned(),
+            outcome,
+        }
+    }
+
+    /// The same pin kept current under `policy`.
+    #[must_use]
+    pub fn with_policy<Text: Into<String>>(self, policy: Text) -> Self {
+        Self {
+            policy: policy.into(),
+            ..self
+        }
+    }
+
+    /// Which sidecar, pinned where.
+    #[must_use]
+    pub const fn site(&self) -> &PinSite {
+        &self.site
+    }
+
+    /// The image the pin names (the built-in image for a `built_in` outcome).
+    #[must_use]
+    pub fn image(&self) -> &str {
+        &self.image
+    }
+
+    /// The policy that governs the pin: `manual`, `patch`, `minor`, `major` or `range <range>`.
+    #[must_use]
+    pub fn policy(&self) -> &str {
+        &self.policy
+    }
+
+    /// What was found.
+    #[must_use]
+    pub const fn outcome(&self) -> &UpdateOutcome {
+        &self.outcome
+    }
+}
+
 /// What came of putting the newer images of one stack into git.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -225,6 +338,8 @@ pub struct UpdatesStatus {
     services: Vec<ServiceUpdate>,
     #[serde(default)]
     bumps: Vec<StackBumped>,
+    #[serde(default)]
+    pins: Vec<PinUpdate>,
 }
 
 impl UpdatesStatus {
@@ -235,7 +350,14 @@ impl UpdatesStatus {
             seconds_ago: Some(seconds_ago),
             services,
             bumps: Vec::new(),
+            pins: Vec::new(),
         }
+    }
+
+    /// The same status with what was found for the sidecar images.
+    #[must_use]
+    pub fn with_pins(self, pins: Vec<PinUpdate>) -> Self {
+        Self { pins, ..self }
     }
 
     /// The same status with the stacks whose newer images were put into git.
@@ -251,6 +373,7 @@ impl UpdatesStatus {
             seconds_ago: None,
             services: Vec::new(),
             bumps: Vec::new(),
+            pins: Vec::new(),
         }
     }
 
@@ -270,5 +393,46 @@ impl UpdatesStatus {
     #[must_use]
     pub fn bumps(&self) -> &[StackBumped] {
         &self.bumps
+    }
+
+    /// What was found for the sidecar images: the fleet file first, then host and stack order. An
+    /// older controller sends none.
+    #[must_use]
+    pub fn pins(&self) -> &[PinUpdate] {
+        &self.pins
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_without_pins_from_an_older_controller_reads_as_having_none() {
+        let older = r#"{"seconds_ago":1,"services":[]}"#;
+        let status: UpdatesStatus = serde_json::from_str(older).unwrap();
+        assert!(status.pins().is_empty());
+    }
+
+    #[test]
+    fn a_pin_round_trips_with_its_home_policy_and_outcome() {
+        let home = PinHome::Stack {
+            host: "h".to_owned(),
+            stack: "web".to_owned(),
+        };
+        let outcome = UpdateOutcome::new(UpdateKind::NewerTag).with_detail("v2");
+        let pin = PinUpdate::new(
+            PinSite::new(home, PinSidecar::Caddy),
+            "caddy:2.0.0",
+            outcome,
+        )
+        .with_policy("minor");
+        let status = UpdatesStatus::new(1, vec![]).with_pins(vec![pin]);
+        let text = serde_json::to_string(&status).unwrap();
+        assert!(text.contains(r#""home":{"stack":{"host":"h","stack":"web"}}"#));
+        assert_eq!(
+            serde_json::from_str::<UpdatesStatus>(&text).unwrap(),
+            status
+        );
     }
 }

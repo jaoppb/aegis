@@ -5,13 +5,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aegis_api::version_1::{
-    BumpKind, ServiceUpdate, StackBumped, UPDATES_PATH, UpdateKind, UpdateOutcome, UpdateSite,
-    UpdatesStatus,
+    BumpKind, PinHome, PinSidecar, PinSite, PinUpdate, ServiceUpdate, StackBumped, UPDATES_PATH,
+    UpdateKind, UpdateOutcome, UpdateSite, UpdatesStatus,
 };
 use aegis_application::{
-    BumpOutcome, Bumper, Bumps, Finding, Findings, Forge, Goal, Publisher, Registry, StackBump,
-    UpdateScan, Verdict,
+    BumpOutcome, Bumper, Bumps, Finding, Findings, Forge, Goal, PinFinding, PinFindings,
+    PinHome as FoundHome, Publisher, Registry, StackBump, UpdateScan, Verdict,
 };
+use aegis_domain::Sidecar;
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -24,14 +25,16 @@ pub(super) struct Looked {
     when: Instant,
     findings: Findings,
     bumps: Bumps,
+    pins: PinFindings,
 }
 
 impl Looked {
-    pub(super) fn now(findings: Findings) -> Self {
+    pub(super) fn now(findings: Findings, pins: PinFindings) -> Self {
         Self {
             when: Instant::now(),
             findings,
             bumps: Bumps::default(),
+            pins,
         }
     }
 
@@ -46,8 +49,28 @@ impl Looked {
             .as_secs();
         let services = self.findings.iter().map(service_update).collect();
         let bumps = self.bumps.iter().map(stack_bumped).collect();
-        UpdatesStatus::new(ago, services).with_bumps(bumps)
+        let pins = self.pins.iter().map(pin_update).collect();
+        UpdatesStatus::new(ago, services)
+            .with_bumps(bumps)
+            .with_pins(pins)
     }
+}
+
+fn pin_update(finding: &PinFinding) -> PinUpdate {
+    let home = match finding.home() {
+        FoundHome::Fleet => PinHome::Fleet,
+        FoundHome::Stack(site) => PinHome::Stack {
+            host: site.host().to_string(),
+            stack: site.stack().to_string(),
+        },
+    };
+    let sidecar = match finding.sidecar() {
+        Sidecar::Tailscale => PinSidecar::Tailscale,
+        Sidecar::Caddy => PinSidecar::Caddy,
+    };
+    let site = PinSite::new(home, sidecar);
+    let image = finding.image().to_string();
+    PinUpdate::new(site, image, outcome(finding.verdict())).with_policy(finding.policy().policy())
 }
 
 fn stack_bumped(bump: &StackBump) -> StackBumped {
@@ -76,6 +99,7 @@ fn outcome(verdict: &Verdict) -> UpdateOutcome {
     match verdict {
         Verdict::Manual => UpdateOutcome::new(UpdateKind::Manual),
         Verdict::Built => UpdateOutcome::new(UpdateKind::Built),
+        Verdict::BuiltIn => UpdateOutcome::new(UpdateKind::BuiltIn),
         Verdict::UpToDate => UpdateOutcome::new(UpdateKind::UpToDate),
         Verdict::Skipped(reason) => {
             UpdateOutcome::new(UpdateKind::Skipped).with_detail(reason.to_string())
@@ -114,14 +138,20 @@ pub(super) fn routes(shared: Arc<Shared>) -> Router {
 struct Seen {
     goal: Goal,
     findings: Findings,
+    pins: PinFindings,
 }
 
 /// Look at the registries for the services of the newest good commit and keep what was found.
 async fn look<Reg: Registry + Sync>(shared: &Shared, scan: &UpdateScan<Reg>) -> Option<Seen> {
     let goal = shared.book().fleet.goal().cloned()?;
     let findings = scan.scan(goal.outcome().state()).await;
-    *shared.looked() = Some(Looked::now(findings.clone()));
-    Some(Seen { goal, findings })
+    let pins = scan.scan_pins(goal.outcome().state()).await;
+    *shared.looked() = Some(Looked::now(findings.clone(), pins.clone()));
+    Some(Seen {
+        goal,
+        findings,
+        pins,
+    })
 }
 
 /// [`look`] and keep what was found.
@@ -144,18 +174,6 @@ impl<Reg, Publish, Frg> Upkeep<Reg, Publish, Frg> {
     }
 }
 
-/// Put the newer sidecar images that the files of `goal` pin under a rule into pull requests.
-/// What came of it is the pull request itself; the status of `GET /v1/updates` does not list it.
-async fn keep_pins_current<Reg, Publish, Frg>(upkeep: &Upkeep<Reg, Publish, Frg>, goal: &Goal)
-where
-    Reg: Registry + Sync,
-    Publish: Publisher + Sync,
-    Frg: Forge + Sync,
-{
-    let pins = upkeep.scan.scan_pins(goal.outcome().state()).await;
-    drop(upkeep.bumper.bump_pins(goal, &pins).await);
-}
-
 /// [`look`], then put the newer images into pull requests and keep what came of it.
 pub(super) async fn check_bumping<Reg, Publish, Frg>(
     shared: &Shared,
@@ -169,7 +187,9 @@ pub(super) async fn check_bumping<Reg, Publish, Frg>(
         return;
     };
     let bumps = upkeep.bumper.bump(&seen.goal, &seen.findings).await;
-    keep_pins_current(upkeep, &seen.goal).await;
+    // The pins are listed by what the look found; what came of their pull requests is the pull
+    // request itself.
+    drop(upkeep.bumper.bump_pins(&seen.goal, &seen.pins).await);
     let mut looked = shared.looked();
     *looked = looked.take().map(|kept| kept.with_bumps(bumps));
 }

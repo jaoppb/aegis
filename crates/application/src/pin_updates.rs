@@ -5,9 +5,11 @@
 //! at.
 
 use aegis_domain::{
-    DesiredState, HostName, ImagePins, ImageRef, Sidecar, Stack, StackKind, StackName,
+    DesiredState, HostName, ImagePins, ImageRef, Selection, Sidecar, Stack, StackKind, StackName,
+    UpdateRule,
 };
 
+use crate::sidecar::{CADDY_IMAGE, TAILSCALE_IMAGE};
 use crate::updates::{Registry, UpdateScan, Verdict, image_verdict};
 
 /// A stack of a host.
@@ -67,6 +69,7 @@ pub struct PinFinding {
     site: PinSite,
     image: ImageRef,
     verdict: Verdict,
+    policy: UpdateRule,
 }
 
 impl PinFinding {
@@ -77,7 +80,20 @@ impl PinFinding {
             site,
             image,
             verdict,
+            policy: UpdateRule::new(Selection::Manual),
         }
+    }
+
+    /// The same finding for a pin kept current under `policy`.
+    #[must_use]
+    pub fn governed_by(self, policy: UpdateRule) -> Self {
+        Self { policy, ..self }
+    }
+
+    /// The rule that governs the pin.
+    #[must_use]
+    pub const fn policy(&self) -> &UpdateRule {
+        &self.policy
     }
 
     /// The file that holds the pin.
@@ -202,8 +218,35 @@ async fn look_at<Reg: Registry + Sync>(
     found: &mut Vec<PinFinding>,
 ) {
     for pinned in pinned_in(held.pins) {
-        let verdict = image_verdict(scan.registry(), held.pins.updates(), pinned.image).await;
+        let rule = held.pins.updates();
+        let verdict = image_verdict(scan.registry(), rule, pinned.image).await;
         let site = PinSite::new(held.home.clone(), pinned.sidecar);
-        found.push(PinFinding::new(site, pinned.image.clone(), verdict));
+        let finding = PinFinding::new(site, pinned.image.clone(), verdict);
+        found.push(finding.governed_by(rule.clone()));
     }
+    if held.home == PinHome::Fleet {
+        found.extend(built_in_rows(held.pins));
+    }
+}
+
+/// The image Aegis ships with for `sidecar`.
+fn built_in(sidecar: Sidecar) -> Option<ImageRef> {
+    let text = match sidecar {
+        Sidecar::Tailscale => TAILSCALE_IMAGE,
+        Sidecar::Caddy => CADDY_IMAGE,
+    };
+    ImageRef::new(text).ok()
+}
+
+/// A row for each sidecar the fleet file leaves unpinned: the image Aegis ships with.
+fn built_in_rows(fleet: &ImagePins) -> Vec<PinFinding> {
+    let unpinned = SIDECARS
+        .iter()
+        .copied()
+        .filter(|each| fleet.of(*each).is_none());
+    let rows = unpinned.filter_map(|sidecar| {
+        let site = PinSite::new(PinHome::Fleet, sidecar);
+        Some(PinFinding::new(site, built_in(sidecar)?, Verdict::BuiltIn))
+    });
+    rows.collect()
 }

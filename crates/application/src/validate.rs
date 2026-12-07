@@ -68,6 +68,11 @@ pub fn validate_desired_state(
     let reserved = judge(ports, &RepoPath::reserved_root(), state.reserved());
     rejected.extend(reserved.rejected);
     let validated = DesiredState::new(Hosts::new(hosts), reserved.kept);
+    let validated = validated.with_fleet_images(state.fleet_images().clone());
+    let validated = match state.fleet_source() {
+        Some(text) => validated.with_fleet_source(text.clone()),
+        None => validated,
+    };
     let earlier = outcome.rejected().iter().cloned();
     Outcome::new(validated, earlier.chain(rejected).collect())
 }

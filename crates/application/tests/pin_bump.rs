@@ -360,8 +360,33 @@ fn a_rule_without_a_pin_in_its_file_looks_at_nothing() {
         let findings = UpdateScan::new(registry())
             .scan_pins(target.outcome().state())
             .await;
-        assert!(findings.is_empty());
+        assert!(
+            findings
+                .iter()
+                .all(|found| *found.verdict() == Verdict::BuiltIn)
+        );
         assert!(run(&target, &pushes, &pulls).await.is_empty());
+    });
+}
+
+#[test]
+fn a_sidecar_the_fleet_leaves_unpinned_is_listed_as_the_built_in_image_and_never_bumped() {
+    block_on(async {
+        let (pushes, pulls) = (Pushes::default(), Pulls::waiting());
+        let only_caddy = ImagePins::pinning(None, Some(image("caddy:2.10.0")))
+            .with_updates(rule(UpdateLevel::Major, CommitMode::PullRequest));
+        let target = goal(only_caddy, FLEET_FILE, vec![]);
+        let findings = UpdateScan::new(registry())
+            .scan_pins(target.outcome().state())
+            .await;
+        let rows: Vec<_> = findings.iter().collect();
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(rows[0].verdict(), Verdict::NewerTag(_)));
+        assert_eq!(rows[0].policy().policy(), "major");
+        assert_eq!(*rows[1].verdict(), Verdict::BuiltIn);
+        assert_eq!(rows[1].image().as_str(), "tailscale/tailscale:v1.104.7");
+        let bumps = run(&target, &pushes, &pulls).await;
+        assert_eq!(bumps.iter().count(), 1);
     });
 }
 

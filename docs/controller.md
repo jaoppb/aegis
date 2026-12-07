@@ -115,7 +115,26 @@ An agent reads a smaller `GET /v1/fleet`: the target with only the rejected stac
 }
 ```
 
-`kind` is `newer_tag`, `digest_changed`, `unpinned`, `up_to_date`, `manual`, `built`, `skipped` or `failed`; `detail` is the tag, the digest or the reason, and `null` when the kind has none. The services come in host, stack and service order. The result lives in the controller's memory and is replaced by each look.
+`kind` is `newer_tag`, `digest_changed`, `unpinned`, `up_to_date`, `manual`, `built`, `built_in`, `skipped` or `failed`; `detail` is the tag, the digest or the reason, and `null` when the kind has none. The services come in host, stack and service order.
+
+`pins` lists the sidecar images ([updates.md](updates.md#what-the-controller-lists)), the fleet file first, then host and stack order, and is empty or absent from a controller that does not know them. `home` is `"fleet"` or `{"stack": {"host": "jao-server", "stack": "web"}}`, `sidecar` is `tailscale` or `caddy`, `policy` is `manual`, `patch`, `minor`, `major` or `range <range>`, and `outcome` is a service's, whose `detail` is the newest candidate. `built_in` is the image Aegis ships with, which no file pins: it is never checked and never bumpable:
+
+```json
+"pins": [
+  {
+    "site": { "home": "fleet", "sidecar": "tailscale" },
+    "image": "tailscale/tailscale:v1.104.7",
+    "policy": "minor",
+    "outcome": { "kind": "newer_tag", "detail": "v1.105.0" }
+  },
+  {
+    "site": { "home": "fleet", "sidecar": "caddy" },
+    "image": "caddy:2.11.9",
+    "policy": "manual",
+    "outcome": { "kind": "built_in", "detail": null }
+  }
+]
+``` The result lives in the controller's memory and is replaced by each look.
 
 ## `POST /v1/syncs` and `POST /v1/hosts/{host}/syncs`
 

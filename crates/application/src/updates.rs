@@ -47,6 +47,9 @@ pub enum Verdict {
     Manual,
     /// The service is built from the repository, so it has no registry image to update.
     Built,
+    /// The sidecar image is the one Aegis ships with: no file pins it, so it is never checked
+    /// and never bumped.
+    BuiltIn,
     /// The image cannot be checked, for this reason.
     Skipped(Unchecked),
     /// The registry has nothing newer.

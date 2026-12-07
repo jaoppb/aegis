@@ -94,7 +94,7 @@ commit = "pr"       # "pr" (the default) or "merge"
 - a stack's pin is never bumped by the fleet's rule, and a stack with a pin and no rule stays manual;
 - a rule in a file with no pin does nothing, and the image Aegis ships with is never bumped: it is the default for a host with nothing configured, and a release of Aegis changes it.
 
-Without `[images.updates]` (or with `policy = "manual"`) nothing is checked and no registry is asked. Detection is the one of [What the controller finds](#what-the-controller-finds): a `newer_tag` or `digest_changed` finding of a pin is written, and `unpinned`, `skipped` and `failed` ones never are. It runs in the same look as the stacks' (every `AEGIS_UPDATE_CHECK_SECS`) and needs the write remote and the token of [Committing a bump](#committing-a-bump); without them it does not run.
+Without `[images.updates]` (or with `policy = "manual"`) nothing is checked and no registry is asked. Detection is the one of [What the controller finds](#what-the-controller-finds): a `newer_tag` or `digest_changed` finding of a pin is written, and `unpinned`, `skipped` and `failed` ones never are. It runs in the same look as the stacks' (every `AEGIS_UPDATE_CHECK_SECS`); detecting needs no write remote, but the pull requests need the write remote and the token of [Committing a bump](#committing-a-bump), and without them nothing is written.
 
 Each file that has an update gets its own pull request, never mixed into the pull request of a stack's services: `aegis/bump/images/fleet` for the fleet file and `aegis/bump/images/<host>/<stack>` for a stack's `aegis.toml`, force-updated while it is open like the others. Only the value of the pin changes; comments, quotes and every other byte stay. A pin that is not a plain quoted string in the `[images]` table is left as it is and the pull request says so. `commit = "merge"` asks for auto-merge as for services.
 
@@ -102,4 +102,11 @@ Each file that has an update gets its own pull request, never mixed into the pul
 
 The rendered `aegis/agent` and `aegis/controller` stacks hold the image of their `tailscale` sidecar as a literal ([bootstrap.md](bootstrap.md#sidecar-images)), so a pin in the fleet file alone would never reach them. The pull request of a fleet `tailscale` bump therefore also rewrites the `image:` of the `tailscale` service in `aegis/agent/compose.yaml` and `aegis/controller/compose.yaml` to the new image, whatever it held, and leaves the rest of those files as they are. After the merge, the sync deploys them as any other change, and the deploy of the agent's own stack goes through the self-upgrade handoff ([agent.md](agent.md)): the agent never recreates its own sidecar in the middle of a reconcile, and the helper puts the previous images back when the new containers are not healthy. A `caddy` bump touches no Aegis stack, because they run no Caddy.
 
-`GET /v1/updates` and `aegis updates` do not list sidecar findings or their pull requests yet: the pull request is the report.
+### What the controller lists
+
+Every look also checks the pins (it needs no write remote; only the pull requests do), and `GET /v1/updates` and `aegis updates` list one row per pin, after the stack images:
+
+- a row for each `tailscale` and `caddy` pin of the fleet file and of each stack's `aegis.toml`: the file that holds it (`fleet`, or the host and stack), the current pin, the policy of that file's `[images.updates]` (`manual`, `patch`, `minor`, `major` or `range <range>`) and the finding of [What the controller finds](#what-the-controller-finds), whose detail is the newest candidate. `manual` asks no registry;
+- a `built_in` row for each sidecar the fleet file leaves unpinned, with the image Aegis ships with and the policy `manual`: it is never checked and never bumped, because a release of Aegis changes it. A stack that pins nothing adds no row.
+
+`aegis updates` marks them as `sidecar pin` and exits `1` for a `newer_tag`, `digest_changed` or `failed` pin, as for a service. The pull request of a pin is not listed there: it is the report.
