@@ -22,10 +22,49 @@ fn ssh_runs_inside_every_daemon_image() {
     );
 }
 
+#[test]
+#[ignore = "builds and loads the images: run it with `just images-ssh-check`"]
+fn ssh_runs_as_the_host_user_bootstrap_names_in_a_mounted_passwd() {
+    let passwd = std::env::temp_dir().join(format!("aegis-passwd-{}", std::process::id()));
+    let line = "root:x:0:0:root:/var/lib/aegis/home:/sbin/nologin\n\
+                aegis:x:964:964:aegis:/var/lib/aegis/home:/sbin/nologin\n";
+    block_on(tokio::fs::write(&passwd, line)).expect("a scratch passwd");
+    let mount = format!("{}:/etc/passwd:ro", passwd.display());
+    let failures: Vec<String> = IMAGES
+        .iter()
+        .filter_map(|package| {
+            let user = ["--user", "964:964", "-v", mount.as_str()];
+            ssh_with(package, &user)
+                .err()
+                .map(|why| format!("{package}: {why}"))
+        })
+        .collect();
+    block_on(tokio::fs::remove_file(&passwd)).ok();
+    assert!(
+        failures.is_empty(),
+        "ssh fails as uid 964 in:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[cfg(test)]
+fn block_on<Output>(future: impl std::future::Future<Output = Output>) -> Output {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(future)
+}
+
 fn ssh_in(package: &str) -> Result<(), String> {
+    ssh_with(package, &[])
+}
+
+fn ssh_with(package: &str, options: &[&str]) -> Result<(), String> {
     let reference = load(package)?;
     let output = Command::new("docker")
         .args(["run", "--rm", "--network", "none", "--entrypoint", "ssh"])
+        .args(options)
         .args([reference.as_str(), "-G", "github.com"])
         .output()
         .map_err(|error| format!("cannot run `docker`: {error}"))?;

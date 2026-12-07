@@ -7,19 +7,27 @@ GHCR images. After that, upgrades are git commits.
 ## Before you run it
 
 The host needs `docker` with the compose plugin, `git`, `age` (for `age-keygen`) and `sops` 3.9 or later on
-the `PATH`. Run it as root, or as a user who can reach the Docker socket and owns `/var/lib/aegis` (or point
-`--checkout` and `--stacks` at directories it owns). The age key lands in the home of that user:
-`/root/.config/sops/age/keys.txt` for root. Under `sudo`, `HOME` may still be the caller's, so check where
-the key ends up before you rely on the path.
+the `PATH`, and `systemd-tmpfiles` (systemd) for the agent's runtime directory. Run it as root (`sudo` is enough): it
+creates files and changes owners. Everything Aegis owns on the host belongs to a dedicated `aegis` system user, see
+[The `aegis` user](#the-aegis-user). The age key lands in that user's home, `/var/lib/aegis/home/.config/sops/age/keys.txt`
+(mode `0600`), whoever runs bootstrap and whatever `HOME` is under `sudo`.
 
-The agent runs as root in its container, so the checkout must be owned by root: git refuses a repository
-owned by another uid as "dubious ownership", and Aegis never sets `safe.directory`. Bootstrap checks the
-owner of an existing `--checkout` directory first and, when it is not uid 0, exits before it creates the
-age key, clones, writes or starts anything, naming the owner and the fix: `chown -R 0:0 '<checkout>'`, or
-remove the directory so bootstrap clones it again as root. It assumes rootful Docker, where the agent is
-uid 0 on the host, and it checks the directory only, not the files inside (a `.git` owned by another uid
-still fails in the agent). A checkout that does not exist yet is cloned as the user running bootstrap, so
-run it as root (`sudo` is enough) when `--checkout` is the default.
+Bootstrap needs the user to exist. When it does not, it exits `2` before it touches anything and prints the command that
+creates it; `--create-user` runs that command for you:
+
+```sh
+useradd --system --user-group --home-dir /var/lib/aegis --shell /usr/sbin/nologin aegis
+```
+
+The agent and the controller run in their containers as that user's uid and gid (`user: <uid>:<gid>`, read from the host
+after the user exists). git refuses a repository owned by another uid as "dubious ownership", and Aegis never sets
+`safe.directory` for the agent, so the checkout must belong to the `aegis` user. Bootstrap checks `/var/lib/aegis`, the
+`--checkout` and `--stacks` directories, the checkout's `.git`, the directory of the age key and `--ssh-key-dir` first
+and, when one belongs to another user, exits `2` before it creates the age key, clones, writes or starts anything. It
+names each path and the command that fixes it (`chown -R aegis:aegis '<path>'`); see
+[Upgrading a root-owned install](#upgrading-a-root-owned-install). It checks each directory, and `.git` of the checkout,
+not every file inside. The user running bootstrap clones as itself, with `safe.directory` set for that one `git` call
+only, and bootstrap then hands the checkout, the stacks and `/var/lib/aegis` over to `aegis`.
 
 The agent container fetches the repository itself on every reconcile, and so does the controller with
 `--with-controller`. `--repo` is either a remote the containers can read without credentials, such as a public
@@ -27,7 +35,7 @@ HTTPS URL, or an SSH remote together with `--ssh-key-dir`. For a private reposit
 host that holds a read-only deploy key, a `known_hosts` with the remote's host key and an ssh `config` that names
 the key (`IdentityFile /var/lib/aegis/home/.ssh/<key>`), and pass it as `--ssh-key-dir`: bootstrap mounts it
 read-only as `/var/lib/aegis/home/.ssh` (the `.ssh` of `HOME` in the images) in the agent and, with
-`--with-controller`, the controller, so no file needs a hand edit. The containers run as root, and ssh refuses a `config` or key that another user owns or that others can write: `chown -R root:root` the directory, `chmod 600` the key and `chmod 644` or stricter the `config`. The user database has no usable shell, so `ProxyCommand` and `LocalCommand` in that `config` do not work. The mount is read-only, so ssh cannot add a
+`--with-controller`, the controller, so no file needs a hand edit. The containers run as the `aegis` user, and ssh refuses a `config` or key that another user owns or that others can write: `chown -R aegis:aegis` the directory (under `/var/lib/aegis`, `--chown` does it for you), `chmod 600` the key and `chmod 644` or stricter the `config`. The user database has no usable shell, so `ProxyCommand` and `LocalCommand` in that `config` do not work. The mount is read-only, so ssh cannot add a
 host to `known_hosts` itself: the file must already list the remote. Other mounts (an SSH agent socket, a
 credential helper) are still yours to add to the compose files and commit. A URL with credentials in it (`https://token@host/...`) is refused.
 
@@ -67,6 +75,8 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
 | `--checkout` | Where the repository is cloned (`AEGIS_CHECKOUT` of the agent). | `/var/lib/aegis/repo` |
 | `--stacks` | Where the `aegis/` stack files are rendered. | `/var/lib/aegis/stacks` |
 | `--image-tag` | The tag of the `ghcr.io/jaoppb/aegis-agent` and `aegis-controller` images. Another tag than the version of `aegis` is refused, see below. | the version of `aegis` |
+| `--create-user` | Create the `aegis` user and group (`useradd --system`) when the user is missing; without it a missing user is refused. | refuse |
+| `--chown` | Run `chown -R aegis:aegis` on the paths of an earlier install that are under `/var/lib/aegis`, `--checkout` or `--stacks`, and copy an age key found in the old place. A directory outside them, such as an `--ssh-key-dir` elsewhere, is never changed: bootstrap prints its command. | refuse |
 | `--allow-image-tag-mismatch` | Needs `--image-tag`: go on with a tag that is not the version of `aegis`, with a warning on standard error. | refuse |
 
 ### Image tag and the version of `aegis`
@@ -75,8 +85,11 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
 
 ## What it does
 
-1. Generates the age key at `$XDG_CONFIG_HOME/sops/age/keys.txt` (else `~/.config/sops/age/keys.txt`,
-   the file `sops` reads by default; mode `0600`) with `age-keygen`, unless one exists, and prints its
+First it finds the `aegis` user (creating it with `--create-user`), reads its uid and gid and the group that owns
+`/var/run/docker.sock`, and checks that an earlier install belongs to the user. Then:
+
+1. Generates the age key at `/var/lib/aegis/home/.config/sops/age/keys.txt` (mode `0600`, owned by `aegis`) with
+   `age-keygen`, unless one exists, and prints its
    recipient. Put that recipient in `.sops.yaml` for `hosts/<host>/**`. `aegis/controller/controller.env`
    is encrypted to this host's key alone: add a `creation_rules` entry for `aegis/**` (with a backup
    recipient, as `docs/sops.md` recommends) if you want it re-encrypted for more keys.
@@ -89,6 +102,11 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
    The rendered agent takes `AEGIS_HOST_UID`, `AEGIS_HOST_GID`, `AEGIS_HOST_HOME`, `AEGIS_HOST_DOCKER_SOCKET` and `AEGIS_HOST_RUNTIME_DIR` from the environment of Compose (`${AEGIS_HOST_HOME:-}` and the like), which is how stacks name host-specific paths ([agent.md](agent.md#host-specific-paths-and-ids)). Bootstrap sets them for its `docker compose up` from its own environment, defaulting the uid and gid to those of the user running `aegis bootstrap` and `AEGIS_HOST_HOME` to its `HOME`. Set `AEGIS_HOST_DOCKER_SOCKET` (and `AEGIS_HOST_RUNTIME_DIR`) when you run a rootless daemon. The agent then keeps passing them to every stack it deploys, so a later `aegis/agent` redeploy sees the same values.
 5. Sets `AEGIS_RESERVED` on the agent to the stacks it installed, so the agent keeps deploying them from
    the repository.
+
+Before step 4 it hands everything it wrote (`/var/lib/aegis`, the checkout, the stacks) to the `aegis` user and writes
+`/etc/tmpfiles.d/aegis.conf` (`d /run/aegis-agent 0700 aegis aegis -`), which it applies with
+`systemd-tmpfiles --create`, so the agent's decrypted-secrets directory, a tmpfs bind mount, exists owned by `aegis` at
+every boot instead of being created by Docker as root. A host without `systemd-tmpfiles` is refused with that line.
 
 ### Sidecar images
 
@@ -118,6 +136,57 @@ when that sidecar restarts outside Compose (a crash, or `docker restart`): they 
 network until restarted. Until [#147](https://github.com/jaoppb/aegis/issues/147) makes them recover,
 run `docker restart` on both, then `aegis sync`. The services of a stack's own tailnet nodes are not
 affected: the agent restarts those itself (`docs/exposure.md`).
+
+## The `aegis` user
+
+Everything Aegis owns on a host belongs to one system user and group, `aegis`, instead of root: `/var/lib/aegis` (the
+checkout, the stacks, the age key and the home of the user), the agent and the controller containers
+(`user: <uid>:<gid>`), and the files they write. Its uid and gid are whatever the host assigns. The images only know
+root, so bootstrap renders a `passwd` and a `group` that name `aegis` (home `/var/lib/aegis/home`, no usable shell) into
+the compose file as inline `configs` and mounts them read-only at `/etc/passwd` and `/etc/group` in the agent and the
+controller, which OpenSSH needs to start under that uid. `HOME` and `/var/lib/aegis/work` of the images are writable by any uid
+(sticky). The Tailscale sidecar keeps its own user: it runs kernel networking.
+
+**What it can reach.** The agent joins the group that owns the host's Docker socket (`group_add`, the numeric gid read from
+`/var/run/docker.sock` when bootstrap runs; a socket owned by root's group is refused), so it can run `docker`. **Access to
+the Docker socket is root-equivalent on the host**: the agent can start a privileged container that mounts `/`. The user
+does not change that, and neither does anything bootstrap renders. It buys least privilege for everything else:
+the key, the checkout and the stack files are not root-owned, the agent's own process, `git`, `sops` and `tailscale`
+do not run as root, and a bug that writes outside Docker does not write as root. A Docker socket proxy would filter API
+calls, but Compose needs the calls that make a container privileged or mount a host path, so it would not remove the
+root-equivalence and is not provided; rootless Docker would (the daemon runs as `aegis`), and is supported as described in
+[agent.md](agent.md#docker): set `AEGIS_HOST_DOCKER_SOCKET` and the other `AEGIS_HOST_*` variables for bootstrap.
+The controller has no Docker socket. The helper container of
+[Upgrading through git](#upgrading-through-git) runs the agent image as the image's user (root), as before.
+
+**Files the agent writes for a stack.** The agent writes the rendered override and the decrypted `env_file`, `secrets` and
+`.env` files as `aegis` (modes `0600` and `0700`, on the tmpfs under `/run/aegis-agent`) and `docker compose` reads them as
+the same user. It never changes the owner of a host path a stack mounts: the Docker daemon creates a missing bind source as
+root, as today, and a stack whose container runs as another uid sets that owner itself (`user:` in its compose file, or an
+init step). A purge still removes such a path, because the delete runs in a throw-away container that mounts `/`.
+
+## Upgrading a root-owned install
+
+An install made before the `aegis` user has `/var/lib/aegis` (checkout, `.git`, stacks, ssh key directory) owned by root and
+the age key under the home of the user who ran bootstrap (`/root/.config/sops/age/keys.txt` under `sudo -H`). Bootstrap
+refuses it and prints one command per path; `--chown` runs the ones under Aegis's own directories:
+
+```sh
+sudo aegis bootstrap --create-user --chown <the flags of the first install>
+```
+
+The age key is copied, never regenerated: its recipient is in `.sops.yaml` and the encrypted files, so a new key would
+lock them. Bootstrap copies the old key to the new place (`install -D -m 0600 -o aegis -g aegis <old> <new>`) and leaves
+the old file; remove it once the agent works. An `--ssh-key-dir` outside `/var/lib/aegis` is printed as
+`chown -R aegis:aegis '<dir>'` for you to run, because Aegis never changes a directory it does not own. A running agent
+older than the release that has this user keeps running as root until bootstrap recreates it, so upgrade as under
+[Upgrading](#upgrading): stop the agent, merge the pull request that moves the reserved stacks, then run bootstrap with
+`--chown`. Keep the old agent stopped until then: it still writes root-owned files into the checkout.
+
+Verifying it on a live host (jao-server) is a manual step for a release that includes #26, which keeps the agent from
+breaking itself when the rendered stack differs from the committed one: after bootstrap, `docker inspect` each container
+(`.Config.User` is `<uid>:<gid>`), `ls -ln /var/lib/aegis` shows the `aegis` uid, `stat /run/aegis-agent` shows it too, and
+`aegis sync` prints `running` on every stack.
 
 ## Secrets
 

@@ -1,4 +1,4 @@
-//! The user that owns a file on the host.
+//! The user and the group that own files on the host.
 
 use std::fmt;
 
@@ -12,30 +12,46 @@ impl OwnerId {
     pub const fn new(value: u32) -> Self {
         Self(value)
     }
-}
 
-impl OwnerId {
-    /// The user the rendered agent runs as: the images set none, so it is root.
+    /// The id as the number a `user:` takes.
     #[must_use]
-    pub const fn agent() -> Self {
-        Self(0)
-    }
-
-    /// Whether this is the user the rendered agent runs as.
-    #[must_use]
-    pub const fn is_agent(self) -> bool {
-        self.0 == Self::agent().0
-    }
-
-    /// The `user:group` that hands a file to this user, as `chown` takes it.
-    #[must_use]
-    pub fn chown_target(self) -> String {
-        format!("{0}:{0}", self.0)
+    pub const fn number(self) -> u32 {
+        self.0
     }
 }
 
 impl fmt::Display for OwnerId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "uid {}", self.0)
+    }
+}
+
+/// The numeric id of a group on the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupId(u32);
+
+impl GroupId {
+    /// The group with id `value`.
+    #[must_use]
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    /// The id as the number a `group_add:` takes.
+    #[must_use]
+    pub const fn number(self) -> u32 {
+        self.0
+    }
+
+    /// Whether this is root's group, which no service is ever added to.
+    #[must_use]
+    pub const fn is_root(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl fmt::Display for GroupId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "gid {}", self.0)
     }
 }

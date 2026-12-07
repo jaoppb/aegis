@@ -5,10 +5,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aegis_application::{
-    AgeRecipient, AgentEndpoints, AuthKey, Bootstrap, BootstrapError, BootstrapPlan,
-    ControllerChoice, ControllerSetup, ControllerUrl, Existing, FileText, HostFiles, HostKey,
-    HostSide, ImageTag, NodeKeys, NodeSeat, OwnerId, Reason, RenderedFile, RepoUrl,
-    SecretEncryptor, Sources, StackRunner, Written, sidecar_privileges,
+    AgeRecipient, AgentAccount, AgentEndpoints, AuthKey, Bootstrap, BootstrapError, BootstrapPlan,
+    ControllerChoice, ControllerSetup, ControllerUrl, CreateUser, Existing, FileText, Fixes,
+    GroupId, HostAccount, HostFiles, HostKey, HostSide, ImageTag, NodeKeys, NodeSeat, OwnerId,
+    Reason, RenderedFile, RepoUrl, SecretEncryptor, Sources, StackRunner, Written,
+    sidecar_privileges,
 };
 use aegis_domain::{
     HostName, HostPath, ImagePins, Logins, Secret, StackName, TailnetTag, TailnetTags,
@@ -59,8 +60,6 @@ struct Files {
     existing: Mutex<Vec<Existing>>,
     outcome: Option<Written>,
     checkout_error: Option<BootstrapError>,
-    owner: Option<u32>,
-    owner_error: Option<BootstrapError>,
     fleet: ImagePins,
     calls: Mutex<Vec<&'static str>>,
 }
@@ -97,13 +96,6 @@ impl HostFiles for &Files {
         ready(Ok(key))
     }
 
-    fn checkout_owner(
-        &self,
-    ) -> impl Future<Output = Result<Option<OwnerId>, BootstrapError>> + Send {
-        let owner = self.owner.map(OwnerId::new);
-        ready(self.owner_error.clone().map_or(Ok(owner), Err))
-    }
-
     fn ensure_checkout(
         &self,
         _repo: &RepoUrl,
@@ -126,6 +118,43 @@ impl HostFiles for &Files {
         self.written.lock().unwrap().push(file.clone());
         self.existing.lock().unwrap().push(existing);
         ready(Ok(self.outcome.unwrap_or(Written::Changed)))
+    }
+}
+
+#[cfg(test)]
+const fn account() -> AgentAccount {
+    AgentAccount::new(OwnerId::new(964), GroupId::new(964), GroupId::new(963))
+}
+
+#[cfg(test)]
+impl HostAccount for &Files {
+    fn account(
+        &self,
+        _create: CreateUser,
+    ) -> impl Future<Output = Result<AgentAccount, BootstrapError>> + Send {
+        ready(Ok(account()))
+    }
+
+    fn fixes(
+        &self,
+        _account: &AgentAccount,
+    ) -> impl Future<Output = Result<Fixes, BootstrapError>> + Send {
+        ready(Ok(Fixes::none()))
+    }
+
+    fn apply(
+        &self,
+        _fixes: &Fixes,
+        _account: &AgentAccount,
+    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+        ready(Ok(()))
+    }
+
+    fn hand_over(
+        &self,
+        _account: &AgentAccount,
+    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+        ready(Ok(()))
     }
 }
 
@@ -726,47 +755,6 @@ mod cases {
         let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
         assert_eq!(result.unwrap_err(), failure);
         assert!(runner.started.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_checkout_owned_by_another_user_is_refused_before_anything_is_written() {
-        let files = Files {
-            owner: Some(1000),
-            ..Files::default()
-        };
-        let runner = Runner::default();
-        let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
-        let message = result.unwrap_err().to_string();
-        assert!(message.contains("uid 1000"), "{message}");
-        assert!(message.contains("uid 0"), "{message}");
-        assert!(message.contains("chown"), "{message}");
-        assert!(files.paths().is_empty());
-        assert!(files.calls.lock().unwrap().is_empty());
-        assert!(runner.started.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_checkout_that_cannot_be_inspected_stops_the_bootstrap() {
-        let failure = BootstrapError::Checkout(Reason::new(&"permission denied"));
-        let files = Files {
-            owner_error: Some(failure.clone()),
-            ..Files::default()
-        };
-        let runner = Runner::default();
-        let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
-        assert_eq!(result.unwrap_err(), failure);
-        assert!(files.calls.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_checkout_owned_by_the_agent_user_is_accepted() {
-        let files = Files {
-            owner: Some(0),
-            ..Files::default()
-        };
-        let runner = Runner::default();
-        let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
-        assert!(result.is_ok());
     }
 
     #[test]

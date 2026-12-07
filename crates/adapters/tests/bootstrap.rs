@@ -2,17 +2,17 @@
 //! `docker` that records how it was run, and the rendered stacks checked by the real validator.
 
 use std::future::{Future, ready};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use aegis_adapters::bootstrap::{ComposeStacks, Layout, LocalHost, SopsEncrypt};
 use aegis_adapters::{FsRepo, SerdeStackParser, SopsCheck};
 use aegis_application::{
-    AuthKey, Bootstrap, BootstrapError, BootstrapPlan, ControllerChoice, ControllerSetup,
-    ControllerUrl, Existing, FileText, HostFiles, HostKey, HostSide, ImageTag, NodeKeys, NodeSeat,
-    OwnerId, RenderedFile, RepoUrl, SecretEncryptor, Sources, StackRunner, Written,
-    load_desired_state, validate_desired_state,
+    AgentAccount, AuthKey, Bootstrap, BootstrapError, BootstrapPlan, ControllerChoice,
+    ControllerSetup, ControllerUrl, CreateUser, Existing, FileText, Fixes, GroupId, HostAccount,
+    HostFiles, HostKey, HostSide, ImageTag, NodeKeys, NodeSeat, OwnerId, RenderedFile, RepoUrl,
+    SecretEncryptor, Sources, StackRunner, Written, load_desired_state, validate_desired_state,
 };
 use aegis_domain::{
     HostName, HostPath, ImagePins, ImageRef, RepoPath, Secret, StackName, TailnetTag, TailnetTags,
@@ -151,19 +151,6 @@ mod files {
         block_on(host.ensure_checkout(&url)).unwrap();
         let log = git(&root.join("repo"), &["log", "--all", "--oneline"]);
         assert_eq!(log.lines().count(), 2);
-    }
-
-    #[test]
-    fn the_owner_of_an_existing_checkout_is_its_uid_and_a_missing_one_has_none() {
-        let root = scratch("owner");
-        let host = host_in(&root);
-        assert_eq!(block_on(host.checkout_owner()).unwrap(), None);
-        block_on(tokio::fs::create_dir_all(root.join("repo"))).unwrap();
-        let expected = block_on(tokio::fs::metadata(root.join("repo")))
-            .unwrap()
-            .uid();
-        let owner = block_on(host.checkout_owner()).unwrap();
-        assert_eq!(owner, Some(OwnerId::new(expected)));
     }
 
     #[test]
@@ -381,15 +368,42 @@ struct Disk {
 }
 
 #[cfg(test)]
+impl HostAccount for Disk {
+    fn account(
+        &self,
+        _create: CreateUser,
+    ) -> impl Future<Output = Result<AgentAccount, BootstrapError>> + Send {
+        let account = AgentAccount::new(OwnerId::new(964), GroupId::new(964), GroupId::new(963));
+        ready(Ok(account))
+    }
+
+    fn fixes(
+        &self,
+        _account: &AgentAccount,
+    ) -> impl Future<Output = Result<Fixes, BootstrapError>> + Send {
+        ready(Ok(Fixes::none()))
+    }
+
+    fn apply(
+        &self,
+        _fixes: &Fixes,
+        _account: &AgentAccount,
+    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+        ready(Ok(()))
+    }
+
+    fn hand_over(
+        &self,
+        _account: &AgentAccount,
+    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+        ready(Ok(()))
+    }
+}
+
+#[cfg(test)]
 impl HostFiles for Disk {
     fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send {
         ready(Ok(self.key.clone()))
-    }
-
-    fn checkout_owner(
-        &self,
-    ) -> impl Future<Output = Result<Option<OwnerId>, BootstrapError>> + Send {
-        self.host.checkout_owner()
     }
 
     fn ensure_checkout(
