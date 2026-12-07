@@ -2,7 +2,7 @@
 //! with fake git, compose and removal ports.
 
 use std::future::{Future, ready};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use aegis_adapters::{FsRepo, SerdeStackParser, SopsCheck};
@@ -88,35 +88,61 @@ impl Removal for Removing {
 }
 
 #[cfg(test)]
-fn checkout(name: &str, files: &[(&str, &str)]) -> PathBuf {
+async fn checkout(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = std::env::temp_dir().join(format!("aegis-events-{}-{name}", std::process::id()));
-    std::fs::remove_dir_all(&root).ok();
+    tokio::fs::remove_dir_all(&root).await.ok();
     for (path, text) in files {
         let file = root.join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, text).unwrap();
+        tokio::fs::create_dir_all(file.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(file, text).await.unwrap();
     }
     root
 }
 
+/// How a reconcile of a checkout runs: which project compose fails, and the one stack to sync.
 #[cfg(test)]
-fn reconciler(root: &Path, compose: Compose, heard: &Heard) -> impl Reconcile {
-    let repository = Repository::new(FsRepo::new(root), SerdeStackParser::offline(), SopsCheck);
+#[derive(Default)]
+struct Setting {
+    failing: Option<&'static str>,
+    only: Option<&'static str>,
+}
+
+#[cfg(test)]
+async fn reconcile(root: PathBuf, setting: Setting) -> Vec<ReconcileEvent> {
+    let source = SerdeStackParser::offline();
+    let repository = Repository::new(FsRepo::new(root), source, SopsCheck);
+    let heard = Heard::default();
+    let compose = Compose {
+        failing: setting.failing,
+    };
     let ports = ReconcilePorts::new(Git, compose, repository).with_events(heard.clone());
-    Reconciler::new(HostName::new("host").unwrap(), ports).with_removal(Removing)
+    let host = HostName::new("host").unwrap();
+    let reconciler = Reconciler::new(host, ports).with_removal(Removing);
+    let commit = CommitSha::new("abc1234").unwrap();
+    let stacks = setting.only.map(|name| StackName::new(name).unwrap());
+    match stacks {
+        Some(stack) => reconciler.reconcile_only(commit, stack).await,
+        None => reconciler.reconcile(commit).await,
+    }
+    .unwrap();
+    heard.reconciles()
+}
+
+/// What one reconcile of the checkout `files` reports.
+#[cfg(test)]
+fn run(name: &str, files: &[(&str, &str)], setting: Setting) -> Vec<ReconcileEvent> {
+    let runtime = tokio::runtime::Builder::new_current_thread().build();
+    runtime.unwrap().block_on(async {
+        let root = checkout(name, files).await;
+        reconcile(root, setting).await
+    })
 }
 
 #[cfg(test)]
 fn heard_from(name: &str, files: &[(&str, &str)]) -> Vec<ReconcileEvent> {
-    let (root, heard) = (checkout(name, files), Heard::default());
-    let reconciler = reconciler(&root, Compose::default(), &heard);
-    let commit = CommitSha::new("abc1234").unwrap();
-    tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap()
-        .block_on(reconciler.reconcile(commit))
-        .unwrap();
-    heard.reconciles()
+    run(name, files, Setting::default())
 }
 
 #[cfg(test)]
@@ -152,22 +178,15 @@ fn a_stack_brought_up_is_reported_deployed() {
 
 #[test]
 fn a_stack_compose_fails_to_bring_up_is_reported_failed() {
-    let root = checkout("failed", &[WEB]);
-    let heard = Heard::default();
-    let compose = Compose {
+    let setting = Setting {
         failing: Some("aegis-web"),
+        only: None,
     };
-    let commit = CommitSha::new("abc1234").unwrap();
-    let reconciler = reconciler(&root, compose, &heard);
-    let runtime = tokio::runtime::Builder::new_current_thread().build();
-    runtime
-        .unwrap()
-        .block_on(reconciler.reconcile(commit))
-        .unwrap();
+    let heard = run("failed", &[WEB], setting);
     let failed = ReconcileEvent::DeployFailed {
         directory: directory("hosts/host/web"),
     };
-    assert!(heard.reconciles().contains(&failed));
+    assert!(heard.contains(&failed), "{heard:?}");
 }
 
 #[test]
@@ -260,16 +279,16 @@ fn the_sweep_is_skipped_when_a_whole_directory_cannot_be_read() {
 
 #[test]
 fn a_sync_of_one_stack_reports_the_sweep_as_scoped() {
-    let root = checkout("scoped", &[WEB]);
-    let heard = Heard::default();
-    let reconciler = reconciler(&root, Compose::default(), &heard);
-    let commit = CommitSha::new("abc1234").unwrap();
-    let stack = StackName::new("web").unwrap();
-    let runtime = tokio::runtime::Builder::new_current_thread().build();
-    let sync = reconciler.reconcile_only(commit, stack);
-    runtime.unwrap().block_on(sync).unwrap();
+    let heard = run(
+        "scoped",
+        &[WEB],
+        Setting {
+            failing: None,
+            only: Some("web"),
+        },
+    );
     let skipped = ReconcileEvent::SweepSkipped {
         cause: SweepSkip::Scoped,
     };
-    assert!(heard.reconciles().contains(&skipped));
+    assert!(heard.contains(&skipped), "{heard:?}");
 }

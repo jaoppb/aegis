@@ -35,26 +35,31 @@ impl Upstream for Remote {
 }
 
 #[cfg(test)]
-fn checkout(name: &str, files: &[(&str, &str)]) -> PathBuf {
+async fn checkout(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = std::env::temp_dir().join(format!("aegis-look-{}-{name}", std::process::id()));
-    std::fs::remove_dir_all(&root).ok();
+    tokio::fs::remove_dir_all(&root).await.ok();
     for (path, text) in files {
         let file = root.join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, text).unwrap();
+        tokio::fs::create_dir_all(file.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(file, text).await.unwrap();
     }
     root
 }
 
 #[cfg(test)]
 fn looked(name: &str, remote: Remote, files: &[(&str, &str)]) -> Vec<Event> {
-    let root = checkout(name, files);
-    let repository = Repository::new(FsRepo::new(root), SerdeStackParser::offline(), SopsCheck);
-    let heard = Heard::default();
-    let poller = Poller::new(remote, repository).with_events(heard.clone());
     let runtime = tokio::runtime::Builder::new_current_thread().build();
-    runtime.unwrap().block_on(poller.observe());
-    heard.0.lock().unwrap().clone()
+    runtime.unwrap().block_on(async {
+        let root = checkout(name, files).await;
+        let source = SerdeStackParser::offline();
+        let repository = Repository::new(FsRepo::new(root), source, SopsCheck);
+        let heard = Heard::default();
+        let poller = Poller::new(remote, repository).with_events(heard.clone());
+        poller.observe().await;
+        heard.0.lock().unwrap().clone()
+    })
 }
 
 #[cfg(test)]
