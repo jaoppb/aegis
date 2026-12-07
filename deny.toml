@@ -4,6 +4,11 @@
 [graph]
 all-features = true
 
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0374", reason = "basic-toml is unmaintained (a notice, not a vulnerability) and is reached only through the age crate's i18n tree (age -> i18n-embed -> i18n-config -> basic-toml, #194); remove when age drops it or Aegis drops age" },
+]
+
 [licenses]
 allow = [
     "Apache-2.0",
