@@ -13,6 +13,7 @@ mod cases {
     use super::*;
 
     const DOMAIN: &str = "crates/domain/src/example.rs";
+    const EVENTS: &str = "crates/application/src/events.rs";
     const ADAPTERS: &str = "crates/adapters/src/example.rs";
 
     fn rust(path: &str, text: &str) -> Workspace {
@@ -139,6 +140,28 @@ mod cases {
         assert_fails("bag_name.rs.txt", Rule::BagName);
         assert_fails("bag_name_suffix_dto.rs.txt", Rule::BagName);
         assert_passes("bag_name_ok.rs.txt");
+    }
+
+    #[test]
+    fn event_fields_are_identifiers_counts_and_closed_kinds() {
+        let failing = [
+            ("event_free_text.rs.txt", "a String"),
+            ("event_detail.rs.txt", "a Detail"),
+        ];
+        for (name, why) in failing {
+            let found = rules(&rust(EVENTS, &fixture(name)));
+            assert_eq!(found, vec![Rule::EventField], "{why}");
+        }
+        assert_eq!(
+            rules(&rust(EVENTS, &fixture("event_allowed.rs.txt"))),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn the_event_rule_reads_only_the_events_module() {
+        let found = rules(&rust(ADAPTERS, &fixture("event_free_text.rs.txt")));
+        assert_eq!(found, Vec::new());
     }
 
     #[test]

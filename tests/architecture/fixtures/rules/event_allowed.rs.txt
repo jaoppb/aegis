@@ -1,0 +1,33 @@
+//! An event made only of identifiers, counts and closed kinds.
+
+use aegis_domain::{CommitSha, RepoPath};
+
+/// How many.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Count(usize);
+
+/// A closed kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PurgeKind {
+    /// Gone.
+    Purged,
+}
+
+/// A decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReconcileEvent {
+    /// A purge ended.
+    Purged {
+        /// The directory.
+        directory: RepoPath,
+        /// How it ended.
+        outcome: PurgeKind,
+    },
+    /// A commit loaded.
+    Loaded {
+        /// The commit.
+        commit: CommitSha,
+        /// How many were rejected.
+        rejected: Count,
+    },
+}

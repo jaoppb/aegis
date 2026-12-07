@@ -28,6 +28,8 @@ pub enum Rule {
     LintException,
     /// An arch-lint suppression comment.
     SuppressionComment,
+    /// A field of the event port is not an identifier, a count or a closed kind.
+    EventField,
     /// A dependency is declared outside `[workspace.dependencies]`.
     ManifestDependency,
     /// A workspace dependency version is not exact.
@@ -50,6 +52,7 @@ impl Rule {
             Self::BagName => "bag-name",
             Self::LintException => "lint-exception",
             Self::SuppressionComment => "suppression-comment",
+            Self::EventField => "event-field",
             Self::ManifestDependency => "manifest-dependency",
             Self::ManifestVersion => "manifest-version",
         }

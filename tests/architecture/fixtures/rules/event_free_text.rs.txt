@@ -1,0 +1,15 @@
+//! An event that carries a free-text field.
+
+use aegis_domain::RepoPath;
+
+/// A decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReconcileEvent {
+    /// A stack failed.
+    DeployFailed {
+        /// The stack's directory.
+        directory: RepoPath,
+        /// What went wrong.
+        message: String,
+    },
+}
