@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use aegis_api::version_1::{RECONCILIATIONS_PATH, ReconcileRequest, Role, StatusReport};
 use aegis_application::{
-    Backups, Duty, OrphanSweep, Purge, Reconcile, ReconcilePorts, Reconciler, Remover, Repository,
-    SecretStore, WhoIs,
+    Backups, Duty, OrphanSweep, Purge, Reconcile, ReconcileError, ReconcilePorts, Reconciler,
+    Remover, Repository, SecretStore, WhoIs,
 };
 use aegis_domain::{CommitSha, HostName, HostPath, HostPaths, Report, ReservedStacks, StackName};
 use axum::extract::State;
@@ -17,6 +17,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
+use tracing::Instrument;
 
 use super::restoring;
 use super::server::{
@@ -26,6 +27,7 @@ use super::upkeep::Upkeep;
 use super::wire::status_report;
 use super::{ApiClient, ControllerDesk};
 use crate::http::BaseUrl;
+use crate::logging::Tracing;
 use crate::{
     DecryptingCompose, DockerBackup, DockerCompose, DockerHosting, DockerProjects, DockerPurger,
     DockerRejoin, DockerStateProbe, FsRepo, FsVault, GitCheckout, HandingOffCompose, HostValues,
@@ -152,13 +154,12 @@ where
     Run: Reconcile + Send + Sync + 'static,
 {
     let worker = Arc::clone(agent);
-    let task = tokio::spawn(async move {
-        let _turn = worker.turn.lock().await;
-        match focus {
-            Some(stack) => worker.reconciler.reconcile_only(commit, stack).await,
-            None => worker.reconciler.reconcile(commit).await,
-        }
-    });
+    let span = tracing::info_span!(
+        "reconcile",
+        commit = %commit,
+        stack = focus.as_ref().map(tracing::field::display),
+    );
+    let task = tokio::spawn(take_turn(worker, commit, focus).instrument(span));
     let failed = || {
         Refusal::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -167,6 +168,27 @@ where
     };
     let done = task.await.map_err(|_| failed())?;
     done.map_err(|error| Refusal::new(StatusCode::BAD_GATEWAY, &error))
+}
+
+/// Wait for the turn, then reconcile. A checkout that cannot move to the commit is logged with no
+/// detail: git's message stays in the answer to the controller.
+async fn take_turn<Run>(
+    worker: Arc<Agent<Run>>,
+    commit: CommitSha,
+    focus: Option<StackName>,
+) -> Result<Report, ReconcileError>
+where
+    Run: Reconcile + Send + Sync + 'static,
+{
+    let _turn = worker.turn.lock().await;
+    let done = match focus {
+        Some(stack) => worker.reconciler.reconcile_only(commit, stack).await,
+        None => worker.reconciler.reconcile(commit).await,
+    };
+    if done.is_err() {
+        tracing::warn!("the checkout could not move to the commit");
+    }
+    done
 }
 
 async fn reconcile<Run>(
@@ -318,10 +340,10 @@ impl Settings {
         restoring::Restore::new(host, restorer, turn)
     }
 
-    fn reconciler(&self) -> Result<Reconciler<GitCheckout, Compose, Removal>, ServeError> {
+    fn reconciler(&self) -> Result<Reconciler<GitCheckout, Compose, Removal, Tracing>, ServeError> {
         let repository = self.repository();
         let git = GitCheckout::new(&self.checkout);
-        let ports = ReconcilePorts::new(git, self.compose()?, repository);
+        let ports = ReconcilePorts::new(git, self.compose()?, repository).with_events(Tracing);
         let reconciler = Reconciler::new(self.hosting.host.clone(), ports);
         let reserved = reconciler.with_reserved(self.hosting.reserved.clone());
         Ok(reserved.with_removal(self.removal()?))

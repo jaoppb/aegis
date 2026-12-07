@@ -9,6 +9,7 @@ pub mod operate;
 use std::io::Write;
 use std::process::ExitCode;
 
+use aegis_adapters::logging::{self, Defaults};
 use args::Invocation;
 use exit::Output;
 
@@ -87,5 +88,8 @@ fn emit(output: &Output) -> ExitCode {
 /// complete.
 #[must_use]
 pub fn execute(arguments: &[String]) -> ExitCode {
-    emit(&run(arguments))
+    match logging::install(Defaults::Cli) {
+        Ok(()) => emit(&run(arguments)),
+        Err(failure) => emit(&Output::failed(format!("aegis: {failure}\n"))),
+    }
 }

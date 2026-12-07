@@ -4,11 +4,31 @@ use aegis_domain::{RepoPath, Violation, Violations};
 
 use crate::deploy::Upstream;
 use crate::events::{Count, Event, Events, LookEvent, Quiet};
+use std::future::Future;
+
 use crate::fleet::{Goal, Invalid, Observation};
 use crate::outcome::Outcome;
 use crate::reconcile::Repository;
 use crate::source::Reason;
 use aegis_domain::CommitSha;
+
+/// Looks at the repository and says what it found.
+pub trait Observe {
+    /// Fetch the newest commit and load it.
+    fn observe(&self) -> impl Future<Output = Observation> + Send;
+}
+
+impl<Looker: Observe + Send + Sync> Observe for std::sync::Arc<Looker> {
+    fn observe(&self) -> impl Future<Output = Observation> + Send {
+        (**self).observe()
+    }
+}
+
+impl<Up: Upstream + Sync, Recorder: Events + Sync> Observe for Poller<Up, Recorder> {
+    fn observe(&self) -> impl Future<Output = Observation> + Send {
+        Self::observe(self)
+    }
+}
 
 /// Follows the remote branch and reads each new commit.
 #[derive(Debug)]

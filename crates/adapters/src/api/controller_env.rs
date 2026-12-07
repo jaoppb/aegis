@@ -23,6 +23,7 @@ use super::server::{
 use crate::SecretVariable;
 use crate::git::Remote;
 use crate::http::BaseUrl;
+use crate::logging::Tracing;
 use crate::{
     FsRepo, GitFollower, GitPublisher, GithubForge, GithubRepo, OciRegistry, SerdeStackParser,
     SopsCheck, TailscaleWhois,
@@ -280,14 +281,14 @@ impl Settings {
         }
     }
 
-    fn poller(&self) -> Arc<Poller<GitFollower>> {
+    fn poller(&self) -> Arc<Poller<GitFollower, Tracing>> {
         let git = GitFollower::new(&self.workdir, self.remote.clone());
         let repository = Repository::new(
             FsRepo::new(&self.workdir),
             SerdeStackParser::offline(),
             SopsCheck,
         );
-        Arc::new(Poller::new(git, repository))
+        Arc::new(Poller::new(git, repository).with_events(Tracing))
     }
 }
 

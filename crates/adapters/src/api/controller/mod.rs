@@ -23,14 +23,15 @@ use aegis_api::version_1::{
     MAX_REPLY_BYTES, ReconcileRequest, StatusReport, TargetStatus,
 };
 use aegis_application::{
-    Caller, Fleet, Forge, Goal, Invalid, MintLimits, Notice, Observation, Order, Poller, Publisher,
-    Registry, UpdateScan, Upstream,
+    Caller, Fleet, Forge, Goal, Invalid, MintLimits, Notice, Observation, Observe, Order,
+    Publisher, Registry, UpdateScan,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, RepoPath, Secret};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
+use tracing::Instrument;
 
 use super::Routes;
 use super::wire::rejection_status;
@@ -327,19 +328,37 @@ enum Asked {
 /// [`Book::settle`] or frees it with [`Book::release`].
 async fn ask(shared: &Shared, host: &HostName, request: &ReconcileRequest) -> Asked {
     let Some(client) = shared.agents.get(host) else {
-        return Asked::Skipped("the host has no agent");
+        return skipped(host, "the host has no agent");
     };
     if !shared.book().flying.insert(host.clone()) {
-        return Asked::Skipped("a reconcile is already running on this host");
+        return skipped(host, "a reconcile is already running on this host");
     }
     let answer = client.reconcile(request).await;
-    Asked::Answered(judge(shared, host, answer))
+    let judged = judge(shared, host, answer);
+    log_answer(host, &judged);
+    Asked::Answered(judged)
+}
+
+/// The agent of `host` was not called, for a fixed `reason`.
+fn skipped(host: &HostName, reason: &'static str) -> Asked {
+    tracing::debug!(%host, reason, "agent call skipped");
+    Asked::Skipped(reason)
+}
+
+/// Log how a call to the agent of `host` ended. The reason is one of the fixed texts of
+/// [`describe`] or a status, never the agent's URL or its answer.
+fn log_answer(host: &HostName, judged: &Result<Verified, String>) {
+    match judged {
+        Ok(_) => tracing::info!(%host, "report recorded"),
+        Err(reason) => tracing::warn!(%host, reason = %reason, "agent call failed"),
+    }
 }
 
 /// One reconcile call of the poll, run in its own task, so a slow deploy on one host delays neither
 /// the others nor the next poll.
 async fn poll_call(shared: Arc<Shared>, host: HostName, request: ReconcileRequest) {
-    if let Asked::Answered(outcome) = ask(&shared, &host, &request).await {
+    let span = tracing::info_span!("converge", %host, commit = request.commit());
+    if let Asked::Answered(outcome) = ask(&shared, &host, &request).instrument(span).await {
         shared.book().settle(&host, outcome);
     }
 }
@@ -474,9 +493,9 @@ impl Hub {
     /// reports of agents) are for the tagged peer alone, `GET /v1/fleet` is for an agent or an
     /// operator, and the sync routes, which look at the repository with `poller`, are for an
     /// operator alone.
-    pub fn grouped<Up>(&self, agents: Router, poller: Arc<Poller<Up>>) -> Routes
+    pub fn grouped<Obs>(&self, agents: Router, poller: Arc<Obs>) -> Routes
     where
-        Up: Upstream + Send + Sync + 'static,
+        Obs: Observe + Send + Sync + 'static,
     {
         Routes::default()
             .tagged(self.report_routes().merge(agents))
@@ -492,9 +511,9 @@ impl Hub {
     /// converge: `POST /v1/syncs` for every host and `POST /v1/hosts/{host}/syncs` for one. They
     /// are to be served behind the operator check (which answers `403` or `503`); the answers are
     /// listed with [`aegis_api::version_1::SYNCS_PATH`].
-    pub fn sync_routes<Up>(&self, poller: Arc<Poller<Up>>) -> Router
+    pub fn sync_routes<Obs>(&self, poller: Arc<Obs>) -> Router
     where
-        Up: Upstream + Send + Sync + 'static,
+        Obs: Observe + Send + Sync + 'static,
     {
         sync::routes(Arc::clone(&self.shared), poller)
     }
@@ -555,7 +574,7 @@ impl Hub {
 
     /// Look at the repository once and tell the hosts that have not confirmed the newest good
     /// commit to converge to it. A failed fetch or an unreadable commit changes nothing that runs.
-    pub async fn tick<Up: Upstream + Sync>(&self, poller: &Poller<Up>) {
+    pub async fn tick<Obs: Observe + Sync>(&self, poller: &Obs) {
         let order = look(&self.shared, poller).await;
         tell(&self.shared, order);
     }
@@ -569,11 +588,7 @@ impl Hub {
     }
 
     /// [`Hub::tick`] every `interval`, or as soon as a webhook asks for it, forever.
-    pub async fn run<Up: Upstream + Sync>(
-        &self,
-        poller: &Poller<Up>,
-        interval: Duration,
-    ) -> Infallible {
+    pub async fn run<Obs: Observe + Sync>(&self, poller: &Obs, interval: Duration) -> Infallible {
         forever(self, poller, interval).await
     }
 }
@@ -611,9 +626,12 @@ fn tell(shared: &Arc<Shared>, order: Option<Order>) {
 
 /// Fetch and load the repository, never at the same time as another look, and say whom to tell
 /// about the goal it found.
-async fn look<Up: Upstream + Sync>(shared: &Arc<Shared>, poller: &Poller<Up>) -> Option<Order> {
+async fn look<Obs: Observe + Sync>(shared: &Arc<Shared>, poller: &Obs) -> Option<Order> {
     let _fetching = shared.fetching.lock().await;
-    let observation = poller.observe().await;
+    let observation = poller
+        .observe()
+        .instrument(tracing::info_span!("look"))
+        .await;
     plan(shared, observation)
 }
 
@@ -625,11 +643,7 @@ fn plan(shared: &Arc<Shared>, observation: Observation) -> Option<Order> {
     book.fleet.order(&mapped)
 }
 
-async fn forever<Up: Upstream + Sync>(
-    hub: &Hub,
-    poller: &Poller<Up>,
-    interval: Duration,
-) -> Infallible {
+async fn forever<Obs: Observe + Sync>(hub: &Hub, poller: &Obs, interval: Duration) -> Infallible {
     loop {
         hub.tick(poller).await;
         let wake = hub.shared.memory.wake.notified();

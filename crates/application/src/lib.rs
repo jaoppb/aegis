@@ -89,7 +89,7 @@ pub use parse::{ParseError, StackParser};
 pub use pin_edit::{PinEdit, PinEditError};
 pub use pin_updates::{PinFinding, PinFindings, PinHome, StackSite};
 pub use placement::{Misplaced, check_enrollment, knows_stack, node_count, purges_node};
-pub use poll::Poller;
+pub use poll::{Observe, Poller};
 pub use process::{Exit, Printed, Process, ProcessOutput, ProcessRequest, Program, Surroundings};
 pub use progress::{Progress, Silent, Step};
 pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};

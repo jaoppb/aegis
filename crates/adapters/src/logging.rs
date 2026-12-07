@@ -4,7 +4,11 @@
 //! An event carries identifiers, counts and fixed kinds only (see [`aegis_application::Events`]),
 //! so nothing here can log a secret or the output of `sops`, `tailscale` or `docker`.
 
+use std::future::Future;
+
 use aegis_application::{BootstrapEvent, Event, Events, LookEvent, ReconcileEvent};
+use aegis_domain::HostName;
+use tracing::Instrument;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::format::FmtSpan;
 
@@ -242,4 +246,11 @@ fn bootstrapped(event: &BootstrapEvent) {
             tracing::info!(target: EVENT_TARGET, %stack, "stack started");
         }
     }
+}
+
+/// Run `work`, the bootstrap of `host`, inside a `bootstrap` span, so the events and the IO spans
+/// of its steps nest under it.
+pub async fn bootstrapping<Work: Future>(host: &HostName, work: Work) -> Work::Output {
+    work.instrument(tracing::info_span!("bootstrap", %host))
+        .await
 }
