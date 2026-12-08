@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- The release opens its Arch PKGBUILD pull request again: `Tag Release` passes its secrets to the `release.yml` it calls, so the `arch-pkgbuilds` job gets the release App token; v0.2.1's pull request was opened by hand (#230)
+
 ## [0.2.1] - 2026-12-08
 
 ### Fixed
