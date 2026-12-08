@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- `Tag Release` starts again: it grants `id-token: write` to the `release.yml` it calls, which the crates.io publish needs; without it every run since #175 failed at startup, and merging the v0.2.0 bump tagged nothing (#223)
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

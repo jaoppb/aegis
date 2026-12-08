@@ -81,6 +81,9 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.tag.outputs.tag }}
+    # A called workflow gets at most what this job grants, so this is the union of what the jobs
+    # of release.yml ask for: id-token for the crates.io trusted publishing of publish-crates.
     permissions:
       contents: write
       packages: write
+      id-token: write
