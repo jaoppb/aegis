@@ -81,6 +81,9 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.tag.outputs.tag }}
+    # The called jobs that set `environment: release` (arch-pkgbuilds) see that environment's App
+    # secrets only when the caller passes its secrets on (#230).
+    secrets: inherit
     # A called workflow gets at most what this job grants, so this is the union of what the jobs
     # of release.yml ask for: id-token for the crates.io trusted publishing of publish-crates.
     permissions:
