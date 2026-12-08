@@ -6,6 +6,12 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- `Tag Release` starts again: it grants `id-token: write` to the `release.yml` it calls, which the crates.io publish needs; without it every run since #175 failed at startup, and merging the v0.2.0 bump tagged nothing (#223, #224)
+
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - Logging on `tracing`: use cases report their decisions (stack deployed, failed, rejected, purge refused or deferred, node kept, orphan sweep, commit loaded or unloadable, bootstrap prepared, skipped and started) through a new `Events` port whose events carry only identifiers, counts and fixed kinds, so none can hold a secret (an `event-field` architecture rule enforces it); the agent, the controller and the CLI log them to stderr with `debug` spans around every `docker`/`git`/`sops`/`tailscale` call and HTTP request, and `AEGIS_LOG` (default `info`, `warn` for the CLI) and `AEGIS_LOG_FORMAT` (`human` or `json`) set the level and format; see `docs/logging.md` (#180, #214)
@@ -89,5 +95,6 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
 - `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jaoppb/aegis/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jaoppb/aegis/releases/tag/v0.1.0
