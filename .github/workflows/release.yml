@@ -210,7 +210,8 @@ jobs:
     if: needs.validate-version.outputs.prerelease != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The trusted publisher on crates.io is bound to this workflow and to the `release` environment.
+    # The trusted publisher on crates.io is bound to tag-release.yml, the top-level workflow that
+    # calls this one, and to the `release` environment.
     environment: release
     permissions:
       contents: read
