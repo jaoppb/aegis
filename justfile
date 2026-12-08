@@ -184,7 +184,7 @@ release-bump target *args:
 release-check:
     tools release check
 
-# Pin the library dependencies of Cargo.toml to the workspace version; `tools release bump` rewrites only [workspace.package].version, so run this on the bump branch.
+# Pin the library dependencies of Cargo.toml to the workspace version; `tools release bump` runs it in its lock step ([release.version] lock in tools.toml).
 sync-versions:
     scripts/sync-versions.sh
 
