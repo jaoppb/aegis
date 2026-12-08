@@ -38,6 +38,9 @@ done
 share="result-aegis/share"
 [ -d "$share" ] || die "$share not found: the aegis package must generate its completions and man pages."
 cp -rL "$share" "$STAGE/$NAME/share"
+# The copy keeps the read-only modes of the Nix store; without write access the EXIT trap cannot
+# remove the staging directory and the script fails after writing the archive (#225).
+chmod -R u+w "$STAGE/$NAME/share"
 cp LICENSE README.md "$STAGE/$NAME/"
 
 tar -C "$STAGE" -czf "$OUT/$NAME.tar.gz" "$NAME"
