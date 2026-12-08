@@ -89,6 +89,16 @@ build-release:
     for file in share/bash-completion/completions/aegis share/zsh/site-functions/_aegis share/fish/vendor_completions.d/aegis.fish share/man/man1/aegis.1.gz share/man/man1/aegis-sync.1.gz; do
         [ -s "$out/$file" ] || { echo "aegis lacks $file" >&2; exit 1; }
     done
+    # Archive the binaries as release.yml does, so a broken package-binaries.sh fails here.
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    for bin in aegis aegis-controller aegis-agent; do
+        nix build ".#${bin}" --out-link "$work/result-${bin}"
+    done
+    cp LICENSE README.md "$work/"
+    version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"$/\1/p}' Cargo.toml)
+    (cd "$work" && "{{ justfile_directory() }}/scripts/package-binaries.sh" "v${version}" "$(uname -m)-unknown-linux-musl" dist)
+    tar -tzf "$work/dist/aegis-v${version}-$(uname -m)-unknown-linux-musl.tar.gz" >/dev/null
 
 # Fail on unpinned or mismatched action references (reads action versions through `gh`, so it needs network).
 actions-check:

@@ -8,6 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
+- The release binaries are archived again: `package-binaries.sh` failed after writing the archive because the copied `share/` tree kept the read-only modes of the Nix store, so v0.2.0 shipped no binaries; `just build-release` now runs the script, so a pull request catches it (#225)
 - `Tag Release` starts again: it grants `id-token: write` to the `release.yml` it calls, which the crates.io publish needs; without it every run since #175 failed at startup, and merging the v0.2.0 bump tagged nothing (#223, #224)
 
 ## [0.2.0] - 2026-12-07
