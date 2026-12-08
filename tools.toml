@@ -84,6 +84,9 @@ tag_prefix = "v"
 
 [release.version]
 source = "builtin:cargo"
+# The bump rewrites only [workspace.package].version; sync the exact pins of the library
+# dependencies before the lockfile, or `cargo update` cannot resolve them (#198).
+lock = { command = "scripts/sync-versions.sh && cargo update --workspace", file = "Cargo.lock" }
 
 [release.bump]
 branch = "chore/{issue}"

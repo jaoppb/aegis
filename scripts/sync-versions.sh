@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Keeps the exact `version = "=X.Y.Z"` pins of the workspace library dependencies in Cargo.toml
 # equal to [workspace.package].version, which crates.io needs on every path dependency.
-# `tools release bump` rewrites only [workspace.package].version, so run this after it.
+# `tools release bump` rewrites only [workspace.package].version and runs this in its lock step.
 #
 # Usage: sync-versions.sh [--check] [Cargo.toml]
 #   --check  change nothing; exit 1 when a pin differs from the workspace version.
