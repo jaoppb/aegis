@@ -287,3 +287,58 @@ fn remotes_with_odd_names_are_refused() {
     assert!(Remote::new("https://host/a.git", "a..b").is_err());
     assert!(Remote::new("https://host/a.git", "a b").is_err());
 }
+
+/// Git as the unprivileged `nobody` uid, which only works when the test runs as root.
+#[cfg(test)]
+fn git_as_nobody(arguments: &[&str]) -> bool {
+    use std::os::unix::process::CommandExt;
+    let status = std::process::Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .uid(65534)
+        .gid(65534)
+        .args(arguments)
+        .status()
+        .unwrap();
+    status.success()
+}
+
+#[cfg(test)]
+async fn is_root() -> bool {
+    let process = tokio::fs::metadata("/proc/self").await.unwrap();
+    std::os::unix::fs::MetadataExt::uid(&process) == 0
+}
+
+#[cfg(test)]
+async fn sticky_work_directory(pair: &Pair) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let sticky = pair.root.join("work");
+    tokio::fs::create_dir_all(&sticky).await.unwrap();
+    let sticky_mode = std::fs::Permissions::from_mode(0o1777);
+    tokio::fs::set_permissions(&sticky, sticky_mode)
+        .await
+        .unwrap();
+    let open_mode = std::fs::Permissions::from_mode(0o755);
+    tokio::fs::set_permissions(&pair.root, open_mode)
+        .await
+        .unwrap();
+    sticky
+}
+
+#[cfg(test)]
+async fn non_root_clone_and_fetch() {
+    if !is_root().await {
+        return;
+    }
+    let pair = Pair::new("sticky").await;
+    let below = sticky_work_directory(&pair).await.join("repo");
+    let origin = pair.origin.to_str().unwrap();
+    let below = below.to_str().unwrap();
+    assert!(git_as_nobody(&["clone", "-q", origin, below]));
+    assert!(git_as_nobody(&["-C", below, "fetch", "-q", origin]));
+}
+
+#[test]
+fn a_non_root_user_clones_and_fetches_below_a_root_owned_sticky_directory() {
+    runtime().block_on(non_root_clone_and_fetch());
+}

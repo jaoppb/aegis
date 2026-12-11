@@ -6,9 +6,14 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Security
+
+- `Cargo.lock` resolves `p521` 0.14.1, fixing RUSTSEC-2026-0662 (private-key leak in the digest signing APIs); Aegis reaches `p521` only through `age`, which `aegis restore` decrypts archives with, and signs nothing with P-521 (#243, #245)
+
 ### Fixed
 
 - `aegis bootstrap --chown` also hands `/run/aegis-agent` over to `aegis` (and the refusal of a root-owned install names it) when a root agent left directories in it, and the agent's start-up sweep logs a directory it cannot remove and starts instead of exiting, so the agent no longer crash-loops after an upgrade from a root install (#234, #242)
+- The controller follows the repository as the `aegis` user: bootstrap renders `AEGIS_WORKDIR=/var/lib/aegis/work/repo`, and a work directory that another uid owns (the root-owned sticky `/var/lib/aegis/work` of the images) is replaced by its `repo` subdirectory, because git refused the clone with "dubious ownership" (#232, #241)
 - The release opens its Arch PKGBUILD pull request again: `Tag Release` passes its secrets to the `release.yml` it calls, so the `arch-pkgbuilds` job gets the release App token; v0.2.1's pull request was opened by hand (#230, #231)
 
 ## [0.2.1] - 2026-12-08
