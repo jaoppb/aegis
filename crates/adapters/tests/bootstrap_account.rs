@@ -98,6 +98,7 @@ fn host(root: &Path, runner: Recorder) -> LocalHost<Recorder> {
     let system = layout
         .with_state(root.join("state"))
         .with_tmpfiles(root.join("tmpfiles.conf"))
+        .with_runtime(root.join("run"))
         .with_socket(socket);
     LocalHost::with_runner(system, runner)
 }
@@ -211,6 +212,19 @@ mod fixes {
         let fixes = block_on(local.fixes(&stranger(&root))).unwrap();
         let state = format!("chown -R aegis:aegis '{}'", root.join("state").display());
         assert_eq!(fixes.to_string(), format!("\n  {state}"));
+    }
+
+    #[test]
+    fn what_a_root_agent_left_in_the_runtime_directory_is_a_fix_chown_runs_by_itself() {
+        let root = scratch("runtime");
+        lay_out(&root);
+        block_on(tokio::fs::create_dir_all(root.join("run/aegis"))).unwrap();
+        let local = host(&root, Recorder::default());
+        assert!(block_on(local.fixes(&mine(&root))).unwrap().is_empty());
+        let fixes = block_on(local.fixes(&stranger(&root))).unwrap();
+        let runtime = format!("chown -R aegis:aegis '{}'", root.join("run").display());
+        assert!(fixes.to_string().contains(&runtime), "{fixes}");
+        assert!(fixes.manual().is_empty());
     }
 
     #[test]
