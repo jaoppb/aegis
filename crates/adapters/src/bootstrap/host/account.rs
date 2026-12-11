@@ -204,6 +204,10 @@ async fn consider(audit: &Audit<'_>, place: PathBuf, found: &mut Found) -> Resul
     Ok(())
 }
 
+/// The file type bits of a mode, and the value of a directory.
+const FILE_TYPE: u32 = 0o17_0000;
+const DIRECTORY: u32 = 0o04_0000;
+
 /// An entry of a directory: who owns it and, for a directory (a link is not followed), where it is.
 struct Child {
     owner: OwnerId,
@@ -227,10 +231,12 @@ async fn children(directory: &Path) -> Result<Vec<Child>, Reason> {
         .await
         .map_err(|cause| unreadable(&cause))?
     {
-        let metadata = entry.metadata().await.map_err(|cause| unreadable(&cause))?;
+        let metadata = tokio::fs::symlink_metadata(entry.path())
+            .await
+            .map_err(|cause| unreadable(&cause))?;
         found.push(Child {
             owner: OwnerId::new(metadata.uid()),
-            directory: metadata.is_dir().then(|| entry.path()),
+            directory: (metadata.mode() & FILE_TYPE == DIRECTORY).then(|| entry.path()),
         });
     }
     Ok(found)
