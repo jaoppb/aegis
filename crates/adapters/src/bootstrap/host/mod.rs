@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use aegis_application::{
     AgeRecipient, BootstrapError, Execute, Existing, FileText, HostFiles, HostKey, ProcessRequest,
-    Program, Reason, RenderedFile, RepoUrl, STATE_ROOT, Surroundings, Written,
+    Program, RUNTIME_DIRECTORY, Reason, RenderedFile, RepoUrl, STATE_ROOT, Surroundings, Written,
 };
 use aegis_domain::{HostPath, ImagePins};
 use tokio::io::AsyncWriteExt;
@@ -48,6 +48,7 @@ struct System {
     state: PathBuf,
     tmpfiles: PathBuf,
     socket: PathBuf,
+    runtime: PathBuf,
 }
 
 impl System {
@@ -56,6 +57,7 @@ impl System {
             state: PathBuf::from(STATE_ROOT),
             tmpfiles: PathBuf::from("/etc/tmpfiles.d/aegis.conf"),
             socket: PathBuf::from("/var/run/docker.sock"),
+            runtime: PathBuf::from(RUNTIME_DIRECTORY),
         }
     }
 }
@@ -110,6 +112,14 @@ impl Layout {
     #[must_use]
     pub fn with_socket(mut self, socket: PathBuf) -> Self {
         self.extra.system.socket = socket;
+        self
+    }
+
+    /// The same layout whose runtime directory of the agent (`/run/aegis-agent`) is `directory`,
+    /// which tests use.
+    #[must_use]
+    pub fn with_runtime(mut self, directory: PathBuf) -> Self {
+        self.extra.system.runtime = directory;
         self
     }
 

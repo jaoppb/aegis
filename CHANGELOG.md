@@ -8,6 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
+- `aegis bootstrap --chown` also hands `/run/aegis-agent` over to `aegis` (and the refusal of a root-owned install names it) when a root agent left directories in it, and the agent's start-up sweep logs a directory it cannot remove and starts instead of exiting, so the agent no longer crash-loops after an upgrade from a root install (#234, #PR)
 - The release opens its Arch PKGBUILD pull request again: `Tag Release` passes its secrets to the `release.yml` it calls, so the `arch-pkgbuilds` job gets the release App token; v0.2.1's pull request was opened by hand (#230, #231)
 
 ## [0.2.1] - 2026-12-08

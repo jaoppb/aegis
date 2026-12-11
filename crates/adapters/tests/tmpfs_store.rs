@@ -88,7 +88,11 @@ fn the_sweep_reports_a_directory_it_cannot_remove_and_removes_the_rest() {
         tokio::fs::set_permissions(&stuck, closed).await.unwrap();
         let leftovers = TmpfsStore::at(&root).sweep().await.unwrap();
         assert_eq!(leftovers.len(), 1);
-        assert!(leftovers.iter().all(|path| path.as_str().ends_with("/stuck")));
+        assert!(
+            leftovers
+                .iter()
+                .all(|path| path.as_str().ends_with("/stuck"))
+        );
         assert!(!root.join("gone").exists());
         let open = std::fs::Permissions::from_mode(0o700);
         tokio::fs::set_permissions(&stuck, open).await.unwrap();
