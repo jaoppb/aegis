@@ -21,7 +21,7 @@ use super::server::{
     tailnet_lost,
 };
 use crate::SecretVariable;
-use crate::git::Remote;
+use crate::git::{GitCheckout, Remote};
 use crate::http::BaseUrl;
 use crate::logging::Tracing;
 use crate::{
@@ -273,6 +273,13 @@ impl Settings {
         })
     }
 
+    /// The work directories, each replaced by its subdirectory when another uid owns it.
+    async fn below_foreign_owners(mut self) -> Self {
+        self.workdir = GitCheckout::work_below_foreign_owner(self.workdir).await;
+        self.serving.publishing = below_foreign_owner(self.serving.publishing).await;
+        self
+    }
+
     async fn looking(&self) -> Result<Looking, ServeError> {
         let scan = UpdateScan::new(OciRegistry::new()?);
         match &self.serving.publishing {
@@ -290,6 +297,13 @@ impl Settings {
         );
         Arc::new(Poller::new(git, repository).with_events(Tracing))
     }
+}
+
+async fn below_foreign_owner(publishing: Option<Publishing>) -> Option<Publishing> {
+    let mut publishing = publishing?;
+    let workdir = std::mem::take(&mut publishing.workdir);
+    publishing.workdir = GitCheckout::work_below_foreign_owner(workdir).await;
+    Some(publishing)
 }
 
 /// Detection that also puts newer images into pull requests against `branch`.
@@ -465,6 +479,10 @@ async fn beside(
 }
 
 async fn run(settings: Settings) -> Result<(), ServeError> {
+    serve(settings.below_foreign_owners().await).await
+}
+
+async fn serve(settings: Settings) -> Result<(), ServeError> {
     let Ready {
         listener,
         heard,

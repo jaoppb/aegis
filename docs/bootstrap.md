@@ -145,7 +145,8 @@ checkout, the stacks, the age key and the home of the user), the agent and the c
 root, so bootstrap renders a `passwd` and a `group` that name `aegis` (home `/var/lib/aegis/home`, no usable shell) into
 the compose file as inline `configs` and mounts them read-only at `/etc/passwd` and `/etc/group` in the agent and the
 controller, which OpenSSH needs to start under that uid. `HOME` and `/var/lib/aegis/work` of the images are writable by any uid
-(sticky). The Tailscale sidecar keeps its own user: it runs kernel networking.
+(sticky, owned by root), so the controller clones into the subdirectory `/var/lib/aegis/work/repo` that it creates and owns: git
+refuses a repository whose top belongs to another user. The Tailscale sidecar keeps its own user: it runs kernel networking.
 
 **What it can reach.** The agent joins the group that owns the host's Docker socket (`group_add`, the numeric gid read from
 `/var/run/docker.sock` when bootstrap runs; a socket owned by root's group is refused), so it can run `docker`. **Access to
@@ -241,7 +242,7 @@ than v0.2.0 has no handoff, so the manual order under [Upgrading](#upgrading) ap
 
 The `aegis/controller` stack sets the variables the controller requires to start (`docs/controller.md`): `AEGIS_TS_CLIENT_ID` and
 `AEGIS_TS_CLIENT_SECRET` (the encrypted `controller.env`), `AEGIS_ENROLL_TAGS` (from `--enroll-tags`),
-`AEGIS_REPO_URL` (from `--repo`), `AEGIS_WORKDIR` (a disposable checkout inside the container, empty on
+`AEGIS_REPO_URL` (from `--repo`), `AEGIS_WORKDIR` (`/var/lib/aegis/work/repo`, a disposable checkout inside the container, empty on
 every new container) and `AEGIS_LISTEN`, plus `AEGIS_AGENTS` so it tells the agents to reconcile, and `AEGIS_OPERATORS` (from `--operators`, when given). With `--ssh-key-dir`, the agent and the controller also mount that directory read-only as `/var/lib/aegis/home/.ssh`. The
 branch (`main`) and the poll interval (60 seconds) keep the controller's defaults.
 

@@ -12,6 +12,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
+- The controller follows the repository as the `aegis` user: bootstrap renders `AEGIS_WORKDIR=/var/lib/aegis/work/repo`, and a work directory that another uid owns (the root-owned sticky `/var/lib/aegis/work` of the images) is replaced by its `repo` subdirectory, because git refused the clone with "dubious ownership" (#232, #241)
 - The release opens its Arch PKGBUILD pull request again: `Tag Release` passes its secrets to the `release.yml` it calls, so the `arch-pkgbuilds` job gets the release App token; v0.2.1's pull request was opened by hand (#230, #231)
 
 ## [0.2.1] - 2026-12-08
