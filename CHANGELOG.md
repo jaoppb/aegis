@@ -8,7 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
-- The agent behind its `network_mode: service:tailscale` sidecar finds its own container again: the `hostname` file it read is the sidecar's, so it described the sidecar as itself and the self-upgrade handoff helper ran the tailscale image and exited 127. It now takes only the Compose project from that file and finds the project's `agent` service container, and `just docker-test` runs an agent behind a sidecar. (#233)
+- The agent behind its `network_mode: service:tailscale` sidecar finds its own container again: the `hostname` file it read is the sidecar's, so it described the sidecar as itself and the self-upgrade handoff helper ran the tailscale image and exited 127. It now takes only the Compose project from that file and finds the project's `agent` service container, and `just docker-test` runs an agent behind a sidecar. (#233, #244)
 - The release opens its Arch PKGBUILD pull request again: `Tag Release` passes its secrets to the `release.yml` it calls, so the `arch-pkgbuilds` job gets the release App token; v0.2.1's pull request was opened by hand (#230, #231)
 
 ## [0.2.1] - 2026-12-08
