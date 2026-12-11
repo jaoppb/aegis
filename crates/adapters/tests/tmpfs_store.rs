@@ -77,6 +77,26 @@ fn the_sweep_removes_what_an_earlier_run_left() {
 }
 
 #[test]
+fn the_sweep_reports_a_directory_it_cannot_remove_and_removes_the_rest() {
+    runtime().block_on(async {
+        let root = root("stuck");
+        let stuck = root.join("stuck");
+        tokio::fs::create_dir_all(&stuck).await.unwrap();
+        tokio::fs::write(stuck.join("file"), "A=1").await.unwrap();
+        tokio::fs::create_dir_all(root.join("gone")).await.unwrap();
+        let closed = std::fs::Permissions::from_mode(0o500);
+        tokio::fs::set_permissions(&stuck, closed).await.unwrap();
+        let leftovers = TmpfsStore::at(&root).sweep().await.unwrap();
+        assert_eq!(leftovers.len(), 1);
+        assert!(leftovers.iter().all(|path| path.as_str().ends_with("/stuck")));
+        assert!(!root.join("gone").exists());
+        let open = std::fs::Permissions::from_mode(0o700);
+        tokio::fs::set_permissions(&stuck, open).await.unwrap();
+        tokio::fs::remove_dir_all(&root).await.ok();
+    });
+}
+
+#[test]
 fn a_directory_that_is_not_listed_as_tmpfs_is_refused_and_nothing_is_written() {
     runtime().block_on(async {
         let root = root("disk");
