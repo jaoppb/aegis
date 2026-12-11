@@ -8,7 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Security
 
-- `Cargo.lock` resolves `p521` 0.14.1, fixing RUSTSEC-2026-0662 (private-key leak in the digest signing APIs); Aegis reaches `p521` only through `age`, which `aegis restore` decrypts archives with, and signs nothing with P-521 (#243)
+- `Cargo.lock` resolves `p521` 0.14.1, fixing RUSTSEC-2026-0662 (private-key leak in the digest signing APIs); Aegis reaches `p521` only through `age`, which `aegis restore` decrypts archives with, and signs nothing with P-521 (#243, #245)
 
 ### Fixed
 
