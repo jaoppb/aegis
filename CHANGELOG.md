@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Security
+
+- `Cargo.lock` resolves `p521` 0.14.1, fixing RUSTSEC-2026-0662 (private-key leak in the digest signing APIs); Aegis reaches `p521` only through `age`, which `aegis restore` decrypts archives with, and signs nothing with P-521 (#243, #245)
+
 ### Fixed
 
 - The controller follows the repository as the `aegis` user: bootstrap renders `AEGIS_WORKDIR=/var/lib/aegis/work/repo`, and a work directory that another uid owns (the root-owned sticky `/var/lib/aegis/work` of the images) is replaced by its `repo` subdirectory, because git refused the clone with "dubious ownership" (#232, #241)
