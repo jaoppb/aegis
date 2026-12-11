@@ -550,7 +550,7 @@ mod cases {
         let compose = files.text_of("aegis/controller/compose.yaml");
         assert!(compose.contains("AEGIS_ENROLL_TAGS: \"tag:app\""));
         assert!(compose.contains("AEGIS_REPO_URL: \"git@github.com:me/infra.git\""));
-        assert!(compose.contains("AEGIS_WORKDIR: \"/var/lib/aegis/work\""));
+        assert!(compose.contains("AEGIS_WORKDIR: \"/var/lib/aegis/work/repo\""));
         let agents = "AEGIS_AGENTS: \"jao-server=http://jao-server-aegis-agent:7480\"";
         assert!(compose.contains(agents), "{compose}");
         assert!(compose.contains("env_file:"));

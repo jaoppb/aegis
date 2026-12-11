@@ -31,7 +31,7 @@ pub const RUNTIME_DIRECTORY: &str = "/run/aegis-agent";
 
 /// The controller's disposable checkout, inside its container: it starts empty on every new
 /// container, which the controller accepts.
-const CONTROLLER_WORKDIR: &str = "/var/lib/aegis/work";
+const CONTROLLER_WORKDIR: &str = "/var/lib/aegis/work/repo";
 
 /// The file of the controller that holds its OAuth credentials, encrypted.
 const CONTROLLER_ENV: &str = "controller.env";
