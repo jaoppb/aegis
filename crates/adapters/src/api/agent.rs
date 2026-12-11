@@ -396,6 +396,13 @@ async fn tend_once<Run: Send + Sync>(agent: &Agent<Run>) {
     }
 }
 
+/// Say which stale paths the sweep was not allowed to remove: the path only, never its content.
+fn warn_of_leftovers(leftovers: &aegis_application::Leftovers) {
+    for path in leftovers {
+        tracing::warn!(path = %path, "cannot remove a stale decrypted-files directory");
+    }
+}
+
 async fn run(settings: Settings) -> Result<(), ServeError> {
     let address = settings.listen.socket();
     let listener = TcpListener::bind(address)
@@ -403,7 +410,8 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
         .map_err(|cause| ServeError::Bind { address, cause })?;
     let controller = ApiClient::new(settings.controller.clone())?;
     let swept = TmpfsStore::from_environment().sweep().await;
-    swept.map_err(ServeError::Sweep)?;
+    let leftovers = swept.map_err(ServeError::Sweep)?;
+    warn_of_leftovers(&leftovers);
     let agent = Arc::new(Agent {
         reconciler: settings.reconciler()?,
         controller,

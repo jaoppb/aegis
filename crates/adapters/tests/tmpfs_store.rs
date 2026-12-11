@@ -70,8 +70,8 @@ fn the_sweep_removes_what_an_earlier_run_left() {
         let root = root("sweep");
         let store = TmpfsStore::at(&root);
         store.place(&slot(), &Secret::new("A=1")).await.unwrap();
-        store.sweep().await.unwrap();
-        assert!(!root.exists());
+        assert!(store.sweep().await.unwrap().is_empty());
+        assert!(root.join("aegis-web").metadata().is_err());
         store.sweep().await.unwrap();
     });
 }
