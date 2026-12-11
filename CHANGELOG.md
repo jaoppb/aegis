@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Security
+
+- `Cargo.lock` resolves `p521` 0.14.1, fixing RUSTSEC-2026-0662 (private-key leak in the digest signing APIs); Aegis reaches `p521` only through `age`, which `aegis restore` decrypts archives with, and signs nothing with P-521 (#243, #245)
+
 ### Fixed
 
 - The release opens its Arch PKGBUILD pull request again: `Tag Release` passes its secrets to the `release.yml` it calls, so the `arch-pkgbuilds` job gets the release App token; v0.2.1's pull request was opened by hand (#230, #231)
