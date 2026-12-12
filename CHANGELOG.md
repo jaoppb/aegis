@@ -10,6 +10,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 - The rendered agent and controller services run with `init: true`, so orphaned `git` children are reaped instead of piling up as defunct processes until the controller reports `remote unreachable`; re-run `aegis bootstrap` on an existing install to pick it up (#252, #256)
 - `Cargo.lock` and `[workspace.dependencies]` no longer pin the yanked `serde` 1.0.229 (now 1.0.230, with `serde_core` and `serde_derive`) or the transitive `pin-project-lite` 0.2.18 (now 0.2.19), so `cargo publish` stops warning about yanked crates (#250, #255)
+- A controller work directory left half-made by a failed `git init` is rebuilt on the next look instead of being refused for good as "not an Aegis checkout": the `.git/aegis-managed` marker is now written before `git init`, and a directory Aegis never touched is still refused (#254, #257)
 
 ## [0.2.2] - 2026-12-12
 
