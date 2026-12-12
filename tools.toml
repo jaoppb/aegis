@@ -49,7 +49,8 @@ unmanaged = "error"
 items = [
     { title = "v0.1.0", description = "MVP / first usable: jao-server stacks run from git through Aegis (sync, SOPS, Tailscale sidecars + ts.net HTTPS, CLI), no plaintext .env left", state = "closed" },
     { title = "v0.2.0", description = "Hands-off upkeep: image updates committed back to git, safe self-upgrade, webhook sync", state = "closed" },
-    { title = "v0.2.2", description = "Cutover fixes: the aegis user and self-upgrade on a real bootstrap install (controller workdir, handoff behind the sidecar, runtime leftovers)", state = "open" },
+    { title = "v0.2.2", description = "Cutover fixes: the aegis user and self-upgrade on a real bootstrap install (controller workdir, handoff behind the sidecar, runtime leftovers)", state = "closed" },
+    { title = "v0.2.3", description = "Upkeep after v0.2.2: reap git zombies in the controller, the yanked serde pin, and closing a release's milestone with its tag", state = "open" },
     { title = "v0.3.0", description = "Fleet: verified multi-host operation, host enrollment, raw cert export, event history", state = "open" },
     { title = "v0.4.0", description = "Web dashboard: stable controller API contract and the TypeScript UI", state = "open" },
     { title = "v0.5.0", description = "Reach and native adapters: public ACME domains, CLI adapters replaced by native/FFI ones", state = "open" },
