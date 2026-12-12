@@ -8,7 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
-- The rendered agent and controller services run with `init: true`, so orphaned `git` children are reaped instead of piling up as defunct processes until the controller reports `remote unreachable`; re-run `aegis bootstrap` on an existing install to pick it up (#252, #PR)
+- The rendered agent and controller services run with `init: true`, so orphaned `git` children are reaped instead of piling up as defunct processes until the controller reports `remote unreachable`; re-run `aegis bootstrap` on an existing install to pick it up (#252, #256)
 
 ## [0.2.2] - 2026-12-12
 
