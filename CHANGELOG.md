@@ -6,6 +6,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-12
+
 ### Changed
 
 - `Tag Release` closes the live milestone of a stable version it tags (`just milestones-sync`, which applies the `closed` state the bump pull request put in `tools.toml`); a release candidate closes nothing (#251, #259)
@@ -121,7 +123,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
 - `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/jaoppb/aegis/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/jaoppb/aegis/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/jaoppb/aegis/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/jaoppb/aegis/compare/v0.1.0...v0.2.0
