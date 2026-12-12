@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-architecture-tests"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "arch-lint",
  "proc-macro2",
@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-gitops"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aegis-gitops-adapters",
  "aegis-gitops-api",
@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-gitops-adapters"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aegis-gitops-api",
  "aegis-gitops-application",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-gitops-agent"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aegis-gitops-adapters",
  "aegis-gitops-api",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-gitops-api"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-gitops-application"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aegis-gitops-domain",
  "futures-util",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-gitops-controller"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aegis-gitops-adapters",
  "aegis-gitops-api",
@@ -118,7 +118,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-gitops-domain"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "regex",
  "semver",
