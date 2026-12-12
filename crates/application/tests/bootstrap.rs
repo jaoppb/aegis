@@ -392,6 +392,22 @@ mod cases {
         assert!(!agent.contains(TAILSCALE_IMAGE) && !controller.contains(TAILSCALE_IMAGE));
     }
 
+    fn assert_one_init(compose: &str) {
+        assert_eq!(compose.matches("\n    init: true\n").count(), 1);
+        assert_eq!(
+            compose.matches("\n    restart: unless-stopped\n").count(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_agent_and_the_controller_run_an_init_that_reaps_orphans() {
+        let (files, runner) = (Files::default(), Runner::default());
+        run(&files, &runner, Scenario::new(None, install()));
+        assert_one_init(&files.text_of("aegis/agent/compose.yaml"));
+        assert_one_init(&files.text_of("aegis/controller/compose.yaml"));
+    }
+
     #[test]
     fn the_agent_stack_takes_the_host_values_from_the_environment_of_compose() {
         let (files, runner) = (Files::default(), Runner::default());

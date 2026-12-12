@@ -62,6 +62,7 @@ const SIDECAR: &str = r#"  tailscale:
 const AGENT: &str = r#"  agent:
     image: "@@IMAGE@@"
     restart: unless-stopped
+    init: true
     user: "@@USER@@"
     group_add:
       - "@@DOCKER_GROUP@@"
@@ -98,6 +99,7 @@ const AGENT: &str = r#"  agent:
 const CONTROLLER: &str = r#"  controller:
     image: "@@IMAGE@@"
     restart: unless-stopped
+    init: true
     user: "@@USER@@"
     network_mode: "service:tailscale"
     depends_on:
