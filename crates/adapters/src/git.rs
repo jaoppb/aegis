@@ -245,7 +245,9 @@ impl<Run: Execute> GitCheckout<Run> {
     }
 
     /// Make sure the directory is the top of a git repository, starting over when it is missing
-    /// or damaged. Only a `.git` directory is ever removed, never other files.
+    /// or damaged. Only a `.git` directory is ever removed, never other files. The marker is
+    /// written before `git init`, so a checkout a failed call left half-made is still Aegis's own
+    /// and the next call rebuilds it.
     pub(crate) async fn prepare(&self) -> Result<(), GitError> {
         let adoptable = is_adoptable(&self.directory).await;
         let failed = |error: std::io::Error| GitError::new(Reason::new(&error.kind()));
@@ -266,9 +268,12 @@ impl<Run: Execute> GitCheckout<Run> {
         removed.or_else(forgive_missing).map_err(failed)?;
         let created = tokio::fs::create_dir_all(&self.directory).await;
         created.map_err(failed)?;
-        self.step(&["init", "--quiet"]).await?;
-        let marker = self.directory.join(".git").join(MARKER);
-        tokio::fs::write(marker, "").await.map_err(failed)
+        let git_dir = self.directory.join(".git");
+        tokio::fs::create_dir_all(&git_dir).await.map_err(failed)?;
+        tokio::fs::write(git_dir.join(MARKER), "")
+            .await
+            .map_err(failed)?;
+        self.step(&["init", "--quiet"]).await
     }
 }
 
