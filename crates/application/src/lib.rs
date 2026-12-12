@@ -103,7 +103,7 @@ pub use restore::{
     Content, Listing, Patience, RestoreDocker, RestoreError, RestorePorts, RestoreTarget,
     RestoreTicket, RestoreVerdict, Restorer,
 };
-pub use secrets::{DecryptError, SecretDecryptor, SecretStore, Slot, StoreError};
+pub use secrets::{DecryptError, Leftovers, SecretDecryptor, SecretStore, Slot, StoreError};
 pub use sidecar::{
     Caddyfile, Exposure, KEY_VARIABLE, KeyUse, OverrideYaml, PINNED_IMAGES, RenderedSidecar,
     SIDECAR_CAPABILITY, STATE_DIRECTORY, STATE_FILE, STATE_VOLUME, SidecarImages, SidecarSpec,

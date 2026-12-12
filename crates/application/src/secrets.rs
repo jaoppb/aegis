@@ -71,6 +71,51 @@ impl StoreError {
     }
 }
 
+/// What a sweep could not remove, such as a directory another user left behind.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Leftovers(Vec<HostPath>);
+
+impl Leftovers {
+    /// Nothing left.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self(Vec::new())
+    }
+
+    /// The same leftovers and `path`.
+    #[must_use]
+    pub fn with(mut self, path: HostPath) -> Self {
+        self.0.push(path);
+        self
+    }
+
+    /// How many paths are left.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether nothing is left.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The paths left.
+    pub fn iter(&self) -> std::slice::Iter<'_, HostPath> {
+        self.0.iter()
+    }
+}
+
+impl<'paths> IntoIterator for &'paths Leftovers {
+    type Item = &'paths HostPath;
+    type IntoIter = std::slice::Iter<'paths, HostPath>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 /// A volatile, private place for decrypted files. An implementation refuses to keep a file
 /// anywhere that survives a reboot.
 pub trait SecretStore {
@@ -93,10 +138,11 @@ pub trait SecretStore {
     fn discard(&self, project: &ProjectName)
     -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Remove everything left by a previous run, such as after a crash.
+    /// Remove everything left by a previous run, such as after a crash, and give back what it was
+    /// not allowed to remove.
     ///
     /// # Errors
     ///
-    /// Returns a [`StoreError`] when plaintext may remain.
-    fn sweep(&self) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Returns a [`StoreError`] when a removal fails for a reason other than permission.
+    fn sweep(&self) -> impl Future<Output = Result<Leftovers, StoreError>> + Send;
 }

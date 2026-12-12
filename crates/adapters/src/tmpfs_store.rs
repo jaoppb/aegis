@@ -6,7 +6,7 @@
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use aegis_application::{Reason, SecretStore, Slot, StoreError};
+use aegis_application::{Leftovers, Reason, SecretStore, Slot, StoreError};
 use aegis_domain::{HostPath, ProjectName, Secret};
 use tokio::io::AsyncWriteExt;
 
@@ -160,6 +160,63 @@ async fn remove(path: &Path) -> Result<(), StoreError> {
     }
 }
 
+/// Remove `path`, a file, a link or a directory with everything in it.
+async fn remove_entry(path: &Path) -> std::io::Result<()> {
+    let metadata = tokio::fs::symlink_metadata(path).await?;
+    if metadata.is_dir() {
+        return tokio::fs::remove_dir_all(path).await;
+    }
+    tokio::fs::remove_file(path).await
+}
+
+/// Whether `outcome` failed because the agent may not remove the path.
+fn denied(outcome: &std::io::Result<()>) -> bool {
+    matches!(outcome, Err(cause) if cause.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
+/// Remove each entry under `root` on its own, so one a root agent left behind does not keep the
+/// rest of the plaintext on tmpfs. A path that is not removable for lack of permission is a
+/// leftover; any other failure is an error.
+async fn sweep_root(root: &Path) -> Result<Leftovers, StoreError> {
+    let mut entries = match tokio::fs::read_dir(root).await {
+        Ok(entries) => entries,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Leftovers::none());
+        }
+        Err(cause) if cause.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Ok(Leftovers::none().with(leftover(root)?));
+        }
+        Err(cause) => return Err(io_failure("list the secret directory", &cause)),
+    };
+    let mut left = Leftovers::none();
+    while let Some(entry) = entries
+        .next_entry()
+        .await
+        .map_err(|cause| io_failure("list the secret directory", &cause))?
+    {
+        left = sweep_entry(left, &entry.path()).await?;
+    }
+    Ok(left)
+}
+
+async fn sweep_entry(left: Leftovers, path: &Path) -> Result<Leftovers, StoreError> {
+    let outcome = remove_entry(path).await;
+    if denied(&outcome) {
+        return Ok(left.with(leftover(path)?));
+    }
+    match outcome {
+        Err(cause) if cause.kind() != std::io::ErrorKind::NotFound => {
+            Err(io_failure("remove the secret directory", &cause))
+        }
+        _ => Ok(left),
+    }
+}
+
+fn leftover(path: &Path) -> Result<HostPath, StoreError> {
+    HostPath::new(path.to_string_lossy())
+        .map_err(|_| failure("the secret directory is not a valid path"))
+}
+
 impl SecretStore for TmpfsStore {
     async fn place(&self, slot: &Slot, content: &Secret) -> Result<HostPath, StoreError> {
         let root = self.volatile_root().await?;
@@ -175,8 +232,8 @@ impl SecretStore for TmpfsStore {
         remove(&self.root.join(project.as_str())).await
     }
 
-    async fn sweep(&self) -> Result<(), StoreError> {
-        remove(&self.root).await
+    async fn sweep(&self) -> Result<Leftovers, StoreError> {
+        sweep_root(&self.root).await
     }
 }
 

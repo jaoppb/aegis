@@ -1,5 +1,6 @@
 //! The `git` CLI adapter of the [`Checkout`] port. The controller's git polling reuses it.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -140,6 +141,31 @@ impl GitCheckout {
         directory: Directory,
     ) -> Self {
         Self::with_runner(program, directory, TokioRunner::default())
+    }
+}
+
+/// The subdirectory of a work directory that another user owns (the image's root-owned sticky
+/// `/var/lib/aegis/work`): git refuses a repository whose top belongs to someone else, so the
+/// checkout goes into a directory this process creates and owns.
+const NESTED: &str = "repo";
+
+async fn owner_of(path: &Path) -> Option<u32> {
+    tokio::fs::metadata(path).await.ok().map(|meta| meta.uid())
+}
+
+/// `directory` itself, or its subdirectory the process can own when another uid owns it. The
+/// process uid is the owner of its own `/proc/self`.
+impl GitCheckout {
+    pub(crate) async fn work_below_foreign_owner(directory: PathBuf) -> PathBuf {
+        let uid = owner_of(Path::new("/proc/self")).await;
+        below_owner_other_than(directory, uid).await
+    }
+}
+
+async fn below_owner_other_than(directory: PathBuf, uid: Option<u32>) -> PathBuf {
+    match (owner_of(&directory).await, uid) {
+        (Some(owner), Some(uid)) if owner != uid => directory.join(NESTED),
+        _ => directory,
     }
 }
 
@@ -341,6 +367,30 @@ mod tests {
             .enable_all()
             .build()
             .unwrap()
+    }
+
+    #[test]
+    fn a_directory_of_another_user_is_replaced_by_its_repo_subdirectory() {
+        let directory = std::env::temp_dir();
+        let other = runtime()
+            .block_on(owner_of(&directory))
+            .map(|uid| uid.wrapping_add(1));
+        let nested = runtime().block_on(below_owner_other_than(directory.clone(), other));
+        assert_eq!(nested, directory.join("repo"));
+    }
+
+    #[test]
+    fn a_directory_of_the_process_user_is_kept() {
+        let directory = std::env::temp_dir();
+        let nested = runtime().block_on(GitCheckout::work_below_foreign_owner(directory.clone()));
+        assert_eq!(nested, directory);
+    }
+
+    #[test]
+    fn a_missing_directory_is_kept() {
+        let directory = PathBuf::from("/nonexistent/aegis-work");
+        let nested = runtime().block_on(below_owner_other_than(directory.clone(), Some(0)));
+        assert_eq!(nested, directory);
     }
 
     #[test]
