@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Changed
+
+- `Tag Release` closes the live milestone of a stable version it tags (`just milestones-sync`, which applies the `closed` state the bump pull request put in `tools.toml`); a release candidate closes nothing (#251, #259)
+
 ### Fixed
 
 - The rendered agent and controller services run with `init: true`, so orphaned `git` children are reaped instead of piling up as defunct processes until the controller reports `remote unreachable`; re-run `aegis bootstrap` on an existing install to pick it up (#252, #256)
