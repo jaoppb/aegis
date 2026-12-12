@@ -18,6 +18,9 @@ const DOCKER_TIMEOUT: Duration = Duration::from_mins(2);
 /// Where Docker bind-mounts the container's `hostname` file, and so tells the container its id.
 const MOUNTINFO: &str = "/proc/self/mountinfo";
 
+/// The Compose service the bootstrap render gives the agent (`render.rs`).
+const AGENT_SERVICE: &str = "agent";
+
 /// The length of a full container id.
 const IDENTIFIER_LENGTH: usize = 64;
 
@@ -33,6 +36,7 @@ pub struct DockerHosting<Run = TokioRunner> {
     program: String,
     checkout: PathBuf,
     runner: Run,
+    mountinfo: PathBuf,
 }
 
 impl DockerHosting {
@@ -56,7 +60,15 @@ impl<Run> DockerHosting<Run> {
             program: program.into(),
             checkout: checkout.into(),
             runner,
+            mountinfo: PathBuf::from(MOUNTINFO),
         }
+    }
+
+    /// Read the mounts of the agent's process from `path` instead of `/proc/self/mountinfo`.
+    #[must_use]
+    pub fn reading_mounts<Path: Into<PathBuf>>(mut self, path: Path) -> Self {
+        self.mountinfo = path.into();
+        self
     }
 
     fn process(&self) -> ProcessRequest {
@@ -73,14 +85,48 @@ impl<Run: Execute> DockerHosting<Run> {
     }
 
     /// The agent's own container, or `None` when it does not run in one.
+    ///
+    /// Behind `network_mode: service:` the `hostname` file is the sidecar's, so it names only the
+    /// Compose project; the agent is that project's `agent` service.
     async fn own(&self) -> Result<Option<Own>, Reason> {
-        let mounts = tokio::fs::read_to_string(MOUNTINFO)
+        match self.shared().await? {
+            None => Ok(None),
+            Some(shared) => self.agent_in(&shared.project).await.map(Some),
+        }
+    }
+
+    /// The container whose `hostname` file the agent sees, which a sidecar may own.
+    async fn shared(&self) -> Result<Option<Own>, Reason> {
+        let mounts = tokio::fs::read_to_string(&self.mountinfo)
             .await
             .unwrap_or_default();
         match container_identifier(&mounts) {
             None => Ok(None),
             Some(identifier) => self.describe(identifier).await,
         }
+    }
+
+    async fn agent_in(&self, project: &str) -> Result<Own, Reason> {
+        let agent = self.agent_of(project).await?;
+        let missing = || Reason::new(&"the agent's container is not in its project");
+        self.describe(&agent).await?.ok_or_else(missing)
+    }
+
+    /// The id of the `agent` service's container in `project`.
+    async fn agent_of(&self, project: &str) -> Result<String, Reason> {
+        let project = format!("label=com.docker.compose.project={project}");
+        let service = format!("label=com.docker.compose.service={AGENT_SERVICE}");
+        let arguments = ["ps", "-q", "--no-trunc", "--filter", &project];
+        let listed = self
+            .docker(
+                &self
+                    .process()
+                    .arguments(arguments)
+                    .arguments(["--filter", &service]),
+            )
+            .await?;
+        let missing = || Reason::new(&"the agent's project has no running agent service");
+        listed.lines().next().map(str::to_owned).ok_or_else(missing)
     }
 
     async fn describe(&self, identifier: &str) -> Result<Option<Own>, Reason> {

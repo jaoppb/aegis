@@ -5,8 +5,8 @@
 use std::path::Path;
 use std::process::Stdio;
 
-use aegis_adapters::{DockerCompose, DockerContainers, TokioClock};
-use aegis_application::{BuiltServices, DeployRequest, Target, Upgrade, Upgraded};
+use aegis_adapters::{DockerCompose, DockerContainers, DockerHosting, TokioClock};
+use aegis_application::{BuiltServices, DeployRequest, Hosting, Target, Upgrade, Upgraded};
 use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -87,6 +87,68 @@ fn a_broken_image_is_rolled_back_to_the_one_that_ran_before() {
         assert!(matches!(second, Upgraded::RolledBack(_)));
         assert_eq!(running_image(&project).await, good);
         docker(&["compose", "-p", project.as_str(), "down"], "").await;
+    });
+}
+
+/// Start a container in the Compose `project` as `service`, running `rest` (options, image,
+/// arguments), and say its full id.
+#[cfg(test)]
+fn run_in_project(project: &str, service: &str, rest: &[&str]) -> String {
+    let name = format!("{project}-{service}-1");
+    let project = format!("com.docker.compose.project={project}");
+    let service = format!("com.docker.compose.service={service}");
+    let mut arguments = vec!["run", "-d", "--name", &name, "--label", &project];
+    arguments.extend(["--label", &service]);
+    arguments.extend(rest);
+    docker_now(&arguments);
+    docker_now(&["inspect", "--format", "{{.Id}}", &name])
+}
+
+#[cfg(test)]
+fn docker_now(arguments: &[&str]) -> String {
+    let output = std::process::Command::new("docker")
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "docker {arguments:?} failed");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// A file in the shape of `/proc/self/mountinfo` that lists the `hostname` file of `container`.
+#[cfg(test)]
+async fn hostname_of(container: &str, project: &str) -> std::path::PathBuf {
+    let mounts = format!(
+        "1 2 3:4 /var/lib/docker/containers/{container}/hostname /etc/hostname rw - ext4 /dev/sda rw"
+    );
+    let path = std::env::temp_dir().join(format!("aegis-mountinfo-{project}"));
+    tokio::fs::write(&path, mounts).await.unwrap();
+    path
+}
+
+/// The agent behind a `network_mode: service:` sidecar, as the bootstrap render makes it: the
+/// `hostname` file it sees is the sidecar's, and the handoff helper must still run the agent's image.
+#[test]
+#[ignore = "needs a Docker daemon"]
+fn an_agent_behind_a_network_mode_sidecar_hands_off_with_its_own_image() {
+    block_on(async {
+        let suffix = std::process::id();
+        let agent_image = format!("aegis-e2e-agent:{suffix}");
+        let recipe = "FROM busybox:1.37\nENTRYPOINT [\"sh\", \"-c\", \"sleep 120\"]\n";
+        docker(&["build", "-q", "-t", &agent_image, "-"], recipe).await;
+        let project = format!("aegis-e2e-host-{suffix}");
+        let tail = ["--entrypoint", "sleep", "busybox:1.37", "300"];
+        let sidecar = run_in_project(&project, "tailscale", &tail);
+        let link = format!("container:{sidecar}");
+        let agent = run_in_project(&project, "agent", &["--network", &link, &agent_image]);
+        let path = hostname_of(&sidecar, &project).await;
+        let hosting = DockerHosting::new("/checkout").reading_mounts(&path);
+        let stack = ProjectName::parse(&project).unwrap();
+        let handed = hosting.hand_off(&request(&stack)).await;
+        let helper = format!("aegis-handoff-{stack}");
+        let image = docker(&["inspect", "--format", "{{.Config.Image}}", &helper], "").await;
+        docker(&["rm", "-f", &helper, &sidecar, &agent], "").await;
+        handed.unwrap();
+        assert_eq!(image.trim(), agent_image);
     });
 }
 
