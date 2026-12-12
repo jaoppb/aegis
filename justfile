@@ -119,6 +119,10 @@ check: check-offline actions-check deny-advisories images-check release-check pu
 repo-check:
     tools repo check
 
+# Reconcile only the live milestones with tools.toml: Tag Release runs it after a stable tag, to close the released version's milestone. Changes GitHub milestones.
+milestones-sync:
+    tools repo milestones sync
+
 # Fail when the change since `base` touches crates/, action.yml, .github/actions/ or .github/workflows/ without CHANGELOG.md (waived by the skip-changelog label in `labels`, comma-separated).
 changelog-check base labels="":
     #!/usr/bin/env bash
