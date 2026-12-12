@@ -147,7 +147,9 @@ impl Layout {
     /// Whether `--chown` may change `path`: it is Aegis's own, inside the state directory or the
     /// checkout.
     fn is_own(&self, path: &Path) -> bool {
-        path.starts_with(&self.extra.system.state) || self.checkout == path
+        path.starts_with(&self.extra.system.state)
+            || self.checkout == path
+            || self.extra.system.runtime == path
     }
 }
 
@@ -202,6 +204,92 @@ async fn consider(audit: &Audit<'_>, place: PathBuf, found: &mut Found) -> Resul
     Ok(())
 }
 
+/// The file type bits of a mode, and the value of a directory.
+const FILE_TYPE: u32 = 0o17_0000;
+const DIRECTORY: u32 = 0o04_0000;
+
+/// An entry of a directory: who owns it and, for a directory (a link is not followed), where it is.
+struct Child {
+    owner: OwnerId,
+    directory: Option<PathBuf>,
+}
+
+fn unreadable(failure: &std::io::Error) -> Reason {
+    Reason::new(&failure.kind())
+}
+
+/// The entries of `directory`, none when it does not exist.
+async fn children(directory: &Path) -> Result<Vec<Child>, Reason> {
+    let mut found = Vec::new();
+    let opened = tokio::fs::read_dir(directory).await;
+    let mut entries = match opened {
+        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+        other => other.map_err(|failure| unreadable(&failure))?,
+    };
+    while let Some(entry) = entries
+        .next_entry()
+        .await
+        .map_err(|cause| unreadable(&cause))?
+    {
+        let metadata = tokio::fs::symlink_metadata(entry.path())
+            .await
+            .map_err(|cause| unreadable(&cause))?;
+        found.push(Child {
+            owner: OwnerId::new(metadata.uid()),
+            directory: (metadata.mode() & FILE_TYPE == DIRECTORY).then(|| entry.path()),
+        });
+    }
+    Ok(found)
+}
+
+/// What a look into one directory found.
+enum Scan {
+    /// An entry belongs to another user.
+    Foreign,
+    /// Every entry is the user's; these are the directories to look into next.
+    Clean(Vec<PathBuf>),
+}
+
+async fn scan(audit: &Audit<'_>, directory: &Path) -> Result<Scan, Reason> {
+    let entries = children(directory).await?;
+    if entries.iter().any(|entry| !audit.account.owns(entry.owner)) {
+        return Ok(Scan::Foreign);
+    }
+    Ok(Scan::Clean(
+        entries
+            .into_iter()
+            .filter_map(|entry| entry.directory)
+            .collect(),
+    ))
+}
+
+/// Whether `root` or anything below it belongs to another user than the account.
+async fn holds_foreign(audit: &Audit<'_>, root: &Path) -> Result<bool, Reason> {
+    let owner = owner_of(root).await?;
+    if owner.is_some_and(|owner| !audit.account.owns(owner)) {
+        return Ok(true);
+    }
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        match scan(audit, &directory).await? {
+            Scan::Foreign => return Ok(true),
+            Scan::Clean(next) => pending.extend(next),
+        }
+    }
+    Ok(false)
+}
+
+/// Record a fix for the runtime directory when anything a root agent left in it is not the
+/// user's, since the agent could neither read nor remove it.
+async fn consider_runtime(audit: &Audit<'_>, found: &mut Found) -> Result<(), Reason> {
+    let place = audit.layout.extra.system.runtime.clone();
+    if found.covers(&place) || !holds_foreign(audit, &place).await? {
+        return Ok(());
+    }
+    found.record(fix_for(audit.layout, &place)?, place);
+    Ok(())
+}
+
 /// `fixes` and, when only an earlier install's age key exists, the step that copies it.
 async fn key_copy(layout: &Layout, fixes: Fixes) -> Result<Fixes, Reason> {
     let Some(legacy) = layout.extra.legacy_key.as_ref() else {
@@ -221,6 +309,7 @@ async fn foreign(audit: &Audit<'_>) -> Result<Fixes, Reason> {
     for place in audit.layout.owned_places() {
         consider(audit, place, &mut found).await?;
     }
+    consider_runtime(audit, &mut found).await?;
     key_copy(audit.layout, found.fixes).await
 }
 

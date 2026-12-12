@@ -70,9 +70,33 @@ fn the_sweep_removes_what_an_earlier_run_left() {
         let root = root("sweep");
         let store = TmpfsStore::at(&root);
         store.place(&slot(), &Secret::new("A=1")).await.unwrap();
+        assert!(store.sweep().await.unwrap().is_empty());
+        assert!(root.join("aegis-web").metadata().is_err());
         store.sweep().await.unwrap();
-        assert!(!root.exists());
-        store.sweep().await.unwrap();
+    });
+}
+
+#[test]
+fn the_sweep_reports_a_directory_it_cannot_remove_and_removes_the_rest() {
+    runtime().block_on(async {
+        let root = root("stuck");
+        let stuck = root.join("stuck");
+        tokio::fs::create_dir_all(&stuck).await.unwrap();
+        tokio::fs::write(stuck.join("file"), "A=1").await.unwrap();
+        tokio::fs::create_dir_all(root.join("gone")).await.unwrap();
+        let closed = std::fs::Permissions::from_mode(0o500);
+        tokio::fs::set_permissions(&stuck, closed).await.unwrap();
+        let leftovers = TmpfsStore::at(&root).sweep().await.unwrap();
+        assert_eq!(leftovers.len(), 1);
+        assert!(
+            leftovers
+                .iter()
+                .all(|path| path.as_str().ends_with("/stuck"))
+        );
+        assert!(!root.join("gone").exists());
+        let open = std::fs::Permissions::from_mode(0o700);
+        tokio::fs::set_permissions(&stuck, open).await.unwrap();
+        tokio::fs::remove_dir_all(&root).await.ok();
     });
 }
 

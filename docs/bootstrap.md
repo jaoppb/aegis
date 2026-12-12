@@ -76,7 +76,7 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
 | `--stacks` | Where the `aegis/` stack files are rendered. | `/var/lib/aegis/stacks` |
 | `--image-tag` | The tag of the `ghcr.io/jaoppb/aegis-agent` and `aegis-controller` images. Another tag than the version of `aegis` is refused, see below. | the version of `aegis` |
 | `--create-user` | Create the `aegis` user and group (`useradd --system`) when the user is missing; without it a missing user is refused. | refuse |
-| `--chown` | Run `chown -R aegis:aegis` on the paths of an earlier install that are under `/var/lib/aegis`, `--checkout` or `--stacks`, and copy an age key found in the old place. A directory outside them, such as an `--ssh-key-dir` elsewhere, is never changed: bootstrap prints its command. | refuse |
+| `--chown` | Run `chown -R aegis:aegis` on the paths of an earlier install that are under `/var/lib/aegis`, `--checkout` or `--stacks`, copy an age key found in the old place, and hand over `/run/aegis-agent` when a root agent left anything in it. A directory outside them, such as an `--ssh-key-dir` elsewhere, is never changed: bootstrap prints its command. | refuse |
 | `--allow-image-tag-mismatch` | Needs `--image-tag`: go on with a tag that is not the version of `aegis`, with a warning on standard error. | refuse |
 
 ### Image tag and the version of `aegis`
@@ -183,6 +183,7 @@ the old file; remove it once the agent works. An `--ssh-key-dir` outside `/var/l
 older than the release that has this user keeps running as root until bootstrap recreates it, so upgrade as under
 [Upgrading](#upgrading): stop the agent, merge the pull request that moves the reserved stacks, then run bootstrap with
 `--chown`. Keep the old agent stopped until then: it still writes root-owned files into the checkout.
+A root agent also leaves root-owned directories in `/run/aegis-agent` (such as `aegis`, mode `0700`) that the `aegis` agent cannot read or remove: bootstrap lists `/run/aegis-agent` among the paths it refuses, and `--chown` runs `chown -R aegis:aegis '/run/aegis-agent'`. An agent that still finds a directory it cannot remove at start logs a warning naming the path and starts anyway; a deploy that needs that directory fails until it is fixed.
 
 Verifying it on a live host (jao-server) is a manual step for a release that includes #26, which keeps the agent from
 breaking itself when the rendered stack differs from the committed one: after bootstrap, `docker inspect` each container
