@@ -1,10 +1,10 @@
 //! The validation rules for a loaded stack: mounts, builds and encrypted secret files.
 
 use aegis_domain::{
-    Access, AegisRole, Build, DeclaredPath, DesiredState, EnvFile, FileReference, FileRole, Host,
-    Hosts, KeyPath, Line, Location, Mount, Networking, Place, Presence, Problem, ReferenceKind,
-    Rejection, Rejections, RepoPath, Route, Service, ServiceName, Stack, Stacks, TailnetNode,
-    TailnetTag, ValueError, Violation, Violations, VolumeName,
+    Access, AegisRole, Build, Cidr, DeclaredPath, DesiredState, EnvFile, FileReference, FileRole,
+    Host, Hosts, KeyPath, Line, Location, Mount, Networking, Place, Presence, Problem,
+    ReferenceKind, Rejection, Rejections, RepoPath, Route, Service, ServiceName, Stack, Stacks,
+    TailnetNode, TailnetTag, ValueError, Violation, Violations, VolumeName,
 };
 
 use crate::loader::{POLICY_FILE, unreadable};
@@ -218,6 +218,7 @@ fn node_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
     }
     found.extend(tag_violations(context, node));
     found.extend(duplicate_paths(context, node));
+    found.extend(duplicate_networks(context, node));
     found.extend(unknown_services(context, node));
     found.extend(joined_networks(context, node));
     found
@@ -242,6 +243,27 @@ fn duplicate_paths(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
         context.policy_violation_at(problem, route.place())
     };
     let later = routes.iter().enumerate().filter(repeated);
+    later.map(violation).collect()
+}
+
+/// A network of a node's `advertise_routes` that an earlier entry already lists.
+fn duplicate_networks(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
+    let networks = node.advertised_routes().as_slice();
+    let repeated = |(position, network): &(usize, &Cidr)| {
+        networks
+            .iter()
+            .take(*position)
+            .any(|before| before == *network)
+    };
+    let violation = |(position, network): (usize, &Cidr)| {
+        let problem = Problem::DuplicateAdvertisedRoute {
+            node: node.hostname().clone(),
+            network: network.clone(),
+            key: node_key(node).key("advertise_routes").index(position),
+        };
+        context.policy_violation_at(problem, node.place())
+    };
+    let later = networks.iter().enumerate().filter(repeated);
     later.map(violation).collect()
 }
 

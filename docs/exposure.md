@@ -13,12 +13,14 @@ serves `https://vaultwarden.<tailnet>.ts.net`, proxied to the `vaultwarden` serv
 
 ## The `nodes` table
 
-Each key of `[nodes]` is a node's hostname, a DNS label (lower-case letters, digits and inner `-`), served at `<hostname>.<tailnet>.ts.net`. The hostname does not have to be a service name. A node has two optional lists, and at least one must be set:
+Each key of `[nodes]` is a node's hostname, a DNS label (lower-case letters, digits and inner `-`), served at `<hostname>.<tailnet>.ts.net`. The hostname does not have to be a service name. A node has these optional keys, and at least one must be set:
 
 | Key | Meaning |
 |-----|---------|
 | `routes` | HTTPS paths on the node, each proxied by Caddy to a service of the stack. |
 | `join` | Services that join the node's network namespace, to serve raw TCP and UDP (NFS, SMB, DNS). |
+| `exit_node` | `true` offers the node as a Tailscale exit node (default `false`); see [Exit nodes and subnet routes](#exit-nodes-and-subnet-routes). |
+| `advertise_routes` | Networks the node advertises as subnet routes, such as `["192.168.1.0/24"]`. |
 
 A route has these keys:
 
@@ -109,6 +111,22 @@ join = ["nfs", "timemachine"]
 ```
 
 Every service listed in `join` is put in the node's network namespace with `network_mode: service:tailscale-<hostname>` and `depends_on` the sidecar. They share the node's tailnet address and are reachable on it at any TCP or UDP port they listen on, such as 2049 or 445. Aegis declares and opens no port: which peers may reach which ports is the tailnet ACL's decision. A service may be `privileged` or run kernel services such as nfsd in the shared namespace, as the allowlist already allows `privileged`. A node may have both `routes` and `join`.
+
+### Exit nodes and subnet routes
+
+```toml
+tags = ["tag:container", "tag:proxy"]
+
+[nodes.proxy]
+exit_node = true
+advertise_routes = ["192.168.1.0/24", "fd00:1::/64"]
+```
+
+`exit_node = true` makes the node's sidecar advertise `0.0.0.0/0` and `::/0` (`TS_EXTRA_ARGS: "--advertise-exit-node"`), and `advertise_routes` advertises each listed network (`TS_ROUTES`, comma-separated). A node that advertises is also given the `net.ipv4.ip_forward=1` and `net.ipv6.conf.all.forwarding=1` sysctls in its namespace, which the sidecar needs to forward packets between `tailscale0` and its other interfaces; a node that advertises nothing gets no sysctls. The sidecar runs kernel networking with a TUN device, so no userspace mode is involved. A node that only advertises, with no `routes` and no `join`, is valid: its sidecar runs on its own.
+
+`aegis validate` rejects an `advertise_routes` entry that is not an IPv4 or IPv6 network with a prefix length and no host bits (`10.0.0.1/24` is wrong, `10.0.0.0/24` is right), a network listed twice and a default route (`0.0.0.0/0`, `::/0`): offer those with `exit_node`. Every node already needs tags, and the tags decide what the tailnet policy approves.
+
+Advertising is not enough: Tailscale uses a route or exit node only after the tailnet approves it. Add `autoApprovers` for the node's tags to the policy, or approve the node's routes by hand in the admin console ([tailscale-acl.md](tailscale-acl.md)). Aegis does not read the policy and does not report a pending approval. Changing `exit_node` or `advertise_routes` redeploys the stack and the sidecar re-advertises on start.
 
 ### Moving from `expose` and `node`
 

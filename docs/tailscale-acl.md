@@ -54,6 +54,21 @@ The same rule covers the stack tags of `AEGIS_ENROLL_TAGS` (for example `tag:con
 
 Tailscale does not state in its documentation whether a tag must own itself to be minted when it is selected on the client; the self-ownership above is what was verified.
 
+## Exit nodes and subnet routes
+
+A tailnet node of a stack that sets `exit_node = true` or `advertise_routes` ([exposure.md](exposure.md#exit-nodes-and-subnet-routes)) only asks the tailnet to use it: Tailscale routes traffic through it after the policy or an admin approves what it advertises. Approve it automatically with `autoApprovers` for the node's tags, for a node tagged `tag:proxy` that advertises `192.168.1.0/24` and is an exit node:
+
+```json
+"autoApprovers": {
+  "exitNode": ["tag:proxy"],
+  "routes": {
+    "192.168.1.0/24": ["tag:proxy"]
+  }
+}
+```
+
+The tag that approves must be one of the node's effective tags. Without `autoApprovers`, approve the exit node and each route by hand in the admin console (Machines, then Edit route settings); until then the node shows the advertised routes as pending and carries no traffic. Aegis does not read the tailnet policy and does not report a pending approval, so check the console after the first deploy. Tailscale also needs an ACL rule that lets clients reach what the route covers, for example `{"action": "accept", "src": ["autogroup:member"], "dst": ["192.168.1.0/24:*"]}`, and a client that uses the exit node needs `autogroup:internet` as the destination. An approver of routes can steer traffic for those networks, so let only tags you trust advertise a network.
+
 ## Running a server
 
 Both binaries read `AEGIS_LISTEN` and fail at start-up when it is missing or is not a socket address. The agent needs more variables, listed in [agent.md](agent.md), and the controller needs the repository, work directory and Tailscale variables listed in [controller.md](controller.md) (it fails at start-up without them):

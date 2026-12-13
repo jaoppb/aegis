@@ -3,8 +3,9 @@
 use std::fmt;
 
 use crate::value::{
-    DeclaredPath, HostName, HostPath, KeyPath, Line, NodeLabel, RepoPath, RoutePath, ServiceName,
-    StackName, TailnetTag, ValueError, VariableName, VariableValue, VolumeName, collection,
+    Cidr, DeclaredPath, HostName, HostPath, KeyPath, Line, NodeLabel, RepoPath, RoutePath,
+    ServiceName, StackName, TailnetTag, ValueError, VariableName, VariableValue, VolumeName,
+    collection,
 };
 
 /// A file, and the line in it when it is known.
@@ -168,10 +169,19 @@ pub enum Problem {
         /// The service a node's `services` names.
         service: ServiceName,
     },
-    /// A tailnet node has no `routes` and no `services`, so it serves nothing.
+    /// A tailnet node has no `routes`, no `join` and advertises nothing, so it does nothing.
     EmptyNode {
         /// The node.
         node: NodeLabel,
+    },
+    /// A node lists the same network twice in `advertise_routes`.
+    DuplicateAdvertisedRoute {
+        /// The node.
+        node: NodeLabel,
+        /// The network listed twice.
+        network: Cidr,
+        /// Where the later entry names it.
+        key: KeyPath,
     },
     /// Two routes of one node serve the same path.
     DuplicateRoutePath {
@@ -349,8 +359,11 @@ fn describe_backup(problem: &Problem) -> String {
 fn describe_node(problem: &Problem) -> String {
     match problem {
         Problem::EmptyNode { node } => format!(
-            "node `{node}` of aegis.toml has no `routes` and no `services`: give it something to serve or remove it"
+            "node `{node}` of aegis.toml has no `routes`, no `join`, no `exit_node` and no `advertise_routes`: give it something to do or remove it"
         ),
+        Problem::DuplicateAdvertisedRoute { network, key, .. } => {
+            format!("{key}: the node already advertises the network `{network}`")
+        }
         Problem::DuplicateRoutePath { path, key, .. } => {
             format!("{key}: another route of the node already serves the path `{path}`")
         }
@@ -568,6 +581,11 @@ mod tests {
                 node: node(),
                 path: RoutePath::new("/a").unwrap(),
                 key: key.key("path"),
+            },
+            Problem::DuplicateAdvertisedRoute {
+                node: node(),
+                network: Cidr::new("10.0.0.0/24").unwrap(),
+                key: key.key("advertise_routes").index(1),
             },
         ]
     }

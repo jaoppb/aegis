@@ -299,6 +299,23 @@ fn a_node_may_have_both_routes_and_services() {
 }
 
 #[test]
+fn a_node_may_offer_an_exit_node_and_advertise_routes() {
+    let text =
+        "[nodes.a]\nexit_node = true\nadvertise_routes = [\"192.168.1.0/24\", \"fd00::/8\"]\n";
+    let node = node_of(text);
+    assert_eq!(node.exit_node(), aegis_domain::ExitNode::Offered);
+    assert_eq!(node.advertised_routes().len(), 2);
+    assert!(!node.is_empty());
+}
+
+#[test]
+fn a_node_advertises_nothing_by_default() {
+    let node = node_of("[nodes.a]\njoin = [\"x\"]\n");
+    assert_eq!(node.exit_node(), aegis_domain::ExitNode::Declined);
+    assert!(node.advertised_routes().is_empty());
+}
+
+#[test]
 fn a_policy_without_nodes_has_none() {
     assert!(
         policy::parse("tags = [\"tag:app\"]")

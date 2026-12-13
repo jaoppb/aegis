@@ -75,6 +75,18 @@ fn an_invalid_tag_names_the_element_that_is_bad() {
 }
 
 #[test]
+fn an_invalid_advertised_route_names_its_key_path() {
+    assert_eq!(
+        message("[nodes.a]\nadvertise_routes = [\"10.0.0.0/24\", \"10.0.0.1/24\"]\n"),
+        "2: nodes.a.advertise_routes[1]: network must look like `<address>/<prefix>` with no host bits, such as 10.0.0.0/24"
+    );
+    assert_eq!(
+        message("[nodes.a]\nadvertise_routes = [\"0.0.0.0/0\"]\n"),
+        "2: nodes.a.advertise_routes[0]: a default route is advertised with `exit_node = true`, not as a route"
+    );
+}
+
+#[test]
 fn an_invalid_service_or_route_value_names_its_key_path() {
     assert_eq!(
         message("[nodes.a]\njoin = [\"ok\", \"Bad Name\"]\n"),
