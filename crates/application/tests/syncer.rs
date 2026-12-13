@@ -28,6 +28,8 @@ fn commit() -> CommitSha {
 struct Agents {
     served: BTreeSet<HostName>,
     broken: BTreeSet<HostName>,
+    silent: BTreeSet<HostName>,
+    probed: Arc<Mutex<Vec<HostName>>>,
     asked: Mutex<Vec<Reconciliation>>,
 }
 
@@ -37,8 +39,16 @@ impl Agents {
         Self {
             served: names.iter().map(|name| host(name)).collect(),
             broken: BTreeSet::new(),
+            silent: BTreeSet::new(),
+            probed: Arc::default(),
             asked: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The agent of `name` answers reconciles but not probes.
+    fn silencing(mut self, name: &str) -> Self {
+        self.silent.insert(host(name));
+        self
     }
 
     fn breaking(mut self, name: &str) -> Self {
@@ -68,6 +78,13 @@ impl AgentCalls for Agents {
             broken.then(|| CallFailure::new(FailureKind::Unreachable, &"the agent is unreachable"));
         std::future::ready(failure.map_or(Ok(confirmed), Err))
     }
+
+    fn probe(&self, host: &HostName) -> impl Future<Output = Result<(), CallFailure>> + Send {
+        self.probed.lock().unwrap().push(host.clone());
+        let down = self.silent.contains(host);
+        let failure = down.then(|| CallFailure::new(FailureKind::Timeout, &"the agent timed out"));
+        std::future::ready(failure.map_or(Ok(()), Err))
+    }
 }
 
 /// What the book was told.
@@ -78,6 +95,7 @@ struct Told {
     released: Vec<HostName>,
     taken: Vec<CommitSha>,
     flying: BTreeSet<HostName>,
+    lapsed: BTreeMap<HostName, String>,
 }
 
 #[cfg(test)]
@@ -110,6 +128,12 @@ impl Book {
         self.told.lock().unwrap().taken.extend(found);
     }
 
+    fn confirm(&self, answer: &Answer<String>) {
+        let mut fleet = self.fleet.lock().unwrap();
+        let confirmed = answer.iter();
+        confirmed.for_each(|each| fleet.acknowledge(each.host(), each.commit()));
+    }
+
     fn busy(self, name: &str) -> Self {
         self.told.lock().unwrap().flying.insert(host(name));
         self
@@ -139,6 +163,7 @@ impl Claims for Shelf {
     fn settle(&self, host: &HostName, answer: Answer<String>) {
         let mut told = self.0.told.lock().unwrap();
         told.flying.remove(host);
+        self.0.confirm(&answer);
         let kept = answer
             .map(|confirmed| confirmed.report().clone())
             .map_err(|failure| failure.to_string());
@@ -149,6 +174,18 @@ impl Claims for Shelf {
         let mut told = self.0.told.lock().unwrap();
         told.flying.remove(host);
         told.released.push(host.clone());
+    }
+
+    fn confirmed(&self) -> HostNames {
+        let fleet = self.0.fleet.lock().unwrap();
+        fleet.confirmed_among(&self.0.mapped)
+    }
+
+    fn lapse(&self, host: &HostName, failure: CallFailure) {
+        self.0.fleet.lock().unwrap().lapse(host);
+        let mut told = self.0.told.lock().unwrap();
+        told.flying.remove(host);
+        told.lapsed.insert(host.clone(), failure.to_string());
     }
 }
 
@@ -398,6 +435,69 @@ async fn a_sync_without_a_reachable_remote_has_no_commit_to_sync_to_case() {
     let unreachable = Repository(Observation::Unreachable(Reason::new(&"down")));
     let refused = syncer.sync(&unreachable, &everyone(&["alpha"])).await;
     assert_eq!(refused.unwrap_err().to_string(), "down");
+}
+
+#[cfg(test)]
+fn probes(agents: &Agents) -> Arc<Mutex<Vec<HostName>>> {
+    Arc::clone(&agents.probed)
+}
+
+#[cfg(test)]
+fn sorted(probed: &Mutex<Vec<HostName>>) -> Vec<HostName> {
+    let mut found = probed.lock().unwrap().clone();
+    found.sort();
+    found
+}
+
+#[cfg(test)]
+fn assert_lapsed_beta(book: &Book) {
+    let told = book.told.lock().unwrap();
+    assert_eq!(told.lapsed.len(), 1);
+    assert_eq!(told.lapsed[&host("beta")], "the agent timed out");
+    assert_eq!(told.flying.len(), 0);
+}
+
+#[cfg(test)]
+async fn a_later_poll_probes_the_confirmed_hosts_and_lapses_the_silent_one_case() {
+    let book = Arc::new(Book::mapping(&["alpha", "beta"]));
+    let heard = Arc::new(Heard::default());
+    let agents = Agents::serving(&["alpha", "beta"]).silencing("beta");
+    let probed = probes(&agents);
+    let syncer = wired(agents, &book, &heard);
+    syncer.poll(&loaded()).await;
+    settle_tasks().await;
+    assert_eq!(sorted(&probed).len(), 0);
+    syncer.poll(&loaded()).await;
+    settle_tasks().await;
+    assert_eq!(sorted(&probed), vec![host("alpha"), host("beta")]);
+    assert_lapsed_beta(&book);
+    let confirmed = book.fleet.lock().unwrap().confirmed_among(&book.mapped);
+    assert_eq!(confirmed, HostNames::from_iter([host("alpha")]));
+}
+
+#[cfg(test)]
+async fn a_probe_leaves_a_host_alone_while_a_call_to_it_is_running_case() {
+    let book = Arc::new(Book::mapping(&["alpha", "beta"]));
+    let heard = Arc::new(Heard::default());
+    let agents = Agents::serving(&["alpha", "beta"]);
+    let probed = probes(&agents);
+    let syncer = wired(agents, &book, &heard);
+    syncer.poll(&loaded()).await;
+    settle_tasks().await;
+    book.told.lock().unwrap().flying.insert(host("alpha"));
+    syncer.poll(&loaded()).await;
+    settle_tasks().await;
+    assert_eq!(sorted(&probed), vec![host("beta")]);
+}
+
+#[test]
+fn a_later_poll_probes_the_confirmed_hosts_and_lapses_the_silent_one() {
+    block_on(a_later_poll_probes_the_confirmed_hosts_and_lapses_the_silent_one_case());
+}
+
+#[test]
+fn a_probe_leaves_a_host_alone_while_a_call_to_it_is_running() {
+    block_on(a_probe_leaves_a_host_alone_while_a_call_to_it_is_running_case());
 }
 
 #[test]

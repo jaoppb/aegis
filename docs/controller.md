@@ -59,6 +59,15 @@ Every poll interval, or as soon as a signed webhook asks ([webhooks.md](webhooks
 
 Every host with an agent that has not reported the target commit is told to converge with `POST /v1/reconciliations`, and told again every poll until it reports. A call to one agent runs on its own, so a slow deploy delays neither the other hosts nor the next poll. While a call is still running (it may take up to ten minutes), the host is not told about a newer commit.
 
+Every poll also asks each agent that has confirmed the target for `GET /v1/health`. An agent that does not answer is no longer `confirmed`: the status says `failing: <reason>` and `aegis status` exits `1`. The host is told the target again on every poll until it answers, which confirms it again. A probe never waits for another host, and a host with a call still running is not probed. Hosts run in parallel with no cap, and the controller never has two calls to one host at the same time.
+
+## Enrolling and removing hosts
+
+The hosts of a fleet are the directories under `hosts/` and the agents of `AEGIS_AGENTS`; a change to `AEGIS_AGENTS` needs a restart of the controller.
+
+- **Add a host.** Create `hosts/<host>/` with its stacks, run `aegis install` on the host (see [bootstrap.md](bootstrap.md)) and add `<host>=<url>` to `AEGIS_AGENTS`. Until the entry exists the host is listed `unmapped` and never told to reconcile; the other hosts are not affected.
+- **Remove a host.** Delete `hosts/<host>/` from the repository first: its agent, still listed in `AEGIS_AGENTS`, takes every stack down (`orphaned`, data kept, nothing purged, see [agent.md](agent.md)). Then remove its entry from `AEGIS_AGENTS` and uninstall the agent.
+
 ## Which host a caller is
 
 An agent is the node it joined the tailnet as, and the controller binds each request to the host that node serves. It takes the first label of the caller's MagicDNS name (`jao-server` for `jao-server.tail1234.ts.net`) from the `tailscale whois` reply, and the node is the agent of a host when that label is the host's name or `<host>-aegis-agent` (the name `aegis install` gives the node) and the host is listed in `AEGIS_AGENTS`. Tailscale keeps node names unique while the node exists, so another node cannot take the name, but a node can rename itself with `tailscale set --hostname`: the binding is only as strong as the tailnet's control of who may join with `tag:aegis-agent`. A node tagged `tag:aegis-agent` that is the agent of no host of `AEGIS_AGENTS` gets `403` on every route bound to a host: `PUT /v1/hosts/{host}/status`, `GET /v1/fleet`, `POST /v1/enrollments` and `DELETE /v1/nodes/{hostname}`. `GET /v1/health` and the operator routes are not bound to a host.

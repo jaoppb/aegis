@@ -75,7 +75,7 @@ The tailscale sidecar and Caddy boilerplate that each stack used to hand-write i
 
 - **Controller state:** is it purely derived (git plus a live query to agents), or is there a local store for event history? Derived means nothing to back up; a store gives history for the UI.
 - **Apps that need raw cert files** (none in v0.1.0; the one that did, clip-cascade, is dropped): should Aegis export certs into a volume, or should such apps sit behind the injected Caddy? Export keeps the app as it is; Caddy means less code. Still open: it is decided with the raw cert export planned for v0.3.0.
-- **Poll interval and per-host reconcile concurrency:** set the defaults during implementation.
+- **Poll interval:** set the default during implementation. **Per-host reconcile concurrency:** decided: hosts reconcile in parallel with no cap, and one host never has two calls at once.
 
 ### Risks
 

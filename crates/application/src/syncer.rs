@@ -221,6 +221,9 @@ pub trait AgentCalls {
         host: &HostName,
         request: &Reconciliation,
     ) -> impl Future<Output = Answer<Self::Report>> + Send;
+
+    /// Ask the agent of `host` whether it answers at all, without asking it to do anything.
+    fn probe(&self, host: &HostName) -> impl Future<Output = Result<(), CallFailure>> + Send;
 }
 
 /// The book of what the controller knows of the fleet, and which hosts are being called.
@@ -247,6 +250,12 @@ pub trait Claims {
 
     /// The call to `host` is over and left nothing to keep: the host is free again.
     fn release(&self, host: &HostName);
+
+    /// The mapped hosts that confirmed the target.
+    fn confirmed(&self) -> HostNames;
+
+    /// The agent of `host` did not answer a probe: keep why, forget its confirmation and free it.
+    fn lapse(&self, host: &HostName, failure: CallFailure);
 }
 
 /// What the runtime lends the use case: tasks of their own, and the one turn to look at the
@@ -333,6 +342,42 @@ where
         let order = self.look(observer).await;
         let due = order.iter();
         due.for_each(|each| self.tell(each));
+        let watched = self.claims.confirmed();
+        watched.iter().for_each(|host| self.watch(host));
+    }
+
+    fn watch(self: &Arc<Self>, host: &HostName) {
+        let call = Self::probe_call(Arc::clone(self), host.clone());
+        drop(self.tasks.start(call));
+    }
+
+    async fn probe_call(this: Arc<Self>, host: HostName) {
+        let outcome = this.probe_unless_refused(&host).await;
+        this.probed(&host, outcome);
+    }
+
+    async fn probe_unless_refused(&self, host: &HostName) -> Option<Result<(), CallFailure>> {
+        match self.refusal(host) {
+            Some(_) => None,
+            None => Some(self.calls.probe(host).await),
+        }
+    }
+
+    fn probed(&self, host: &HostName, outcome: Option<Result<(), CallFailure>>) {
+        match outcome {
+            None => (),
+            Some(Ok(())) => self.claims.release(host),
+            Some(Err(failure)) => self.lapsed(host, failure),
+        }
+    }
+
+    fn lapsed(&self, host: &HostName, failure: CallFailure) {
+        let event = SyncEvent::Failed {
+            host: host.clone(),
+            kind: failure.kind(),
+        };
+        self.events.record(&Event::Sync(event));
+        self.claims.lapse(host, failure);
     }
 
     /// Look at the repository now, then make the hosts of `assignment` converge at the same time
