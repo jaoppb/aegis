@@ -72,6 +72,14 @@ pub enum ValueError {
     /// A backup keeps no archive at all.
     #[error("keep must be at least 1")]
     ZeroKeep,
+    /// A network is not an IPv4 or IPv6 address with a prefix length and no host bits, such as
+    /// `192.168.1.0/24`.
+    #[error("network must look like `<address>/<prefix>` with no host bits, such as 10.0.0.0/24")]
+    BadCidr,
+    /// A network has a prefix length of zero: it is a default route, which a node advertises as
+    /// an exit node.
+    #[error("a default route is advertised with `exit_node = true`, not as a route")]
+    DefaultRoute,
 }
 
 const fn is_name_char(candidate: char) -> bool {
@@ -193,6 +201,71 @@ fn validate_route_path(value: &str) -> Result<(), ValueError> {
     valid.then_some(()).ok_or(ValueError::BadRoutePath)
 }
 
+/// An IPv4 or IPv6 network with a non-zero prefix and no host bits set.
+fn validate_cidr(value: &str) -> Result<(), ValueError> {
+    let (address, length) = value.split_once('/').ok_or(ValueError::BadCidr)?;
+    let length: u8 = length.parse().map_err(|_| ValueError::BadCidr)?;
+    let version6 = ipv6_bits(address);
+    let bits = version6.or_else(|| ipv4_bits(address));
+    let bits = bits.ok_or(ValueError::BadCidr)?;
+    let width: u8 = if version6.is_some() { 128 } else { 32 };
+    let host = width.checked_sub(length).ok_or(ValueError::BadCidr)?;
+    if length == 0 {
+        return Err(ValueError::DefaultRoute);
+    }
+    let low = 1_u128
+        .checked_shl(u32::from(host))
+        .and_then(|bit| bit.checked_sub(1))
+        .unwrap_or(u128::MAX);
+    (bits & low == 0).then_some(()).ok_or(ValueError::BadCidr)
+}
+
+fn ipv4_bits(address: &str) -> Option<u128> {
+    let octets: Vec<&str> = address.split('.').collect();
+    if octets.len() != 4 {
+        return None;
+    }
+    octets.iter().try_fold(0_u128, |bits, octet| {
+        let digits = octet.bytes().all(|byte| byte.is_ascii_digit());
+        let octet: u8 = octet.parse().ok().filter(|_| digits)?;
+        Some(bits << 8 | u128::from(octet))
+    })
+}
+
+/// A colon-separated IPv6 address, with at most one `::` and no embedded IPv4 part.
+fn ipv6_bits(address: &str) -> Option<u128> {
+    let (head, tail) = match address.split_once("::") {
+        Some((head, tail)) if !tail.contains("::") => (head, Some(tail)),
+        Some(_) => return None,
+        None => (address, None),
+    };
+    let front = groups(head)?;
+    let back = tail.map_or(Some(Vec::new()), groups)?;
+    let used = front.len().checked_add(back.len())?;
+    let missing = 8_usize.checked_sub(used)?;
+    if (tail.is_none() && missing != 0) || (tail.is_some() && missing == 0) {
+        return None;
+    }
+    let zeros = std::iter::repeat_n(0, missing);
+    let all = front.into_iter().chain(zeros).chain(back);
+    Some(all.fold(0_u128, |bits, group| bits << 16 | u128::from(group)))
+}
+
+fn groups(text: &str) -> Option<Vec<u16>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    text.split(':')
+        .map(|group| {
+            let digits = !group.is_empty() && group.len() <= 4;
+            let valid = group.bytes().all(|byte| byte.is_ascii_hexdigit());
+            u16::from_str_radix(group, 16)
+                .ok()
+                .filter(|_| digits && valid)
+        })
+        .collect()
+}
+
 macro_rules! string_newtype {
     ($(#[$meta:meta])* $name:ident, $validate:path) => {
         $(#[$meta])*
@@ -226,6 +299,11 @@ macro_rules! string_newtype {
     };
 }
 
+string_newtype!(
+    /// A network a node advertises, such as `192.168.1.0/24`.
+    Cidr,
+    validate_cidr
+);
 string_newtype!(
     /// The name of a host: the directory under `hosts/`.
     HostName,
@@ -665,6 +743,35 @@ impl fmt::Display for Port {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cidr_is_a_network_with_a_prefix_and_no_host_bits() {
+        let good = [
+            "192.168.1.0/24",
+            "10.0.0.0/8",
+            "fd00::/8",
+            "1.2.3.4/32",
+            "::1/128",
+        ];
+        assert!(good.iter().all(|text| Cidr::new(*text).is_ok()));
+        let bad = [
+            "",
+            "10.0.0.0",
+            "10.0.0.1/24",
+            "10.0.0.0/33",
+            "x/8",
+            "10.0.0.0/x",
+            "fd00::1/8",
+        ];
+        let refused = |text: &&str| Cidr::new(*text) == Err(ValueError::BadCidr);
+        assert!(bad.iter().all(refused));
+    }
+
+    #[test]
+    fn a_default_route_is_not_a_cidr_to_advertise() {
+        assert_eq!(Cidr::new("0.0.0.0/0"), Err(ValueError::DefaultRoute));
+        assert_eq!(Cidr::new("::/0"), Err(ValueError::DefaultRoute));
+    }
+
     #[test]
     fn a_host_path_covers_itself_and_what_is_below_it_only() {
         let dir = HostPath::new("/srv/backup").unwrap();

@@ -13,12 +13,14 @@ serves `https://vaultwarden.<tailnet>.ts.net`, proxied to the `vaultwarden` serv
 
 ## The `nodes` table
 
-Each key of `[nodes]` is a node's hostname, a DNS label (lower-case letters, digits and inner `-`), served at `<hostname>.<tailnet>.ts.net`. The hostname does not have to be a service name. A node has two optional lists, and at least one must be set:
+Each key of `[nodes]` is a node's hostname, a DNS label (lower-case letters, digits and inner `-`), served at `<hostname>.<tailnet>.ts.net`. The hostname does not have to be a service name. A node has these optional keys, and at least one must be set:
 
 | Key | Meaning |
 |-----|---------|
 | `routes` | HTTPS paths on the node, each proxied by Caddy to a service of the stack. |
 | `join` | Services that join the node's network namespace, to serve raw TCP and UDP (NFS, SMB, DNS). |
+| `exit_node` | `true` offers the node as a Tailscale exit node (default `false`); see [Exit nodes and subnet routes](#exit-nodes-and-subnet-routes). |
+| `advertise_routes` | Networks the node advertises as subnet routes, such as `["192.168.1.0/24"]`. |
 
 A route has these keys:
 
@@ -110,6 +112,22 @@ join = ["nfs", "timemachine"]
 
 Every service listed in `join` is put in the node's network namespace with `network_mode: service:tailscale-<hostname>` and `depends_on` the sidecar. They share the node's tailnet address and are reachable on it at any TCP or UDP port they listen on, such as 2049 or 445. Aegis declares and opens no port: which peers may reach which ports is the tailnet ACL's decision. A service may be `privileged` or run kernel services such as nfsd in the shared namespace, as the allowlist already allows `privileged`. A node may have both `routes` and `join`.
 
+### Exit nodes and subnet routes
+
+```toml
+tags = ["tag:container", "tag:proxy"]
+
+[nodes.proxy]
+exit_node = true
+advertise_routes = ["192.168.1.0/24", "fd00:1::/64"]
+```
+
+`exit_node = true` makes the node's sidecar advertise `0.0.0.0/0` and `::/0` (`TS_EXTRA_ARGS: "--advertise-exit-node"`), and `advertise_routes` advertises each listed network (`TS_ROUTES`, comma-separated). A node that advertises is also given the `net.ipv4.ip_forward=1` and `net.ipv6.conf.all.forwarding=1` sysctls in its namespace, which the sidecar needs to forward packets between `tailscale0` and its other interfaces; a node that advertises nothing gets no sysctls. The sidecar runs kernel networking with a TUN device, so no userspace mode is involved. A node that only advertises, with no `routes` and no `join`, is valid: its sidecar runs on its own.
+
+`aegis validate` rejects an `advertise_routes` entry that is not an IPv4 or IPv6 network with a prefix length and no host bits (`10.0.0.1/24` is wrong, `10.0.0.0/24` is right), a network listed twice and a default route (`0.0.0.0/0`, `::/0`): offer those with `exit_node`. Every node already needs tags, and the tags decide what the tailnet policy approves.
+
+Advertising is not enough: Tailscale uses a route or exit node only after the tailnet approves it. Add `autoApprovers` for the node's tags to the policy, or approve the node's routes by hand in the admin console ([tailscale-acl.md](tailscale-acl.md)). Aegis does not read the policy and does not report a pending approval. Changing `exit_node` or `advertise_routes` redeploys the stack and the sidecar re-advertises on start.
+
 ### Moving from `expose` and `node`
 
 The `expose` and `node` keys are gone; `aegis validate` rejects them with a hint that points back to this section.
@@ -168,7 +186,7 @@ The table has two homes, and the first that pins an image wins:
 2. the fleet file `aegis/aegis.toml` of the repository, for every stack (the reserved `aegis/` directory holds Aegis's own stacks in subdirectories, and this file beside them holds nothing but `[images]`);
 3. the image Aegis ships with (`tailscale/tailscale:v1.104.7` and `caddy:2.11.9` in this release), when nothing pins one.
 
-An image is a pin of the stack, of the fleet or the built-in one, one at a time: pinning `caddy` in a stack leaves its `tailscale` at the fleet's. The pins reach the override the agent renders (and `aegis diff` shows), the throw-away container of the state check and the one that deletes a purged stack's paths, so a host that mirrors the images pulls nothing else. The rendered `aegis/agent` and `aegis/controller` stacks of `aegis bootstrap` take them from the fleet file too ([bootstrap.md](bootstrap.md#sidecar-images)).
+An image is a pin of the stack, of the fleet or the built-in one, one at a time: pinning `caddy` in a stack leaves its `tailscale` at the fleet's. The pins reach the override the agent renders (and `aegis diff` shows), the throw-away container of the state check and the one that deletes a purged stack's paths, so a host that mirrors the images pulls nothing else. The rendered `aegis/agent` and `aegis/controller` stacks of `aegis install` take them from the fleet file too ([bootstrap.md](bootstrap.md#sidecar-images)).
 
 A pin that cannot be read is an error, never a silent fall back to the built-in image: a stack file with a bad `[images]` is rejected like any other invalid `aegis.toml`, and a broken fleet file (reported against the `aegis` directory by `aegis validate` and the controller) rejects every stack that runs a sidecar until it is fixed, so no sidecar is recreated on an image nobody chose. Changing a pin recreates the sidecar on the next reconcile, as a changed image always does; the tailnet node and its state volume stay.
 
@@ -195,7 +213,7 @@ Every node needs at least one effective tag, its own `tags` or else the stack's,
 
 The sidecar runs kernel networking (`TS_USERSPACE: "false"`), so it needs `/dev/net/tun` and `cap_add: [NET_ADMIN]`, and nothing else of the privileged kind. Userspace networking (`TS_USERSPACE=true`) would need neither, but it has no `tailscale0` interface: Caddy and the joined services bind on the node's tailnet address inside the sidecar's namespace, and the agent and controller watch for `tailscale0` (see [bootstrap.md](bootstrap.md#limits)). Reaching them would need a `tailscale serve` based routing, which is a separate design; the kernel mode stays the default and a userspace option is tracked on its own (#70 decided against replacing it).
 
-The privileges come from one place, `sidecar_privileges()` in `crates/application/src/sidecar.rs` (`devices: [/dev/net/tun:/dev/net/tun]`, `cap_add: [NET_ADMIN]`), for the override of a node and for the `aegis bootstrap` sidecar of the agent and the controller. The rules that keep them narrow, next to the compose allowlist rules above:
+The privileges come from one place, `sidecar_privileges()` in `crates/application/src/sidecar.rs` (`devices: [/dev/net/tun:/dev/net/tun]`, `cap_add: [NET_ADMIN]`), for the override of a node and for the `aegis install` sidecar of the agent and the controller. The rules that keep them narrow, next to the compose allowlist rules above:
 
 - The generated override is not read by the compose allowlist. It is checked right before it is placed, against an allowlist of its own (`sidecar_guard`): only the service `tailscale-<hostname>` has `devices` (exactly `/dev/net/tun:/dev/net/tun`) and `cap_add` (exactly `NET_ADMIN`); no service has `privileged`, `security_opt`, `device_cgroup_rules`, `pid`, `ipc`, `uts`, `userns_mode`, `cgroup`, `cgroup_parent` or `sysctls`; no service mounts a host path; and the document has only `services`, `volumes` and `configs`. A violation fails the stack's deploy, naming the service and key, so a renderer bug cannot widen them.
 - The compose allowlist (hand-written stacks, and the bootstrap stacks the agent deploys) accepts `devices` only when every entry is exactly `/dev/net/tun:/dev/net/tun`; any other device is rejected with its path.

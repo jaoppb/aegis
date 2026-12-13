@@ -8,6 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Added
 
+- A `[nodes.<host>]` table can set `exit_node = true` and `advertise_routes = ["<cidr>", ...]`: the sidecar advertises an exit node and subnet routes (`TS_EXTRA_ARGS`, `TS_ROUTES`) and gets the IP forwarding sysctls it needs, `aegis validate` rejects a bad, repeated or default-route network, and a node that only advertises is valid; see `docs/exposure.md` and `docs/tailscale-acl.md` (`autoApprovers`) (#143, #292).
 - The agent waits for `aegis/controller` to be healthy after a reconcile changes it and, when it is not, runs it again on its previous images and reports the commit as rolled back, without trying it again until `main` moves; `docs/bootstrap.md` describes the rollback (#222, #291)
 - The controller probes every confirmed agent with `GET /v1/health` on each poll: a host whose agent stops answering shows as `failing` in `aegis status` and is told the target again until it answers; `docs/controller.md` documents enrolling and removing hosts, and tests drive several hosts through fakes (#28, #293)
 - `aegis validate` checks the committed `aegis/agent` and `aegis/controller` against the fleet (backup destinations mounted at the same path, `AEGIS_BACKUP_IMAGE`, the push settings, `_FILE` paths and the webhook secret) and reads `AEGIS_HOST_*` from the agent stack; `docs/bootstrap.md` documents customising the reserved stacks (#220, #279)
@@ -20,6 +21,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Changed
 
+- `aegis bootstrap` is renamed `aegis install`. `aegis bootstrap` stays as a deprecated alias that prints a warning on standard error and is removed in v0.5.0; the scripts, docs and Arch packages use `aegis install` (#281, #290)
 - The release is one top-level `release.yml`: `tag-release.yml` is folded into it, so permissions, secrets and OIDC claims cannot get lost between a caller and a callee. A pull request that touches the release flow runs it as a rehearsal (builds, packaging, crates and AUR dry runs, no tag, environment or secrets), and a stable release publishes `aegis` and `aegis-bin` to the AUR itself. Rebind the crates.io trusted publishers to `release.yml` (#237, #285).
 - The release workflows and the flake use jaoppb/tools `v0.5.0`: `tools release package`, `tools release image tags` and `tools release arch update|check` replace the release scripts, and `just arch-publish` publishes the PKGBUILDs to the AUR through `tools release arch publish` (the release workflow previews it with `--dry-run`) (#266, #277).
 

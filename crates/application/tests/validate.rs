@@ -7,12 +7,12 @@ use aegis_application::{
     validate_desired_state,
 };
 use aegis_domain::{
-    Access, Build, ComposeSource, ComposeSummary, ContainerPath, DeclaredPath, DesiredState,
-    EnvFile, EnvFiles, Host, HostName, HostPath, Hosts, ImagePins, ImageRef, Line, Mount, Mounts,
-    NodeLabel, Place, Port, Presence, Problem, Rejection, Rejections, RepoPath, Route, RoutePath,
-    Service, ServiceName, ServiceNames, ServiceSource, Services, Stack, StackDefinition,
-    StackIdentity, StackKind, StackName, StackPolicy, StackState, Stacks, TailnetNode,
-    TailnetNodes, TailnetTags, Violations, VolumeName, Volumes,
+    Access, Build, Cidr, Cidrs, ComposeSource, ComposeSummary, ContainerPath, DeclaredPath,
+    DesiredState, EnvFile, EnvFiles, ExitNode, Host, HostName, HostPath, Hosts, ImagePins,
+    ImageRef, Line, Mount, Mounts, NodeLabel, Place, Port, Presence, Problem, Rejection,
+    Rejections, RepoPath, Route, RoutePath, Service, ServiceName, ServiceNames, ServiceSource,
+    Services, Stack, StackDefinition, StackIdentity, StackKind, StackName, StackPolicy, StackState,
+    Stacks, TailnetNode, TailnetNodes, TailnetTags, Violations, VolumeName, Volumes,
 };
 
 /// A repository of files; a file is "encrypted" when its text starts with `ENC`.
@@ -526,6 +526,30 @@ fn a_node_with_neither_routes_nor_services_is_a_violation() {
     let policy = with_nodes(vec![TailnetNode::new(label("empty"))]);
     let found = problems_of(policy, plain(&["web"]), &[]);
     assert!(matches!(found.as_slice(), [Problem::EmptyNode { node }] if node.as_str() == "empty"));
+}
+
+#[test]
+fn a_node_that_only_advertises_is_not_empty() {
+    let exit = TailnetNode::new(label("proxy")).with_exit_node(ExitNode::Offered);
+    let subnet = TailnetNode::new(label("lan"))
+        .with_advertised_routes(Cidrs::new(vec![Cidr::new("10.0.0.0/24").unwrap()]));
+    let found = problems_of(with_nodes(vec![exit, subnet]), plain(&["web"]), &[]);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_network_advertised_twice_is_a_violation() {
+    let network = || Cidr::new("10.0.0.0/24").unwrap();
+    let node = TailnetNode::new(label("lan"))
+        .with_advertised_routes(Cidrs::new(vec![network(), network()]));
+    let found = problems_of(with_nodes(vec![node]), plain(&["web"]), &[]);
+    assert!(matches!(
+        found.as_slice(),
+        [Problem::DuplicateAdvertisedRoute { node, network, key }]
+            if node.as_str() == "lan"
+                && network.as_str() == "10.0.0.0/24"
+                && key.to_string() == "nodes.lan.advertise_routes[1]"
+    ));
 }
 
 #[test]

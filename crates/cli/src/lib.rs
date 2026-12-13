@@ -2,8 +2,8 @@
 
 pub mod args;
 pub mod artefacts;
-pub mod bootstrap;
 pub mod exit;
+pub mod install;
 pub mod operate;
 
 use std::io::Write;
@@ -13,11 +13,15 @@ use aegis_adapters::logging::{self, Defaults};
 use args::Invocation;
 use exit::Output;
 
-/// The release of this binary: the tag of the images `aegis bootstrap` installs by default.
+/// The release of this binary: the tag of the images `aegis install` installs by default.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn bootstrap(flags: &args::Flags) -> Output {
-    match bootstrap::image_tag_notice(flags, VERSION) {
+/// What `aegis install` says on standard error: it is the old name of `aegis install`.
+const DEPRECATED: &str =
+    "aegis: `aegis install` is deprecated, use `aegis install`; it is removed in v0.5.0\n";
+
+fn install(flags: &args::Flags) -> Output {
+    match install::image_tag_notice(flags, VERSION) {
         Ok(Some(notice)) => installed(flags).with_notice(&notice),
         Ok(None) => installed(flags),
         Err(failure) => Output::failed(format!("aegis: {failure}\n")),
@@ -31,7 +35,7 @@ fn installed(flags: &args::Flags) -> Output {
     let Ok(runtime) = runtime else {
         return Output::failed("aegis: cannot start the async runtime\n");
     };
-    match runtime.block_on(bootstrap::run(flags)) {
+    match runtime.block_on(install::run(flags)) {
         Ok(done) => Output::said(done.to_string()),
         Err(failure) => Output::failed(format!("aegis: {failure}\n")),
     }
@@ -57,7 +61,8 @@ fn operated(result: Result<aegis_adapters::operator::Rendered, operate::Failure>
 #[must_use]
 pub fn run(arguments: &[String]) -> Output {
     match args::parse(arguments) {
-        Ok(Invocation::Bootstrap(flags)) => bootstrap(&flags),
+        Ok(Invocation::Install(flags)) => install(&flags),
+        Ok(Invocation::Bootstrap(flags)) => install(&flags).with_notice(DEPRECATED),
         Ok(Invocation::Validate(flags)) => operated(operate::validate(&flags)),
         Ok(Invocation::Status(flags)) => operated(operate::status(&flags)),
         Ok(Invocation::Diff(flags)) => operated(operate::diff(&flags)),

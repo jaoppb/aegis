@@ -40,7 +40,7 @@ package_aegis-git() {
   pkgdesc='Command line to validate, diff, sync and bootstrap GitOps stacks'
   provides=(aegis)
   conflicts=(aegis)
-  optdepends=('docker: aegis bootstrap installs the agent and controller as containers')
+  optdepends=('docker: aegis install installs the agent and controller as containers')
   cd aegis
   install -Dm755 target/release/aegis -t "$pkgdir/usr/bin"
   install -Dm644 gen/aegis "$pkgdir/usr/share/bash-completion/completions/aegis"

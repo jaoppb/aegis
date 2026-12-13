@@ -6,8 +6,9 @@
 use std::fmt;
 
 use aegis_domain::{
-    ImagePins, ImageRef, NodeLabel, PathHandling, Route, RoutePath, Routes, ServiceName,
-    StackPolicy, TailnetName, TailnetNode, TailnetNodes, TailnetTags, ValueError, VolumeName,
+    Cidr, ExitNode, ImagePins, ImageRef, NodeLabel, PathHandling, Route, RoutePath, Routes,
+    ServiceName, StackPolicy, TailnetName, TailnetNode, TailnetNodes, TailnetTags, ValueError,
+    VolumeName,
 };
 
 /// The name of the environment variable that carries a minted auth key to Compose. The key of a
@@ -377,10 +378,8 @@ impl SidecarSpec {
         let service = tailscale_service_of(node);
         let state = state_volume_name(node);
         let tailscale_image = self.images.tailscale();
-        let key_line = match key {
-            KeyUse::Fresh => format!("      TS_AUTHKEY: \"${{{}}}\"\n", key_variable_of(node)),
-            KeyUse::Reused => String::new(),
-        };
+        let extra = advertising_environment(&self.node) + &socket.environment();
+        let key_line = key_environment(node, key);
         format!(
             "  {service}:
     image: {tailscale_image}
@@ -390,13 +389,13 @@ impl SidecarSpec {
       TS_HOSTNAME: {node}
       TS_STATE_DIR: {STATE_DIRECTORY}
       TS_USERSPACE: \"false\"
-{}{key_line}    volumes:
+{extra}{key_line}    volumes:
       - {state}:{STATE_DIRECTORY}
-{}{}
+{}{}{}
 ",
-            socket.environment(),
             socket.volume(node),
             sidecar_privileges(),
+            forwarding_sysctls(&self.node),
         )
     }
 }
@@ -500,6 +499,44 @@ impl Socket {
             Self::Absent => String::new(),
         }
     }
+}
+
+/// The `TS_AUTHKEY` line of a sidecar that joins with a fresh key; empty when it reuses its state.
+fn key_environment(node: &NodeLabel, key: KeyUse) -> String {
+    match key {
+        KeyUse::Fresh => format!("      TS_AUTHKEY: \"${{{}}}\"\n", key_variable_of(node)),
+        KeyUse::Reused => String::new(),
+    }
+}
+
+/// The `net.ipv4.ip_forward` setting a node that advertises needs in its namespace.
+pub const FORWARD_IPV4: &str = "net.ipv4.ip_forward=1";
+
+/// The `net.ipv6.conf.all.forwarding` setting a node that advertises needs in its namespace.
+pub const FORWARD_IPV6: &str = "net.ipv6.conf.all.forwarding=1";
+
+/// The `TS_EXTRA_ARGS` and `TS_ROUTES` lines of a node that advertises, which `tailscaled` reads
+/// to offer an exit node and subnet routes; empty for any other node.
+fn advertising_environment(node: &TailnetNode) -> String {
+    let exit = match node.exit_node() {
+        ExitNode::Offered => "      TS_EXTRA_ARGS: \"--advertise-exit-node\"\n".to_owned(),
+        ExitNode::Declined => String::new(),
+    };
+    let networks: Vec<&str> = node.advertised_routes().iter().map(Cidr::as_str).collect();
+    if networks.is_empty() {
+        return exit;
+    }
+    format!("{exit}      TS_ROUTES: \"{}\"\n", networks.join(","))
+}
+
+/// The `sysctls` of the sidecar of a node that advertises, which forward packets between
+/// `tailscale0` and the node's other interfaces; empty for any other node. Indented for a service
+/// of a compose file, with a leading newline.
+fn forwarding_sysctls(node: &TailnetNode) -> String {
+    if !node.advertises() {
+        return String::new();
+    }
+    format!("\n    sysctls:\n      - {FORWARD_IPV4}\n      - {FORWARD_IPV6}")
 }
 
 /// The device the sidecar is given: the TUN device its kernel networking (`TS_USERSPACE: "false"`)

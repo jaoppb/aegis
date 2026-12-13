@@ -4,7 +4,7 @@ use crate::backup::BackupPolicy;
 use crate::pins::ImagePins;
 use crate::updates::UpdatePolicy;
 use crate::value::{
-    NodeLabel, Place, Port, RoutePath, ServiceName, TailnetTag, ValueError, collection,
+    Cidr, NodeLabel, Place, Port, RoutePath, ServiceName, TailnetTag, ValueError, collection,
 };
 
 /// Whether a route removes its path prefix before it proxies the request.
@@ -114,6 +114,29 @@ pub struct TailnetNode {
 struct Serves {
     routes: Routes,
     join: ServiceNames,
+    advertising: Advertising,
+}
+
+collection!(
+    /// Networks a node advertises as subnet routes.
+    Cidrs,
+    Cidr
+);
+
+/// Whether a node offers itself as an exit node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitNode {
+    /// The node is not an exit node.
+    Declined,
+    /// The node advertises `0.0.0.0/0` and `::/0`.
+    Offered,
+}
+
+/// What a node advertises to the tailnet: an exit node and subnet routes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Advertising {
+    exit: ExitNode,
+    networks: Cidrs,
 }
 
 impl TailnetNode {
@@ -125,6 +148,10 @@ impl TailnetNode {
             serves: Serves {
                 routes: Routes::default(),
                 join: ServiceNames::default(),
+                advertising: Advertising {
+                    exit: ExitNode::Declined,
+                    networks: Cidrs::default(),
+                },
             },
             tags: None,
             place: Place::new(None),
@@ -172,6 +199,53 @@ impl TailnetNode {
         Self { serves, ..self }
     }
 
+    /// The same node that offers itself as an exit node when `exit` is `Offered`.
+    #[must_use]
+    pub fn with_exit_node(self, exit: ExitNode) -> Self {
+        let advertising = Advertising {
+            exit,
+            ..self.serves.advertising
+        };
+        let serves = Serves {
+            advertising,
+            ..self.serves
+        };
+        Self { serves, ..self }
+    }
+
+    /// The same node that advertises `networks` as subnet routes.
+    #[must_use]
+    pub fn with_advertised_routes(self, networks: Cidrs) -> Self {
+        let advertising = Advertising {
+            networks,
+            ..self.serves.advertising
+        };
+        let serves = Serves {
+            advertising,
+            ..self.serves
+        };
+        Self { serves, ..self }
+    }
+
+    /// Whether the node offers itself as an exit node.
+    #[must_use]
+    pub const fn exit_node(&self) -> ExitNode {
+        self.serves.advertising.exit
+    }
+
+    /// The subnet routes the node advertises.
+    #[must_use]
+    pub const fn advertised_routes(&self) -> &Cidrs {
+        &self.serves.advertising.networks
+    }
+
+    /// Whether the node advertises an exit node or a subnet route, which needs IP forwarding.
+    #[must_use]
+    pub const fn advertises(&self) -> bool {
+        matches!(self.serves.advertising.exit, ExitNode::Offered)
+            || !self.serves.advertising.networks.is_empty()
+    }
+
     /// The hostname of the node, a DNS label.
     #[must_use]
     pub const fn hostname(&self) -> &NodeLabel {
@@ -208,10 +282,10 @@ impl TailnetNode {
         }
     }
 
-    /// Whether the node has neither a route nor a service.
+    /// Whether the node has no route, no service and advertises nothing.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.serves.routes.is_empty() && self.serves.join.is_empty()
+        self.serves.routes.is_empty() && self.serves.join.is_empty() && !self.advertises()
     }
 }
 

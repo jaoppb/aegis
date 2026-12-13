@@ -1,6 +1,6 @@
 # Bootstrap
 
-`aegis bootstrap` installs Aegis on a host once. It generates the host's age key, joins the host to the
+`aegis install` installs Aegis on a host once. It generates the host's age key, joins the host to the
 tailnet, and starts the agent (and, with `--with-controller`, the controller) as compose stacks from the
 GHCR images. After that, upgrades are git commits.
 
@@ -57,7 +57,7 @@ the process list:
 ```sh
 export AEGIS_TS_CLIENT_ID=...
 export AEGIS_TS_CLIENT_SECRET=...
-aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
+aegis install --repo https://github.com/me/infra.git --host jao-server \
   --controller http://jao-server-aegis-controller:7480 \
   --with-controller --enroll-tags tag:app
 ```
@@ -81,7 +81,7 @@ aegis bootstrap --repo https://github.com/me/infra.git --host jao-server \
 
 ### Image tag and the version of `aegis`
 
-`aegis version` prints the release of the binary. The files `bootstrap` renders (the compose file, its mounts and environment) are the layout of that release, so images of another release may expect a different one: an older binary renders no `--ssh-key-dir` mount or `AEGIS_OPERATORS` for newer images. When `--image-tag` is not the version of `aegis`, `bootstrap` exits `2` before it touches the host and names both versions. Install the `aegis` of the release you want, or pass `--allow-image-tag-mismatch` to go on with a warning. Without `--image-tag` the images are the binary's own release and nothing is checked. A flag this binary does not know is refused the same way (`unknown argument`), so an old binary never ignores a newer flag.
+`aegis version` prints the release of the binary. The files `aegis install` renders (the compose file, its mounts and environment) are the layout of that release, so images of another release may expect a different one: an older binary renders no `--ssh-key-dir` mount or `AEGIS_OPERATORS` for newer images. When `--image-tag` is not the version of `aegis`, `bootstrap` exits `2` before it touches the host and names both versions. Install the `aegis` of the release you want, or pass `--allow-image-tag-mismatch` to go on with a warning. Without `--image-tag` the images are the binary's own release and nothing is checked. A flag this binary does not know is refused the same way (`unknown argument`), so an old binary never ignores a newer flag.
 
 ## What it does
 
@@ -99,7 +99,7 @@ First it finds the `aegis` user (creating it with `--create-user`), reads its ui
    `--stacks`: a Tailscale sidecar with the `tailscale-state` volume bootstrap probes (the stacks of `hosts/` use `tailscale-state-<hostname>` per node), and the Aegis container sharing its network.
 4. Mints a single-use, pre-authorized, tagged key for each sidecar whose state volume is empty, and runs
    `docker compose up -d` for each stack. The controller starts first so the agent can report to it.
-   The rendered agent takes `AEGIS_HOST_UID`, `AEGIS_HOST_GID`, `AEGIS_HOST_HOME`, `AEGIS_HOST_DOCKER_SOCKET` and `AEGIS_HOST_RUNTIME_DIR` from the environment of Compose (`${AEGIS_HOST_HOME:-}` and the like), which is how stacks name host-specific paths ([agent.md](agent.md#host-specific-paths-and-ids)). Bootstrap sets them for its `docker compose up` from its own environment, defaulting the uid and gid to those of the user running `aegis bootstrap` and `AEGIS_HOST_HOME` to its `HOME`. Set `AEGIS_HOST_DOCKER_SOCKET` (and `AEGIS_HOST_RUNTIME_DIR`) when you run a rootless daemon. The agent then keeps passing them to every stack it deploys, so a later `aegis/agent` redeploy sees the same values.
+   The rendered agent takes `AEGIS_HOST_UID`, `AEGIS_HOST_GID`, `AEGIS_HOST_HOME`, `AEGIS_HOST_DOCKER_SOCKET` and `AEGIS_HOST_RUNTIME_DIR` from the environment of Compose (`${AEGIS_HOST_HOME:-}` and the like), which is how stacks name host-specific paths ([agent.md](agent.md#host-specific-paths-and-ids)). Bootstrap sets them for its `docker compose up` from its own environment, defaulting the uid and gid to those of the user running `aegis install` and `AEGIS_HOST_HOME` to its `HOME`. Set `AEGIS_HOST_DOCKER_SOCKET` (and `AEGIS_HOST_RUNTIME_DIR`) when you run a rootless daemon. The agent then keeps passing them to every stack it deploys, so a later `aegis/agent` redeploy sees the same values.
 5. Sets `AEGIS_RESERVED` on the agent to the stacks it installed, so the agent keeps deploying them from
    the repository.
 
@@ -110,7 +110,7 @@ every boot instead of being created by Docker as root. A host without `systemd-t
 
 ### Sidecar images
 
-The sidecars of the agent and the controller run the images the fleet file `aegis/aegis.toml` pins ([exposure.md](exposure.md#the-sidecar-images)), so a rerun never puts the built-in images back over a pin you committed. Bootstrap reads the file from the checkout as it stands when it starts, which keeps the fetch of the checkout overlapping the rest: a host with no checkout yet renders the built-in images, so after the agent has cloned the repository, rerun `aegis bootstrap` to render the pinned ones (or edit the two compose files). A fleet file that cannot be read or has an invalid `[images]` stops bootstrap before it touches a stack. The compose files bootstrap renders are literal, so after you bump a pin, rerun bootstrap and commit the rendered `aegis/` again to keep `aegis/agent` and `aegis/controller` in git on the same image.
+The sidecars of the agent and the controller run the images the fleet file `aegis/aegis.toml` pins ([exposure.md](exposure.md#the-sidecar-images)), so a rerun never puts the built-in images back over a pin you committed. Bootstrap reads the file from the checkout as it stands when it starts, which keeps the fetch of the checkout overlapping the rest: a host with no checkout yet renders the built-in images, so after the agent has cloned the repository, rerun `aegis install` to render the pinned ones (or edit the two compose files). A fleet file that cannot be read or has an invalid `[images]` stops bootstrap before it touches a stack. The compose files bootstrap renders are literal, so after you bump a pin, rerun bootstrap and commit the rendered `aegis/` again to keep `aegis/agent` and `aegis/controller` in git on the same image.
 
 Copy the rendered `aegis/` directory into your repository and commit it. Aegis never commits for you.
 Until then the agent reconciles no `aegis/` stack, and the `up` that bootstrap ran is all that keeps them
@@ -173,7 +173,7 @@ the age key under the home of the user who ran bootstrap (`/root/.config/sops/ag
 refuses it and prints one command per path; `--chown` runs the ones under Aegis's own directories:
 
 ```sh
-sudo aegis bootstrap --create-user --chown <the flags of the first install>
+sudo aegis install --create-user --chown <the flags of the first install>
 ```
 
 The age key is copied, never regenerated: its recipient is in `.sops.yaml` and the encrypted files, so a new key would
@@ -217,7 +217,7 @@ a re-pushed tag runs on the host.
 
 **The sidecar's privileges.** The `tailscale` sidecar of the agent and of the controller runs kernel networking, so it has the TUN device (`devices: [/dev/net/tun:/dev/net/tun]`) and `cap_add: [NET_ADMIN]`, the same two values the `expose` sidecar has and nothing else of the privileged kind; see [exposure.md](exposure.md#why-the-sidecar-has-the-tun-device-and-net_admin) for why userspace networking is not used and how they are checked.
 
-**Orphaned children.** The rendered `agent` and `controller` services set `init: true`, so Docker's init is PID 1 and reaps the processes `git`, `docker` or `sops` leave behind (a remote helper or `ssh` that outlives a timed-out `git`). Without it they piled up as defunct processes until `git` could not start and the controller reported `remote unreachable` (#252). An install bootstrapped by an earlier version gets the init when you re-run `aegis bootstrap`, which re-renders the compose files.
+**Orphaned children.** The rendered `agent` and `controller` services set `init: true`, so Docker's init is PID 1 and reaps the processes `git`, `docker` or `sops` leave behind (a remote helper or `ssh` that outlives a timed-out `git`). Without it they piled up as defunct processes until `git` could not start and the controller reported `remote unreachable` (#252). An install bootstrapped by an earlier version gets the init when you re-run `aegis install`, which re-renders the compose files.
 
 **The sidecar restarting.** The agent and the controller share the namespace of their own tailscale sidecar
 (`network_mode: service:tailscale`). When that sidecar restarts outside Compose (a crash, `docker restart`),
@@ -329,7 +329,7 @@ container, then let the agent re-apply the stack with `aegis sync`.
 
 ## Upgrading
 
-`aegis bootstrap` cannot do this for you. It renders into `--stacks` and compares only with its own earlier
+`aegis install` cannot do this for you. It renders into `--stacks` and compares only with its own earlier
 render there, never with the `aegis/` committed in the repository, and it cannot know whether the agent is
 running or whether your pull request is merged. It also always runs `docker compose up -d`, so there is no
 render-only run. The repository therefore has to lead, with the agent stopped while `main` changes:
@@ -340,7 +340,7 @@ render-only run. The repository therefore has to lead, with the agent stopped wh
 3. Merge the pull request that moves the reserved `aegis/agent` and `aegis/controller` stacks to the new
    release: the new `--image-tag` in both compose files, and whatever else the release notes say the new
    layout renders. Editing the tag is enough when the notes name no other change.
-4. Run `aegis bootstrap --image-tag <tag>` with the flags of the first install, including `--with-controller` and `--operators` when you used them (the OAuth
+4. Run `aegis install --image-tag <tag>` with the flags of the first install, including `--with-controller` and `--operators` when you used them (the OAuth
    credentials must be in the environment, as in every run). Keep the `--agents` entries of other hosts, but do not
    repeat this host: the agent installed here is always listed, so repeating it duplicates `AEGIS_AGENTS`.
    Bootstrap rewrites the files in `--stacks`, runs `up -d`, and starts the new agent, whose first reconcile

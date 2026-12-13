@@ -7,7 +7,9 @@
 //! else of the privileged kind, no other service has any, no service mounts a host path, and the
 //! document has only the top-level keys Aegis writes. A renderer bug cannot widen them (#70).
 
-use aegis_application::{SIDECAR_CAPABILITY, TUN_DEVICE, tailscale_service_of};
+use aegis_application::{
+    FORWARD_IPV4, FORWARD_IPV6, SIDECAR_CAPABILITY, TUN_DEVICE, tailscale_service_of,
+};
 use aegis_domain::NodeLabel;
 use serde_norway::{Mapping, Value};
 
@@ -15,7 +17,7 @@ use serde_norway::{Mapping, Value};
 const TOP: &[&str] = &["services", "volumes", "configs"];
 
 /// The service keys that widen what a container may do on its host. Only the sidecar has any,
-/// and only `devices` and `cap_add` with the values it is pinned to.
+/// and only `devices`, `cap_add` and the forwarding `sysctls` with the values it is pinned to.
 const PRIVILEGED: &[&str] = &[
     "devices",
     "cap_add",
@@ -84,13 +86,20 @@ enum Role {
 }
 
 impl Role {
-    /// What the role is pinned to for `key`: nothing for any key but the sidecar's two.
-    fn pinned(self, key: &str) -> Option<&'static str> {
+    /// What the role is pinned to for `key`: nothing for any key but the sidecar's three.
+    fn pinned(self, key: &str) -> Option<&'static [&'static str]> {
         match (self, key) {
-            (Self::Sidecar, "devices") => Some(TUN_DEVICE),
-            (Self::Sidecar, "cap_add") => Some(SIDECAR_CAPABILITY),
+            (Self::Sidecar, "devices") => Some(&[TUN_DEVICE]),
+            (Self::Sidecar, "cap_add") => Some(&[SIDECAR_CAPABILITY]),
+            (Self::Sidecar, "sysctls") => Some(&[FORWARD_IPV4, FORWARD_IPV6]),
             _ => None,
         }
+    }
+
+    /// Whether the sidecar may leave `key` out: only the forwarding `sysctls`, which a node that
+    /// advertises nothing does not get.
+    fn optional(self, key: &str) -> bool {
+        matches!((self, key), (Self::Sidecar, "sysctls"))
     }
 }
 
@@ -133,7 +142,8 @@ impl<'doc> Service<'doc> {
         let found = self.keys.get(key).map(strings);
         let matches = match (found, self.role.pinned(key)) {
             (None, None) => true,
-            (Some(Some(values)), Some(only)) => values == [only],
+            (None, Some(_)) => self.role.optional(key),
+            (Some(Some(values)), Some(only)) => values == only,
             _ => false,
         };
         let wrong = || self.violation(&format!("may not set `{key}` to what it does"));
