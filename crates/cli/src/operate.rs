@@ -119,11 +119,10 @@ fn checkout_path(flags: &Flags) -> &Path {
 /// The checkout `validate` and `diff` read, with the host variables resolved from `--host-value`
 /// and stand-ins for the others.
 fn load(flags: &Flags) -> Result<aegis_application::Outcome, Failure> {
-    let stand_ins = HostValues::stand_ins();
     let values = flags
         .values(HOST_VALUE)
-        .try_fold(stand_ins, HostValues::with_pair)?;
-    Ok(load_checkout_with(checkout_path(flags), values)?)
+        .try_fold(HostValues::none(), HostValues::with_pair)?;
+    Ok(load_checkout_with(checkout_path(flags), &values)?)
 }
 
 /// `aegis validate [path]`: offline validation of a checkout.

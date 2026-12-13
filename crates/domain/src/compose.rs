@@ -1,8 +1,8 @@
 //! The part of a compose file the validation rules reason about.
 
 use crate::value::{
-    ContainerPath, DeclaredPath, HostPath, ImageRef, RepoPath, SecretName, ServiceName, VolumeName,
-    collection,
+    ContainerPath, DeclaredPath, HostPath, ImageRef, RepoPath, SecretName, ServiceName,
+    VariableName, VariableValue, VolumeName, collection,
 };
 
 /// Whether a mount lets the container write to its source.
@@ -54,6 +54,20 @@ pub enum Mount {
         /// Where it is mounted in the container.
         target: ContainerPath,
     },
+}
+
+impl Mount {
+    /// Where the mount appears in the container.
+    #[must_use]
+    pub const fn target(&self) -> &ContainerPath {
+        match self {
+            Self::Named { target, .. }
+            | Self::HostPath { target, .. }
+            | Self::Relative { target, .. }
+            | Self::Anonymous { target }
+            | Self::Tmpfs { target } => target,
+        }
+    }
 }
 
 fn real_segments(path: &str) -> impl Iterator<Item = &str> {
@@ -289,6 +303,38 @@ collection!(
     AdditionalContexts,
     DeclaredPath
 );
+/// One `environment` entry of a service: a variable and the text it is set to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setting {
+    name: VariableName,
+    value: VariableValue,
+}
+
+impl Setting {
+    /// The variable `name` set to `value`.
+    #[must_use]
+    pub const fn new(name: VariableName, value: VariableValue) -> Self {
+        Self { name, value }
+    }
+
+    /// The variable.
+    #[must_use]
+    pub const fn name(&self) -> &VariableName {
+        &self.name
+    }
+
+    /// What it is set to, as the compose file writes it.
+    #[must_use]
+    pub const fn value(&self) -> &VariableValue {
+        &self.value
+    }
+}
+
+collection!(
+    /// The `environment` entries of a service.
+    Environment,
+    Setting
+);
 collection!(
     /// The mounts of a service.
     Mounts,
@@ -310,8 +356,15 @@ collection!(
 pub struct Service {
     name: ServiceName,
     shape: Shape,
-    env_files: EnvFiles,
+    settings: Settings,
     mounts: Mounts,
+}
+
+/// What a service reads its configuration from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Settings {
+    env_files: EnvFiles,
+    environment: Environment,
 }
 
 /// What a service is made from and how it is networked, kept together because both decide how the
@@ -332,7 +385,10 @@ impl Service {
                 source,
                 networking: Networking::default(),
             },
-            env_files: EnvFiles::default(),
+            settings: Settings {
+                env_files: EnvFiles::default(),
+                environment: Environment::default(),
+            },
             mounts: Mounts::default(),
         }
     }
@@ -350,7 +406,21 @@ impl Service {
     /// The same service with `env_files`.
     #[must_use]
     pub fn with_env_files(self, env_files: EnvFiles) -> Self {
-        Self { env_files, ..self }
+        let settings = Settings {
+            env_files,
+            ..self.settings
+        };
+        Self { settings, ..self }
+    }
+
+    /// The same service with `environment`.
+    #[must_use]
+    pub fn with_environment(self, environment: Environment) -> Self {
+        let settings = Settings {
+            environment,
+            ..self.settings
+        };
+        Self { settings, ..self }
     }
 
     /// The same service with `mounts`.
@@ -374,7 +444,13 @@ impl Service {
     /// The `env_file` entries, relative to the stack directory.
     #[must_use]
     pub const fn env_files(&self) -> &EnvFiles {
-        &self.env_files
+        &self.settings.env_files
+    }
+
+    /// The `environment` entries.
+    #[must_use]
+    pub const fn environment(&self) -> &Environment {
+        &self.settings.environment
     }
 
     /// The mounts.

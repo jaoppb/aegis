@@ -249,6 +249,41 @@ The `aegis/controller` stack sets the variables the controller requires to start
 every new container) and `AEGIS_LISTEN`, plus `AEGIS_AGENTS` so it tells the agents to reconcile, and `AEGIS_OPERATORS` (from `--operators`, when given). With `--ssh-key-dir`, the agent and the controller also mount that directory read-only as `/var/lib/aegis/home/.ssh`. The
 branch (`main`) and the poll interval (60 seconds) keep the controller's defaults.
 
+## Customising the reserved stacks
+
+Git is the source of truth for `aegis/agent` and `aegis/controller`. Bootstrap only starts a host (first install, recovery, a new
+host): its plain render runs until the first reconcile puts the committed version of `main` back. So the committed stacks may
+carry hand edits beyond the render, and the settings below are set by editing them, not by bootstrap flags. A bootstrap rerun
+briefly runs the plain render (no backups, no pushes, the read-only key on the controller) until the first reconcile.
+
+`aegis validate` checks the reserved stacks against the fleet, offline, and rejects `aegis/agent` or `aegis/controller` (the
+agent and the controller apply the same rules, so a stack that fails them is not deployed). One `aegis/agent` serves every host,
+so its checks cover the stacks of all hosts and name the host in a violation.
+
+| Stack | Setting | What it needs | `aegis validate` |
+|-------|---------|---------------|------------------|
+| agent | `AEGIS_BACKUP_IMAGE` | An image with `sh`, `tar` and `age` ([backups.md](backups.md)). | Set when any stack declares `[backup]`. |
+| agent | `[backup] archive.destination` of a stack | A writable volume of the agent that mounts the path at the same path (`/srv/backup:/srv/backup`; a parent directory counts). | Every destination is mounted. |
+| agent | `AEGIS_HOST_UID`, `AEGIS_HOST_GID`, `AEGIS_HOST_HOME`, `AEGIS_HOST_DOCKER_SOCKET`, `AEGIS_HOST_RUNTIME_DIR` | The values of the user running Docker ([agent.md](agent.md#host-specific-paths-and-ids)). | Reads the literal values of the `environment:` and checks the stacks' `${AEGIS_HOST_*}` mounts against them; `--host-value` overrides. A value that interpolates (`${...}`) is unknown offline and keeps its stand-in. |
+| controller | `AEGIS_PUSH_URL`, `AEGIS_PUSH_WORKDIR`, `AEGIS_GITHUB_TOKEN_FILE` | Image bumps committed back to the repository ([updates.md](updates.md)), with a write-enabled deploy key. | All three or none. |
+| controller | `AEGIS_UPDATE_CHECK_SECS` | Seconds between looks at the registries ([updates.md](updates.md)). | Not checked. |
+| controller | `AEGIS_WEBHOOK_LISTEN` and `AEGIS_WEBHOOK_SECRET` or `AEGIS_WEBHOOK_SECRET_FILE` | A push webhook ([webhooks.md](webhooks.md)). | A listener needs its secret in the `environment:`, a `_FILE` variable or an `env_file` (whose encrypted contents are not read). |
+| controller | any `_FILE` variable (`AEGIS_GITHUB_TOKEN_FILE`, `AEGIS_WEBHOOK_SECRET_FILE`) | A path inside the container. | Below a mount target, or `/run/secrets/<name>` of a declared top-level secret; a path that interpolates passes. |
+
+**Secrets are SOPS in git.** The GitHub token, the webhook secret and the controller's write key are SOPS-encrypted files
+referenced as compose `secrets:` of `aegis/controller`. The agent decrypts them onto tmpfs like any stack's, and rotation is a
+commit. Keep other secrets out of `aegis/agent`, whose files are read as they are (see [Upgrading through git](#upgrading-through-git)).
+
+**Split deploy keys.** The agent keeps the read-only deploy key (`/var/lib/aegis/ssh`, mounted by `--ssh-key-dir`). The
+controller gets its own write-enabled deploy key, the SOPS secret above, used for fetch and push: with a `github.com`-only
+`AEGIS_PUSH_URL`, git cannot choose between two keys for the same host. Mounting the decrypted key as the controller's
+`.ssh` needs the compose secret `target` and an owner and mode OpenSSH accepts (`aegis`, `0600`); check it on a live host.
+Anyone holding the host's SOPS key can then push branches, so protect the followed branch so that this stays to pull requests.
+
+**Recovering a controller edit that breaks at run time.** A controller that does not start stops the reconciles (the agent waits
+for the controller's push). Merge the fix, then run `docker compose up -d` for the controller stack from the checkout
+(`<checkout>/aegis/controller`), or rerun bootstrap. Rolling the controller back by itself is tracked in #222.
+
 ## Upgrading through git
 
 From v0.2.0 an upgrade is a commit: change the image tag of `aegis/agent` (and `aegis/controller`) and merge it.
@@ -304,7 +339,8 @@ render-only run. The repository therefore has to lead, with the agent stopped wh
    sees a `main` that already names the new release.
 5. Verify: `docker ps` shows the new image tags, and `aegis sync` prints `running` on every stack line (it
    answers 409 until the controller has loaded a commit, so retry after a moment). After that first reconcile,
-   `diff -r <stacks>/aegis <checkout>/aegis` is empty; a difference means step 3 missed a change (bootstrap only
+   `diff -r <stacks>/aegis <checkout>/aegis` shows only your hand edits ([Customising the reserved
+   stacks](#customising-the-reserved-stacks)); any other difference means step 3 missed a change in the render (bootstrap only
    fetches the checkout, so run the diff after the reconcile, not before): commit it, and the running agent
    reconciles it.
 

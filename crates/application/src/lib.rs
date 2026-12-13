@@ -34,6 +34,7 @@ pub mod recovery;
 pub mod rejoin;
 pub mod removal;
 pub mod render;
+pub mod reserved;
 pub mod restore;
 pub mod secrets;
 pub mod sidecar;

@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 
 use aegis_application::{Outcome, Repository};
 
-use crate::{FsRepo, HostValues, SerdeStackParser, SopsCheck};
+use crate::{FsRepo, HostValueError, HostValues, SerdeStackParser, SopsCheck};
+
+/// The compose file of the agent stack, which sets the host's values for the rest of the checkout.
+const AGENT_COMPOSE: &str = "aegis/agent/compose.yaml";
 
 /// The path is not a checkout of an Aegis repository.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -15,6 +18,9 @@ pub enum CheckoutError {
     /// The directory has neither `hosts/` nor `aegis/`, so it is not a repository of stacks.
     #[error("{0} has no hosts/ or aegis/ directory, so it is not an Aegis repository")]
     NotARepository(PathBuf),
+    /// A host value the committed agent stack sets does not fit its variable.
+    #[error("{AGENT_COMPOSE}: {0}")]
+    AgentHostValue(#[from] HostValueError),
 }
 
 /// Load and validate the stacks of the checkout at `path`, offline: the loader, the validation
@@ -25,16 +31,19 @@ pub enum CheckoutError {
 /// Returns a [`CheckoutError`] when `path` is not a directory that holds `hosts/` or `aegis/`,
 /// which a checkout of the repository does.
 pub fn load_checkout(path: &Path) -> Result<Outcome, CheckoutError> {
-    load_checkout_with(path, HostValues::stand_ins())
+    load_checkout_with(path, &HostValues::none())
 }
 
-/// Load and validate the checkout as [`load_checkout`] does, with the host variables resolved
-/// from `values` instead of stand-ins.
+/// Load and validate the checkout as [`load_checkout`] does, with host variables from `overrides`.
+///
+/// The variables resolve from `overrides`, else from the literal `AEGIS_HOST_*` of the committed
+/// `aegis/agent` stack, else from stand-ins.
 ///
 /// # Errors
 ///
-/// The same as [`load_checkout`].
-pub fn load_checkout_with(path: &Path, values: HostValues) -> Result<Outcome, CheckoutError> {
+/// The same as [`load_checkout`], and [`CheckoutError::AgentHostValue`] when the agent stack sets
+/// a value that does not fit its variable.
+pub fn load_checkout_with(path: &Path, overrides: &HostValues) -> Result<Outcome, CheckoutError> {
     if !path.is_dir() {
         return Err(CheckoutError::NotADirectory(path.to_path_buf()));
     }
@@ -42,8 +51,19 @@ pub fn load_checkout_with(path: &Path, values: HostValues) -> Result<Outcome, Ch
     if !holds_stacks {
         return Err(CheckoutError::NotARepository(path.to_path_buf()));
     }
+    let values = checkout_values(path, overrides)?;
     let repository = Repository::new(FsRepo::new(path), SerdeStackParser::new(values), SopsCheck);
     Ok(repository.load())
+}
+
+/// The host values of the checkout: stand-ins, then what the agent stack sets, then `overrides`.
+fn checkout_values(path: &Path, overrides: &HostValues) -> Result<HostValues, CheckoutError> {
+    let stand_ins = HostValues::stand_ins();
+    let declared = match std::fs::read_to_string(path.join(AGENT_COMPOSE)) {
+        Ok(text) => stand_ins.declared_by(&text)?,
+        Err(_) => stand_ins,
+    };
+    Ok(declared.overridden_by(overrides))
 }
 
 #[cfg(test)]
