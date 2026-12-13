@@ -5,8 +5,12 @@
 use std::path::Path;
 use std::process::Stdio;
 
-use aegis_adapters::{DockerCompose, DockerContainers, DockerHosting, TokioClock};
-use aegis_application::{BuiltServices, DeployRequest, Hosting, Target, Upgrade, Upgraded};
+use aegis_adapters::{
+    DockerCompose, DockerContainers, DockerHosting, Guarded, RollingBackCompose, TokioClock,
+};
+use aegis_application::{
+    BuiltServices, ComposeRunner, DeployRequest, Hosting, Target, Upgrade, Upgraded,
+};
 use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -160,4 +164,53 @@ fn block_on<Output>(future: impl std::future::Future<Output = Output>) -> Output
         .build()
         .unwrap();
     runtime.block_on(future)
+}
+
+/// The controller's stack behind the rolling-back runner and a real daemon.
+#[cfg(test)]
+async fn guarded_compose(
+    checkout: &Path,
+    project: &ProjectName,
+) -> RollingBackCompose<DockerCompose, DockerContainers> {
+    tokio::fs::create_dir_all(checkout.join(".git"))
+        .await
+        .unwrap();
+    let guarded = Guarded::new(project.clone(), checkout);
+    let containers = DockerContainers::new(checkout);
+    RollingBackCompose::new(DockerCompose::new(checkout), containers, guarded)
+}
+
+/// Deploy the broken stack: it is reported as rolled back and `good` still runs.
+#[cfg(test)]
+async fn assert_restored(
+    compose: &RollingBackCompose<DockerCompose, DockerContainers>,
+    project: &ProjectName,
+    good: &str,
+) {
+    let broken = compose.converge(&request(project)).await.unwrap_err();
+    assert!(broken.to_string().contains("was rolled back"));
+    assert_eq!(running_image(project).await, good);
+}
+
+/// A commit whose image exits at once is rolled back to the image that ran, and is not tried again.
+#[test]
+#[ignore = "needs a Docker daemon"]
+fn a_controller_commit_that_breaks_at_run_time_is_restored_and_not_retried() {
+    block_on(async {
+        let suffix = std::process::id();
+        let good = format!("aegis-e2e-controller-good:{suffix}");
+        let bad = format!("aegis-e2e-controller-bad:{suffix}");
+        build(&good, r#"["sleep","3600"]"#).await;
+        build(&bad, r#"["false"]"#).await;
+        let checkout = std::env::temp_dir().join(format!("aegis-rollback-{suffix}"));
+        let project =
+            ProjectName::for_stack(&StackName::new(format!("e2e-{suffix}")).unwrap()).unwrap();
+        let compose = guarded_compose(&checkout, &project).await;
+        write_stack(&checkout, &good).await;
+        compose.converge(&request(&project)).await.unwrap();
+        write_stack(&checkout, &bad).await;
+        assert_restored(&compose, &project, &good).await;
+        assert_restored(&compose, &project, &good).await;
+        docker(&["compose", "-p", project.as_str(), "down"], "").await;
+    });
 }

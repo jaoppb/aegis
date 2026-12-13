@@ -196,7 +196,7 @@ where
         let before = self.containers.images(project).await?;
         let deployed = self.compose.converge(request).await;
         let verdict = match deployed {
-            Ok(()) => watch(&self.containers, &self.clock, project).await,
+            Ok(()) => await_healthy(&self.containers, &self.clock, project).await,
             Err(error) => Err(error.reason().clone()),
         };
         match verdict {
@@ -244,8 +244,13 @@ impl<Boxes: Containers + Sync, Time: Clock + Sync> Watch<'_, Boxes, Time> {
     }
 }
 
-/// Probe until the streak is long enough, a probe fails or the attempts run out.
-async fn watch<Boxes: Containers + Sync, Time: Clock + Sync>(
+/// Probe the containers of `project` until every one is healthy for long enough, a probe fails or
+/// the attempts run out.
+///
+/// # Errors
+///
+/// Returns the [`Reason`] a probe found, or that the containers were not healthy in time.
+pub async fn await_healthy<Boxes: Containers + Sync, Time: Clock + Sync>(
     containers: &Boxes,
     clock: &Time,
     project: &ProjectName,
