@@ -219,7 +219,7 @@ mod tests {
                 {"id":"3","tags":["tag:a"]}
             ]}"#,
         );
-        assert!(devices.ids_of("app").is_empty());
+        assert_eq!(devices.ids_of("app"), Vec::<&str>::new());
     }
 
     #[test]
@@ -243,7 +243,7 @@ mod tests {
                 {"id":"2","hostname":"app","tags":["tag:app","tag:aegis-controller"]}
             ]}"#,
         );
-        assert!(devices.ids_of("app").is_empty());
+        assert_eq!(devices.ids_of("app"), Vec::<&str>::new());
     }
 
     #[test]
@@ -266,6 +266,6 @@ mod tests {
 
     #[test]
     fn an_empty_list_matches_nothing() {
-        assert!(list(r#"{"devices":[]}"#).ids_of("app").is_empty());
+        assert_eq!(list(r#"{"devices":[]}"#).ids_of("app"), Vec::<&str>::new());
     }
 }

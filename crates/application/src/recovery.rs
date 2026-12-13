@@ -131,7 +131,7 @@ where
     Docker: Interruptions + Sync,
     Recorder: Sync,
 {
-    let Ok(project) = ProjectName::of(name) else {
+    let Ok(project) = ProjectName::for_stack(name) else {
         return Attempt::Failed;
     };
     match recovery.docker.applied(&project).await {

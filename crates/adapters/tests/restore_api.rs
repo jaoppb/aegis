@@ -154,7 +154,7 @@ impl World {
 
     fn plan(&self) -> Plan {
         let identity = Identity::parse(&self.keys.identity).unwrap();
-        Plan::new(route("data"), identity).on(Terms::waiting(5).consenting(Consent::Given))
+        Plan::new(route("data"), identity).with_terms(Terms::waiting(5).consenting(Consent::Given))
     }
 }
 
@@ -486,7 +486,7 @@ async fn consent() {
     world.state("running 0 \n");
     archive(&world, &world.keys.recipient, "data-1000.tar.age|db=x");
     let identity = Identity::parse(&world.keys.identity).unwrap();
-    let plan = Plan::new(route("data"), identity).on(Terms::waiting(5));
+    let plan = Plan::new(route("data"), identity).with_terms(Terms::waiting(5));
     assert_refused_untouched(&world, &plan).await;
     answered(&world, &plan, Answer::Confirmed).await.unwrap();
     assert_eq!(world.read(LIVE, "db").as_deref(), Some("x"));

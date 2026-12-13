@@ -343,7 +343,7 @@ async fn sweep<Removing: Removal + Sync, Recorder: Events + Sync>(
     let declared = declared_projects(pass.outcome, pass.scope);
     let swept = pass.removal.orphans(&declared).await;
     pass.report(ReconcileEvent::Swept {
-        projects: Count::of(swept.len()),
+        projects: Count::new(swept.len()),
     });
     swept
 }
@@ -423,23 +423,23 @@ fn attempt(unit: &Unit<'_>, reserved: Option<&[ProjectName]>) -> Result<Tombston
     let Some(known) = reserved else {
         return Err(refused(TombstoneError::ReservedUnknown));
     };
-    let project = ProjectName::of(unit.stack.name()).ok();
+    let project = ProjectName::for_stack(unit.stack.name()).ok();
     if project.is_some_and(|name| known.contains(&name)) {
         return Err(refused(TombstoneError::SharesReservedProject));
     }
-    Tombstone::of(unit.directory.clone(), unit.stack).map_err(refused)
+    Tombstone::for_stack(unit.directory.clone(), unit.stack).map_err(refused)
 }
 
 /// The projects of Aegis's own stacks, loaded or rejected, whether or not this host runs them.
 fn reserved_projects(outcome: &Outcome) -> Vec<ProjectName> {
     let loaded = outcome.state().reserved().iter();
-    let names = loaded.filter_map(|stack| ProjectName::of(stack.name()).ok());
+    let names = loaded.filter_map(|stack| ProjectName::for_stack(stack.name()).ok());
     let root = RepoPath::reserved_root();
     let broken = outcome.rejected().iter();
     let within = broken.filter(|each| each.directory().is_within(&root));
     let stacks = within.filter_map(|each| StackName::new(last_segment(each.directory())).ok());
     names
-        .chain(stacks.filter_map(|name| ProjectName::of(&name).ok()))
+        .chain(stacks.filter_map(|name| ProjectName::for_stack(&name).ok()))
         .collect()
 }
 
@@ -470,12 +470,12 @@ fn declared_projects(outcome: &Outcome, scope: &Scope<'_>) -> ProjectNames {
         .filter(|host| host.name() == scope.host);
     let hosted = own.flat_map(|host| host.stacks().iter());
     let loaded = hosted.chain(state.reserved().iter());
-    let names = loaded.filter_map(|stack| ProjectName::of(stack.name()).ok());
+    let names = loaded.filter_map(|stack| ProjectName::for_stack(stack.name()).ok());
     let rejected = outcome
         .rejected()
         .iter()
         .filter_map(|each| StackName::new(last_segment(each.directory())).ok())
-        .filter_map(|name| ProjectName::of(&name).ok());
+        .filter_map(|name| ProjectName::for_stack(&name).ok());
     ProjectNames::new(names.chain(rejected).collect())
 }
 
@@ -603,9 +603,9 @@ async fn run_stack<Docker: ComposeRunner + Sync>(
 }
 
 fn request_for(unit: &Unit<'_>, commit: &CommitSha) -> Result<DeployRequest, ValueError> {
-    let project = ProjectName::of(unit.stack.name())?;
+    let project = ProjectName::for_stack(unit.stack.name())?;
     let target = Target::new(project, unit.directory.clone())
-        .with_exposure(Exposure::of(unit.stack.policy()));
+        .with_exposure(Exposure::for_policy(unit.stack.policy()));
     let sources = Extras::default().with_sources(unit.stack.compose().clone());
     let request = DeployRequest::new(target, commit.clone(), built_by(unit.stack));
     Ok(request.with_extras(sources))
@@ -632,7 +632,7 @@ fn invalid<Recorder: Events>(
         let violations = rejection.violations().clone();
         events.record(&Event::Reconcile(ReconcileEvent::Rejected {
             directory: rejection.directory().clone(),
-            violations: Count::of(violations.len()),
+            violations: Count::new(violations.len()),
         }));
         StackReport::new(
             rejection.directory().clone(),

@@ -175,10 +175,10 @@ fn directory() -> RepoPath {
 #[test]
 fn only_a_purged_user_stack_has_a_tombstone() {
     let purged = stack(StackKind::Host, StackState::Purged);
-    assert!(Tombstone::of(directory(), &purged).is_ok());
+    assert!(Tombstone::for_stack(directory(), &purged).is_ok());
     let active = stack(StackKind::Host, StackState::Active);
     assert_eq!(
-        Tombstone::of(directory(), &active),
+        Tombstone::for_stack(directory(), &active),
         Err(TombstoneError::NotPurged)
     );
 }
@@ -187,7 +187,7 @@ fn only_a_purged_user_stack_has_a_tombstone() {
 fn a_reserved_stack_never_has_a_tombstone() {
     let reserved = stack(StackKind::Reserved, StackState::Purged);
     assert_eq!(
-        Tombstone::of(directory(), &reserved),
+        Tombstone::for_stack(directory(), &reserved),
         Err(TombstoneError::Reserved)
     );
 }
@@ -195,7 +195,7 @@ fn a_reserved_stack_never_has_a_tombstone() {
 #[test]
 fn a_tombstone_names_the_project_of_its_stack() {
     let purged = stack(StackKind::Host, StackState::Purged);
-    let tombstone = Tombstone::of(directory(), &purged).unwrap();
+    let tombstone = Tombstone::for_stack(directory(), &purged).unwrap();
     assert_eq!(tombstone.project().as_str(), "aegis-old");
     assert!(tombstone.nodes().is_empty());
     assert!(tombstone.paths().is_empty());
@@ -214,7 +214,7 @@ fn purged_with_nodes(hostnames: &[&str]) -> Tombstone {
         ComposeSource::new("services: {}\n"),
         ComposeSummary::default(),
     );
-    Tombstone::of(directory(), &Stack::new(identity, definition)).unwrap()
+    Tombstone::for_stack(directory(), &Stack::new(identity, definition)).unwrap()
 }
 
 #[cfg(test)]

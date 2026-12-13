@@ -42,7 +42,7 @@ struct Spooled {
 }
 
 impl Spooled {
-    fn of(path: &HostPath) -> Result<Self, Reason> {
+    fn from_spool(path: &HostPath) -> Result<Self, Reason> {
         let path = Path::new(path.as_str());
         let folder = path.parent().and_then(Path::to_str);
         let file = path.file_name().and_then(std::ffi::OsStr::to_str);
@@ -255,7 +255,7 @@ impl<Run: Execute + Sync> RestoreDocker for DockerBackup<Run> {
     }
 
     async fn verify(&self, spool: &HostPath) -> Result<(), Reason> {
-        let spooled = Spooled::of(spool)?;
+        let spooled = Spooled::from_spool(spool)?;
         let chore = Chore::running(VERIFY).mounting(format!("{}:{INPUT}:ro", spooled.folder));
         self.run_container(&chore.told(&spooled.file)).await
     }
@@ -276,7 +276,7 @@ impl<Run: Execute + Sync> RestoreDocker for DockerBackup<Run> {
         source: &aegis_application::VolumeSource,
         spool: &HostPath,
     ) -> Result<(), Reason> {
-        let spooled = Spooled::of(spool)?;
+        let spooled = Spooled::from_spool(spool)?;
         let chore = Chore::running(FILL)
             .mounting(format!("{}:{DATA}", volume_name(source)))
             .mounting(format!("{}:{INPUT}:ro", spooled.folder));

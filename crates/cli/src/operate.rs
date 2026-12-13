@@ -292,7 +292,7 @@ pub fn restore(flags: &Flags) -> Result<Rendered, Failure> {
         Consent::Ask
     };
     let terms = Terms::waiting(wait_of(flags)?).consenting(consent);
-    let plan = Plan::new(route, identity).taking(wanted).on(terms);
+    let plan = Plan::new(route, identity).taking(wanted).with_terms(terms);
     Ok(block_on(operator::restore(&controller, &plan, &Terminal))??)
 }
 

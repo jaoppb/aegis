@@ -26,7 +26,7 @@ pub enum Layer {
 }
 
 impl Layer {
-    fn of(parts: &[&str]) -> Self {
+    fn from_parts(parts: &[&str]) -> Self {
         match parts {
             ["crates", "domain", ..] => Self::Domain,
             ["crates", "application", ..] => Self::Application,
@@ -53,7 +53,7 @@ pub enum Role {
 }
 
 impl Role {
-    fn of(parts: &[&str]) -> Self {
+    fn from_parts(parts: &[&str]) -> Self {
         match parts {
             ["crates", _, "src", ..] | ["tests", "architecture", "src", ..] => Self::Production,
             _ => Self::Support,
@@ -70,12 +70,12 @@ struct Origin {
 }
 
 impl Origin {
-    fn of(path: &Path) -> Self {
+    fn from_path(path: &Path) -> Self {
         let parts: Vec<&str> = path.iter().filter_map(|part| part.to_str()).collect();
         Self {
             path: path.to_path_buf(),
-            layer: Layer::of(&parts),
-            role: Role::of(&parts),
+            layer: Layer::from_parts(&parts),
+            role: Role::from_parts(&parts),
         }
     }
 }
@@ -100,7 +100,7 @@ impl SourceFile {
             source,
         })?;
         Ok(Self {
-            origin: Origin::of(path),
+            origin: Origin::from_path(path),
             text,
             syntax,
         })

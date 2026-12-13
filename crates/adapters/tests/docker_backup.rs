@@ -76,7 +76,7 @@ fn backup(setup: &Setup) -> DockerBackup {
 
 #[cfg(test)]
 fn project() -> ProjectName {
-    ProjectName::of(&StackName::new("vault").unwrap()).unwrap()
+    ProjectName::for_stack(&StackName::new("vault").unwrap()).unwrap()
 }
 
 #[cfg(test)]

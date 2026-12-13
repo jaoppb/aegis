@@ -47,7 +47,7 @@ impl Rejoin for Repair {
 
 #[cfg(test)]
 fn request(nodes: &[&str]) -> DeployRequest {
-    let project = ProjectName::of(&StackName::new("sharefile").unwrap()).unwrap();
+    let project = ProjectName::for_stack(&StackName::new("sharefile").unwrap()).unwrap();
     let target = Target::new(project, RepoPath::new("hosts/host/sharefile").unwrap());
     let nodes: Vec<TailnetNode> = nodes
         .iter()

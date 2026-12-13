@@ -130,7 +130,7 @@ fn failures_and_refusals_are_warnings() {
     };
     let rejected = ReconcileEvent::Rejected {
         directory: directory(),
-        violations: Count::of(2),
+        violations: Count::new(2),
     };
     let refused = ReconcileEvent::PurgeRefused {
         directory: directory(),
@@ -148,7 +148,7 @@ fn failures_and_refusals_are_warnings() {
 fn the_rejected_count_and_the_refusal_kind_are_fields() {
     let rejected = reconcile(ReconcileEvent::Rejected {
         directory: directory(),
-        violations: Count::of(2),
+        violations: Count::new(2),
     });
     assert!(rejected.fields.contains(&"count".to_owned()));
     let refused = reconcile(ReconcileEvent::PurgeRefused {
@@ -172,7 +172,7 @@ fn removal_decisions_that_change_nothing_are_info() {
         cause: SweepSkip::Scoped,
     };
     let swept = ReconcileEvent::Swept {
-        projects: Count::of(1),
+        projects: Count::new(1),
     };
     for event in [held, purged, skipped, swept] {
         assert_eq!(reconcile(event).level, Level::INFO);
@@ -183,11 +183,11 @@ fn removal_decisions_that_change_nothing_are_info() {
 fn a_look_is_info_when_it_loads_and_a_warning_when_it_cannot() {
     let loaded = LookEvent::Loaded {
         commit: commit(),
-        rejected: Count::of(0),
+        rejected: Count::new(0),
     };
     let unloadable = LookEvent::Unloadable {
         commit: commit(),
-        violations: Count::of(1),
+        violations: Count::new(1),
     };
     assert_eq!(seen(&Event::Look(loaded)).level, Level::INFO);
     assert_eq!(seen(&Event::Look(unloadable)).level, Level::WARN);

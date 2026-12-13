@@ -28,7 +28,7 @@ async fn fake(name: &str, exit_code: i32) -> (PathBuf, PathBuf) {
 
 #[cfg(test)]
 fn project() -> ProjectName {
-    ProjectName::of(&StackName::new("vaultwarden").unwrap()).unwrap()
+    ProjectName::for_stack(&StackName::new("vaultwarden").unwrap()).unwrap()
 }
 
 #[cfg(test)]
@@ -66,7 +66,7 @@ fn the_probe_runs_the_tailscale_image_the_sidecar_is_pinned_to() {
         let (program, log) = fake("pinned", 0).await;
         let probe = DockerStateProbe::with_program(program.display().to_string());
         let pinned = ImageRef::new("registry.local/tailscale:v9.9.9").unwrap();
-        let images = SidecarImages::of(ImagePins::none().with_tailscale(pinned));
+        let images = SidecarImages::from_pins(ImagePins::none().with_tailscale(pinned));
         let location = location().with_images(images);
         assert_eq!(probe.probe(&location).await, Ok(StateVolume::Populated));
         let ran = tokio::fs::read_to_string(log).await.unwrap();

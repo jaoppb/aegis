@@ -95,7 +95,7 @@ impl ImagePins {
 
     /// The pinned image of `sidecar`, if any.
     #[must_use]
-    pub const fn of(&self, sidecar: Sidecar) -> Option<&ImageRef> {
+    pub const fn pin_for(&self, sidecar: Sidecar) -> Option<&ImageRef> {
         match sidecar {
             Sidecar::Tailscale => self.tailscale(),
             Sidecar::Caddy => self.caddy(),
@@ -123,7 +123,7 @@ impl ImagePins {
     /// These pins, with `fallback` supplying every image these leave unpinned. The rule stays
     /// these pins' own.
     #[must_use]
-    pub fn or(&self, fallback: &Self) -> Self {
+    pub fn or_fallback(&self, fallback: &Self) -> Self {
         Self {
             tailscale: self
                 .tailscale
@@ -175,7 +175,7 @@ mod tests {
         let fallback = ImagePins::default()
             .with_caddy(image("caddy:2.0.0"))
             .with_tailscale(image("tailscale/tailscale:v1.0.0"));
-        let merged = pins.or(&fallback);
+        let merged = pins.or_fallback(&fallback);
         assert_eq!(merged.caddy(), Some(&image("caddy:2.12.0")));
         assert_eq!(
             merged.tailscale(),

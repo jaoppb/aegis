@@ -445,7 +445,7 @@ fn agent_stack(
     let side = sidecar(&node_of(plan, &name)?, images);
     let file = compose_file("aegis/agent", agent_document(plan, host, &side)?)?;
     let identity = Identity {
-        project: ProjectName::of(&name)?,
+        project: ProjectName::for_stack(&name)?,
         name,
         role: AegisRole::Agent,
     };
@@ -471,7 +471,7 @@ fn controller_stack(
         existing: Existing::Keep,
     };
     let identity = Identity {
-        project: ProjectName::of(&name)?,
+        project: ProjectName::for_stack(&name)?,
         name,
         role: AegisRole::Controller,
     };

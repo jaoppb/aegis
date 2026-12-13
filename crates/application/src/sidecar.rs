@@ -33,7 +33,7 @@ pub struct SidecarImages(ImagePins);
 impl SidecarImages {
     /// The images `pins` names, with the built-in image for each one it leaves unpinned.
     #[must_use]
-    pub const fn of(pins: ImagePins) -> Self {
+    pub const fn from_pins(pins: ImagePins) -> Self {
         Self(pins)
     }
 
@@ -150,9 +150,9 @@ impl Exposure {
 
     /// The exposure `policy` asks for, if it declares a node.
     #[must_use]
-    pub fn of(policy: &StackPolicy) -> Option<Self> {
+    pub fn for_policy(policy: &StackPolicy) -> Option<Self> {
         let nodes = policy.nodes();
-        let images = SidecarImages::of(policy.images().clone());
+        let images = SidecarImages::from_pins(policy.images().clone());
         let asked = Self::new(nodes.clone(), policy.tags().clone()).with_images(images);
         (!nodes.is_empty()).then_some(asked)
     }

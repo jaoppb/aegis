@@ -708,7 +708,7 @@ fn before_a_commit_loads_enrolment_and_deletion_wait_and_the_agent_sees_no_targe
         assert_eq!(deleted.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(world.minted.load(Ordering::SeqCst), 0);
         assert!(status_at(&world.agent).await.target().is_none());
-        assert!(status_at(&world.operator).await.refusals().is_empty());
+        assert_eq!(status_at(&world.operator).await.refusals(), []);
     });
 }
 

@@ -97,7 +97,7 @@ impl RawNetwork {
             &self.hostname,
         ];
         let own = settings.into_iter().find_map(|setting| setting.as_ref());
-        own.map(|_| Networking::Own).unwrap_or_default()
+        own.map_or_default(|_| Networking::Own)
     }
 }
 
@@ -446,9 +446,7 @@ fn detailed_build(
     let context = context.unwrap_or_else(|| ".".to_owned());
     reject_remote(&context)?;
     let invalid = |error: ValueError| ParseError::Invalid(format!("build: {error}"));
-    let extra = additional
-        .map(RawAdditionalContexts::values)
-        .unwrap_or_default();
+    let extra = additional.map_or_default(RawAdditionalContexts::values);
     let extra = extra.into_iter().map(additional_context);
     let extra = extra.collect::<Result<Vec<_>, _>>()?.into_iter().flatten();
     let extra = extra

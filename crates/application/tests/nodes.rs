@@ -90,7 +90,7 @@ mod joining {
     }
 
     fn node() -> ProjectName {
-        ProjectName::of(&StackName::new("agent").unwrap()).unwrap()
+        ProjectName::for_stack(&StackName::new("agent").unwrap()).unwrap()
     }
 
     #[test]
@@ -162,8 +162,8 @@ mod pinned {
     fn the_state_check_runs_in_the_image_of_the_seat() {
         let asked = Asked::default();
         let image = ImageRef::new("registry.local/tailscale:v9.9.9").unwrap();
-        let images = SidecarImages::of(ImagePins::none().with_tailscale(image));
-        let project = ProjectName::of(&StackName::new("agent").unwrap()).unwrap();
+        let images = SidecarImages::from_pins(ImagePins::none().with_tailscale(image));
+        let project = ProjectName::for_stack(&StackName::new("agent").unwrap()).unwrap();
         let seat = NodeSeat::new(project, AegisRole::Agent, images);
         let joiner = AegisNodes::new(&asked, Enrollment::new(Refusing));
         block_on(joiner.key_for(&seat)).unwrap();

@@ -84,7 +84,7 @@ impl<'ast> TupleVisitor<'_> {
         }
     }
 
-    fn at(&self, span: Span) -> Location {
+    fn location_of(&self, span: Span) -> Location {
         Location::new(self.path, span.start().line)
     }
 
@@ -93,7 +93,7 @@ impl<'ast> TupleVisitor<'_> {
             "function {} has a tuple in its signature; name the grouping with a type",
             signature.ident
         );
-        let location = self.at(signature.ident.span());
+        let location = self.location_of(signature.ident.span());
         signature_holds_tuple(signature)
             .then(|| Violation::new(Rule::TupleSignature, location, message))
     }
@@ -103,7 +103,7 @@ impl<'ast> TupleVisitor<'_> {
             "type alias {} is a tuple; name the grouping with a struct",
             item.ident
         );
-        let location = self.at(item.ident.span());
+        let location = self.location_of(item.ident.span());
         holds_tuple(&item.ty).then(|| Violation::new(Rule::TupleAlias, location, message))
     }
 
@@ -119,7 +119,7 @@ impl<'ast> TupleVisitor<'_> {
             "struct {} has a tuple-typed field; name the grouping with a type",
             item.ident
         );
-        Violation::new(Rule::TupleField, self.at(field.ty.span()), message)
+        Violation::new(Rule::TupleField, self.location_of(field.ty.span()), message)
     }
 }
 

@@ -264,7 +264,7 @@ fn a_carried_out_tombstone_is_reported_purged() {
 #[test]
 fn the_sweep_reports_how_many_projects_it_took_down() {
     let swept = ReconcileEvent::Swept {
-        projects: Count::of(1),
+        projects: Count::new(1),
     };
     assert!(heard_from("swept", &[WEB]).contains(&swept));
 }

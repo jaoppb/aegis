@@ -27,10 +27,7 @@ fn validate_tag(value: &str) -> Result<(), ValueError> {
 }
 
 fn validate_digest(value: &str) -> Result<(), ValueError> {
-    let hex = value
-        .split_once(':')
-        .map(|(_, hex)| hex)
-        .unwrap_or_default();
+    let hex = value.split_once(':').map_or_default(|(_, hex)| hex);
     let valid = !hex.is_empty() && hex.chars().all(|digit| digit.is_ascii_hexdigit());
     valid.then_some(()).ok_or(ValueError::BadDigest)
 }
@@ -111,12 +108,12 @@ impl ImageAddress {
     fn from_name(name: &str) -> Result<Self, ValueError> {
         let hosted = name.split_once('/').filter(|(first, _)| is_registry(first));
         match hosted {
-            Some((host, path)) => Self::at(host, path),
+            Some((host, path)) => Self::hosted_at(host, path),
             None => Self::on_hub(name),
         }
     }
 
-    fn at(host: &str, path: &str) -> Result<Self, ValueError> {
+    fn hosted_at(host: &str, path: &str) -> Result<Self, ValueError> {
         match hub_name(host) {
             DOCKER_HUB => Self::on_hub(path),
             other => Ok(Self::new(RegistryHost::new(other)?, Repository::new(path)?)),

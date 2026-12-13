@@ -107,7 +107,7 @@ impl Output {
     }
 
     /// The exit code of the process.
-    #[must_use]
+    #[must_use = "the exit code is what the process returns"]
     pub fn code(&self) -> ExitCode {
         ExitCode::from(self.exit.code())
     }

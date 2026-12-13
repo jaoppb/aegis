@@ -581,7 +581,7 @@ mod tests {
         let agents =
             agents_from(Some("a=http://100.64.0.1:7480, b=http://100.64.0.2:7480,")).unwrap();
         assert_eq!(agents.len(), 2);
-        assert!(agents_from(None).unwrap().is_empty());
+        assert_eq!(agents_from(None).unwrap(), []);
         assert!(matches!(
             agents_from(Some("a")),
             Err(ServeError::Invalid { .. })

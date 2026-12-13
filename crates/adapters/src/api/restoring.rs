@@ -225,7 +225,7 @@ struct Held {
 }
 
 impl Held {
-    const fn of(turn: OwnedMutexGuard<()>) -> Self {
+    const fn holding(turn: OwnedMutexGuard<()>) -> Self {
         Self { turn, spool: None }
     }
 
@@ -255,7 +255,7 @@ async fn start(
     request: Request,
 ) -> Result<JoinHandle<Restoration>, Refusal> {
     let patience = patience_of(request.headers())?;
-    let mut held = Held::of(restore.busy()?);
+    let mut held = Held::holding(restore.busy()?);
     let ticket = restore.restorer.ticket(target, patience).await;
     let ticket = ticket.map_err(|error| refused(&error))?;
     held.spool_in(spool(&ticket, request.into_body()).await?);

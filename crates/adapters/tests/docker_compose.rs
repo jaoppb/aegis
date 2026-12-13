@@ -70,7 +70,7 @@ impl Sandbox {
 
 #[cfg(test)]
 fn request(built: &[&str]) -> DeployRequest {
-    let project = ProjectName::of(&StackName::new("web").unwrap()).unwrap();
+    let project = ProjectName::for_stack(&StackName::new("web").unwrap()).unwrap();
     let target = Target::new(project, RepoPath::new("hosts/host/web").unwrap());
     let services = built.iter().map(|name| ServiceName::new(*name).unwrap());
     let commit = CommitSha::new("abc1234").unwrap();

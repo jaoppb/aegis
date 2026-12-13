@@ -36,12 +36,12 @@ impl TmpfsStore {
         let base = std::env::var_os("XDG_RUNTIME_DIR")
             .filter(|value| !value.is_empty())
             .map_or_else(|| PathBuf::from("/dev/shm"), PathBuf::from);
-        Self::at(base.join(ROOT_NAME))
+        Self::rooted_at(base.join(ROOT_NAME))
     }
 
     /// A store under `root`. It still refuses to write unless `root` is on tmpfs.
     #[must_use]
-    pub fn at<Root: Into<PathBuf>>(root: Root) -> Self {
+    pub fn rooted_at<Root: Into<PathBuf>>(root: Root) -> Self {
         Self {
             root: root.into(),
             mounts: PathBuf::from(MOUNTINFO),

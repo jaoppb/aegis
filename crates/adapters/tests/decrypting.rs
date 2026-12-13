@@ -137,7 +137,7 @@ fn env_file(path: &str, presence: Presence) -> EnvFile {
 
 #[cfg(test)]
 fn request(stack: &str, services: Vec<Service>, secrets: Vec<SecretFile>) -> DeployRequest {
-    let project = ProjectName::of(&StackName::new(stack).unwrap()).unwrap();
+    let project = ProjectName::for_stack(&StackName::new(stack).unwrap()).unwrap();
     let directory = RepoPath::new(format!("hosts/host/{stack}")).unwrap();
     let compose = ComposeSummary::new(Services::new(services), Volumes::default())
         .with_secret_files(SecretFiles::new(secrets));
@@ -264,7 +264,7 @@ fn a_stack_is_pointed_at_decrypted_copies_that_only_exist_while_compose_runs() {
             ("token.txt", Ok("s3cr3t-token")),
             (".env", Ok("TAG=1.2\n")),
         ];
-        let compose = decorated(&TmpfsStore::at(&root), &files, None);
+        let compose = decorated(&TmpfsStore::rooted_at(&root), &files, None);
         let envs = vec![
             env_file("db.env", Presence::Required),
             env_file("absent.env", Presence::Optional),
@@ -285,7 +285,11 @@ fn a_stack_is_pointed_at_decrypted_copies_that_only_exist_while_compose_runs() {
 fn every_placed_file_lives_under_the_store_root() {
     runtime().block_on(async {
         let root = root("private");
-        let compose = decorated(&TmpfsStore::at(&root), &[("db.env", Ok("A=1\n"))], None);
+        let compose = decorated(
+            &TmpfsStore::rooted_at(&root),
+            &[("db.env", Ok("A=1\n"))],
+            None,
+        );
         compose.converge(&with_env("db.env")).await.unwrap();
         clean_up(&root).await;
         let seen = compose.seen();
@@ -307,7 +311,7 @@ fn a_file_not_encrypted_to_this_hosts_key_fails_that_stack_and_the_next_one_stil
             ("denied.env", Err("no matching key")),
             ("other.env", Ok("OTHER=2\n")),
         ];
-        let compose = decorated(&TmpfsStore::at(&root), &files, None);
+        let compose = decorated(&TmpfsStore::rooted_at(&root), &files, None);
         let both = vec![app(vec![
             env_file("db.env", Presence::Required),
             env_file("denied.env", Presence::Required),
@@ -330,7 +334,7 @@ fn a_file_not_encrypted_to_this_hosts_key_fails_that_stack_and_the_next_one_stil
 fn a_missing_required_file_fails_the_stack() {
     runtime().block_on(async {
         let root = root("missing");
-        let compose = decorated(&TmpfsStore::at(&root), &[], None);
+        let compose = decorated(&TmpfsStore::rooted_at(&root), &[], None);
         let outcome = compose.converge(&with_env("db.env")).await;
         assert!(outcome.unwrap_err().to_string().contains("missing"));
         assert!(compose.seen().is_empty());
@@ -342,7 +346,7 @@ fn a_missing_required_file_fails_the_stack() {
 async fn rejected_dotenv(line: &'static str) -> String {
     let root = root("reserved");
     let files = [("db.env", Ok("DB=1\n")), (".env", Ok(line))];
-    let compose = decorated(&TmpfsStore::at(&root), &files, None);
+    let compose = decorated(&TmpfsStore::rooted_at(&root), &files, None);
     let outcome = compose.converge(&with_env("db.env")).await;
     assert!(compose.seen().is_empty());
     assert!(
@@ -390,7 +394,7 @@ fn ordinary_variables_in_a_dotenv_are_accepted() {
             ".env",
             Ok("# note\n\nTAG=1.2\nexport REGION=eu\nA_B.c-d: x\n"),
         )];
-        let compose = decorated(&TmpfsStore::at(&root), &files, None);
+        let compose = decorated(&TmpfsStore::rooted_at(&root), &files, None);
         let outcome = compose.converge(&request("web", vec![], vec![])).await;
         assert!(outcome.is_ok());
         clean_up(&root).await;
@@ -402,7 +406,7 @@ fn an_env_file_may_set_variables_that_only_reach_the_container() {
     runtime().block_on(async {
         let root = root("container-env");
         let files = [("db.env", Ok("DOCKER_HOST=tcp://ci:2375\nPATH=/app\n"))];
-        let compose = decorated(&TmpfsStore::at(&root), &files, None);
+        let compose = decorated(&TmpfsStore::rooted_at(&root), &files, None);
         assert!(compose.converge(&with_env("db.env")).await.is_ok());
         clean_up(&root).await;
     });
@@ -414,7 +418,7 @@ fn a_compose_failure_is_reported_without_the_decrypted_values_and_still_cleans_u
         let root = root("redacted");
         let files = [("db.env", Ok("DB_PASSWORD=hunter2\n"))];
         let failure = Some("bad line DB_PASSWORD=hunter2");
-        let compose = decorated(&TmpfsStore::at(&root), &files, failure);
+        let compose = decorated(&TmpfsStore::rooted_at(&root), &files, failure);
         let message = compose
             .converge(&with_env("db.env"))
             .await
@@ -430,7 +434,7 @@ fn a_compose_failure_is_reported_without_the_decrypted_values_and_still_cleans_u
 fn a_stack_without_secret_files_creates_no_workspace() {
     runtime().block_on(async {
         let root = root("none");
-        let compose = decorated(&TmpfsStore::at(&root), &[], None);
+        let compose = decorated(&TmpfsStore::rooted_at(&root), &[], None);
         let outcome = compose.converge(&request("web", vec![], vec![])).await;
         assert!(outcome.is_ok());
         assert!(!root.exists());
@@ -453,7 +457,7 @@ fn a_link_that_leaves_the_stack_directory_is_refused() {
             .await
             .unwrap();
         let files = [("db.env", Ok("STOLEN=1\n"))];
-        let store = TmpfsStore::at(root.join("store"));
+        let store = TmpfsStore::rooted_at(root.join("store"));
         let compose = decorated_in(&checkout, &store, &files);
         let outcome = compose.converge(&with_env("sub/db.env")).await;
         let message = outcome.unwrap_err().to_string();
@@ -486,7 +490,11 @@ fn a_link_that_stays_inside_the_stack_is_followed_and_the_real_path_is_decrypted
             .unwrap();
         tokio::fs::symlink("real", stack.join("sub")).await.unwrap();
         let files = [("db.env", Ok("A=1\n"))];
-        let compose = decorated_in(&checkout, &TmpfsStore::at(root.join("store")), &files);
+        let compose = decorated_in(
+            &checkout,
+            &TmpfsStore::rooted_at(root.join("store")),
+            &files,
+        );
         compose.converge(&with_env("sub/db.env")).await.unwrap();
         assert_eq!(compose.seen()[0].workspace["env-app-0"], "A=1\n");
         clean_up(&root).await;
@@ -505,7 +513,11 @@ fn a_stack_directory_that_is_itself_a_link_is_confined_to_its_real_path() {
             .await
             .unwrap();
         let files = [("db.env", Ok("A=1\n"))];
-        let compose = decorated_in(&checkout, &TmpfsStore::at(root.join("store")), &files);
+        let compose = decorated_in(
+            &checkout,
+            &TmpfsStore::rooted_at(root.join("store")),
+            &files,
+        );
         compose.converge(&with_env("db.env")).await.unwrap();
         assert_eq!(compose.seen()[0].workspace["env-app-0"], "A=1\n");
         clean_up(&root).await;
@@ -521,7 +533,11 @@ fn something_that_is_not_a_regular_file_is_refused() {
             .await
             .unwrap();
         let files = [("db.env", Ok("A=1\n"))];
-        let compose = decorated_in(&checkout, &TmpfsStore::at(root.join("store")), &files);
+        let compose = decorated_in(
+            &checkout,
+            &TmpfsStore::rooted_at(root.join("store")),
+            &files,
+        );
         let message = compose
             .converge(&with_env("db.env"))
             .await
@@ -545,7 +561,11 @@ fn a_path_that_cannot_be_resolved_is_refused_not_passed_on() {
             .await
             .unwrap();
         let files = [("a.env", Ok("A=1\n"))];
-        let compose = decorated_in(&checkout, &TmpfsStore::at(root.join("store")), &files);
+        let compose = decorated_in(
+            &checkout,
+            &TmpfsStore::rooted_at(root.join("store")),
+            &files,
+        );
         let message = compose
             .converge(&with_env("a.env"))
             .await

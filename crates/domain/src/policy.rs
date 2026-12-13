@@ -46,7 +46,7 @@ impl Route {
 
     /// The same route written at `place`.
     #[must_use]
-    pub fn at(self, place: Place) -> Self {
+    pub fn in_place(self, place: Place) -> Self {
         Self { place, ..self }
     }
 
@@ -133,7 +133,7 @@ impl TailnetNode {
 
     /// The same node written at `place`.
     #[must_use]
-    pub fn at(self, place: Place) -> Self {
+    pub fn in_place(self, place: Place) -> Self {
         Self { place, ..self }
     }
 
@@ -304,7 +304,7 @@ impl StackPolicy {
     #[must_use]
     pub fn with_fleet_images(self, fleet: &ImagePins) -> Self {
         let upkeep = Upkeep {
-            images: self.upkeep.images.or(fleet),
+            images: self.upkeep.images.or_fallback(fleet),
             ..self.upkeep
         };
         Self { upkeep, ..self }

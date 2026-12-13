@@ -56,7 +56,7 @@ impl Opt {
         }
     }
 
-    fn id(&self) -> &'static str {
+    fn identifier(&self) -> &'static str {
         self.name.trim_start_matches("--")
     }
 
@@ -69,8 +69,8 @@ impl Opt {
     }
 
     fn arg(&self) -> Arg {
-        let base = Arg::new(self.id())
-            .long(self.id())
+        let base = Arg::new(self.identifier())
+            .long(self.identifier())
             .help(self.help)
             .action(self.action());
         let names = Some(self.value).filter(|name| !name.is_empty());
@@ -515,7 +515,10 @@ fn word(matches: &ArgMatches, name: &str) -> Option<String> {
 
 impl Flags {
     fn taking(self, matches: &ArgMatches, flag: &Opt) -> Self {
-        self.with(flag.name, &word(matches, flag.id()).unwrap_or_default())
+        self.with(
+            flag.name,
+            &word(matches, flag.identifier()).unwrap_or_default(),
+        )
     }
 }
 
@@ -523,7 +526,7 @@ impl Flags {
 fn read(matches: &ArgMatches, spec: &Spec) -> Flags {
     let first = word(matches, PATH).map(|each| Flags::default().with(PATH, &each));
     spec.options()
-        .filter(|flag| given(matches, flag.id()))
+        .filter(|flag| given(matches, flag.identifier()))
         .fold(first.unwrap_or_default(), |all, flag| {
             all.taking(matches, flag)
         })

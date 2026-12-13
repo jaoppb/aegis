@@ -75,7 +75,7 @@ fn tombstone_pinned(images: ImagePins) -> Tombstone {
     let source = ComposeSource::new("services: {}\n");
     let definition = StackDefinition::new(policy, source, ComposeSummary::default());
     let stack = Stack::new(identity, definition);
-    Tombstone::of(RepoPath::new("hosts/host/old").unwrap(), &stack).unwrap()
+    Tombstone::for_stack(RepoPath::new("hosts/host/old").unwrap(), &stack).unwrap()
 }
 
 #[test]

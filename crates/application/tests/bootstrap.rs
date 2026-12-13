@@ -614,7 +614,7 @@ mod cases {
         let plan = ssh_plan("/var/lib/aegis/a:b", ControllerChoice::Skip);
         let error = run_plan(&files, &runner, &plan).unwrap_err();
         assert!(matches!(error, BootstrapError::Invalid(_)), "{error}");
-        assert!(files.paths().is_empty());
+        assert_eq!(files.paths(), Vec::<String>::new());
     }
 
     #[test]

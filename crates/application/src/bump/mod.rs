@@ -266,7 +266,7 @@ fn belongs(finding: &Finding, placed: Placed<'_>) -> bool {
 }
 
 impl<'state> Group<'state> {
-    fn of(placed: Placed<'state>, findings: &'state Findings) -> Self {
+    fn from_placed(placed: Placed<'state>, findings: &'state Findings) -> Self {
         let found = findings.iter().filter(|finding| belongs(finding, placed));
         Self {
             placed,
@@ -308,7 +308,7 @@ fn groups_of<'state>(
             .map(move |stack| Placed { host: name, stack })
     });
     let own = stacks.filter(|placed| placed.stack.kind() == StackKind::Host);
-    let groups = own.map(|placed| Group::of(placed, findings));
+    let groups = own.map(|placed| Group::from_placed(placed, findings));
     groups.filter(|group| !group.is_empty()).collect()
 }
 

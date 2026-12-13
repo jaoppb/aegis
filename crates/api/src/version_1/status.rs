@@ -382,7 +382,7 @@ mod tests {
     fn a_status_without_refusals_reads_as_having_none() {
         let json = r#"{"target":null,"invalid":null,"fetch_error":null,"hosts":[]}"#;
         let status: ControllerStatus = serde_json::from_str(json).unwrap();
-        assert!(status.refusals().is_empty());
+        assert_eq!(status.refusals(), []);
     }
 
     #[test]

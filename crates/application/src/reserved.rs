@@ -53,7 +53,10 @@ impl Reserved<'_> {
     fn violation(&self, needle: &str, problem: Problem) -> Violation {
         let text = self.stack.compose_source().as_str();
         let file = self.dir.listed(COMPOSE_FILE);
-        Violation::new(Location::file(file).at(Line::of(text, needle)), problem)
+        Violation::new(
+            Location::file(file).on_line(Line::locating(text, needle)),
+            problem,
+        )
     }
 
     fn services(&self) -> impl Iterator<Item = &Service> {

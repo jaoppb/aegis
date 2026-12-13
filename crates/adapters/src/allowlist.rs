@@ -280,7 +280,7 @@ impl<'doc> Member<'doc> {
         }
     }
 
-    fn at(&self, key: &str) -> Option<Self> {
+    fn child(&self, key: &str) -> Option<Self> {
         let node = self.node.as_mapping()?.get(key)?;
         Some(Self {
             path: join(&self.path, key),
@@ -314,7 +314,7 @@ impl<'doc> Member<'doc> {
     fn step(&self, key: &str) -> Vec<Self> {
         match key {
             "*" => self.children(),
-            named => self.at(named).into_iter().collect(),
+            named => self.child(named).into_iter().collect(),
         }
     }
 
