@@ -329,7 +329,7 @@ fn an_unreadable_commit_is_reported_and_the_last_good_one_stays_the_target() {
         let status = world.status().await;
         assert_eq!(status.target().unwrap().commit(), good);
         assert_eq!(status.invalid().unwrap().commit(), broken);
-        assert!(!status.invalid().unwrap().details().is_empty());
+        assert_ne!(status.invalid().unwrap().details().len(), 0);
         assert_eq!(*world.calls.lock().unwrap(), [good]);
     });
 }

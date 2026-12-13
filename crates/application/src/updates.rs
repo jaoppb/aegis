@@ -219,7 +219,7 @@ struct Placed<'state> {
 }
 
 impl<'state> Target<'state> {
-    fn of(placed: Placed<'state>, service: &'state Service) -> Self {
+    fn from_placed(placed: Placed<'state>, service: &'state Service) -> Self {
         let site = Site::new(
             placed.host.clone(),
             placed.stack.name().clone(),
@@ -246,7 +246,7 @@ fn stacks_of(host: &Host) -> impl Iterator<Item = Placed<'_>> {
 
 fn services_of(placed: Placed<'_>) -> impl Iterator<Item = Target<'_>> {
     let services = placed.stack.compose().services().iter();
-    services.map(move |service| Target::of(placed, service))
+    services.map(move |service| Target::from_placed(placed, service))
 }
 
 fn targets(state: &DesiredState) -> Vec<Target<'_>> {

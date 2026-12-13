@@ -275,7 +275,7 @@ fn the_names_aegis_injects_for_a_node_are_reserved_only_for_declared_nodes() {
 fn the_exposure_of_a_policy_lists_every_node_with_the_stack_tags() {
     let nodes = TailnetNodes::new(vec![web("alpha"), raw("beta", &["nfs"])]);
     let policy = StackPolicy::new(nodes, tags(), StackState::Active);
-    let exposure = Exposure::of(&policy).unwrap();
+    let exposure = Exposure::for_policy(&policy).unwrap();
     let each = exposure.each();
     assert_eq!(each.len(), 2);
     assert_eq!(each[0].node().hostname().as_str(), "alpha");
@@ -288,14 +288,14 @@ fn a_node_with_its_own_tags_carries_them_instead_of_the_stack_tags() {
     let admin: TailnetTags = std::iter::once(TailnetTag::new("tag:admin").unwrap()).collect();
     let nodes = TailnetNodes::new(vec![web("alpha").with_tags(admin.clone()), web("beta")]);
     let policy = StackPolicy::new(nodes, tags(), StackState::Active);
-    let each = Exposure::of(&policy).unwrap().each();
+    let each = Exposure::for_policy(&policy).unwrap().each();
     assert_eq!(each[0].tags(), &admin);
     assert_eq!(each[1].tags(), &tags());
 }
 
 #[test]
 fn a_policy_without_nodes_has_no_exposure() {
-    assert_eq!(Exposure::of(&StackPolicy::default()), None);
+    assert_eq!(Exposure::for_policy(&StackPolicy::default()), None);
 }
 
 #[test]
@@ -362,7 +362,7 @@ fn the_privileges_of_a_sidecar_are_the_tun_device_and_net_admin_and_nothing_else
 fn pinned(tailscale: &str, caddy: &str) -> SidecarImages {
     let image = |text: &str| ImageRef::new(text).unwrap();
     let pins = ImagePins::none().with_tailscale(image(tailscale));
-    SidecarImages::of(pins.with_caddy(image(caddy)))
+    SidecarImages::from_pins(pins.with_caddy(image(caddy)))
 }
 
 #[test]
@@ -389,7 +389,7 @@ fn pinned_images_replace_the_built_in_ones_in_the_override() {
 #[test]
 fn pinning_one_image_leaves_the_other_at_its_built_in_value() {
     let caddy = ImageRef::new("caddy:9.9.9").unwrap();
-    let images = SidecarImages::of(ImagePins::none().with_caddy(caddy));
+    let images = SidecarImages::from_pins(ImagePins::none().with_caddy(caddy));
     let text = spec(&web("app")).with_images(images).render(KeyUse::Fresh);
     let yaml = text.compose().as_str();
     assert!(
@@ -405,7 +405,7 @@ fn the_exposure_of_a_policy_carries_the_images_it_pins() {
     let pins = ImagePins::none().with_caddy(caddy);
     let nodes = TailnetNodes::new(vec![web("app")]);
     let policy = StackPolicy::new(nodes, tags(), StackState::Active).with_images(pins);
-    let exposure = Exposure::of(&policy).unwrap();
+    let exposure = Exposure::for_policy(&policy).unwrap();
     let asked = exposure.each();
     assert_eq!(asked[0].images().caddy(), "caddy:9.9.9");
     assert_eq!(asked[0].images().tailscale(), TAILSCALE_IMAGE);

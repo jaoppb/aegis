@@ -60,7 +60,7 @@ impl ImageEdit {
     /// that a one-line edit can change safely, or holds another image than the one that was
     /// checked.
     pub fn apply(&self, source: &ComposeSource) -> Result<ComposeSource, EditError> {
-        let document = Document::of(source.as_str());
+        let document = Document::from_text(source.as_str());
         let index = document.image_line(self.service.as_str())?;
         let line = document.line(index).ok_or(EditError::ImageNotFound)?;
         let value = line.value()?;
@@ -175,7 +175,7 @@ fn only(found: &[usize], error: EditError) -> Result<usize, EditError> {
 struct Document<'text>(Vec<Line<'text>>);
 
 impl<'text> Document<'text> {
-    fn of(text: &'text str) -> Self {
+    fn from_text(text: &'text str) -> Self {
         Self(text.split_inclusive('\n').map(Line).collect())
     }
 

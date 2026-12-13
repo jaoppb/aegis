@@ -116,7 +116,7 @@ fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
 fn request() -> DeployRequest {
     let stack = StackName::new("agent").unwrap();
     let target = Target::new(
-        ProjectName::of(&stack).unwrap(),
+        ProjectName::for_stack(&stack).unwrap(),
         RepoPath::new("aegis/agent").unwrap(),
     );
     DeployRequest::new(

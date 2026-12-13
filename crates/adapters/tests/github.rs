@@ -129,7 +129,7 @@ async fn serve(fixture: Fixture) -> GithubForge {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let repo = GithubRepo::from_url("https://github.com/o/r.git").unwrap();
     let api = BaseUrl::new(format!("http://{address}"));
-    GithubForge::at(api, repo, Secret::new(TOKEN)).unwrap()
+    GithubForge::for_api(api, repo, Secret::new(TOKEN)).unwrap()
 }
 
 #[cfg(test)]
@@ -252,7 +252,7 @@ fn a_wrong_token_is_denied_and_a_plain_http_remote_never_gets_one() {
         drop(app);
         let repo = GithubRepo::from_url("https://github.com/o/r.git").unwrap();
         let api = BaseUrl::new("http://example.invalid");
-        let forge = GithubForge::at(api, repo, Secret::new(TOKEN)).unwrap();
+        let forge = GithubForge::for_api(api, repo, Secret::new(TOKEN)).unwrap();
         let error = forge.propose(&proposal()).await.unwrap_err();
         assert_eq!(error, ForgeError::Denied);
     });

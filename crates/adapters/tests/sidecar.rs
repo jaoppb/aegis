@@ -116,7 +116,7 @@ fn key_variables(variables: &BTreeMap<String, String>) -> BTreeMap<String, Strin
 
 #[cfg(test)]
 impl Seen {
-    fn of(request: &DeployRequest, override_text: String, files: Vec<PathBuf>) -> Self {
+    fn from_request(request: &DeployRequest, override_text: String, files: Vec<PathBuf>) -> Self {
         let variables = request.extras().environment().variables();
         Self {
             override_text,
@@ -146,7 +146,7 @@ impl ComposeRunner for Runner {
             .map(|file| PathBuf::from(file.as_str()))
             .collect();
         let text = read_all(&files).await;
-        let seen = Seen::of(request, text, files);
+        let seen = Seen::from_request(request, text, files);
         self.seen.lock().unwrap().push(seen);
         self.failure
             .map_or(Ok(()), |text| Err(ComposeError::new(Reason::new(&text))))
@@ -171,7 +171,7 @@ fn harness(
     let asked = Arc::new(Mutex::new(Vec::new()));
     let root =
         PathBuf::from("/dev/shm").join(format!("aegis-sidecar-{}-{name}", std::process::id()));
-    let store = TmpfsStore::at(root);
+    let store = TmpfsStore::rooted_at(root);
     let runner = Runner {
         failure: None,
         seen: seen.clone(),
@@ -220,7 +220,7 @@ fn raw_node(hostname: &str, services: &[&str]) -> TailnetNode {
 
 #[cfg(test)]
 fn request(exposure: Option<Exposure>) -> DeployRequest {
-    let project = ProjectName::of(&StackName::new("vaultwarden").unwrap()).unwrap();
+    let project = ProjectName::for_stack(&StackName::new("vaultwarden").unwrap()).unwrap();
     let target = Target::new(project, RepoPath::new("hosts/host/vaultwarden").unwrap());
     let commit = CommitSha::new("abc1234").unwrap();
     DeployRequest::new(
@@ -352,7 +352,7 @@ fn every_node_of_a_stack_is_enrolled_with_its_own_key_and_override() {
 fn a_node_that_has_joined_gets_no_key_while_a_new_one_of_the_same_stack_does() {
     runtime().block_on(async {
         let probe = PerVolume(vec!["tailscale-state-alpha"]);
-        let store = TmpfsStore::at(
+        let store = TmpfsStore::rooted_at(
             PathBuf::from("/dev/shm").join(format!("aegis-sidecar-{}-mixed", std::process::id())),
         );
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -406,7 +406,7 @@ fn the_rendered_override_is_valid_yaml_with_no_tags() {
             .unwrap();
         let seen = rig.seen.lock().unwrap().clone();
         let document: Value = serde_norway::from_str(&seen[0].override_text).unwrap();
-        assert!(allowlist::tags(&document).is_empty());
+        assert_eq!(allowlist::tags(&document).len(), 0);
         let caddy = &document["services"]["caddy-vaultwarden"];
         assert_eq!(
             caddy["network_mode"],

@@ -245,7 +245,7 @@ where
     let gate = Arc::new(authorizer);
     let health = Router::new().route(
         HEALTH_PATH,
-        get(move || async move { Json(Health::of(role)) }),
+        get(move || async move { Json(Health::for_role(role)) }),
     );
     let guarded_routes = [
         guarded(routes.tagged, &gate, Admit::Tagged),

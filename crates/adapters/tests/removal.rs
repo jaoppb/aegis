@@ -300,7 +300,7 @@ fn a_sync_of_one_stack_takes_no_leftover_project_down() {
             ..Fake::default()
         };
         let report = reconcile_only(&files, &fake, "web").await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
         assert_eq!(report.stacks().len(), 1);
     });
 }
@@ -333,7 +333,7 @@ fn a_sync_of_another_stack_leaves_a_tombstone_alone() {
         let files = tombstoned("scoped-other", OLD_COMPOSE, PURGED).await;
         let fake = Fake::default();
         let report = reconcile_only(&files, &fake, "web").await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
         assert_eq!(report.stacks().len(), 1);
     });
 }
@@ -347,7 +347,7 @@ fn a_stack_still_in_git_is_not_an_orphan() {
             ..Fake::default()
         };
         reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
     });
 }
 
@@ -364,7 +364,7 @@ fn a_rejected_stack_is_not_an_orphan() {
             ..Fake::default()
         };
         reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
     });
 }
 
@@ -381,7 +381,7 @@ fn a_reserved_stack_is_never_an_orphan_even_when_the_host_did_not_opt_in() {
             ..Fake::default()
         };
         reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
     });
 }
 
@@ -422,7 +422,7 @@ fn nothing_is_taken_down_when_the_hosts_directory_cannot_be_read() {
             ..Fake::default()
         };
         reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
     });
 }
 
@@ -555,7 +555,7 @@ fn a_path_too_close_to_the_root_refuses_the_whole_purge_before_anything_runs() {
         let files = tombstoned("shallow", compose, PURGED_EXPOSED).await;
         let fake = Fake::default();
         let report = reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
         assert!(matches!(
             deployment(&report, "hosts/host/old"),
             Deployment::Failed(_)
@@ -581,7 +581,7 @@ fn a_path_another_stack_mounts_is_never_deleted() {
         .await;
         let fake = Fake::default();
         let report = reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
         assert!(matches!(
             deployment(&report, "hosts/host/old"),
             Deployment::Failed(_)
@@ -607,7 +607,7 @@ fn host_paths_are_not_deleted_while_a_stack_of_the_host_is_rejected() {
         .await;
         let fake = Fake::default();
         reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
     });
 }
 
@@ -617,7 +617,7 @@ fn an_active_stack_never_reaches_the_purger() {
         let files = checkout("active", &[WEB]).await;
         let fake = Fake::default();
         reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
     });
 }
 
@@ -701,7 +701,7 @@ fn host_paths_are_not_deleted_while_a_reserved_stack_is_rejected() {
         .await;
         let fake = Fake::default();
         reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
     });
 }
 
@@ -861,7 +861,7 @@ fn a_user_stack_named_like_a_reserved_stack_is_never_purged() {
         .await;
         let fake = Fake::default();
         let report = reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
         let detail = failure_of(&report, "hosts/host/old");
         assert!(detail.contains("rename it"), "{detail}");
     });
@@ -928,7 +928,7 @@ fn a_user_stack_named_like_a_broken_reserved_stack_is_never_purged() {
         .await;
         let fake = Fake::default();
         let report = reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
         let detail = failure_of(&report, "hosts/host/old");
         assert!(detail.contains("rename it"), "{detail}");
     });
@@ -949,7 +949,7 @@ fn nothing_is_purged_while_the_reserved_directory_cannot_be_read() {
         .await;
         let fake = Fake::default();
         let report = reconcile(&files, &fake, &FakeCompose::default()).await;
-        assert!(fake.events().is_empty());
+        assert_eq!(fake.events().len(), 0);
         let detail = failure_of(&report, "hosts/host/controller");
         assert!(detail.contains("cannot be read"), "{detail}");
     });

@@ -32,7 +32,7 @@ impl ProjectName {
     ///
     /// Returns [`ValueError::ForbiddenChar`] when the stack name holds a character Compose does
     /// not accept in a project name (an upper-case letter or a dot).
-    pub fn of(stack: &StackName) -> Result<Self, ValueError> {
+    pub fn for_stack(stack: &StackName) -> Result<Self, ValueError> {
         let bad = stack
             .as_str()
             .chars()
@@ -59,7 +59,7 @@ impl ProjectName {
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         let stack = name.strip_prefix(PROJECT_PREFIX)?;
-        Self::of(&StackName::new(stack).ok()?).ok()
+        Self::for_stack(&StackName::new(stack).ok()?).ok()
     }
 }
 
@@ -261,10 +261,10 @@ mod tests {
 
     #[test]
     fn a_project_is_the_stack_under_the_aegis_prefix() {
-        let project = ProjectName::of(&stack("pihole")).unwrap();
+        let project = ProjectName::for_stack(&stack("pihole")).unwrap();
         assert_eq!(project.as_str(), "aegis-pihole");
         assert_eq!(
-            ProjectName::of(&stack("a_b-1")).unwrap().as_str(),
+            ProjectName::for_stack(&stack("a_b-1")).unwrap().as_str(),
             "aegis-a_b-1"
         );
     }
@@ -281,11 +281,11 @@ mod tests {
     #[test]
     fn a_stack_name_compose_rejects_has_no_project() {
         assert_eq!(
-            ProjectName::of(&stack("Web")),
+            ProjectName::for_stack(&stack("Web")),
             Err(ValueError::ForbiddenChar('W'))
         );
         assert_eq!(
-            ProjectName::of(&stack("a.b")),
+            ProjectName::for_stack(&stack("a.b")),
             Err(ValueError::ForbiddenChar('.'))
         );
     }

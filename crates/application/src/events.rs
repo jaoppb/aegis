@@ -17,7 +17,7 @@ pub struct Count(usize);
 impl Count {
     /// A count of `value`.
     #[must_use]
-    pub const fn of(value: usize) -> Self {
+    pub const fn new(value: usize) -> Self {
         Self(value)
     }
 
@@ -257,6 +257,6 @@ mod tests {
 
     #[test]
     fn a_count_reads_back_the_number_it_holds() {
-        assert_eq!(Count::of(3).get(), 3);
+        assert_eq!(Count::new(3).get(), 3);
     }
 }

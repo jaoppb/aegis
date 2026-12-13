@@ -25,7 +25,7 @@ pub enum Layout {
 impl Layout {
     /// The layout of the file at `file`; every name that is not JSON, YAML or INI is dotenv.
     #[must_use]
-    pub fn of(file: &str) -> Self {
+    pub fn for_file(file: &str) -> Self {
         let extension = file.rsplit_once('.').map(|(_, extension)| extension);
         match extension {
             Some("json") => Self::Json,
@@ -187,7 +187,7 @@ pub struct SopsCheck;
 
 impl EncryptionCheck for SopsCheck {
     fn is_encrypted(&self, file: &RepoPath, text: &str) -> bool {
-        match Layout::of(file.as_str()) {
+        match Layout::for_file(file.as_str()) {
             Layout::Json | Layout::Yaml => structured(text),
             Layout::Ini => ini(text),
             Layout::Dotenv => dotenv(text) || structured(text),
@@ -201,18 +201,18 @@ mod tests {
 
     #[test]
     fn structured_extensions_have_their_layout() {
-        assert_eq!(Layout::of("a.json"), Layout::Json);
-        assert_eq!(Layout::of("a.yaml"), Layout::Yaml);
-        assert_eq!(Layout::of("dir/a.yml"), Layout::Yaml);
+        assert_eq!(Layout::for_file("a.json"), Layout::Json);
+        assert_eq!(Layout::for_file("a.yaml"), Layout::Yaml);
+        assert_eq!(Layout::for_file("dir/a.yml"), Layout::Yaml);
     }
 
     #[test]
     fn the_other_extensions_are_ini_or_dotenv() {
-        assert_eq!(Layout::of("a.ini"), Layout::Ini);
-        assert_eq!(Layout::of("a.env"), Layout::Dotenv);
-        assert_eq!(Layout::of(".env"), Layout::Dotenv);
-        assert_eq!(Layout::of("secrets"), Layout::Dotenv);
-        assert_eq!(Layout::of("a.pem"), Layout::Dotenv);
+        assert_eq!(Layout::for_file("a.ini"), Layout::Ini);
+        assert_eq!(Layout::for_file("a.env"), Layout::Dotenv);
+        assert_eq!(Layout::for_file(".env"), Layout::Dotenv);
+        assert_eq!(Layout::for_file("secrets"), Layout::Dotenv);
+        assert_eq!(Layout::for_file("a.pem"), Layout::Dotenv);
     }
 
     #[test]

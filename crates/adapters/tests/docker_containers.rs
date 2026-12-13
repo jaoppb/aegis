@@ -38,7 +38,7 @@ async fn fake(name: &str, lines: &[&str]) -> (PathBuf, PathBuf) {
 
 #[cfg(test)]
 fn project() -> ProjectName {
-    ProjectName::of(&StackName::new("agent").unwrap()).unwrap()
+    ProjectName::for_stack(&StackName::new("agent").unwrap()).unwrap()
 }
 
 #[cfg(test)]

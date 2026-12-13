@@ -49,7 +49,7 @@ fn sidecar(started: &str) -> String {
 
 #[cfg(test)]
 fn project() -> ProjectName {
-    ProjectName::of(&StackName::new("sharefile").unwrap()).unwrap()
+    ProjectName::for_stack(&StackName::new("sharefile").unwrap()).unwrap()
 }
 
 #[cfg(test)]

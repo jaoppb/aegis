@@ -145,7 +145,7 @@ where
         )
         .await?;
         let identity = HostIdentity::new(key.clone(), account);
-        let images = SidecarImages::of(self.host.files.fleet_images().await?);
+        let images = SidecarImages::from_pins(self.host.files.fleet_images().await?);
         let stacks = render::stacks(plan, &images, &identity)?;
         let fetching = self.host.files.ensure_checkout(plan.sources().repo());
         let checkout = announced(&self.voices.progress, Step::Checkout, fetching);

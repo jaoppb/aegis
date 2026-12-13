@@ -106,9 +106,9 @@ impl Tombstone {
     ///
     /// Returns a [`TombstoneError`] unless `stack` is a user stack marked purged with a valid
     /// project name.
-    pub fn of(directory: RepoPath, stack: &Stack) -> Result<Self, TombstoneError> {
+    pub fn for_stack(directory: RepoPath, stack: &Stack) -> Result<Self, TombstoneError> {
         allow_purge(stack)?;
-        let project = ProjectName::of(stack.name()).map_err(TombstoneError::NoProject)?;
+        let project = ProjectName::for_stack(stack.name()).map_err(TombstoneError::NoProject)?;
         let nodes = exposed_nodes(stack);
         Ok(Self {
             directory,

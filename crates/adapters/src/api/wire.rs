@@ -23,7 +23,7 @@ pub(super) fn with_backups(report: &StatusReport, backups: &StackBackups) -> Sta
 
 fn annotated(stack: &StackStatus, backups: &StackBackups) -> StackStatus {
     let directory = RepoPath::new(stack.directory()).ok();
-    let standing = directory.and_then(|each| backups.of(&each));
+    let standing = directory.and_then(|each| backups.for_directory(&each));
     standing.map_or_else(
         || stack.clone(),
         |status| stack.clone().with_backup(backup_status(status)),

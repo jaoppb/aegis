@@ -333,7 +333,7 @@ impl<Run: Execute> Purger for DockerPurger<Run> {
         let host = format!("/:{HOST_ROOT}");
         let sandbox = ["run", "--rm", "--network", "none", "--entrypoint", "sh"];
         let request = self.docker.request(sandbox).arguments(["-v", &host]);
-        let images = SidecarImages::of(tombstone.images().clone());
+        let images = SidecarImages::from_pins(tombstone.images().clone());
         let request = request
             .argument(images.tailscale())
             .arguments(["-c", REMOVE_SCRIPT]);

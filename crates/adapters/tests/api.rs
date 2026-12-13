@@ -82,13 +82,13 @@ mod cases {
     #[test]
     fn an_agent_answers_a_tagged_controller() {
         let health = health_of(Role::Agent, tagged(&["tag:aegis-controller"]));
-        assert_eq!(health.unwrap(), Health::of(Role::Agent));
+        assert_eq!(health.unwrap(), Health::for_role(Role::Agent));
     }
 
     #[test]
     fn a_controller_answers_a_tagged_agent() {
         let health = health_of(Role::Controller, tagged(&["tag:aegis-agent"]));
-        assert_eq!(health.unwrap(), Health::of(Role::Controller));
+        assert_eq!(health.unwrap(), Health::for_role(Role::Controller));
     }
 
     #[test]

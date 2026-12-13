@@ -391,7 +391,7 @@ async fn copy<Docker: BackupDocker + Sync, Store: Vault + Sync>(
     visit: &Visit<'_, Docker, Store>,
 ) -> Result<(), Reason> {
     let subject = &visit.place.subject;
-    let project = ProjectName::of(subject.stack).map_err(|error| invalid(&error))?;
+    let project = ProjectName::for_stack(subject.stack).map_err(|error| invalid(&error))?;
     pre_command(visit, &project).await?;
     if subject.policy.consistency().stops() == Stopping::Never {
         return copy_volumes(visit, &project).await;

@@ -128,7 +128,7 @@ fn problems(
 fn a_read_only_mount_of_an_existing_file_passes() {
     let files = [("hosts/host/stack/conf.toml", "x")];
     let mounts = vec![relative("./conf.toml", Access::ReadOnly)];
-    assert!(problems(&files, mounts, vec![]).unwrap().is_empty());
+    assert_eq!(problems(&files, mounts, vec![]).unwrap(), []);
 }
 
 #[test]
@@ -155,14 +155,14 @@ fn a_plaintext_env_file_is_a_violation_and_an_encrypted_one_is_not() {
     let found = problems(&plain, vec![], vec![env(".env", Presence::Required)]).unwrap();
     assert!(matches!(found.as_slice(), [Problem::NotEncrypted { .. }]));
     let files = vec![env(".env", Presence::Required)];
-    assert!(problems(&sealed, vec![], files).unwrap().is_empty());
+    assert_eq!(problems(&sealed, vec![], files).unwrap(), []);
 }
 
 #[test]
 fn an_optional_env_file_may_be_absent_but_a_required_one_may_not() {
     let optional = vec![env(".env", Presence::Optional)];
     let required = vec![env(".env", Presence::Required)];
-    assert!(problems(&[], vec![], optional).unwrap().is_empty());
+    assert_eq!(problems(&[], vec![], optional).unwrap(), []);
     assert!(matches!(
         problems(&[], vec![], required).unwrap().as_slice(),
         [Problem::MissingFile { .. }]
@@ -244,7 +244,7 @@ fn a_dockerfile_that_leaves_the_stack_is_a_violation() {
         [Problem::BuildOutsideStack { .. }]
     ));
     let inside = build_problems(&files, built("./app", Some("../Dockerfile"))).unwrap();
-    assert!(inside.is_empty());
+    assert_eq!(inside, []);
 }
 
 #[cfg(test)]
@@ -281,7 +281,7 @@ fn a_named_volume_must_be_declared() {
         found.as_slice(),
         [Problem::UndeclaredVolume { .. }]
     ));
-    assert!(volume_problems(&["data"]).unwrap().is_empty());
+    assert_eq!(volume_problems(&["data"]).unwrap(), []);
 }
 
 #[test]
@@ -299,7 +299,7 @@ fn host_path_anonymous_and_tmpfs_mounts_are_allowed() {
             target: ContainerPath::new("/t").unwrap(),
         }),
     ];
-    assert!(problems(&[], mounts, vec![]).unwrap().is_empty());
+    assert_eq!(problems(&[], mounts, vec![]).unwrap(), []);
 }
 
 #[test]
@@ -400,9 +400,9 @@ fn a_node_and_a_route_equal_the_same_value_written_elsewhere() {
         name("web"),
         Port::new(80).unwrap(),
     );
-    assert_eq!(route.clone().at(line), route);
+    assert_eq!(route.clone().in_place(line), route);
     let node = TailnetNode::new(label("web"));
-    assert_eq!(node.clone().at(line), node);
+    assert_eq!(node.clone().in_place(line), node);
 }
 
 #[cfg(test)]
@@ -444,7 +444,7 @@ fn service_with(name: &str, networking: aegis_domain::Networking) -> Service {
 #[test]
 fn a_route_to_a_service_the_compose_file_defines_passes() {
     let policy = with_nodes(vec![routed("web", &[("/", "web")])]);
-    assert!(problems_of(policy, plain(&["web"]), &[]).is_empty());
+    assert_eq!(problems_of(policy, plain(&["web"]), &[]), []);
 }
 
 #[test]
@@ -497,14 +497,14 @@ fn a_service_beside_the_joined_ones_may_set_its_own_network() {
         service_with("nfs", aegis_domain::Networking::Default),
         service_with("other", aegis_domain::Networking::Own),
     ];
-    assert!(problems_of(policy, services, &[]).is_empty());
+    assert_eq!(problems_of(policy, services, &[]), []);
 }
 
 #[test]
 fn a_routed_service_with_its_own_network_is_not_a_violation() {
     let policy = with_nodes(vec![routed("web", &[("/", "web")])]);
     let services = vec![service_with("web", aegis_domain::Networking::Own)];
-    assert!(problems_of(policy, services, &[]).is_empty());
+    assert_eq!(problems_of(policy, services, &[]), []);
 }
 
 #[test]
@@ -518,7 +518,7 @@ fn several_nodes_with_several_routes_and_services_pass() {
         routed("admin", &[("/", "admin")]),
     ]);
     let services = plain(&["grafana", "prometheus", "nfs", "timemachine", "admin"]);
-    assert!(problems_of(policy, services, &[]).is_empty());
+    assert_eq!(problems_of(policy, services, &[]), []);
 }
 
 #[test]
@@ -545,7 +545,7 @@ fn the_same_path_on_two_nodes_is_not_a_duplicate() {
         routed("one", &[("/a", "web")]),
         routed("two", &[("/a", "web")]),
     ]);
-    assert!(problems_of(policy, plain(&["web"]), &[]).is_empty());
+    assert_eq!(problems_of(policy, plain(&["web"]), &[]), []);
 }
 
 #[test]
@@ -598,7 +598,7 @@ fn a_route_to_an_injected_sidecar_is_a_violation() {
 fn a_service_named_tailscale_is_free_when_no_node_owns_the_name() {
     let policy = with_nodes(vec![routed("web", &[("/", "web")])]);
     let services = plain(&["web", "tailscale", "caddy", "tailscale-other"]);
-    assert!(problems_of(policy, services, &[]).is_empty());
+    assert_eq!(problems_of(policy, services, &[]), []);
 }
 
 #[test]
@@ -652,12 +652,12 @@ fn a_stack_with_nodes_and_no_tags_is_a_violation() {
 
 #[test]
 fn a_stack_with_nodes_and_a_tag_passes() {
-    assert!(tagged("tag:app", one_node()).is_empty());
+    assert_eq!(tagged("tag:app", one_node()), []);
 }
 
 #[test]
 fn a_stack_without_a_node_needs_no_tags() {
-    assert!(tagged("", Vec::new()).is_empty());
+    assert_eq!(tagged("", Vec::new()), []);
 }
 
 #[test]
@@ -699,7 +699,7 @@ fn a_service_routed_on_two_nodes_is_not_a_violation() {
         routed("one", &[("/", "web")]),
         routed("two", &[("/", "web")]),
     ]);
-    assert!(problems_of(policy, plain(&["web"]), &[]).is_empty());
+    assert_eq!(problems_of(policy, plain(&["web"]), &[]), []);
 }
 
 #[test]
@@ -720,7 +720,7 @@ fn node_tagged(node: TailnetNode, tags: &str) -> TailnetNode {
 #[test]
 fn a_node_with_its_own_tags_needs_no_stack_tags() {
     let nodes = vec![node_tagged(routed("web", &[("/", "web")]), "tag:web")];
-    assert!(tagged("", nodes).is_empty());
+    assert_eq!(tagged("", nodes), []);
 }
 
 #[test]
@@ -760,7 +760,7 @@ fn a_reserved_tag_on_a_node_is_reported_for_that_node_alone() {
 #[test]
 fn a_reserved_stack_tag_a_node_replaces_is_not_reported() {
     let nodes = vec![node_tagged(routed("web", &[("/", "web")]), "tag:web")];
-    assert!(tagged("tag:aegis-agent", nodes).is_empty());
+    assert_eq!(tagged("tag:aegis-agent", nodes), []);
 }
 
 #[test]
@@ -814,7 +814,7 @@ fn backing_up(volumes: &[&str], pre_service: Option<&str>) -> StackPolicy {
 #[test]
 fn a_backup_of_declared_volumes_and_a_known_service_is_valid() {
     let policy = backing_up(&["data"], Some("web"));
-    assert!(problems_of(policy, plain(&["web"]), &["data"]).is_empty());
+    assert_eq!(problems_of(policy, plain(&["web"]), &["data"]), []);
 }
 
 #[test]

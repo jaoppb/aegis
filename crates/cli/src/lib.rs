@@ -86,7 +86,7 @@ fn emit(output: &Output) -> ExitCode {
 /// Run the command `arguments` name (the command line without the program name) and give the exit
 /// code of the process: `0` clean, `1` a check found something, `2` the command could not
 /// complete.
-#[must_use]
+#[must_use = "the exit code is what the process returns"]
 pub fn execute(arguments: &[String]) -> ExitCode {
     match logging::install(Defaults::Cli) {
         Ok(()) => emit(&run(arguments)),

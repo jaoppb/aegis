@@ -40,7 +40,7 @@ impl Health {
 
     /// The health answer of a server with `role`.
     #[must_use]
-    pub fn of(role: Role) -> Self {
+    pub fn for_role(role: Role) -> Self {
         Self {
             version: VERSION.to_owned(),
             role,
@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn health_has_a_stable_wire_shape() {
-        let json = serde_json::to_string(&Health::of(Role::Agent)).unwrap();
+        let json = serde_json::to_string(&Health::for_role(Role::Agent)).unwrap();
         assert_eq!(json, r#"{"version":"v1","role":"agent"}"#);
     }
 
@@ -62,6 +62,6 @@ mod tests {
     fn health_round_trips() {
         let json = r#"{"version":"v1","role":"controller"}"#;
         let health: Health = serde_json::from_str(json).unwrap();
-        assert_eq!(health, Health::of(Role::Controller));
+        assert_eq!(health, Health::for_role(Role::Controller));
     }
 }

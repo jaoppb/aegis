@@ -23,7 +23,7 @@ impl Location {
 
     /// The same location at `line`, when it is known.
     #[must_use]
-    pub fn at(self, line: Option<Line>) -> Self {
+    pub fn on_line(self, line: Option<Line>) -> Self {
         Self { line, ..self }
     }
 

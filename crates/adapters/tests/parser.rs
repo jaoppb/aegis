@@ -700,7 +700,7 @@ fn a_bind_needs_only_one_of_type_none_or_o_bind_to_be_checked() {
 
 fn rejection(text: &str) -> String {
     let error = compose::parse(text).err();
-    error.map(|error| error.to_string()).unwrap_or_default()
+    error.map_or_default(|error| error.to_string())
 }
 
 #[test]

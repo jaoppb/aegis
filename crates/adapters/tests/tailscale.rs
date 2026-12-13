@@ -526,7 +526,7 @@ mod cases {
         let harness = runtime.block_on(harness_with(Behavior::Redirect(target), CLIENT_SECRET));
         let result = runtime.block_on(harness.api.mint(&app_tags()));
         assert!(matches!(result, Err(TailnetError::Rejected(_))));
-        assert!(lines(&elsewhere.fake).is_empty());
+        assert_eq!(lines(&elsewhere.fake).len(), 0);
     }
 
     /// Nextest runs every test in a fresh process, so nothing has installed the TLS provider yet:
@@ -618,7 +618,7 @@ mod cases {
         let fake = harness.fake.clone();
         let result = enroll(&runtime, harness, StateVolume::Populated);
         assert_eq!(result, Ok(Enrolled::AlreadyEnrolled));
-        assert!(lines(&fake).is_empty());
+        assert_eq!(lines(&fake).len(), 0);
     }
 
     #[test]

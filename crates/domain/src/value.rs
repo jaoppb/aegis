@@ -546,7 +546,7 @@ impl Line {
     /// The best line of `text` for `needle`: the first list item (`- ...`) that holds it as a
     /// whole token, else the first line that does, else `None`. It is a guess, not a parse.
     #[must_use]
-    pub fn of(text: &str, needle: &str) -> Option<Self> {
+    pub fn locating(text: &str, needle: &str) -> Option<Self> {
         let holds = |line: &&str| holds_token(line, needle);
         let item = text
             .lines()
@@ -810,11 +810,14 @@ mod tests {
 
     #[test]
     fn lines_count_from_one_and_find_the_first_match() {
-        assert_eq!(Line::of("a\nb\nb", "b"), Line::new(2));
-        assert_eq!(Line::of("x: ./data.env\n- .env\n", ".env"), Line::new(2));
+        assert_eq!(Line::locating("a\nb\nb", "b"), Line::new(2));
+        assert_eq!(
+            Line::locating("x: ./data.env\n- .env\n", ".env"),
+            Line::new(2)
+        );
         let shared = "postgres:\n  image: postgres:16\n  volumes:\n    - postgres:/data\n";
-        assert_eq!(Line::of(shared, "postgres"), Line::new(4));
-        assert_eq!(Line::of("a", "z"), None);
+        assert_eq!(Line::locating(shared, "postgres"), Line::new(4));
+        assert_eq!(Line::locating("a", "z"), None);
         assert_eq!(Line::new(0), None);
     }
 

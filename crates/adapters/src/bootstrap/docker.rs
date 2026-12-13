@@ -71,7 +71,7 @@ async fn request(
     let summary = SerdeStackParser::offline()
         .parse_compose(&text)
         .map_err(|failure| Reason::new(&failure))?;
-    let project = ProjectName::of(stack).map_err(|failure| Reason::new(&failure))?;
+    let project = ProjectName::for_stack(stack).map_err(|failure| Reason::new(&failure))?;
     let commit = CommitSha::new(NO_BUILD_COMMIT).map_err(|failure| Reason::new(&failure))?;
     let target = Target::new(project, relative);
     let extras = Extras::new(ExtraFiles::default(), environment_of(key)).with_sources(summary);
@@ -226,6 +226,6 @@ mod tests {
     #[test]
     fn blank_lines_and_padding_are_not_container_ids() {
         assert_eq!(ids_of("3f2a9c\n\n  b71d04 \n"), ["3f2a9c", "b71d04"]);
-        assert!(ids_of("").is_empty());
+        assert_eq!(ids_of(""), Vec::<&str>::new());
     }
 }

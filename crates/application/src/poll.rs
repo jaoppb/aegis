@@ -89,11 +89,11 @@ fn found(observation: &Observation) -> LookEvent {
     match observation {
         Observation::Loaded(goal) => LookEvent::Loaded {
             commit: goal.commit().clone(),
-            rejected: Count::of(goal.outcome().rejected().len()),
+            rejected: Count::new(goal.outcome().rejected().len()),
         },
         Observation::Unloadable(invalid) => LookEvent::Unloadable {
             commit: invalid.commit().clone(),
-            violations: Count::of(invalid.violations().len()),
+            violations: Count::new(invalid.violations().len()),
         },
         Observation::Unreachable(_) => LookEvent::Unreachable,
     }

@@ -98,6 +98,6 @@ pub struct SystemCalendar;
 impl Calendar for SystemCalendar {
     fn now(&self) -> Moment {
         let since = SystemTime::now().duration_since(UNIX_EPOCH);
-        Moment::from_seconds(since.map(|elapsed| elapsed.as_secs()).unwrap_or_default())
+        Moment::from_seconds(since.map_or_default(|elapsed| elapsed.as_secs()))
     }
 }

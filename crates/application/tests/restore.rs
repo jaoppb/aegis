@@ -525,7 +525,7 @@ fn a_stack_or_volume_that_is_not_declared_is_refused_before_docker_is_asked() {
             "{stack}/{volume}"
         );
     }
-    assert!(calls(&world).is_empty());
+    assert_eq!(calls(&world), Vec::<String>::new());
 }
 
 #[test]

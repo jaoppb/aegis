@@ -399,7 +399,7 @@ struct Site {
 }
 
 impl Site {
-    fn of<T>(path: KeyPath, value: &Spanned<T>) -> Self {
+    fn spanning<T>(path: KeyPath, value: &Spanned<T>) -> Self {
         Self {
             path,
             start: value.span().start,
@@ -451,15 +451,15 @@ impl Reader<'_> {
         path: KeyPath,
         written: Option<&Spanned<String>>,
     ) -> Result<Option<ImageRef>, ParseError> {
-        let pinned =
-            written.map(|value| self.check(&Site::of(path, value), pinned_image(value.get_ref())));
+        let pinned = written
+            .map(|value| self.check(&Site::spanning(path, value), pinned_image(value.get_ref())));
         pinned.transpose()
     }
 
     fn backup(&self, raw: RawBackup) -> Result<BackupPolicy, ParseError> {
         let path = KeyPath::root().key("backup");
         let archive = path.key("archive");
-        let site = Site::of(archive.key("destination"), &raw.archive.destination);
+        let site = Site::spanning(archive.key("destination"), &raw.archive.destination);
         let destination = HostPath::new(raw.archive.destination.get_ref().as_str());
         let destination = self.check(&site, destination)?;
         let schedule = self.schedule(&path.key("schedule"), &raw.schedule)?;
@@ -471,9 +471,9 @@ impl Reader<'_> {
     }
 
     fn schedule(&self, path: &KeyPath, raw: &RawSchedule) -> Result<Schedule, ParseError> {
-        let site = Site::of(path.key("every"), &raw.every);
+        let site = Site::spanning(path.key("every"), &raw.every);
         let interval = self.check(&site, Interval::parse(raw.every.get_ref()))?;
-        let site = Site::of(path.key("keep"), &raw.keep);
+        let site = Site::spanning(path.key("keep"), &raw.keep);
         let keep = self.check(&site, Keep::new(*raw.keep.get_ref()))?;
         Ok(Schedule::new(interval, keep))
     }
@@ -549,7 +549,7 @@ impl Reader<'_> {
     fn service_rule(&self, name: Spanned<String>, raw: RawRule) -> Result<ServiceRule, ParseError> {
         let path = KeyPath::root().key("updates").key("services");
         let path = path.key(name.get_ref());
-        let site = Site::of(path.clone(), &name);
+        let site = Site::spanning(path.clone(), &name);
         let service = self.check(&site, ServiceName::new(name.into_inner()))?;
         Ok(ServiceRule::new(service, self.rule(&path, raw)?))
     }
@@ -591,7 +591,7 @@ impl Reader<'_> {
     }
 
     fn pattern(&self, path: &KeyPath, written: &Spanned<String>) -> Result<TagPattern, ParseError> {
-        let site = Site::of(path.key("tag_pattern"), written);
+        let site = Site::spanning(path.key("tag_pattern"), written);
         self.check(&site, TagPattern::new(written.get_ref()))
     }
 
@@ -611,7 +611,7 @@ impl Reader<'_> {
     }
 
     fn clash(&self, path: &KeyPath, written: &Spanned<String>) -> ParseError {
-        let site = Site::of(path.key("range"), written);
+        let site = Site::spanning(path.key("range"), written);
         ParseError::InvalidValue {
             path: site.path,
             reason: "`range` cannot be combined with a `policy` other than \"manual\"".to_owned(),
@@ -620,7 +620,7 @@ impl Reader<'_> {
     }
 
     fn range(&self, path: &KeyPath, written: &Spanned<String>) -> Result<Selection, ParseError> {
-        let site = Site::of(path.key("range"), written);
+        let site = Site::spanning(path.key("range"), written);
         let range = self.check(&site, VersionRange::new(written.get_ref()))?;
         Ok(Selection::Range(range))
     }
@@ -632,7 +632,7 @@ impl Reader<'_> {
     }
 
     fn tag(&self, path: KeyPath, name: Spanned<String>) -> Result<TailnetTag, ParseError> {
-        let site = Site::of(path, &name);
+        let site = Site::spanning(path, &name);
         self.check(&site, TailnetTag::new(name.into_inner()))
     }
 
@@ -648,7 +648,7 @@ impl Reader<'_> {
     }
 
     fn service(&self, path: KeyPath, name: Spanned<String>) -> Result<ServiceName, ParseError> {
-        let site = Site::of(path, &name);
+        let site = Site::spanning(path, &name);
         self.check(&site, ServiceName::new(name.into_inner()))
     }
 
@@ -666,7 +666,7 @@ impl Reader<'_> {
         let node = TailnetNode::new(label)
             .with_routes(routes)
             .with_join(join)
-            .at(place);
+            .in_place(place);
         match raw.tags {
             Some(names) => Ok(node.with_tags(self.tags(&path.key("tags"), names)?)),
             None => Ok(node),
@@ -688,7 +688,7 @@ impl Reader<'_> {
             None => self.default_path(path)?,
         };
         let service = self.service(path.key("service"), raw.service)?;
-        let port = Site::of(path.key("port"), &raw.port);
+        let port = Site::spanning(path.key("port"), &raw.port);
         let port = self.check(&port, Port::new(raw.port.into_inner()))?;
         let handling = match raw.strip_prefix {
             Some(true) => PathHandling::Strip,
@@ -696,11 +696,11 @@ impl Reader<'_> {
         };
         Ok(Route::new(route_path, service, port)
             .with_handling(handling)
-            .at(place))
+            .in_place(place))
     }
 
     fn route_path(&self, path: KeyPath, written: Spanned<String>) -> Result<RoutePath, ParseError> {
-        let site = Site::of(path, &written);
+        let site = Site::spanning(path, &written);
         self.check(&site, RoutePath::new(written.into_inner()))
     }
 
@@ -723,7 +723,7 @@ struct Entry {
 fn entries(path: &KeyPath, names: Vec<Spanned<String>>) -> Vec<Entry> {
     let names = names.into_iter().enumerate();
     let sited = names.map(|(position, name)| Entry {
-        site: Site::of(path.index(position), &name),
+        site: Site::spanning(path.index(position), &name),
         text: name.into_inner(),
     });
     sited.collect()

@@ -12,6 +12,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
+- The workspace passes the Clippy 1.100 lints (two-character names renamed, `map_or_default`, `assert_eq!` on empty values) and still passes on 1.98.1 (#275, #286)
 - The tests of an unreachable peer use a local port that stays reserved and refuses connections, so a test no longer reaches another test's server through a released port (#264, #274).
 - The agent applies a reserved stack again when its last `compose up` was cut off by a crash, an out-of-memory kill or a reboot (a container left in `Created` or stopped), at its start and before every reconcile, and reports it as `interrupted stack applied again` (#269, #278)
 

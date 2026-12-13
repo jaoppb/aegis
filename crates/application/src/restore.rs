@@ -292,7 +292,7 @@ where
     fn place(&self, target: &RestoreTarget) -> Result<Place, RestoreError> {
         let outcome = self.repository.load();
         let policy = declared(&outcome, &self.host, target).ok_or(RestoreError::Undeclared)?;
-        let project = ProjectName::of(&target.stack).map_err(|error| invalid(&error))?;
+        let project = ProjectName::for_stack(&target.stack).map_err(|error| invalid(&error))?;
         let folder = HostPath::new(format!("{}/{}", policy.destination(), target.stack));
         Ok(Place {
             source: VolumeSource::new(project, target.volume.clone()),

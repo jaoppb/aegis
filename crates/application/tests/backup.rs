@@ -287,7 +287,7 @@ fn the_copy_is_encrypted_to_the_recipients_into_a_partial_file_of_the_stack_fold
 fn nothing_runs_while_the_newest_archive_is_younger_than_the_interval() {
     let world = harness(4000, &["data-1000.tar.age"]);
     let done = block_on(tend(&world, &policy(&["data"], 3), None));
-    assert!(calls(&world).is_empty());
+    assert_eq!(calls(&world), Vec::<String>::new());
     assert_eq!(
         done.status().last_success(),
         Some(Moment::from_seconds(1000))
@@ -387,7 +387,7 @@ fn a_recent_failure_delays_the_next_attempt() {
     let world = harness(9000, &[]);
     let failure = Failure::new(Moment::from_seconds(9000 - 60), Detail::new("disk full"));
     let done = block_on(tend(&world, &policy(&["data"], 3), Some(&failure)));
-    assert!(calls(&world).is_empty());
+    assert_eq!(calls(&world), Vec::<String>::new());
     assert_eq!(done.status().failure().unwrap().as_str(), "disk full");
 }
 
@@ -540,18 +540,18 @@ fn the_duty_backs_up_only_the_stacks_of_its_host_that_declare_backups() {
         block_on(duty(&world, LAYOUT.to_vec()).tend(&aegis_application::Failures::default()));
     assert_eq!(calls(&world), ["archive data"]);
     let directory = RepoPath::new("hosts/box/vault").unwrap();
-    let status = round.backups().of(&directory).unwrap();
+    let status = round.backups().for_directory(&directory).unwrap();
     assert_eq!(status.last_success(), Some(Moment::from_seconds(5000)));
     assert!(
         round
             .backups()
-            .of(&RepoPath::new("hosts/box/plain").unwrap())
+            .for_directory(&RepoPath::new("hosts/box/plain").unwrap())
             .is_none()
     );
     assert!(
         round
             .backups()
-            .of(&RepoPath::new("hosts/other/web").unwrap())
+            .for_directory(&RepoPath::new("hosts/other/web").unwrap())
             .is_none()
     );
 }
@@ -563,7 +563,14 @@ fn the_duty_remembers_a_failure_for_the_next_round_and_waits_before_retrying() {
     let duty = duty(&world, LAYOUT.to_vec());
     let first = block_on(duty.tend(&aegis_application::Failures::default()));
     let directory = RepoPath::new("hosts/box/vault").unwrap();
-    assert!(first.backups().of(&directory).unwrap().failure().is_some());
+    assert!(
+        first
+            .backups()
+            .for_directory(&directory)
+            .unwrap()
+            .failure()
+            .is_some()
+    );
     world.clock.store(5060, Ordering::SeqCst);
     let second = block_on(duty.tend(first.failures()));
     assert_eq!(calls(&world).len(), 1, "no retry after a minute");
@@ -580,11 +587,11 @@ fn a_destination_inside_the_checkout_is_refused_and_nothing_is_copied() {
     let checkout = HostPath::new("/checkout").unwrap();
     let duty = duty(&world, files).keeping_out_of(checkout);
     let round = block_on(duty.tend(&aegis_application::Failures::default()));
-    assert!(calls(&world).is_empty());
+    assert_eq!(calls(&world), Vec::<String>::new());
     let directory = RepoPath::new("hosts/box/vault").unwrap();
     let reason = round
         .backups()
-        .of(&directory)
+        .for_directory(&directory)
         .unwrap()
         .failure()
         .unwrap()

@@ -148,7 +148,7 @@ impl Plan {
 
     /// The same plan on `terms`.
     #[must_use]
-    pub fn on(self, terms: Terms) -> Self {
+    pub fn with_terms(self, terms: Terms) -> Self {
         Self { terms, ..self }
     }
 }

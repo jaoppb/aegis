@@ -18,7 +18,7 @@ fn runtime() -> tokio::runtime::Runtime {
 
 #[cfg(test)]
 fn project() -> ProjectName {
-    ProjectName::of(&StackName::new("web").unwrap()).unwrap()
+    ProjectName::for_stack(&StackName::new("web").unwrap()).unwrap()
 }
 
 #[cfg(test)]
@@ -47,7 +47,7 @@ async fn mount_table(root: &std::path::Path, kind: &str) -> PathBuf {
 fn files_are_private_and_removed_with_their_project() {
     runtime().block_on(async {
         let root = root("modes");
-        let store = TmpfsStore::at(&root);
+        let store = TmpfsStore::rooted_at(&root);
         let path = store.place(&slot(), &Secret::new("A=1")).await.unwrap();
         let file = tokio::fs::metadata(path.as_str()).await.unwrap();
         let directory = tokio::fs::metadata(root.join("aegis-web")).await.unwrap();
@@ -68,7 +68,7 @@ fn files_are_private_and_removed_with_their_project() {
 fn the_sweep_removes_what_an_earlier_run_left() {
     runtime().block_on(async {
         let root = root("sweep");
-        let store = TmpfsStore::at(&root);
+        let store = TmpfsStore::rooted_at(&root);
         store.place(&slot(), &Secret::new("A=1")).await.unwrap();
         assert!(store.sweep().await.unwrap().is_empty());
         assert!(root.join("aegis-web").metadata().is_err());
@@ -86,7 +86,7 @@ fn the_sweep_reports_a_directory_it_cannot_remove_and_removes_the_rest() {
         tokio::fs::create_dir_all(root.join("gone")).await.unwrap();
         let closed = std::fs::Permissions::from_mode(0o500);
         tokio::fs::set_permissions(&stuck, closed).await.unwrap();
-        let leftovers = TmpfsStore::at(&root).sweep().await.unwrap();
+        let leftovers = TmpfsStore::rooted_at(&root).sweep().await.unwrap();
         assert_eq!(leftovers.len(), 1);
         assert!(
             leftovers
@@ -105,7 +105,7 @@ fn a_directory_that_is_not_listed_as_tmpfs_is_refused_and_nothing_is_written() {
     runtime().block_on(async {
         let root = root("disk");
         let table = mount_table(&root, "ext4").await;
-        let store = TmpfsStore::at(&root).with_mount_table(&table);
+        let store = TmpfsStore::rooted_at(&root).with_mount_table(&table);
         let error = store.place(&slot(), &Secret::new("A=1")).await.unwrap_err();
         assert!(error.to_string().contains("not on tmpfs"), "{error}");
         assert!(!root.join("aegis-web").exists());
@@ -119,7 +119,7 @@ fn a_directory_listed_as_tmpfs_is_accepted() {
     runtime().block_on(async {
         let root = root("listed");
         let table = mount_table(&root, "tmpfs").await;
-        let store = TmpfsStore::at(&root).with_mount_table(&table);
+        let store = TmpfsStore::rooted_at(&root).with_mount_table(&table);
         assert!(store.place(&slot(), &Secret::new("A=1")).await.is_ok());
         tokio::fs::remove_dir_all(&root).await.ok();
         tokio::fs::remove_file(&table).await.ok();
@@ -132,7 +132,7 @@ fn a_project_directory_planted_as_a_link_is_refused() {
         let root = root("planted");
         let elsewhere = root.with_extension("elsewhere");
         tokio::fs::create_dir_all(&elsewhere).await.unwrap();
-        let store = TmpfsStore::at(&root);
+        let store = TmpfsStore::rooted_at(&root);
         store.place(&slot(), &Secret::new("A=1")).await.unwrap();
         store.discard(&project()).await.unwrap();
         tokio::fs::symlink(&elsewhere, root.join("aegis-web"))
@@ -161,7 +161,7 @@ fn a_root_that_others_can_enter_is_refused() {
         tokio::fs::create_dir_all(&root).await.unwrap();
         let open = std::fs::Permissions::from_mode(0o755);
         tokio::fs::set_permissions(&root, open).await.unwrap();
-        let error = TmpfsStore::at(&root)
+        let error = TmpfsStore::rooted_at(&root)
             .place(&slot(), &Secret::new("A=1"))
             .await
             .unwrap_err();
@@ -174,7 +174,7 @@ fn a_root_that_others_can_enter_is_refused() {
 fn a_project_directory_with_loose_permissions_is_refused() {
     runtime().block_on(async {
         let root = root("loose");
-        let store = TmpfsStore::at(&root);
+        let store = TmpfsStore::rooted_at(&root);
         store.place(&slot(), &Secret::new("A=1")).await.unwrap();
         let open = std::fs::Permissions::from_mode(0o750);
         tokio::fs::set_permissions(root.join("aegis-web"), open)
@@ -192,7 +192,7 @@ fn a_link_planted_at_the_file_is_replaced_and_its_target_left_alone() {
         let root = root("filelink");
         let target = root.with_extension("target");
         tokio::fs::write(&target, "untouched").await.unwrap();
-        let store = TmpfsStore::at(&root);
+        let store = TmpfsStore::rooted_at(&root);
         store.place(&slot(), &Secret::new("A=1")).await.unwrap();
         let file = root.join("aegis-web/env-app-0");
         tokio::fs::remove_file(&file).await.unwrap();
@@ -218,7 +218,7 @@ fn a_link_planted_at_the_file_is_replaced_and_its_target_left_alone() {
 fn placing_the_same_slot_again_replaces_the_content() {
     runtime().block_on(async {
         let root = root("again");
-        let store = TmpfsStore::at(&root);
+        let store = TmpfsStore::rooted_at(&root);
         store.place(&slot(), &Secret::new("first")).await.unwrap();
         let path = store.place(&slot(), &Secret::new("second")).await.unwrap();
         assert_eq!(
@@ -246,7 +246,7 @@ async fn place_and_read_back(store: &TmpfsStore, rounds: u32) {
 fn a_placed_secret_is_readable_at_once() {
     runtime().block_on(async {
         let root = root("flush");
-        place_and_read_back(&TmpfsStore::at(&root), 200).await;
+        place_and_read_back(&TmpfsStore::rooted_at(&root), 200).await;
         tokio::fs::remove_dir_all(&root).await.ok();
     });
 }

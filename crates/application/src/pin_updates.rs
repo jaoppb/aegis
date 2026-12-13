@@ -188,7 +188,7 @@ struct Pinned<'state> {
 fn pinned_in(pins: &ImagePins) -> impl Iterator<Item = Pinned<'_>> {
     let named = SIDECARS.iter().copied();
     named.filter_map(|sidecar| {
-        let image = pins.of(sidecar)?;
+        let image = pins.pin_for(sidecar)?;
         Some(Pinned { sidecar, image })
     })
 }
@@ -243,7 +243,7 @@ fn built_in_rows(fleet: &ImagePins) -> Vec<PinFinding> {
     let unpinned = SIDECARS
         .iter()
         .copied()
-        .filter(|each| fleet.of(*each).is_none());
+        .filter(|each| fleet.pin_for(*each).is_none());
     let rows = unpinned.filter_map(|sidecar| {
         let site = PinSite::new(PinHome::Fleet, sidecar);
         Some(PinFinding::new(site, built_in(sidecar)?, Verdict::BuiltIn))

@@ -297,7 +297,7 @@ impl<Run: Execute> SecretDecryptor for SopsDecrypt<Run> {
         let present = tokio::fs::try_exists(file.as_str()).await;
         let present = present.map_err(|cause| failed(file, &cause.kind()))?;
         present.then_some(()).ok_or(DecryptError::Missing)?;
-        let layout = Layout::of(file.as_str());
+        let layout = Layout::for_file(file.as_str());
         let text = tokio::fs::read_to_string(file.as_str()).await;
         let text = text.map_err(|cause| failed(file, &cause.kind()))?;
         is_age_only(layout, &text)

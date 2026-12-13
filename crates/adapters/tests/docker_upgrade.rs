@@ -73,7 +73,8 @@ fn a_broken_image_is_rolled_back_to_the_one_that_ran_before() {
         build(&good, r#"["sleep","3600"]"#).await;
         build(&bad, r#"["false"]"#).await;
         let checkout = std::env::temp_dir().join(format!("aegis-upgrade-{suffix}"));
-        let project = ProjectName::of(&StackName::new(format!("e2e-{suffix}")).unwrap()).unwrap();
+        let project =
+            ProjectName::for_stack(&StackName::new(format!("e2e-{suffix}")).unwrap()).unwrap();
         let upgrade = Upgrade::new(
             DockerCompose::new(&checkout),
             DockerContainers::new(&checkout),

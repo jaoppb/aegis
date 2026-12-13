@@ -214,7 +214,7 @@ fn overrides(page: &mut Page, outcome: &Outcome) {
 }
 
 fn override_of(page: &mut Page, directory: &str, stack: &Stack) {
-    let Some(exposure) = Exposure::of(stack.policy()) else {
+    let Some(exposure) = Exposure::for_policy(stack.policy()) else {
         return;
     };
     for asked in exposure.each() {

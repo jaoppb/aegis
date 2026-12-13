@@ -12,7 +12,7 @@ struct Scripted(Mutex<VecDeque<bool>>);
 
 #[cfg(test)]
 impl Scripted {
-    fn of(states: &[bool]) -> Self {
+    fn from_states(states: &[bool]) -> Self {
         Self(Mutex::new(states.iter().copied().collect()))
     }
 }
@@ -36,7 +36,7 @@ mod cases {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        let mut watch = LinkWatch::new(Scripted::of(states));
+        let mut watch = LinkWatch::new(Scripted::from_states(states));
         states
             .iter()
             .map(|_| runtime.block_on(watch.lost()))

@@ -121,7 +121,7 @@ impl GithubForge {
     ///
     /// Returns a [`ClientError`] when the HTTP client cannot be built.
     pub fn new(repo: GithubRepo, token: Secret) -> Result<Self, ClientError> {
-        Self::at(BaseUrl::new(PUBLIC_API), repo, token)
+        Self::for_api(BaseUrl::new(PUBLIC_API), repo, token)
     }
 
     /// A forge for `repo` on the GitHub API at `api`, writing with `token`.
@@ -129,7 +129,7 @@ impl GithubForge {
     /// # Errors
     ///
     /// Returns a [`ClientError`] when the HTTP client cannot be built.
-    pub fn at(api: BaseUrl, repo: GithubRepo, token: Secret) -> Result<Self, ClientError> {
+    pub fn for_api(api: BaseUrl, repo: GithubRepo, token: Secret) -> Result<Self, ClientError> {
         let http = BaseUrl::client()?;
         Ok(Self {
             http,

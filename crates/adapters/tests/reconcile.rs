@@ -156,7 +156,7 @@ fn a_stacks_override_file_is_never_handed_to_compose() {
         .iter()
         .find(|request| request.target().project().as_str() == "aegis-web")
         .unwrap();
-    assert!(web.extras().files().as_slice().is_empty());
+    assert_eq!(web.extras().files().as_slice(), []);
 }
 
 #[test]
@@ -252,7 +252,7 @@ fn a_sync_of_one_stack_reports_that_stack_when_it_is_invalid() {
     let report = runtime()
         .block_on(reconciler(&FakeGit::default(), &compose).reconcile_only(commit(), only))
         .unwrap();
-    assert!(compose.requests().is_empty());
+    assert_eq!(compose.requests(), []);
     assert_eq!(report.stacks().len(), 1);
     assert!(matches!(
         stack(&report, "hosts/host/broken"),
@@ -267,7 +267,7 @@ fn a_sync_of_a_stack_the_host_does_not_have_does_nothing() {
     let report = runtime()
         .block_on(reconciler(&FakeGit::default(), &compose).reconcile_only(commit(), only))
         .unwrap();
-    assert!(compose.requests().is_empty());
+    assert_eq!(compose.requests(), []);
     assert!(report.stacks().is_empty());
 }
 
@@ -280,7 +280,7 @@ fn a_checkout_failure_deploys_nothing() {
     let compose = FakeCompose::default();
     let result = reconcile(&git, &compose);
     assert!(matches!(result, Err(ReconcileError::Checkout(_))));
-    assert!(compose.requests().is_empty());
+    assert_eq!(compose.requests(), []);
 }
 
 #[test]

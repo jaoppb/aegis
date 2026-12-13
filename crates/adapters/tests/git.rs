@@ -59,7 +59,7 @@ impl Pair {
         pair
     }
 
-    fn at(root: PathBuf) -> Self {
+    fn rooted_at(root: PathBuf) -> Self {
         Self {
             origin: root.join("origin"),
             checkout: root.join("checkout"),
@@ -127,7 +127,7 @@ fn redirected_git_child() {
         return;
     };
     runtime().block_on(async {
-        let pair = Pair::at(root.into());
+        let pair = Pair::rooted_at(root.into());
         let head = pair.head().await;
         pair.sync(&head).await.unwrap();
     });

@@ -411,7 +411,7 @@ mod tests {
     fn a_status_without_pins_from_an_older_controller_reads_as_having_none() {
         let older = r#"{"seconds_ago":1,"services":[]}"#;
         let status: UpdatesStatus = serde_json::from_str(older).unwrap();
-        assert!(status.pins().is_empty());
+        assert_eq!(status.pins(), []);
     }
 
     #[test]

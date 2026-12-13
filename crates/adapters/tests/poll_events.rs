@@ -77,7 +77,7 @@ fn a_loaded_commit_is_reported_with_the_stacks_it_rejected() {
     let events = looked("loaded", Remote(Some("abc1234")), &[WEB, broken]);
     let expected = LookEvent::Loaded {
         commit: CommitSha::new("abc1234").unwrap(),
-        rejected: Count::of(1),
+        rejected: Count::new(1),
     };
     assert_eq!(events, [Event::Look(expected)]);
 }

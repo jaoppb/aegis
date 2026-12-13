@@ -17,7 +17,7 @@ use crate::source::Reason;
 pub struct Failures(BTreeMap<StackName, Failure>);
 
 impl Failures {
-    fn of(&self, stack: &StackName) -> Option<&Failure> {
+    fn for_stack(&self, stack: &StackName) -> Option<&Failure> {
         self.0.get(stack)
     }
 }
@@ -67,7 +67,7 @@ impl StackBackups {
 
     /// The standing of the stack in `directory`, when it backs up.
     #[must_use]
-    pub fn of(&self, directory: &RepoPath) -> Option<&BackupStatus> {
+    pub fn for_directory(&self, directory: &RepoPath) -> Option<&BackupStatus> {
         let found = self.0.iter().find(|each| each.directory == *directory);
         found.map(StackBackup::status)
     }
@@ -228,7 +228,7 @@ where
     Store: Vault + Sync,
     Time: Calendar + Sync,
 {
-    let subject = Subject::new(planned.name, planned.policy).after(memory.of(planned.name));
+    let subject = Subject::new(planned.name, planned.policy).after(memory.for_stack(planned.name));
     if duty.is_inside_checkout(&subject) {
         let reason = Reason::new(&"the destination is inside the repository checkout");
         return duty.backups.refuse(&subject, &reason);

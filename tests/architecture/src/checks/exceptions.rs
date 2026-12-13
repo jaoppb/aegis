@@ -89,9 +89,7 @@ fn cfg_attr_metas(meta: &Meta) -> Vec<Meta> {
         return Vec::new();
     };
     let parsed = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
-    parsed
-        .map(|metas| metas.into_iter().skip(1).collect())
-        .unwrap_or_default()
+    parsed.map_or_default(|metas| metas.into_iter().skip(1).collect())
 }
 
 fn comments_in(source: &SourceFile) -> Vec<Violation> {

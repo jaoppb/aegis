@@ -50,7 +50,7 @@ impl ComposeRunner for Runner {
 
 #[cfg(test)]
 fn project(name: &str) -> ProjectName {
-    ProjectName::of(&StackName::new(name).unwrap()).unwrap()
+    ProjectName::for_stack(&StackName::new(name).unwrap()).unwrap()
 }
 
 #[cfg(test)]

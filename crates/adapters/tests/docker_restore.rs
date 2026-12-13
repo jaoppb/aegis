@@ -126,13 +126,13 @@ impl Setup {
 
 #[cfg(test)]
 fn source() -> VolumeSource {
-    let project = ProjectName::of(&StackName::new("vault").unwrap()).unwrap();
+    let project = ProjectName::for_stack(&StackName::new("vault").unwrap()).unwrap();
     VolumeSource::new(project, VolumeName::new("data").unwrap())
 }
 
 #[cfg(test)]
 fn project() -> ProjectName {
-    ProjectName::of(&StackName::new("vault").unwrap()).unwrap()
+    ProjectName::for_stack(&StackName::new("vault").unwrap()).unwrap()
 }
 
 #[cfg(test)]

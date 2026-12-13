@@ -39,7 +39,7 @@ fn violations_of(outcome: &Outcome, stack: &str) -> Vec<String> {
     let found = rejected(outcome)
         .into_iter()
         .find(|(directory, _)| directory.ends_with(&suffix));
-    found.map(|(_, found)| found).unwrap_or_default()
+    found.map_or_default(|(_, found)| found)
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn a_missing_secret_file_is_a_violation() {
 #[test]
 fn the_hand_written_jao_server_layout_is_rejected_with_actionable_messages() {
     let outcome = validate("legacy-jao-server");
-    assert!(kept(&outcome).is_empty());
+    assert_eq!(kept(&outcome).len(), 0);
     let vaultwarden = violations_of(&outcome, "vaultwarden");
     assert!(
         vaultwarden

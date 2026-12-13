@@ -389,10 +389,10 @@ fn read_policy(ports: Ports<'_>, dir: &RepoPath) -> Result<PolicyFile, Vec<Viola
 fn parse_location(located: &Located, error: &ParseError) -> Location {
     let location = Location::file(located.file.clone());
     match error {
-        ParseError::InvalidAt { line, .. } => location.at(Some(*line)),
+        ParseError::InvalidAt { line, .. } => location.on_line(Some(*line)),
         ParseError::Renamed { line, .. }
         | ParseError::UnsupportedVersion { line, .. }
-        | ParseError::InvalidValue { line, .. } => location.at(*line),
+        | ParseError::InvalidValue { line, .. } => location.on_line(*line),
         ParseError::Invalid(_) => location,
     }
 }
