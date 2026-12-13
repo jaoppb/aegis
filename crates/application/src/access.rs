@@ -81,7 +81,7 @@ pub enum Caller {
     Operator,
 }
 
-/// The suffix `aegis bootstrap` gives the tailnet node of the agent of a host: `<host>-aegis-agent`.
+/// The suffix `aegis install` gives the tailnet node of the agent of a host: `<host>-aegis-agent`.
 const AGENT_NODE_SUFFIX: &str = "-aegis-agent";
 
 impl Caller {

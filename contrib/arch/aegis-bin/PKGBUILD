@@ -21,7 +21,7 @@ package_aegis-bin() {
   pkgdesc='Command line to validate, diff, sync and bootstrap GitOps stacks'
   provides=(aegis)
   conflicts=(aegis)
-  optdepends=('docker: aegis bootstrap installs the agent and controller as containers')
+  optdepends=('docker: aegis install installs the agent and controller as containers')
   cd "aegis-v$pkgver-$CARCH-unknown-linux-musl"
   install -Dm755 aegis -t "$pkgdir/usr/bin"
   cp -r share "$pkgdir/usr/share"

@@ -19,9 +19,9 @@ Nothing here changes a host by itself: you edit files in a checkout, and the onl
 
 ## Before you start
 
-1. **Aegis is installed on the host.** Follow [bootstrap.md](bootstrap.md): `aegis bootstrap` generates the host's age key, joins the host to the tailnet and starts the agent and controller. Copy the rendered `aegis/` directory into the repository and commit it.
+1. **Aegis is installed on the host.** Follow [bootstrap.md](bootstrap.md): `aegis install` generates the host's age key, joins the host to the tailnet and starts the agent and controller. Copy the rendered `aegis/` directory into the repository and commit it.
 2. **The ACL is in place** ([tailscale-acl.md](tailscale-acl.md)), and `--enroll-tags` includes every tag your stacks will carry, such as `tag:app`.
-3. **`.sops.yaml` names the host.** Put the recipient `aegis bootstrap` printed in a rule for `hosts/<host>/`, together with an offline backup recipient ([sops.md](sops.md)). Only ever paste public `age1...` recipients into the repository; the private key stays on the host and in your backup.
+3. **`.sops.yaml` names the host.** Put the recipient `aegis install` printed in a rule for `hosts/<host>/`, together with an offline backup recipient ([sops.md](sops.md)). Only ever paste public `age1...` recipients into the repository; the private key stays on the host and in your backup.
 4. **You have a local checkout and `sops`**, so you can encrypt and check files on your machine; encrypting needs only the public recipients in `.sops.yaml`. The backup private key stays in offline storage and comes out only to decrypt and check a file. `aegis validate` runs offline.
 5. **A rollback point.** Keep the old directory on the host untouched until the stack is verified.
 

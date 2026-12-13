@@ -1,4 +1,4 @@
-//! The adapters of `aegis bootstrap`.
+//! The adapters of `aegis install`.
 //!
 //! They cover the host's age key, the checkout and the stack files, the `sops` encryption of the
 //! controller's credentials, the sidecar state check and the compose runner.

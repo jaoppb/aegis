@@ -142,7 +142,7 @@ impl HostValues {
         read_values(lookup)
     }
 
-    /// The values of the user running this process, for `aegis bootstrap`: the `AEGIS_HOST_*`
+    /// The values of the user running this process, for `aegis install`: the `AEGIS_HOST_*`
     /// variables when set, else the uid and gid that own the process, `HOME` and the socket and
     /// runtime directory as [`Self::from_lookup`] derives them.
     ///

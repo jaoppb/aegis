@@ -348,15 +348,57 @@ fn the_version_commands_print_the_release_of_the_binary() {
 }
 
 #[test]
-fn bootstrap_refuses_an_image_tag_that_is_not_the_version_of_the_binary() {
+fn install_refuses_an_image_tag_that_is_not_the_version_of_the_binary() {
+    for name in ["install", "bootstrap"] {
+        let line = format!("{name} --repo r --host h --controller http://c --image-tag 9.9.9");
+        let output = run(&words(&line));
+        assert_eq!(output.exit(), Exit::Failed, "{name}");
+        assert!(
+            output.err().contains("--allow-image-tag-mismatch"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn bootstrap_warns_on_standard_error_that_it_is_the_old_name_of_install() {
     let line = "bootstrap --repo r --host h --controller http://c --image-tag 9.9.9";
     let output = run(&words(line));
-    assert_eq!(output.exit(), Exit::Failed);
-    assert!(output.err().contains("--allow-image-tag-mismatch"));
+    assert!(output.err().contains("deprecated, use `aegis install`"));
+    assert!(output.err().contains("v0.5.0"));
+}
+
+#[test]
+fn install_does_not_warn_about_a_deprecation() {
+    let line = "install --repo r --host h --controller http://c --image-tag 9.9.9";
+    assert!(!run(&words(line)).err().contains("deprecated"));
+}
+
+#[test]
+fn the_help_the_completions_and_the_man_pages_list_install_and_not_the_deprecated_bootstrap() {
+    let help = run(&words("--help"));
+    assert!(help.out().contains("install"));
+    assert!(!help.out().contains("bootstrap"));
+    let scripts = ["bash", "zsh", "fish"].map(|shell| run(&words(&format!("completions {shell}"))));
+    for script in &scripts {
+        assert!(script.out().contains("install"));
+        assert!(!script.out().contains("bootstrap"));
+    }
+}
+
+#[test]
+fn the_man_pages_have_one_for_install_and_none_for_the_deprecated_bootstrap() {
+    let directory = std::env::temp_dir().join(format!("aegis-man-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let line = format!("man --dir {}", directory.display());
+    assert_eq!(run(&words(&line)).exit(), Exit::Clean);
+    assert!(directory.join("aegis-install.1").exists());
+    assert!(!directory.join("aegis-bootstrap.1").exists());
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 const COMMANDS: [&str; 7] = [
-    "bootstrap",
+    "install",
     "validate",
     "status",
     "diff",

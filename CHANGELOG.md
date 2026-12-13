@@ -20,6 +20,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Changed
 
+- `aegis bootstrap` is renamed `aegis install`. `aegis bootstrap` stays as a deprecated alias that prints a warning on standard error and is removed in v0.5.0; the scripts, docs and Arch packages use `aegis install` (#281, #290)
 - The release is one top-level `release.yml`: `tag-release.yml` is folded into it, so permissions, secrets and OIDC claims cannot get lost between a caller and a callee. A pull request that touches the release flow runs it as a rehearsal (builds, packaging, crates and AUR dry runs, no tag, environment or secrets), and a stable release publishes `aegis` and `aegis-bin` to the AUR itself. Rebind the crates.io trusted publishers to `release.yml` (#237, #285).
 - The release workflows and the flake use jaoppb/tools `v0.5.0`: `tools release package`, `tools release image tags` and `tools release arch update|check` replace the release scripts, and `just arch-publish` publishes the PKGBUILDs to the AUR through `tools release arch publish` (the release workflow previews it with `--dry-run`) (#266, #277).
 

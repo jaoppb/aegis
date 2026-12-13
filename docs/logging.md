@@ -11,7 +11,7 @@ Aegis logs on `tracing`. The agent, the controller and the CLI write to standard
 
 A value that is not valid stops the binary at start-up with an error naming the variable (the CLI exits `2`).
 
-The CLI keeps `warn` by default so a command prints only what it was asked for. The step lines of `aegis bootstrap` (`aegis bootstrap` prints when each step begins and ends) are output for the person running it and appear at every `AEGIS_LOG` level; the events below are the decisions the bootstrap took.
+The CLI keeps `warn` by default so a command prints only what it was asked for. The step lines of `aegis install` (`aegis install` prints when each step begins and ends) are output for the person running it and appear at every `AEGIS_LOG` level; the events below are the decisions the bootstrap took.
 
 ## Events
 
@@ -47,7 +47,7 @@ Use cases never create spans; the call sites do, so events and IO spans nest und
 - `look` in the controller, around each look at the repository, so the `commit loaded` event is inside it;
 - `converge` (`host`, `commit`) around each call to an agent, for a poll or a sync;
 - `sync` around each sync route;
-- `bootstrap` (`host`) around `aegis bootstrap`.
+- `bootstrap` (`host`) around `aegis install`.
 
 Two `debug` spans wrap every IO call, so `AEGIS_LOG=debug` shows where time goes. Each prints its duration when it closes:
 
