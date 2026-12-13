@@ -130,7 +130,8 @@ fn applied_of(members: &[Member]) -> Applied {
 }
 
 /// The override that puts every service on its recorded image.
-fn pinned(images: &Images) -> String {
+#[must_use]
+pub fn pinned(images: &Images) -> String {
     let entry = |pinned: &ServiceImage| {
         let image = pinned.image().as_str();
         format!("  {}:\n    image: \"{image}\"\n", pinned.service())
