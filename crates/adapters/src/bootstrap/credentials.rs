@@ -1,4 +1,4 @@
-//! The Tailscale OAuth client of the controller, read from the environment of `aegis bootstrap`
+//! The Tailscale OAuth client of the controller, read from the environment of `aegis install`
 //! and never from its arguments, so it shows up in no process list.
 
 use aegis_domain::Secret;

@@ -1,4 +1,4 @@
-//! `aegis bootstrap`: the one-time installation of the agent and the controller on a host.
+//! `aegis install`: the one-time installation of the agent and the controller on a host.
 //!
 //! This module holds the values the command takes, the ports it needs and the use case that
 //! drives them; it does no IO.
@@ -439,7 +439,7 @@ impl ControllerSetup {
     }
 }
 
-/// What `aegis bootstrap` is asked to do.
+/// What `aegis install` is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BootstrapPlan {
     host: HostName,

@@ -189,7 +189,7 @@ pub enum SyncEvent {
     },
 }
 
-/// A decision of `aegis bootstrap`.
+/// A decision of `aegis install`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BootstrapEvent {
     /// The files and node of `stack` are ready.

@@ -206,8 +206,8 @@ const UPDATES: Spec = Spec {
     first: First::Flag,
 };
 
-/// The flags of `aegis bootstrap`.
-const BOOTSTRAP: Spec = Spec {
+/// The flags of `aegis install`.
+const INSTALL: Spec = Spec {
     about: "Install Aegis on this host",
     switches: &[
         Opt::switch(
@@ -355,7 +355,9 @@ impl Flags {
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Invocation {
-    /// `aegis bootstrap`, with its flags.
+    /// `aegis install`, with its flags.
+    Install(Flags),
+    /// `aegis install`, the deprecated name of `aegis install`, with its flags.
     Bootstrap(Flags),
     /// `aegis validate [path]`.
     Validate(Flags),
@@ -379,58 +381,81 @@ pub enum Invocation {
     Man(Flags),
 }
 
+/// Whether the help, the completions and the man pages list a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Listing {
+    Shown,
+    Hidden,
+}
+
 /// A command by its name: the flags it accepts and what it makes of them.
 struct Command {
     name: &'static str,
     spec: Spec,
     invoke: fn(Flags) -> Invocation,
+    listing: Listing,
 }
 
-const COMMANDS: [Command; 9] = [
+const COMMANDS: [Command; 10] = [
+    Command {
+        name: "install",
+        spec: INSTALL,
+        invoke: Invocation::Install,
+        listing: Listing::Shown,
+    },
     Command {
         name: "bootstrap",
-        spec: BOOTSTRAP,
+        spec: INSTALL,
         invoke: Invocation::Bootstrap,
+        listing: Listing::Hidden,
     },
     Command {
         name: "validate",
         spec: VALIDATE,
         invoke: Invocation::Validate,
+        listing: Listing::Shown,
     },
     Command {
         name: "status",
         spec: STATUS,
         invoke: Invocation::Status,
+        listing: Listing::Shown,
     },
     Command {
         name: "diff",
         spec: DIFF,
         invoke: Invocation::Diff,
+        listing: Listing::Shown,
     },
     Command {
         name: "sync",
         spec: SYNC,
         invoke: Invocation::Sync,
+        listing: Listing::Shown,
     },
     Command {
         name: "restore",
         spec: RESTORE,
         invoke: Invocation::Restore,
+        listing: Listing::Shown,
     },
     Command {
         name: "updates",
         spec: UPDATES,
         invoke: Invocation::Updates,
+        listing: Listing::Shown,
     },
     Command {
         name: "completions",
         spec: COMPLETIONS,
         invoke: Invocation::Completions,
+        listing: Listing::Shown,
     },
     Command {
         name: "man",
         spec: MAN,
         invoke: Invocation::Man,
+        listing: Listing::Shown,
     },
 ];
 
@@ -439,7 +464,7 @@ const AFTER_HELP: &str =
     "status, diff, sync and updates need the controller URL from --controller or \
 AEGIS_CONTROLLER, and call it with your Tailscale identity: your login must be listed in \
 AEGIS_OPERATORS on the controller.
-bootstrap reads AEGIS_TS_CLIENT_ID and AEGIS_TS_CLIENT_SECRET from the environment.
+install reads AEGIS_TS_CLIENT_ID and AEGIS_TS_CLIENT_SECRET from the environment.
 
 exit codes: 0 clean, 1 a check found something, 2 the command could not complete";
 
@@ -472,7 +497,9 @@ impl Spec {
 
 impl Command {
     fn definition(&self) -> clap::Command {
-        let base = clap::Command::new(self.name).about(self.spec.about);
+        let base = clap::Command::new(self.name)
+            .about(self.spec.about)
+            .hide(self.listing == Listing::Hidden);
         let with_first = match self.spec.first_arg() {
             Some(first) => base.arg(first),
             None => base,
@@ -483,10 +510,8 @@ impl Command {
     }
 }
 
-/// The definition of the whole command line: the one `clap` parses, and the shell completions and
-/// the man pages are generated from.
-#[must_use]
-pub fn command() -> clap::Command {
+/// The definition of the whole command line with the commands `listing` keeps.
+fn definition(keep: impl Fn(Listing) -> bool) -> clap::Command {
     let version_flag = Arg::new(VERSION)
         .short('V')
         .long(VERSION)
@@ -500,7 +525,21 @@ pub fn command() -> clap::Command {
         .subcommand(clap::Command::new(VERSION).about("Print the release of this aegis"));
     COMMANDS
         .iter()
+        .filter(|found| keep(found.listing))
         .fold(root, |each, found| each.subcommand(found.definition()))
+}
+
+/// The definition of the whole command line: the one `clap` parses, deprecated aliases included.
+#[must_use]
+pub fn command() -> clap::Command {
+    definition(|_| true)
+}
+
+/// The definition the shell completions and the man pages are generated from: the commands
+/// `aegis` lists, without its deprecated aliases.
+#[must_use]
+pub fn published() -> clap::Command {
+    definition(|listing| listing == Listing::Shown)
 }
 
 fn given(matches: &ArgMatches, name: &str) -> bool {
@@ -598,11 +637,22 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_reads_valued_flags_and_switches() {
-        let parsed = parse(&words("bootstrap --repo git@host:r.git --with-controller")).unwrap();
+    fn bootstrap_is_the_deprecated_name_of_install_with_the_same_flags() {
+        let parsed = parse(&words("bootstrap --repo r --with-controller")).unwrap();
         let flags = match parsed {
             Invocation::Bootstrap(flags) => flags,
             other => panic!("not a bootstrap: {other:?}"),
+        };
+        assert_eq!(flags.value("--repo"), Some("r"));
+        assert!(flags.has("--with-controller"));
+    }
+
+    #[test]
+    fn install_reads_valued_flags_and_switches() {
+        let parsed = parse(&words("install --repo git@host:r.git --with-controller")).unwrap();
+        let flags = match parsed {
+            Invocation::Install(flags) => flags,
+            other => panic!("not an install: {other:?}"),
         };
         assert_eq!(flags.value("--repo"), Some("git@host:r.git"));
         assert!(flags.has("--with-controller"));
@@ -663,7 +713,7 @@ mod tests {
 
     #[test]
     fn an_unknown_flag_is_refused() {
-        assert!(refusal("bootstrap --force").contains("--force"));
+        assert!(refusal("install --force").contains("--force"));
     }
 
     #[test]
@@ -678,13 +728,13 @@ mod tests {
     }
 
     #[test]
-    fn a_bootstrap_flag_of_a_newer_binary_is_refused() {
-        assert!(refusal("bootstrap --repo r --host-network on").contains("--host-network"));
+    fn an_install_flag_of_a_newer_binary_is_refused() {
+        assert!(refusal("install --repo r --host-network on").contains("--host-network"));
     }
 
     #[test]
     fn a_valued_flag_without_a_value_is_refused() {
-        assert!(refusal("bootstrap --host").contains("--host"));
+        assert!(refusal("install --host").contains("--host"));
     }
 
     #[test]

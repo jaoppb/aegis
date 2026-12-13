@@ -1,10 +1,10 @@
 # The `aegis` command line
 
-`aegis` is the operator's interface. `validate` and `diff` read a checkout of the repository on your machine, `status`, `diff`, `sync` and `updates` call the controller, and `bootstrap` installs Aegis on a host ([bootstrap.md](bootstrap.md)).
+`aegis` is the operator's interface. `validate` and `diff` read a checkout of the repository on your machine, `status`, `diff`, `sync` and `updates` call the controller, and `install` installs Aegis on a host ([bootstrap.md](bootstrap.md)). `aegis bootstrap` is the deprecated name of `aegis install`: it does the same, prints a warning on standard error and is removed in v0.5.0.
 
 | Command | What it does |
 |---------|--------------|
-| `aegis version` (also `aegis --version`, `aegis -V`) | Prints `aegis <release>`, such as `aegis 0.1.0-rc.5`, the release this binary was built as. `aegis bootstrap` installs images of this same release unless told otherwise ([bootstrap.md](bootstrap.md#image-tag-and-the-version-of-aegis)). |
+| `aegis version` (also `aegis --version`, `aegis -V`) | Prints `aegis <release>`, such as `aegis 0.1.0-rc.5`, the release this binary was built as. `aegis install` installs images of this same release unless told otherwise ([bootstrap.md](bootstrap.md#image-tag-and-the-version-of-aegis)). |
 | `aegis validate [path] [--host-value NAME=VALUE]...` | Loads and validates the checkout at `path` (default: the current directory), offline. |
 | `aegis status` | Shows the commit the controller wants, what is wrong with it, and what each host reported. |
 | `aegis diff [path] [--host-value NAME=VALUE]...` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
