@@ -510,10 +510,8 @@ impl Command {
     }
 }
 
-/// The definition of the whole command line: the one `clap` parses, and the shell completions and
-/// the man pages are generated from.
-#[must_use]
-pub fn command() -> clap::Command {
+/// The definition of the whole command line with the commands `listing` keeps.
+fn definition(keep: impl Fn(Listing) -> bool) -> clap::Command {
     let version_flag = Arg::new(VERSION)
         .short('V')
         .long(VERSION)
@@ -527,7 +525,21 @@ pub fn command() -> clap::Command {
         .subcommand(clap::Command::new(VERSION).about("Print the release of this aegis"));
     COMMANDS
         .iter()
+        .filter(|found| keep(found.listing))
         .fold(root, |each, found| each.subcommand(found.definition()))
+}
+
+/// The definition of the whole command line: the one `clap` parses, deprecated aliases included.
+#[must_use]
+pub fn command() -> clap::Command {
+    definition(|_| true)
+}
+
+/// The definition the shell completions and the man pages are generated from: the commands
+/// `aegis` lists, without its deprecated aliases.
+#[must_use]
+pub fn published() -> clap::Command {
+    definition(|listing| listing == Listing::Shown)
 }
 
 fn given(matches: &ArgMatches, name: &str) -> bool {

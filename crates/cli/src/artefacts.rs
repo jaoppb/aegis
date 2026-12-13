@@ -1,13 +1,13 @@
 //! The files packagers install next to the binary: shell completions and man pages.
 //!
-//! Both are generated from [`crate::args::command`], the definition `aegis` parses its own command
-//! line with, so they cannot drift from it and nothing of them is checked in.
+//! Both are generated from [`crate::args::published`], the definition `aegis` parses its own command
+//! line with minus its deprecated aliases, so they cannot drift from it and nothing of them is checked in.
 
 use std::path::Path;
 
 use clap_complete::Shell;
 
-use crate::args::{Flags, UsageError, command};
+use crate::args::{Flags, UsageError, published};
 
 /// The name the completions and the pages are written for.
 const PROGRAM: &str = "aegis";
@@ -46,7 +46,7 @@ pub fn completions(flags: &Flags) -> Result<String, UsageError> {
     let named = flags.path().and_then(shell_of);
     let shell = named.ok_or(UsageError::Required("shell"))?;
     let mut script = Vec::new();
-    clap_complete::generate(shell, &mut command(), PROGRAM, &mut script);
+    clap_complete::generate(shell, &mut published(), PROGRAM, &mut script);
     Ok(String::from_utf8_lossy(&script).into_owned())
 }
 
@@ -59,7 +59,7 @@ pub fn completions(flags: &Flags) -> Result<String, UsageError> {
 /// cannot be written.
 pub fn man_pages(flags: &Flags) -> Result<String, ArtefactError> {
     let directory = flags.required("--dir")?;
-    clap_mangen::generate_to(command(), Path::new(directory))
+    clap_mangen::generate_to(published(), Path::new(directory))
         .map_err(|cause| write_failure(directory, cause))?;
     Ok(format!("wrote the man pages into {directory}\n"))
 }
