@@ -30,6 +30,7 @@ pub mod process;
 pub mod progress;
 pub mod purge;
 pub mod reconcile;
+pub mod recovery;
 pub mod rejoin;
 pub mod removal;
 pub mod render;
@@ -96,6 +97,7 @@ pub use process::{Exit, Printed, Process, ProcessOutput, ProcessRequest, Program
 pub use progress::{Progress, Silent, Step};
 pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};
 pub use reconcile::{Reconcile, ReconcileError, ReconcilePorts, Reconciler, Repository};
+pub use recovery::{Applied, Interruptions, Recovery};
 pub use rejoin::Rejoin;
 pub use removal::{NodeDeleter, Projects, Purger, Refusal, SafePath, Teardown};
 pub use render::RUNTIME_DIRECTORY;

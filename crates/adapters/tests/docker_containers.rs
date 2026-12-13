@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use aegis_adapters::DockerContainers;
 use aegis_application::{
-    BuiltServices, Containers, DeployRequest, Health, ImageReference, Images, ServiceImage, Target,
+    Applied, BuiltServices, Containers, DeployRequest, Health, ImageReference, Images,
+    Interruptions, ServiceImage, Target,
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, ServiceName, StackName};
 
@@ -136,4 +137,58 @@ fn block_on<Output>(future: impl std::future::Future<Output = Output>) -> Output
         .build()
         .unwrap();
     runtime.block_on(future)
+}
+
+#[cfg(test)]
+async fn applied_of(name: &str, lines: &[&str]) -> Applied {
+    let (root, program) = fake(name, lines).await;
+    let boxes = DockerContainers::with_runner(
+        program.to_string_lossy(),
+        &root,
+        aegis_adapters::TokioRunner::default(),
+    );
+    boxes.applied(&project()).await.unwrap()
+}
+
+#[test]
+fn a_container_left_created_means_the_apply_was_cut_off() {
+    block_on(async {
+        let lines = [
+            "tailscale|ts:1|running|healthy",
+            "agent|agent:2|created|none",
+        ];
+        assert_eq!(
+            applied_of("cut-created", &lines).await,
+            Applied::Interrupted
+        );
+    });
+}
+
+#[test]
+fn a_stopped_container_means_the_apply_was_cut_off() {
+    block_on(async {
+        let lines = [
+            "agent|agent:1|exited|none",
+            "tailscale|ts:1|running|healthy",
+        ];
+        assert_eq!(applied_of("cut-exited", &lines).await, Applied::Interrupted);
+    });
+}
+
+#[test]
+fn running_containers_mean_the_apply_reached_its_end() {
+    block_on(async {
+        let lines = [
+            "agent|agent:2|running|none",
+            "tailscale|ts:1|running|starting",
+        ];
+        assert_eq!(applied_of("whole", &lines).await, Applied::Complete);
+    });
+}
+
+#[test]
+fn a_project_without_containers_has_nothing_to_recover() {
+    block_on(async {
+        assert_eq!(applied_of("empty", &[]).await, Applied::Complete);
+    });
 }
