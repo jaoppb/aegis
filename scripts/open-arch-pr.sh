@@ -39,11 +39,11 @@ gh pr create --base main --head "$BRANCH" --title "$TITLE" --label skip-changelo
     cat <<BODY
 ## What
 
-\`just arch-update ${VERSION}\` run by the release workflow once v${VERSION} was published: \`pkgver\`, \`pkgrel\` and the checksums of \`contrib/arch/aegis\` and \`aegis-bin\`.
+\`tools release arch update ${VERSION}\` run by the release workflow once v${VERSION} was published: \`pkgver\`, \`pkgrel\` and the checksums of \`contrib/arch/aegis\` and \`aegis-bin\`.
 
 ## Notes
 
-Opened by \`release.yml\` (the \`arch-pkgbuilds\` job). After merging, publish the PKGBUILDs to the AUR.
+Opened by \`release.yml\` (the \`arch-pkgbuilds\` job). After merging, publish the PKGBUILDs to the AUR with \`just arch-publish ${VERSION}\`.
 
 ## New dependencies
 
