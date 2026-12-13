@@ -9,7 +9,9 @@ use aegis_application::{
     Backups, Duty, OrphanSweep, Purge, Reconcile, ReconcileError, ReconcilePorts, Reconciler,
     Recovery, Remover, Repository, SecretStore, WhoIs,
 };
-use aegis_domain::{CommitSha, HostName, HostPath, HostPaths, Report, ReservedStacks, StackName};
+use aegis_domain::{
+    CommitSha, HostName, HostPath, HostPaths, ProjectName, Report, ReservedStacks, StackName,
+};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -31,23 +33,31 @@ use crate::logging::Tracing;
 use crate::{
     DecryptingCompose, DockerBackup, DockerCompose, DockerContainers, DockerHosting,
     DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe, FsRepo, FsVault, GitCheckout,
-    HandingOffCompose, HostValues, RejoiningCompose, SecretPorts, SerdeStackParser, SidecarCompose,
-    SidecarPorts, SopsCheck, SopsDecrypt, SystemCalendar, TailscaleWhois, TmpfsStore,
+    Guarded, HandingOffCompose, HostValues, RejoiningCompose, RollingBackCompose, SecretPorts,
+    SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck, SopsDecrypt, SystemCalendar,
+    TailscaleWhois, TmpfsStore,
 };
+
+/// The reserved stack whose deploys are rolled back when they leave it unhealthy.
+const CONTROLLER_STACK: &str = "controller";
 
 /// The compose runner of the agent: `docker compose` behind the per-host SOPS decryption, with the
 /// tailscale sidecar added to the stacks that expose a service, and the services that share a
 /// sidecar's namespace restarted when the sidecar restarted outside Compose. The agent's own stack
-/// is handed to a detached helper instead of being recreated in the middle of a reconcile.
+/// is handed to a detached helper instead of being recreated in the middle of a reconcile, and the
+/// controller's stack is rolled back to its previous images when a deploy leaves it unhealthy.
 type Compose = HandingOffCompose<
-    RejoiningCompose<
-        SidecarCompose<
-            DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
-            DockerStateProbe,
-            ControllerDesk,
-            TmpfsStore,
+    RollingBackCompose<
+        RejoiningCompose<
+            SidecarCompose<
+                DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
+                DockerStateProbe,
+                ControllerDesk,
+                TmpfsStore,
+            >,
+            DockerRejoin,
         >,
-        DockerRejoin,
+        DockerContainers,
     >,
     DockerHosting,
 >;
@@ -294,8 +304,14 @@ impl Settings {
         );
         let sidecar = SidecarCompose::new(decrypting, ports);
         let rejoining = RejoiningCompose::new(sidecar, DockerRejoin::default());
+        let controller = StackName::new(CONTROLLER_STACK)
+            .and_then(|name| ProjectName::for_stack(&name))
+            .map_err(|error| invalid("controller stack", &error))?;
+        let guarded = Guarded::new(controller, &self.checkout);
+        let rolling =
+            RollingBackCompose::new(rejoining, DockerContainers::new(&self.checkout), guarded);
         let host = DockerHosting::new(&self.checkout);
-        Ok(HandingOffCompose::new(rejoining, host, &self.checkout))
+        Ok(HandingOffCompose::new(rolling, host, &self.checkout))
     }
 
     fn removal(&self) -> Result<Removal, ServeError> {

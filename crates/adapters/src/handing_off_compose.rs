@@ -59,14 +59,21 @@ where
     if own.as_ref() != Some(request.target().project()) {
         return this.runner.converge(request).await;
     }
-    refuse_rolled_back(&this.checkout, request).await?;
+    refuse_rolled_back(&marker_path(&this.checkout), request).await?;
     this.host.hand_off(request).await.map_err(ComposeError::new)
 }
 
 /// An error when the helper already rolled back `request`'s commit, so that the same commit is
-/// not handed off again on every poll.
-async fn refuse_rolled_back(checkout: &Path, request: &DeployRequest) -> Result<(), ComposeError> {
-    let marker = tokio::fs::read_to_string(marker_path(checkout)).await;
+/// not handed off again on every poll. The `marker` file holds the commit and the reason.
+///
+/// # Errors
+///
+/// Returns a [`ComposeError`] when `marker` names the commit of `request`.
+pub async fn refuse_rolled_back(
+    marker: &Path,
+    request: &DeployRequest,
+) -> Result<(), ComposeError> {
+    let marker = tokio::fs::read_to_string(marker).await;
     let text = marker.unwrap_or_default();
     let (commit, reason) = text.split_once('\n').unwrap_or((text.as_str(), ""));
     if commit.trim() != request.commit().as_str() {
