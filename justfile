@@ -58,20 +58,24 @@ deny:
 deny-advisories:
     cargo deny check advisories
 
-# Check the Arch PKGBUILDs under contrib/arch offline (bash syntax and `makepkg --printsrcinfo`); skipped where makepkg is absent.
+# Check the Arch PKGBUILDs declared in tools.toml offline (their lines, bash syntax and `makepkg --printsrcinfo`).
 pkgbuild-check:
-    scripts/check-pkgbuilds.sh
+    tools release arch check
 
 # Point the Arch PKGBUILDs at a published release (X.Y.Z) and refresh their checksums (needs network): a step after the release is published.
 arch-update version:
-    scripts/update-pkgbuilds.sh {{version}}
+    tools release arch update {{version}}
+
+# Publish the Arch PKGBUILDs at a release (X.Y.Z) to the AUR once their pull request is merged (needs AUR_SSH_KEY in the environment); `--dry-run` shows the diffs and pushes nothing.
+arch-publish version *flags:
+    tools release arch publish {{version}} {{flags}}
 
 # Open (or refresh) the pull request that carries the PKGBUILD update of a published release (X.Y.Z); run by release.yml after `just arch-update`, needs git and gh authenticated.
 arch-pr version:
     scripts/open-arch-pr.sh {{version}}
 
 # Run every check that needs no network: format, lint, workflow lint, dependency policy, architecture rules and tests.
-check-offline: fmt-check lint workflows-check units-check versions-check deny arch-check test
+check-offline: fmt-check lint workflows-check units-check deny arch-check test
 
 # Build every release artifact the way release.yml does: the static musl binaries and the controller and agent images (each image is also streamed once), for the host architecture (needs nix, and network for the Nix caches and crate sources).
 build-release:
@@ -89,15 +93,15 @@ build-release:
     for file in share/bash-completion/completions/aegis share/zsh/site-functions/_aegis share/fish/vendor_completions.d/aegis.fish share/man/man1/aegis.1.gz share/man/man1/aegis-sync.1.gz; do
         [ -s "$out/$file" ] || { echo "aegis lacks $file" >&2; exit 1; }
     done
-    # Archive the binaries as release.yml does, so a broken package-binaries.sh fails here.
+    # Archive the binaries as release.yml does, so a broken [release.package] fails here.
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     for bin in aegis aegis-controller aegis-agent; do
         nix build ".#${bin}" --out-link "$work/result-${bin}"
     done
-    cp LICENSE README.md "$work/"
+    cp LICENSE README.md tools.toml "$work/"
     version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"$/\1/p}' Cargo.toml)
-    (cd "$work" && "{{ justfile_directory() }}/scripts/package-binaries.sh" "v${version}" "$(uname -m)-unknown-linux-musl" dist)
+    (cd "$work" && tools release package "v${version}" "$(uname -m)-unknown-linux-musl" dist)
     tar -tzf "$work/dist/aegis-v${version}-$(uname -m)-unknown-linux-musl.tar.gz" >/dev/null
 
 # Fail on unpinned or mismatched action references (reads action versions through `gh`, so it needs network).
@@ -197,14 +201,6 @@ release-bump target *args:
 # Print the workspace version, its release tag and whether origin has the tag (needs network): proves the [release] table of tools.toml loads.
 release-check:
     tools release check
-
-# Pin the library dependencies of Cargo.toml to the workspace version; `tools release bump` runs it in its lock step ([release.version] lock in tools.toml).
-sync-versions:
-    scripts/sync-versions.sh
-
-# Fail when a library dependency pin of Cargo.toml differs from the workspace version.
-versions-check:
-    scripts/sync-versions.sh --check
 
 # Package every publishable crate in dependency order without uploading (needs network: it reads the crates.io index).
 publish-check:

@@ -11,6 +11,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The tests of an unreachable peer use a local port that stays reserved and refuses connections, so a test no longer reaches another test's server through a released port (#264, #274).
 - The agent applies a reserved stack again when its last `compose up` was cut off by a crash, an out-of-memory kill or a reboot (a container left in `Created` or stopped), at its start and before every reconcile, and reports it as `interrupted stack applied again` (#269, #278)
 
+### Changed
+
+- The release workflows and the flake use jaoppb/tools `v0.5.0`: `tools release package`, `tools release image tags` and `tools release arch update|check` replace the release scripts, and `just arch-publish` publishes the PKGBUILDs to the AUR through `tools release arch publish` (the release workflow previews it with `--dry-run`) (#266, #277).
+
 ## [0.2.4] - 2026-12-13
 
 ### Fixed

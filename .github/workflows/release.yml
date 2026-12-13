@@ -36,9 +36,9 @@ jobs:
           persist-credentials: false
 
       - name: Install tools
-        uses: jaoppb/tools/actions/setup@736a89b21beda09e3958fd6b5c7c60675e53f0e9 # v0.4.0
+        uses: jaoppb/tools/actions/setup@f74c98ab398f401916590ea4fc36c94c912cfb51 # v0.5.0
         with:
-          version: v0.4.0
+          version: v0.5.0
 
       # Fails unless the tag is the release tag of the workspace version at the tagged commit.
       - name: Validate the tag against the workspace version
@@ -60,9 +60,9 @@ jobs:
           persist-credentials: false
 
       - name: Install tools
-        uses: jaoppb/tools/actions/setup@736a89b21beda09e3958fd6b5c7c60675e53f0e9 # v0.4.0
+        uses: jaoppb/tools/actions/setup@f74c98ab398f401916590ea4fc36c94c912cfb51 # v0.5.0
         with:
-          version: v0.4.0
+          version: v0.5.0
 
       # A release page resolves relative links against /releases/tag/, so the notes point them at the tag.
       - name: Write the release notes
@@ -110,8 +110,13 @@ jobs:
             nix build ".#${bin}" --out-link "result-${bin}"
           done
 
+      - name: Install tools
+        uses: jaoppb/tools/actions/setup@f74c98ab398f401916590ea4fc36c94c912cfb51 # v0.5.0
+        with:
+          version: v0.5.0
+
       - name: Archive the binaries
-        run: scripts/package-binaries.sh "${RELEASE_TAG}" "${{ matrix.target }}" dist
+        run: tools release package "${RELEASE_TAG}" "${{ matrix.target }}" dist
 
       - name: Upload the archive and its checksum to the release
         env:
@@ -189,6 +194,11 @@ jobs:
           GHCR_USER: ${{ github.actor }}
         run: echo "${GHCR_TOKEN}" | docker login ghcr.io --username "${GHCR_USER}" --password-stdin
 
+      - name: Install tools
+        uses: jaoppb/tools/actions/setup@f74c98ab398f401916590ea4fc36c94c912cfb51 # v0.5.0
+        with:
+          version: v0.5.0
+
       # X.Y.Z, X.Y and latest for a release; only X.Y.Z-rc.N for a release candidate.
       - name: Create the multi-arch manifests
         run: |
@@ -197,7 +207,7 @@ jobs:
           for name in aegis-controller aegis-agent; do
             image="ghcr.io/${owner}/${name}"
             tags=()
-            while IFS= read -r tag; do tags+=(--tag "${image}:${tag}"); done < <(scripts/image-tags.sh "${RELEASE_TAG}")
+            while IFS= read -r tag; do tags+=(--tag "${image}:${tag}"); done < <(tools release image tags "${RELEASE_TAG}")
             docker buildx imagetools create "${tags[@]}" "${image}:${version}-amd64" "${image}:${version}-arm64"
             docker buildx imagetools inspect "${image}:${version}"
           done
@@ -275,6 +285,11 @@ jobs:
 
       - name: Update the PKGBUILDs
         run: nix develop -c just arch-update "${RELEASE_TAG#v}"
+
+      # Shows what `just arch-publish` would push to the AUR, with no key and no push; the real
+      # publish is a manual step once the pull request below is merged (docs/arch.md).
+      - name: Preview the AUR publish
+        run: nix develop -c just arch-publish "${RELEASE_TAG#v}" --dry-run
 
       - name: Open the pull request
         env:

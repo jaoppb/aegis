@@ -29,8 +29,14 @@ A package installs the units of [systemd.md](systemd.md) under `/usr/lib/systemd
 
 ## Releasing
 
-The PKGBUILDs of `aegis` and `aegis-bin` name the release in `pkgver` and its checksums. When a stable release is published (its archives and `.sha256` files are on the GitHub release), the `arch-pkgbuilds` job of `release.yml` runs `just arch-update X.Y.Z` and opens a `chore/arch-X.Y.Z` pull request (`just arch-pr X.Y.Z`) that rewrites `pkgver`, resets `pkgrel` and writes the checksums of the source tarball and the archives. The pull request is opened with the release GitHub App token, so the required checks run on it. A release candidate gets no PKGBUILD and no pull request, an unchanged tree opens none, and a rerun refreshes the open one. Merge it, then publish the PKGBUILDs to the AUR. `aegis-git` needs no update.
+The PKGBUILDs of `aegis` and `aegis-bin` name the release in `pkgver` and its checksums. When a stable release is published (its archives and `.sha256` files are on the GitHub release), the `arch-pkgbuilds` job of `release.yml` runs `just arch-update X.Y.Z` and opens a `chore/arch-X.Y.Z` pull request (`just arch-pr X.Y.Z`) that rewrites `pkgver`, resets `pkgrel` and writes the checksums of the source tarball and the archives. The pull request is opened with the release GitHub App token, so the required checks run on it. A release candidate gets no PKGBUILD and no pull request, an unchanged tree opens none, and a rerun refreshes the open one. The job also previews the AUR publish with `--dry-run`, which shows each diff and pushes nothing. Merge the pull request, then publish the PKGBUILDs to the AUR with `AUR_SSH_KEY` (the private key of the AUR account) in the environment:
+
+```sh
+AUR_SSH_KEY="$(cat ~/.ssh/aur)" just arch-publish X.Y.Z
+```
+
+`aegis-git` needs no update and is never published. `tools release arch` (declared in `tools.toml` under `[[release.arch.packages]]`) does the update, the check and the publish; the key is never printed.
 
 To update by hand (for example after a failed job), run `just arch-update X.Y.Z` and commit the result.
 
-`just pkgbuild-check` parses the PKGBUILDs offline; it is skipped where `makepkg` is missing and is not part of `just check-offline`.
+`just pkgbuild-check` (`tools release arch check`) checks the PKGBUILDs offline, with `makepkg` from the devShell; it is not part of `just check-offline`.
