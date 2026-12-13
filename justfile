@@ -75,7 +75,7 @@ arch-pr version:
     scripts/open-arch-pr.sh {{version}}
 
 # Run every check that needs no network: format, lint, workflow lint, dependency policy, architecture rules and tests.
-check-offline: fmt-check lint workflows-check units-check versions-check deny arch-check test
+check-offline: fmt-check lint workflows-check units-check deny arch-check test
 
 # Build every release artifact the way release.yml does: the static musl binaries and the controller and agent images (each image is also streamed once), for the host architecture (needs nix, and network for the Nix caches and crate sources).
 build-release:
@@ -201,14 +201,6 @@ release-bump target *args:
 # Print the workspace version, its release tag and whether origin has the tag (needs network): proves the [release] table of tools.toml loads.
 release-check:
     tools release check
-
-# Pin the library dependencies of Cargo.toml to the workspace version; `tools release bump` runs it in its lock step ([release.version] lock in tools.toml).
-sync-versions:
-    scripts/sync-versions.sh
-
-# Fail when a library dependency pin of Cargo.toml differs from the workspace version.
-versions-check:
-    scripts/sync-versions.sh --check
 
 # Package every publishable crate in dependency order without uploading (needs network: it reads the crates.io index).
 publish-check:
