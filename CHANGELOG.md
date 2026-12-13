@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- The agent applies its own stack after every other stack and after the removals of a reconcile, so a commit that bumps `aegis/agent` and `aegis/controller` together no longer cuts off the controller's `compose up` and leaves it stopped (#265, #PR)
+
 ## [0.2.3] - 2026-12-12
 
 ### Changed
