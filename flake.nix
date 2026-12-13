@@ -198,6 +198,9 @@
             ]);
             # Checked by the justfile's `_devshell` guard.
             AEGIS_DEVSHELL = "1";
+            # Outside Arch there is no /etc/makepkg.conf: use the one the Nix package ships, so
+            # `makepkg --printsrcinfo` (the PKGBUILD check and the AUR publish) runs on a CI runner.
+            MAKEPKG_CONF = "${pkgs.pacman}/etc/makepkg.conf";
           };
         }
       );

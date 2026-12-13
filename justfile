@@ -43,6 +43,7 @@ arch-check:
 # Lint the GitHub workflows and release scripts (with their tests).
 workflows-check:
     actionlint
+    scripts/release-flow-check.sh
     shellcheck scripts/*.sh scripts/tests/*.sh
     for t in scripts/tests/*.test.sh; do "$t"; done
 
@@ -70,7 +71,7 @@ arch-update version:
 arch-publish version *flags:
     tools release arch publish {{version}} {{flags}}
 
-# Open (or refresh) the pull request that carries the PKGBUILD update of a published release (X.Y.Z); run by release.yml after `just arch-update`, needs git and gh authenticated.
+# Open (or refresh) the pull request that carries the PKGBUILD update of a published release (X.Y.Z); run by release.yml after `just arch-publish`, needs git and gh authenticated.
 arch-pr version:
     scripts/open-arch-pr.sh {{version}}
 
