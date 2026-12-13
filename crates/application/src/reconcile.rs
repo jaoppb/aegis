@@ -229,9 +229,11 @@ where
             events: &self.ports.events,
             commit: &commit,
         };
-        let mut stacks = deploy_all(&run, &units).await;
+        let (agent, others): (Vec<_>, Vec<_>) = units.into_iter().partition(Unit::is_agent);
+        let mut stacks = deploy_all(&run, &others).await;
         stacks.extend(invalid(&outcome, &scope, &self.ports.events));
         stacks.extend(self.removals(&outcome, &scope).await);
+        stacks.extend(deploy_all(&run, &agent).await);
         let origin = Origin::new(self.host.clone(), commit);
         Ok(Report::new(origin, stacks.into_iter().collect()))
     }
@@ -494,6 +496,14 @@ fn sweep_is_safe(outcome: &Outcome, scope: &Scope<'_>) -> bool {
 struct Unit<'stack> {
     directory: RepoPath,
     stack: &'stack Stack,
+}
+
+impl Unit<'_> {
+    /// Whether this is the reserved stack of the agent. Its deploy hands off to a helper that
+    /// recreates the agent, so it runs after everything else of a reconcile.
+    fn is_agent(&self) -> bool {
+        self.directory == RepoPath::reserved_root().listed("agent")
+    }
 }
 
 /// Which stacks a host deploys: its own, and the reserved ones it opted in to.

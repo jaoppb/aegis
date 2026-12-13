@@ -272,6 +272,18 @@ The helper starts from the agent's own image, so it needs that image on the host
 agent's own stack must expose no node, and its files are read as they are (no SOPS decryption), so keep secrets
 out of `aegis/agent`. The rollback pins images, so a service that the new compose file removed is not restored.
 
+**Order of a reconcile.** The agent applies its own stack last: after every other stack, `aegis/controller`
+included, and after the removals. A commit that changes both reserved stacks therefore finishes the
+controller's `docker compose up` before the handoff recreates the agent. An agent older than this fix applied
+`aegis/agent` first, and a commit that bumped both could cut off the controller's `up` (seen moving 0.2.2 to
+0.2.3): the new container stays in `Created`, the old one is stopped and the controller stays down.
+
+**Recovering a cut-off controller.** Do not `docker start` the `Created` container: it lacks the inline Compose
+`configs` (`/etc/passwd` and `/etc/group`), so ssh fails with `No user exists for uid` and every look reports
+`remote unreachable`. A manual `docker compose up` cannot rebuild the agent's override, which holds the decrypted
+`controller.env` on tmpfs only for the agent's own `up`. Copy the two files in with `docker cp` and start the
+container, then let the agent re-apply the stack with `aegis sync`.
+
 ## Upgrading
 
 `aegis bootstrap` cannot do this for you. It renders into `--stacks` and compares only with its own earlier

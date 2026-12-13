@@ -13,7 +13,7 @@ use aegis_application::{
 };
 use aegis_domain::{
     CommitSha, Deployment, Detail, HostName, HostPath, HostPaths, Leftover, Leftovers, NodeLabel,
-    ProjectName, Remains, Report, StackName, Tombstone,
+    ProjectName, Remains, Report, ReservedStacks, StackName, Tombstone,
 };
 
 /// A checkout in a scratch directory, written file by file.
@@ -382,6 +382,34 @@ fn a_reserved_stack_is_never_an_orphan_even_when_the_host_did_not_opt_in() {
         };
         reconcile(&files, &fake, &FakeCompose::default()).await;
         assert!(fake.events().is_empty());
+    });
+}
+
+#[test]
+fn the_agents_own_stack_is_deployed_after_the_removals() {
+    runtime().block_on(async {
+        let agent = (
+            "aegis/agent/compose.yaml",
+            "services:\n  agent:\n    image: x:1\n",
+        );
+        let files = checkout("agentlast", &[WEB, agent]).await;
+        let fake = Fake {
+            leftovers: vec![("aegis-old", &[])],
+            ..Fake::default()
+        };
+        let compose = FakeCompose {
+            deployed: fake.events.clone(),
+        };
+        let names = [StackName::new("agent").unwrap()];
+        let reserved = ReservedStacks::new(names.to_vec());
+        let reconciler = reconciler(&files, &fake, &compose).with_reserved(reserved);
+        let commit = CommitSha::new("abc1234").unwrap();
+        reconciler.reconcile(commit).await.unwrap();
+        assert_eq!(
+            fake.events().last().map(String::as_str),
+            Some("aegis-agent")
+        );
+        assert!(fake.events().contains(&"down aegis-old".to_owned()));
     });
 }
 

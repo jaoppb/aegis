@@ -293,6 +293,16 @@ fn a_host_deploys_a_reserved_stack_only_when_it_opts_in() {
 }
 
 #[test]
+fn the_agents_own_stack_is_deployed_after_every_other_stack() {
+    let compose = FakeCompose::default();
+    let reconciler = reconciler_with(&FakeGit::default(), &compose, &["agent", "controller"]);
+    runtime().block_on(reconciler.reconcile(commit())).unwrap();
+    let projects = compose.projects();
+    assert_eq!(projects.last().map(String::as_str), Some("aegis-agent"));
+    assert!(projects.contains(&"aegis-controller".to_owned()));
+}
+
+#[test]
 fn reserved_stacks_are_not_deployed_by_default() {
     let compose = FakeCompose::default();
     let report = reconcile(&FakeGit::default(), &compose).unwrap();
