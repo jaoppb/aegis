@@ -168,6 +168,23 @@ impl Fleet {
         self.confirmed = self.confirmed.iter().cloned().chain(added).collect();
     }
 
+    /// Forget that `host` confirmed the goal, because its agent no longer answers.
+    pub fn lapse(&mut self, host: &HostName) {
+        self.confirmed = self
+            .confirmed
+            .iter()
+            .filter(|known| *known != host)
+            .cloned()
+            .collect();
+    }
+
+    /// The hosts of `mapped` that confirmed the goal.
+    #[must_use]
+    pub fn confirmed_among(&self, mapped: &HostNames) -> HostNames {
+        let confirmed = mapped.iter().filter(|host| self.is_confirmed(host));
+        confirmed.cloned().collect()
+    }
+
     /// The hosts of `mapped` that have not confirmed the goal, or `None` when there is nothing to
     /// tell anybody.
     #[must_use]
@@ -301,6 +318,20 @@ mod tests {
         fleet.observe(Observation::Unloadable(invalid));
         assert!(fleet.goal().is_none());
         assert!(fleet.order(&hosts(&["a"])).is_none());
+    }
+
+    #[test]
+    fn a_lapsed_host_is_told_again_and_the_others_stay_confirmed() {
+        let mut fleet = Fleet::default();
+        fleet.observe(goal("aaaaaaa"));
+        fleet.acknowledge(&host("a"), &commit("aaaaaaa"));
+        fleet.acknowledge(&host("b"), &commit("aaaaaaa"));
+        fleet.lapse(&host("a"));
+        assert_eq!(
+            fleet.order(&hosts(&["a", "b"])).unwrap().hosts(),
+            &hosts(&["a"])
+        );
+        assert_eq!(fleet.confirmed_among(&hosts(&["a", "b"])), hosts(&["b"]));
     }
 
     #[test]

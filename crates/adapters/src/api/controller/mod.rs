@@ -78,6 +78,13 @@ impl Book {
         self.flying.remove(host);
     }
 
+    /// A probe of `host` failed: it no longer counts as confirmed, and the reason is kept.
+    fn lapse(&mut self, host: &HostName, failure: &CallFailure) {
+        self.release(host);
+        self.fleet.lapse(host);
+        self.failures.insert(host.clone(), failure.to_string());
+    }
+
     /// The reconcile call to `host` ended: either its report counts, or the reason is kept.
     fn settle(&mut self, host: &HostName, answer: Answer<StatusReport>) {
         self.release(host);

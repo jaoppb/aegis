@@ -9,12 +9,12 @@ use aegis_application::{
     AgentCalls, Answer, CallFailure, Claims, FailureKind, Observation, Observe, Order,
     Reconciliation, Syncer, Tasks, Unsyncable,
 };
-use aegis_domain::{CommitSha, HostName};
+use aegis_domain::{CommitSha, HostName, HostNames};
 use futures_util::FutureExt;
 use tokio::sync::OwnedMutexGuard;
 use tracing::Instrument;
 
-use super::Shared;
+use super::{Shared, describe, kind_of};
 use crate::logging::Tracing;
 
 /// The sync use case, wired to the controller's state.
@@ -44,6 +44,16 @@ impl AgentCalls for Agents {
         let span = tracing::info_span!("converge", %host, commit = request.commit().as_str());
         let answer = client.reconcile(&wire).instrument(span).await;
         self.0.judge(host, answer)
+    }
+
+    async fn probe(&self, host: &HostName) -> Result<(), CallFailure> {
+        let unknown = || CallFailure::new(FailureKind::Other, &"the host has no agent");
+        let client = self.0.agents.get(host).ok_or_else(unknown)?;
+        let span = tracing::info_span!("probe", %host);
+        let answer = client.health().instrument(span).await;
+        answer
+            .map(drop)
+            .map_err(|error| CallFailure::new(kind_of(&error), &describe(&error)))
     }
 }
 
@@ -82,6 +92,15 @@ impl Claims for Ledger {
 
     fn release(&self, host: &HostName) {
         self.0.book().release(host);
+    }
+
+    fn confirmed(&self) -> HostNames {
+        let mapped = self.0.mapped();
+        self.0.book().fleet.confirmed_among(&mapped)
+    }
+
+    fn lapse(&self, host: &HostName, failure: CallFailure) {
+        self.0.book().lapse(host, &failure);
     }
 }
 
