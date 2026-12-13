@@ -8,7 +8,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     tools = {
-      url = "github:jaoppb/tools/v0.4.0";
+      url = "github:jaoppb/tools/v0.5.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -193,6 +193,8 @@
               shellcheck
               # build-release checks the binaries are static.
               file
+              # `makepkg` for `tools release arch check|publish` (the Arch PKGBUILDs).
+              pacman
             ]);
             # Checked by the justfile's `_devshell` guard.
             AEGIS_DEVSHELL = "1";

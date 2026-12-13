@@ -87,9 +87,8 @@ tag_prefix = "v"
 
 [release.version]
 source = "builtin:cargo"
-# The bump rewrites only [workspace.package].version; sync the exact pins of the library
-# dependencies before the lockfile, or `cargo update` cannot resolve them (#198).
-lock = { command = "scripts/sync-versions.sh && cargo update --workspace", file = "Cargo.lock" }
+# `tools release bump` also rewrites the exact `=X.Y.Z` pins of the workspace path dependencies.
+lock = { command = "cargo update --workspace", file = "Cargo.lock" }
 
 [release.bump]
 branch = "chore/{issue}"
@@ -98,3 +97,36 @@ verify = ["just check", "just issues-check"]
 
 [release.changelog]
 file = "CHANGELOG.md"
+
+# The Arch PKGBUILDs follow a stable release (`tools release arch update|check|publish`); the
+# -git package follows main and is only checked.
+[[release.arch.packages]]
+file = "contrib/arch/aegis/PKGBUILD"
+aur = "aegis"
+[release.arch.packages.sums]
+sha256sums = { url = "https://github.com/{repo}/archive/{tag}/aegis-{version}.tar.gz" }
+
+[[release.arch.packages]]
+file = "contrib/arch/aegis-bin/PKGBUILD"
+aur = "aegis-bin"
+[release.arch.packages.sums]
+sha256sums = { url = "https://github.com/{repo}/archive/{tag}/aegis-{version}.tar.gz" }
+sha256sums_x86_64 = { checksum_url = "https://github.com/{repo}/releases/download/{tag}/aegis-{tag}-x86_64-unknown-linux-musl.tar.gz.sha256" }
+sha256sums_aarch64 = { checksum_url = "https://github.com/{repo}/releases/download/{tag}/aegis-{tag}-aarch64-unknown-linux-musl.tar.gz.sha256" }
+
+[[release.arch.packages]]
+file = "contrib/arch/aegis-git/PKGBUILD"
+kind = "git"
+
+[release.arch.aur]
+ssh_key_env = "AUR_SSH_KEY"
+
+[release.image]
+floating = true
+
+# The archive of one target, built from the flake outputs `result-<bin>` (`nix build .#<bin> -o result-<bin>`).
+[release.package]
+name = "aegis"
+binaries = ["result-aegis/bin/aegis", "result-aegis-controller/bin/aegis-controller", "result-aegis-agent/bin/aegis-agent"]
+extra = ["LICENSE", "README.md", { from = "result-aegis/share", to = "share" }]
+static = true
