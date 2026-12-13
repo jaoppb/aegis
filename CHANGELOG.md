@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Changed
+
+- The release workflows and the flake use jaoppb/tools `v0.5.0`: `tools release package`, `tools release image tags` and `tools release arch update|check` replace the release scripts, and `just arch-publish` publishes the PKGBUILDs to the AUR through `tools release arch publish` (the release workflow previews it with `--dry-run`) (#266, #PR).
+
 ## [0.2.4] - 2026-12-13
 
 ### Fixed
