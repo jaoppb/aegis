@@ -28,6 +28,8 @@ Use cases report their decisions through the `Events` port of the `application` 
 | purge ended | info | `directory`, `outcome` |
 | orphan sweep skipped | info | `cause` (`Scoped` or `UnsafeRejection`) |
 | orphan sweep done | info | `count` |
+| interrupted stack applied again | info | `directory` |
+| interrupted stack not recovered | warn | `directory` |
 | commit loaded | info | `commit`, `count` of rejected stacks |
 | commit unloadable | warn | `commit`, `count` of violations |
 | remote unreachable | warn | none |

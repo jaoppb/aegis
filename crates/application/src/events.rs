@@ -102,6 +102,16 @@ pub enum ReconcileEvent {
         /// How many projects it took down or kept.
         projects: Count,
     },
+    /// The reserved stack in `directory` was left half applied, and was applied again.
+    Recovered {
+        /// The stack's directory.
+        directory: RepoPath,
+    },
+    /// The reserved stack in `directory` could not be checked or applied again.
+    RecoveryFailed {
+        /// The stack's directory.
+        directory: RepoPath,
+    },
 }
 
 /// What a look at the repository found.

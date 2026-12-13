@@ -232,6 +232,17 @@ impl<Run: Execute> GitCheckout<Run> {
             .map_err(GitError::new)
     }
 
+    /// The commit the working tree is at.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`GitError`] when git cannot be run, times out, reports a failure or prints
+    /// something that is not a commit.
+    pub async fn head(&self) -> Result<CommitSha, GitError> {
+        let printed = self.capture(&["rev-parse", "HEAD"]).await?;
+        CommitSha::new(printed).map_err(|error| GitError::new(Reason::new(&error)))
+    }
+
     pub(crate) async fn detach(&self, commit: &CommitSha) -> Result<(), GitError> {
         let detach = [
             "checkout",

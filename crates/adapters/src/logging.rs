@@ -184,6 +184,18 @@ fn deployed(event: &ReconcileEvent) {
             let count = violations.get();
             tracing::warn!(target: EVENT_TARGET, %directory, count, "stack rejected");
         }
+        _ => recovered(event),
+    }
+}
+
+fn recovered(event: &ReconcileEvent) {
+    match event {
+        ReconcileEvent::Recovered { directory } => {
+            tracing::info!(target: EVENT_TARGET, %directory, "interrupted stack applied again");
+        }
+        ReconcileEvent::RecoveryFailed { directory } => {
+            tracing::warn!(target: EVENT_TARGET, %directory, "interrupted stack not recovered");
+        }
         _ => {}
     }
 }

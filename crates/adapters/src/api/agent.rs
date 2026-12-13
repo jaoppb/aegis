@@ -7,7 +7,7 @@ use std::sync::Arc;
 use aegis_api::version_1::{RECONCILIATIONS_PATH, ReconcileRequest, Role, StatusReport};
 use aegis_application::{
     Backups, Duty, OrphanSweep, Purge, Reconcile, ReconcileError, ReconcilePorts, Reconciler,
-    Remover, Repository, SecretStore, WhoIs,
+    Recovery, Remover, Repository, SecretStore, WhoIs,
 };
 use aegis_domain::{CommitSha, HostName, HostPath, HostPaths, Report, ReservedStacks, StackName};
 use axum::extract::State;
@@ -29,10 +29,10 @@ use super::{ApiClient, ControllerDesk};
 use crate::http::BaseUrl;
 use crate::logging::Tracing;
 use crate::{
-    DecryptingCompose, DockerBackup, DockerCompose, DockerHosting, DockerProjects, DockerPurger,
-    DockerRejoin, DockerStateProbe, FsRepo, FsVault, GitCheckout, HandingOffCompose, HostValues,
-    RejoiningCompose, SecretPorts, SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck,
-    SopsDecrypt, SystemCalendar, TailscaleWhois, TmpfsStore,
+    DecryptingCompose, DockerBackup, DockerCompose, DockerContainers, DockerHosting,
+    DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe, FsRepo, FsVault, GitCheckout,
+    HandingOffCompose, HostValues, RejoiningCompose, SecretPorts, SerdeStackParser, SidecarCompose,
+    SidecarPorts, SopsCheck, SopsDecrypt, SystemCalendar, TailscaleWhois, TmpfsStore,
 };
 
 /// The compose runner of the agent: `docker compose` behind the per-host SOPS decryption, with the
@@ -51,6 +51,10 @@ type Compose = HandingOffCompose<
     >,
     DockerHosting,
 >;
+
+/// The reconciler of the agent, which first applies again the reserved stacks a crash cut off.
+type Recovering =
+    Recovery<Reconciler<GitCheckout, Compose, Removal, Tracing>, DockerContainers, Tracing>;
 
 /// What the agent removes with: it takes removed stacks down and carries out tombstones.
 type Removal = Remover<
@@ -340,13 +344,16 @@ impl Settings {
         restoring::Restore::new(host, restorer, turn)
     }
 
-    fn reconciler(&self) -> Result<Reconciler<GitCheckout, Compose, Removal, Tracing>, ServeError> {
+    fn reconciler(&self) -> Result<Recovering, ServeError> {
         let repository = self.repository();
         let git = GitCheckout::new(&self.checkout);
         let ports = ReconcilePorts::new(git, self.compose()?, repository).with_events(Tracing);
         let reconciler = Reconciler::new(self.hosting.host.clone(), ports);
         let reserved = reconciler.with_reserved(self.hosting.reserved.clone());
-        Ok(reserved.with_removal(self.removal()?))
+        let inner = reserved.with_removal(self.removal()?);
+        let docker = DockerContainers::new(&self.checkout);
+        let recovery = Recovery::new(inner, docker, self.hosting.reserved.clone());
+        Ok(recovery.with_events(Tracing))
     }
 }
 
@@ -403,6 +410,26 @@ fn warn_of_leftovers(leftovers: &aegis_application::Leftovers) {
     }
 }
 
+/// Apply again the reserved stacks whose apply was cut off before this agent started, at the
+/// commit the checkout is at. It waits for its turn, so it never overlaps a reconcile.
+async fn recover_at_start(agent: Arc<Agent<Recovering>>, checkout: PathBuf) {
+    let Ok(commit) = GitCheckout::new(checkout).head().await else {
+        tracing::warn!("the checkout has no commit to recover the reserved stacks at");
+        return;
+    };
+    let _turn = agent.turn.lock().await;
+    agent.reconciler.recover(&commit).await;
+}
+
+/// Start the background duties: recovering the stacks a crash cut off, and the backups.
+fn start_duties(agent: &Arc<Agent<Recovering>>, settings: &Settings) {
+    tokio::spawn(recover_at_start(
+        Arc::clone(agent),
+        settings.checkout.clone(),
+    ));
+    tokio::spawn(keep_tending(Arc::clone(agent)));
+}
+
 async fn run(settings: Settings) -> Result<(), ServeError> {
     let address = settings.listen.socket();
     let listener = TcpListener::bind(address)
@@ -418,7 +445,7 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
         turn: Arc::new(Mutex::new(())),
         upkeep: Some(settings.upkeep()?),
     });
-    tokio::spawn(keep_tending(Arc::clone(&agent)));
+    start_duties(&agent, &settings);
     let restore = settings.restore(Arc::clone(&agent.turn));
     let routes = agent_routes(agent).merge(restoring::routes(restore));
     tokio::select! {

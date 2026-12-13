@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use aegis_application::{
-    Containers, DeployRequest, Execute, Health, ImageReference, Images, ProcessRequest, Program,
-    Reason, ServiceImage, Surroundings,
+    Applied, Containers, DeployRequest, Execute, Health, ImageReference, Images, Interruptions,
+    ProcessRequest, Program, Reason, ServiceImage, Surroundings,
 };
 use aegis_domain::{ProjectName, ServiceName};
 
@@ -107,6 +107,26 @@ impl<Run: Execute> Containers for DockerContainers<Run> {
         let process = process.arguments(["-f", "-", "up", "-d"]);
         self.docker(&process.input(pinned(images))).await.map(drop)
     }
+}
+
+impl<Run: Execute> Interruptions for DockerContainers<Run> {
+    async fn applied(&self, project: &ProjectName) -> Result<Applied, Reason> {
+        let members = self.inspected(project).await?;
+        Ok(applied_of(&members))
+    }
+}
+
+/// Whether a container is left half made (`created`) or stopped (`exited`, `dead`), the marks an
+/// interrupted `docker compose up` leaves behind.
+fn applied_of(members: &[Member]) -> Applied {
+    let cut = ["created", "exited", "dead"];
+    if members
+        .iter()
+        .any(|member| cut.contains(&member.status.as_str()))
+    {
+        return Applied::Interrupted;
+    }
+    Applied::Complete
 }
 
 /// The override that puts every service on its recorded image.
