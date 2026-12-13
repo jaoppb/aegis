@@ -1,4 +1,4 @@
-//! `aegis bootstrap`: turn the flags and the environment into a plan and run it on the local
+//! `aegis install`: turn the flags and the environment into a plan and run it on the local
 //! host.
 
 use std::path::PathBuf;
@@ -218,8 +218,8 @@ mod tests {
     fn flags(line: &str) -> Flags {
         let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
         match parse(&words) {
-            Ok(Invocation::Bootstrap(flags)) => flags,
-            other => panic!("not a bootstrap: {other:?}"),
+            Ok(Invocation::Install(flags)) => flags,
+            other => panic!("not an install: {other:?}"),
         }
     }
 
@@ -236,7 +236,7 @@ mod tests {
     }
 
     const REQUIRED: &str =
-        "bootstrap --repo git@host:r.git --host jao-server --controller http://c:7480";
+        "install --repo git@host:r.git --host jao-server --controller http://c:7480";
 
     #[test]
     fn the_user_is_created_only_when_the_flag_says_so() {
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn a_missing_required_flag_is_named() {
-        let line = "bootstrap --host jao-server --controller http://c:7480";
+        let line = "install --host jao-server --controller http://c:7480";
         assert_eq!(
             plan(&flags(line), &oauth()).unwrap_err(),
             UsageError::Required("--repo")
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn an_invalid_value_names_its_flag() {
-        let line = "bootstrap --repo r --host bad/host --controller http://c:7480";
+        let line = "install --repo r --host bad/host --controller http://c:7480";
         let error = plan(&flags(line), &oauth()).unwrap_err();
         assert!(matches!(error, UsageError::Invalid { flag: "--host", .. }));
         let relative = format!("{REQUIRED} --checkout relative/dir");
@@ -366,8 +366,8 @@ mod tests {
     }
 
     #[test]
-    fn a_flag_of_another_command_is_not_accepted_by_bootstrap() {
-        let words: Vec<String> = ["bootstrap", "--force"].map(str::to_owned).to_vec();
+    fn a_flag_of_another_command_is_not_accepted_by_install() {
+        let words: Vec<String> = ["install", "--force"].map(str::to_owned).to_vec();
         assert!(parse(&words).is_err());
     }
 

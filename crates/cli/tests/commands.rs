@@ -348,15 +348,41 @@ fn the_version_commands_print_the_release_of_the_binary() {
 }
 
 #[test]
-fn bootstrap_refuses_an_image_tag_that_is_not_the_version_of_the_binary() {
+fn install_refuses_an_image_tag_that_is_not_the_version_of_the_binary() {
+    for name in ["install", "bootstrap"] {
+        let line = format!("{name} --repo r --host h --controller http://c --image-tag 9.9.9");
+        let output = run(&words(&line));
+        assert_eq!(output.exit(), Exit::Failed, "{name}");
+        assert!(
+            output.err().contains("--allow-image-tag-mismatch"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn bootstrap_warns_on_standard_error_that_it_is_the_old_name_of_install() {
     let line = "bootstrap --repo r --host h --controller http://c --image-tag 9.9.9";
     let output = run(&words(line));
-    assert_eq!(output.exit(), Exit::Failed);
-    assert!(output.err().contains("--allow-image-tag-mismatch"));
+    assert!(output.err().contains("deprecated, use `aegis install`"));
+    assert!(output.err().contains("v0.5.0"));
+}
+
+#[test]
+fn install_does_not_warn_about_a_deprecation() {
+    let line = "install --repo r --host h --controller http://c --image-tag 9.9.9";
+    assert!(!run(&words(line)).err().contains("deprecated"));
+}
+
+#[test]
+fn the_help_lists_install_and_not_the_deprecated_bootstrap() {
+    let help = run(&words("--help"));
+    assert!(help.out().contains("install"));
+    assert!(!help.out().contains("bootstrap"));
 }
 
 const COMMANDS: [&str; 7] = [
-    "bootstrap",
+    "install",
     "validate",
     "status",
     "diff",

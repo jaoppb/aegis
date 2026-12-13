@@ -1,4 +1,4 @@
-//! The port that tells the person which step of `aegis bootstrap` is running, so a slow step is
+//! The port that tells the person which step of `aegis install` is running, so a slow step is
 //! visible instead of a silent wait.
 
 use std::fmt;

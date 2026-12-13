@@ -1,4 +1,4 @@
-//! The progress of `aegis bootstrap` as plain lines, so a slow step is visible while it runs.
+//! The progress of `aegis install` as plain lines, so a slow step is visible while it runs.
 
 use std::collections::HashMap;
 use std::io::Write;
