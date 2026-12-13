@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
 
-use aegis_domain::HostPath;
+use aegis_domain::{HostPath, Service, Setting};
 
 /// The prefix every host variable shares.
 const PREFIX: &str = "AEGIS_HOST_";
@@ -192,6 +192,25 @@ impl HostValues {
         self.with(name, value)
     }
 
+    /// These values with the variables `other` sets in place of their own.
+    #[must_use]
+    pub fn overridden_by(mut self, other: &Self) -> Self {
+        self.0.extend(other.0.clone());
+        self
+    }
+
+    /// These values with the literal `AEGIS_HOST_*` the `environment:` of the agent's compose
+    /// file `compose` sets. A value that interpolates (`${...}`) or is empty is not known without
+    /// the host, so it keeps the value it has; a compose file that does not parse is left to the
+    /// stack's own validation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HostValueError`] when a literal value does not fit its variable.
+    pub fn declared_by(self, compose: &str) -> Result<Self, HostValueError> {
+        declared(self, compose)
+    }
+
     /// The variables and their values, to hand to Compose.
     #[must_use]
     pub const fn variables(&self) -> &BTreeMap<String, String> {
@@ -208,6 +227,31 @@ impl HostValues {
     pub fn resolve(&self, source: &str) -> Result<String, HostValueError> {
         resolve_in(&self.0, source)
     }
+}
+
+/// `values` with the literal host variables of the agent's `compose` file.
+fn declared(values: HostValues, compose: &str) -> Result<HostValues, HostValueError> {
+    let Ok(summary) = crate::compose::parse(compose) else {
+        return Ok(values);
+    };
+    let services = summary.services().iter();
+    let settings = services.flat_map(Service::environment);
+    let mut host = settings.filter(|setting| is_host_literal(setting));
+    host.try_fold(values, apply_setting)
+}
+
+/// Whether a setting sets a host variable to a value known without the host.
+fn is_host_literal(setting: &Setting) -> bool {
+    known(setting.name().as_str()).is_some() && is_literal(setting.value().as_str())
+}
+
+fn apply_setting(values: HostValues, setting: &Setting) -> Result<HostValues, HostValueError> {
+    values.with(setting.name().as_str(), setting.value().as_str())
+}
+
+/// Whether an environment value is known without the host: not empty and with no interpolation.
+fn is_literal(value: &str) -> bool {
+    !value.is_empty() && !value.contains('$')
 }
 
 /// The host variables `lookup` sets.

@@ -22,9 +22,9 @@ pub use backup::{
     VolumeNames,
 };
 pub use compose::{
-    Access, AdditionalContexts, Build, ComposeSummary, EnvFile, EnvFiles, FileReference, Mount,
-    Mounts, Networking, Presence, ReferenceKind, ReferencedFiles, SecretFile, SecretFiles, Service,
-    ServiceSource, Services, Volumes,
+    Access, AdditionalContexts, Build, ComposeSummary, EnvFile, EnvFiles, Environment,
+    FileReference, Mount, Mounts, Networking, Presence, ReferenceKind, ReferencedFiles, SecretFile,
+    SecretFiles, Service, ServiceSource, Services, Setting, Volumes,
 };
 pub use deployment::{
     CommitSha, Deployment, Detail, HostNames, Origin, ProjectName, Report, ReservedStacks,
@@ -53,6 +53,6 @@ pub use updates::{
 pub use value::{
     ComposeSource, ContainerPath, DeclaredPath, HostName, HostPath, ImageRef, KeyPath, Line,
     NodeLabel, Place, Port, RepoPath, RoutePath, Secret, SecretName, ServiceName, SlotName,
-    StackName, TailnetName, TailnetTag, ValueError, VolumeName,
+    StackName, TailnetName, TailnetTag, ValueError, VariableName, VariableValue, VolumeName,
 };
 pub use violation::{FileRole, Location, Problem, Rejection, Rejections, Violation, Violations};

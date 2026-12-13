@@ -9,6 +9,7 @@ use aegis_domain::{
 
 use crate::loader::{POLICY_FILE, unreadable};
 use crate::outcome::Outcome;
+use crate::reserved::fleet_violations;
 use crate::sidecar::{is_sidecar_service, is_sidecar_volume};
 use crate::source::RepoSource;
 
@@ -66,6 +67,7 @@ pub fn validate_desired_state(
         rejected.extend(result.rejected);
     }
     let reserved = judge(ports, &RepoPath::reserved_root(), state.reserved());
+    let reserved = judge_against_fleet(state, reserved);
     rejected.extend(reserved.rejected);
     let validated = DesiredState::new(Hosts::new(hosts), reserved.kept);
     let validated = validated.with_fleet_images(state.fleet_images().clone());
@@ -96,6 +98,34 @@ fn judge(ports: Ports<'_>, parent: &RepoPath, stacks: &Stacks) -> Judged {
         kept: Stacks::new(kept),
         rejected: Rejections::new(rejected),
     }
+}
+
+/// Move the reserved stacks that do not fit the fleet to the rejected ones.
+fn judge_against_fleet(state: &DesiredState, judged: Judged) -> Judged {
+    let mut kept = Vec::new();
+    let mut rejected: Vec<Rejection> = judged.rejected.into_iter().collect();
+    for stack in &judged.kept {
+        match judge_fleet_stack(state, stack) {
+            Ok(stack) => kept.push(stack.clone()),
+            Err(rejection) => rejected.push(rejection),
+        }
+    }
+    Judged {
+        kept: Stacks::new(kept),
+        rejected: Rejections::new(rejected),
+    }
+}
+
+fn judge_fleet_stack<'stack>(
+    state: &DesiredState,
+    stack: &'stack Stack,
+) -> Result<&'stack Stack, Rejection> {
+    let violations = fleet_violations(state, stack);
+    if violations.is_empty() {
+        return Ok(stack);
+    }
+    let dir = RepoPath::reserved_root().listed(stack.name().as_str());
+    Err(Rejection::new(dir, Violations::new(violations)))
 }
 
 fn judge_stack(context: Context<'_>) -> Result<&Stack, Rejection> {

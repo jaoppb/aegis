@@ -6,9 +6,10 @@ use std::fmt::Display;
 use aegis_application::ParseError;
 use aegis_domain::{
     Access, AdditionalContexts, Build, ComposeSummary, ContainerPath, DeclaredPath, EnvFile,
-    EnvFiles, FileReference, HostPath, ImageRef, Line, Mount, Mounts, Networking, Presence,
-    ReferenceKind, ReferencedFiles, RepoPath, SecretFile, SecretFiles, SecretName, Service,
-    ServiceName, ServiceSource, Services, ValueError, VolumeName, Volumes,
+    EnvFiles, Environment, FileReference, HostPath, ImageRef, Line, Mount, Mounts, Networking,
+    Presence, ReferenceKind, ReferencedFiles, RepoPath, SecretFile, SecretFiles, SecretName,
+    Service, ServiceName, ServiceSource, Services, Setting, ValueError, VariableName,
+    VariableValue, VolumeName, Volumes,
 };
 use serde::Deserialize;
 
@@ -75,6 +76,7 @@ struct RawService {
 #[derive(Deserialize)]
 struct RawServiceFiles {
     env_file: Option<RawEnvFile>,
+    environment: Option<RawEnvironment>,
     volumes: Option<Vec<RawMount>>,
 }
 
@@ -174,6 +176,13 @@ fn additional_context(value: String) -> Result<Option<String>, ParseError> {
         )));
     }
     Ok(Some(value))
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawEnvironment {
+    Map(BTreeMap<String, serde_norway::Value>),
+    List(Vec<String>),
 }
 
 #[derive(Deserialize)]
@@ -398,6 +407,7 @@ fn service(name: &str, raw: RawService, values: &HostValues) -> Result<Service, 
     Ok(Service::new(name, source)
         .with_networking(networking)
         .with_env_files(env_files(raw.files.env_file).map_err(|error| scoped(&error))?)
+        .with_environment(environment(raw.files.environment).map_err(|error| scoped(&error))?)
         .with_mounts(
             mounts
                 .map(|raw| mount(raw, values))
@@ -460,6 +470,50 @@ fn env_files(raw: Option<RawEnvFile>) -> Result<EnvFiles, ValueError> {
         Some(RawEnvFile::Many(entries)) => entries,
     };
     entries.into_iter().map(env_file).collect()
+}
+
+/// The `environment` of a service, from its map or list form. A value is the text Compose reads:
+/// a number or a boolean as written, and a variable with no value as empty.
+fn environment(raw: Option<RawEnvironment>) -> Result<Environment, ValueError> {
+    let settings = match raw {
+        None => Ok(Vec::new()),
+        Some(RawEnvironment::Map(map)) => mapped(&map),
+        Some(RawEnvironment::List(list)) => listed(&list),
+    };
+    settings.map(Environment::new)
+}
+
+fn mapped(map: &BTreeMap<String, serde_norway::Value>) -> Result<Vec<Setting>, ValueError> {
+    let entries = map.iter();
+    entries
+        .map(|(name, value)| setting(name, &scalar_text(value)))
+        .collect()
+}
+
+fn listed(list: &[String]) -> Result<Vec<Setting>, ValueError> {
+    list.iter().map(|entry| list_entry(entry)).collect()
+}
+
+/// A `NAME=value` entry of the list form; an entry without `=` has no value.
+fn list_entry(entry: &str) -> Result<Setting, ValueError> {
+    let (name, value) = entry.split_once('=').unwrap_or((entry, ""));
+    setting(name, value)
+}
+
+fn setting(name: &str, value: &str) -> Result<Setting, ValueError> {
+    Ok(Setting::new(
+        VariableName::new(name)?,
+        VariableValue::new(value)?,
+    ))
+}
+
+fn scalar_text(value: &serde_norway::Value) -> String {
+    match value {
+        serde_norway::Value::String(text) => text.clone(),
+        serde_norway::Value::Bool(flag) => flag.to_string(),
+        serde_norway::Value::Number(number) => number.to_string(),
+        _ => String::new(),
+    }
 }
 
 fn env_file(entry: RawEnvEntry) -> Result<EnvFile, ValueError> {

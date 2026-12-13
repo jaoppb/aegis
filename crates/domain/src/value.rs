@@ -138,6 +138,13 @@ const fn validate_non_empty(value: &str) -> Result<(), ValueError> {
     Ok(())
 }
 
+fn validate_text(value: &str) -> Result<(), ValueError> {
+    if value.contains('\0') {
+        return Err(ValueError::ForbiddenChar('\0'));
+    }
+    Ok(())
+}
+
 fn validate_tag(value: &str) -> Result<(), ValueError> {
     let name = value.strip_prefix("tag:").ok_or(ValueError::BadTag)?;
     validate_name(name).map_err(|_| ValueError::BadTag)
@@ -270,6 +277,27 @@ string_newtype!(
     ContainerPath,
     validate_absolute
 );
+string_newtype!(
+    /// The name of an environment variable a service sets.
+    VariableName,
+    validate_non_empty
+);
+string_newtype!(
+    /// The text an environment variable is set to, exactly as the compose file writes it, which
+    /// may be empty or interpolated.
+    VariableValue,
+    validate_text
+);
+
+impl HostPath {
+    /// Whether `other` is this path or lies below it, segment by segment.
+    #[must_use]
+    pub fn covers(&self, other: &Self) -> bool {
+        let root = self.as_str().trim_end_matches('/');
+        let below = other.as_str().strip_prefix(root);
+        below.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+}
 string_newtype!(
     /// A Tailscale ACL tag such as `tag:aegis-agent`.
     TailnetTag,
@@ -637,6 +665,15 @@ impl fmt::Display for Port {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_host_path_covers_itself_and_what_is_below_it_only() {
+        let dir = HostPath::new("/srv/backup").unwrap();
+        assert!(dir.covers(&HostPath::new("/srv/backup").unwrap()));
+        assert!(dir.covers(&HostPath::new("/srv/backup/h/web").unwrap()));
+        assert!(!dir.covers(&HostPath::new("/srv/backups").unwrap()));
+        assert!(HostPath::new("/").unwrap().covers(&dir));
+    }
+
     use super::*;
 
     #[test]

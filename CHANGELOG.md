@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Added
+
+- `aegis validate` checks the committed `aegis/agent` and `aegis/controller` against the fleet (backup destinations mounted at the same path, `AEGIS_BACKUP_IMAGE`, the push settings, `_FILE` paths and the webhook secret) and reads `AEGIS_HOST_*` from the agent stack; `docs/bootstrap.md` documents customising the reserved stacks (#220, #279)
+
 ### Fixed
 
 - The tests of an unreachable peer use a local port that stays reserved and refuses connections, so a test no longer reaches another test's server through a released port (#264, #274).

@@ -139,6 +139,7 @@ exclude_files = [
     "crates/adapters/tests/filesystem.rs",
     "crates/adapters/tests/operator.rs",
     "crates/cli/tests/commands.rs",
+    "crates/cli/tests/reserved_stacks.rs",
     "tests/architecture/src/workspace.rs",
     "tests/architecture/tests/rules.rs",
 ]

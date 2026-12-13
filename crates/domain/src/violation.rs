@@ -3,8 +3,8 @@
 use std::fmt;
 
 use crate::value::{
-    DeclaredPath, KeyPath, Line, NodeLabel, RepoPath, RoutePath, ServiceName, TailnetTag,
-    ValueError, VolumeName, collection,
+    DeclaredPath, HostName, HostPath, KeyPath, Line, NodeLabel, RepoPath, RoutePath, ServiceName,
+    StackName, TailnetTag, ValueError, VariableName, VariableValue, VolumeName, collection,
 };
 
 /// A file, and the line in it when it is known.
@@ -233,6 +233,36 @@ pub enum Problem {
         /// The volume, which Compose would merge into the injected one.
         volume: VolumeName,
     },
+    /// The agent stack does not mount a stack's backup destination at the same path.
+    UnmountedBackupDestination {
+        /// The host of the stack.
+        host: HostName,
+        /// The stack.
+        stack: StackName,
+        /// The `[backup]` destination.
+        destination: HostPath,
+    },
+    /// A stack declares `[backup]` and the agent stack does not set `AEGIS_BACKUP_IMAGE`.
+    MissingBackupImage {
+        /// The host of the first stack that declares `[backup]`.
+        host: HostName,
+        /// That stack.
+        stack: StackName,
+    },
+    /// The controller sets some of the push variables but not all of them.
+    IncompletePushSettings {
+        /// A push variable it does not set.
+        missing: VariableName,
+    },
+    /// A `_FILE` variable names a path that is neither mounted nor a declared secret.
+    UnmountedSecretFile {
+        /// The variable.
+        variable: VariableName,
+        /// The path it names.
+        path: VariableValue,
+    },
+    /// The controller listens for webhooks and has no secret to check them with.
+    WebhookWithoutSecret,
 }
 
 impl fmt::Display for Problem {
@@ -349,6 +379,29 @@ fn describe_tags(problem: &Problem) -> String {
         Problem::ReservedTailnetTag { node, tag } => format!(
             "node `{node}` of aegis.toml carries `{tag}`, which is reserved for Aegis itself: use a tag of your own"
         ),
+        other => describe_reserved(other),
+    }
+}
+
+fn describe_reserved(problem: &Problem) -> String {
+    match problem {
+        Problem::UnmountedBackupDestination {
+            host,
+            stack,
+            destination,
+        } => format!(
+            "stack `{stack}` of host `{host}` backs up to `{destination}`, which the agent does not mount at the same path: add `{destination}:{destination}` to the agent's volumes"
+        ),
+        Problem::MissingBackupImage { host, stack } => format!(
+            "stack `{stack}` of host `{host}` declares `[backup]`, so the agent needs `AEGIS_BACKUP_IMAGE` in its environment"
+        ),
+        Problem::IncompletePushSettings { missing } => format!(
+            "the controller sets some of `AEGIS_PUSH_URL`, `AEGIS_PUSH_WORKDIR` and `AEGIS_GITHUB_TOKEN_FILE` but not `{missing}`: set all three or none"
+        ),
+        Problem::UnmountedSecretFile { variable, path } => format!(
+            "`{variable}` names `{path}`, which is neither mounted into the controller nor `/run/secrets/<name>` of a declared secret"
+        ),
+        Problem::WebhookWithoutSecret => "`AEGIS_WEBHOOK_LISTEN` is set without `AEGIS_WEBHOOK_SECRET` or `AEGIS_WEBHOOK_SECRET_FILE`: the controller refuses a webhook it cannot verify".to_owned(),
         other => format!("{other:?}"),
     }
 }
