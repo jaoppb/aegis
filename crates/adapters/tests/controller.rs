@@ -1,6 +1,9 @@
 //! The controller end to end: a real git origin, the polling adapters, the status routes on a real
 //! socket and a fake agent that answers `POST /v1/reconciliations`.
 
+#[path = "refused/mod.rs"]
+pub mod refused;
+
 use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -575,7 +578,7 @@ fn a_refusing_agent_is_reported_by_status_without_its_address() {
 #[test]
 fn an_unreachable_agent_is_reported_by_status_without_its_address() {
     runtime().block_on(async {
-        let nowhere = BaseUrl::new("http://127.0.0.1:1");
+        let nowhere = BaseUrl::new(refused::url());
         let world = world_over("unreachable", Arc::default(), nowhere).await;
         world.commit(&GOOD).await;
         world.hub.tick(&world.poller()).await;
@@ -618,10 +621,7 @@ impl SidecarEnroller for Closed {
 /// A controller serving the status and enrolment routes behind the guard, for `caller`.
 #[cfg(test)]
 async fn guarded(caller: Option<&'static str>) -> String {
-    let address = AgentAddress::new(
-        HostName::new("h").unwrap(),
-        BaseUrl::new("http://127.0.0.1:1"),
-    );
+    let address = AgentAddress::new(HostName::new("h").unwrap(), BaseUrl::new(refused::url()));
     let hub = Hub::new(&[address]).unwrap();
     let routes = hub.routes().merge(enroll_routes(Closed, hub.binding()));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

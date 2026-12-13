@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- The tests of an unreachable peer use a local port that stays reserved and refuses connections, so a test no longer reaches another test's server through a released port (#264, #274).
+
 ## [0.2.4] - 2026-12-13
 
 ### Fixed
