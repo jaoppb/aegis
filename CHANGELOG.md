@@ -8,7 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Added
 
-- The agent waits for `aegis/controller` to be healthy after a reconcile changes it and, when it is not, runs it again on its previous images and reports the commit as rolled back, without trying it again until `main` moves; `docs/bootstrap.md` describes the rollback (#222, #290)
+- The agent waits for `aegis/controller` to be healthy after a reconcile changes it and, when it is not, runs it again on its previous images and reports the commit as rolled back, without trying it again until `main` moves; `docs/bootstrap.md` describes the rollback (#222, #291)
 - `aegis validate` checks the committed `aegis/agent` and `aegis/controller` against the fleet (backup destinations mounted at the same path, `AEGIS_BACKUP_IMAGE`, the push settings, `_FILE` paths and the webhook secret) and reads `AEGIS_HOST_*` from the agent stack; `docs/bootstrap.md` documents customising the reserved stacks (#220, #279)
 
 ### Fixed
