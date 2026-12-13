@@ -29,14 +29,28 @@ A package installs the units of [systemd.md](systemd.md) under `/usr/lib/systemd
 
 ## Releasing
 
-The PKGBUILDs of `aegis` and `aegis-bin` name the release in `pkgver` and its checksums. When a stable release is published (its archives and `.sha256` files are on the GitHub release), the `arch-pkgbuilds` job of `release.yml` runs `just arch-update X.Y.Z` and opens a `chore/arch-X.Y.Z` pull request (`just arch-pr X.Y.Z`) that rewrites `pkgver`, resets `pkgrel` and writes the checksums of the source tarball and the archives. The pull request is opened with the release GitHub App token, so the required checks run on it. A release candidate gets no PKGBUILD and no pull request, an unchanged tree opens none, and a rerun refreshes the open one. The job also previews the AUR publish with `--dry-run`, which shows each diff and pushes nothing. Merge the pull request, then publish the PKGBUILDs to the AUR with `AUR_SSH_KEY` (the private key of the AUR account) in the environment:
+The PKGBUILDs of `aegis` and `aegis-bin` name the release in `pkgver` and its checksums. When a stable release is published (its archives and `.sha256` files are on the GitHub release), the `arch-pkgbuilds` job of `release.yml` runs, with no manual step:
 
-```sh
-AUR_SSH_KEY="$(cat ~/.ssh/aur)" just arch-publish X.Y.Z
-```
+1. `just arch-update X.Y.Z` rewrites `pkgver`, resets `pkgrel` and writes the checksums of the source tarball and the archives;
+2. `just pkgbuild-check` checks the result;
+3. `just arch-publish X.Y.Z` (`tools release arch publish`) pushes `aegis` and `aegis-bin` to the AUR with a regenerated `.SRCINFO`, using the `AUR_SSH_KEY` secret of the `release` environment (never printed);
+4. `just arch-pr X.Y.Z` opens a `chore/arch-X.Y.Z` pull request that brings `main` in line with the AUR. It is opened with the release GitHub App token, so the required checks run on it. Merge it.
 
-`aegis-git` needs no update and is never published. `tools release arch` (declared in `tools.toml` under `[[release.arch.packages]]`) does the update, the check and the publish; the key is never printed.
+A release candidate gets no PKGBUILD, no publish and no pull request. A failed push is retried by re-running the `arch-pkgbuilds` job or running `release.yml` again with `workflow_dispatch` and the existing tag: the update, the AUR publish (an unchanged package is not pushed again) and the pull request are all idempotent. A rerun takes the publish tooling from `main`, so a fix to it needs no new version.
 
-To update by hand (for example after a failed job), run `just arch-update X.Y.Z` and commit the result.
+A pull request that touches the release flow runs the same workflow as a rehearsal, whose `rehearsal` job checks the PKGBUILDs and previews the AUR publish with `--dry-run` (it shows each diff and pushes nothing, with no key).
+
+### One-time setup (by the maintainer)
+
+Nothing here is applied by the workflow or by a pull request:
+
+1. Create an AUR account and an SSH key for it (`ssh-keygen -t ed25519 -f ~/.ssh/aur`), and add the public key to the account.
+2. Claim the package names: push `aegis` and `aegis-bin` once by hand (`git clone ssh://aur@aur.archlinux.org/aegis.git`, copy the PKGBUILD, `makepkg --printsrcinfo > .SRCINFO`, commit, push), so the account is their maintainer.
+3. Add the private key as the secret `AUR_SSH_KEY` of the `release` environment (limited to `main`, like the App secrets).
+4. Publish `aegis-git` once by hand the same way. It follows the head of `main` through its `pkgver()`, needs no update per release and is never published by the workflow.
+
+To publish by hand (for example after a failed job), run `just arch-update X.Y.Z`, then `AUR_SSH_KEY="$(cat ~/.ssh/aur)" just arch-publish X.Y.Z`, and commit the result.
+
+`tools release arch` (declared in `tools.toml` under `[[release.arch.packages]]`) does the update, the check and the publish.
 
 `just pkgbuild-check` (`tools release arch check`) checks the PKGBUILDs offline, with `makepkg` from the devShell; it is not part of `just check-offline`.

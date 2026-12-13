@@ -43,7 +43,7 @@ gh pr create --base main --head "$BRANCH" --title "$TITLE" --label skip-changelo
 
 ## Notes
 
-Opened by \`release.yml\` (the \`arch-pkgbuilds\` job). After merging, publish the PKGBUILDs to the AUR with \`just arch-publish ${VERSION}\`.
+Opened by \`release.yml\` (the \`arch-pkgbuilds\` job), after it published these PKGBUILDs to the AUR. Merging brings \`main\` in line with the AUR.
 
 ## New dependencies
 

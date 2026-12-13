@@ -1,38 +1,137 @@
 name: Release
 
-# Publishes a tag: the GitHub release (notes = the version's CHANGELOG section), static musl
-# binaries for amd64 and arm64, and multi-arch controller and agent images on GHCR. The binaries
-# and images are built by the flake, so the images carry exactly the docker, sops and tailscale
-# versions pinned by flake.lock. A stable tag also publishes the crates to crates.io. A vX.Y.Z-rc.N tag is a prerelease and gets only its own image tag.
+# The whole release is this one top-level workflow, so its permissions, secrets and OIDC claims
+# (crates.io trusted publishing matches this file) live in one place and no caller can forget to
+# grant what a callee asks for (#223, #230, #235).
+#
+# - A merged version bump (`just release-bump`) changes the workspace version on main: `tools release
+#   tag` tags that commit (only when the push itself changed [workspace.package].version, so a later
+#   unrelated Cargo.toml change never releases under an earlier bump) and the jobs below publish it:
+#   the GitHub release (notes = the version's CHANGELOG section), static musl binaries for amd64
+#   and arm64, multi-arch controller and agent images on GHCR, and, for a stable tag, the crates on
+#   crates.io and the Arch packages on the AUR. A vX.Y.Z-rc.N tag is a prerelease with only its own
+#   image tag.
+# - workflow_dispatch is the recovery path: it tags the requested ref when the tag is missing, and
+#   releases an existing tag again. The release, binaries and images are built from the tag; the
+#   publish-only tooling (crates.io script, PKGBUILD update, AUR publish, pull request) runs from main,
+#   so a script bug is repaired by a fix on main and a new dispatch, not by a new version.
+# - A pull request that touches the release flow runs the same jobs as a rehearsal: no tag, no
+#   environment, no secrets and read-only permissions, with every step that publishes skipped and the
+#   dry runs of the publish steps in their place, so packaging, permissions and the workflow itself
+#   fail before merge.
 
 on:
-  # Only called by tag-release.yml, which creates the tag (a tag pushed by its GitHub App would
-  # also fire a push event, so there is no push trigger: it would run the release twice).
-  workflow_call:
+  push:
+    branches:
+      - main
+    paths:
+      - Cargo.toml
+  workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (vX.Y.Z or vX.Y.Z-rc.N) to validate, release and build
+        description: Release tag (vX.Y.Z or vX.Y.Z-rc.N). Created at ref when missing; released as it is when it exists.
         required: true
         type: string
+      ref:
+        description: Commit, branch or tag to tag when the tag is missing (default the commit this run uses). When the tag exists, leave empty or give its commit.
+        required: false
+        type: string
+        default: ''
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/**
+      - scripts/**
+      - tools.toml
+      - contrib/arch/**
+      - flake.nix
+      - flake.lock
+      - justfile
 
 permissions:
   contents: read
 
-env:
-  RELEASE_TAG: ${{ inputs.tag }}
+# One release per tag at a time; a newer rehearsal replaces an older one of the same pull request.
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || inputs.tag || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  validate-version:
-    name: Validate Release Version
+  tag:
+    name: Tag the workspace version
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+    # The App secrets live in the `release` environment, limited to the main branch, so a
+    # workflow run from another branch cannot mint a token that bypasses the tags ruleset.
+    environment: release
+    # Only the tagging is serialized: a run waiting behind a whole release build could be
+    # replaced by a newer pending run and drop a version bump.
+    concurrency:
+      group: tag-release
     outputs:
-      prerelease: ${{ steps.check.outputs.prerelease }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
+      # The `tags-create` ruleset (.github/rulesets/tags-create.json) only lets the release GitHub App create
+      # `v*` tags, so the tag is pushed with a short-lived token of that App, not GITHUB_TOKEN.
+      - name: Create the release App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      # Full history: the push path compares with the commit before the push and the
+      # dispatch path may tag an older ref. The App token stays for `git push` of the tag.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Tag the release
+        id: tag
+        uses: jaoppb/tools/actions/release-tag@f74c98ab398f401916590ea4fc36c94c912cfb51 # v0.5.0
+        with:
+          version: v0.5.0
+          mode: ${{ github.event_name == 'push' && 'push' || 'dispatch' }}
+          tag: ${{ inputs.tag }}
+          ref: ${{ inputs.ref }}
+
+  # Decides what the run releases: the tag `tag` made, or, in a rehearsal, the tag of the
+  # workspace version at the pull request's merge commit (never created).
+  plan:
+    name: Plan the release
+    needs: tag
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.tag.outputs.tag != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.check.outputs.tag || needs.tag.outputs.tag }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+      ref: ${{ steps.source.outputs.ref }}
+      publish: ${{ steps.source.outputs.publish }}
+    steps:
+      - name: Select the source
+        id: source
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = pull_request ]; then
+            echo "ref=${GITHUB_SHA}" >> "${GITHUB_OUTPUT}"
+            echo "publish=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "ref=refs/tags/${TAG}" >> "${GITHUB_OUTPUT}"
+            echo "publish=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.source.outputs.ref }}
           persist-credentials: false
 
       - name: Install tools
@@ -40,23 +139,33 @@ jobs:
         with:
           version: v0.5.0
 
-      # Fails unless the tag is the release tag of the workspace version at the tagged commit.
+      # Fails unless the tag is the release tag of the workspace version at the tagged commit; a
+      # rehearsal has no tag yet and takes the one of the workspace version.
       - name: Validate the tag against the workspace version
         id: check
-        run: tools release check --tag "${RELEASE_TAG}"
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = pull_request ]; then
+            tools release check
+          else
+            tools release check --tag "${TAG}"
+          fi
 
   create-release:
     name: Create GitHub Release
-    needs: validate-version
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
 
       - name: Install tools
@@ -68,22 +177,30 @@ jobs:
       - name: Write the release notes
         run: tools release notes "${RELEASE_TAG}" --output "${RUNNER_TEMP}/release-notes.md"
 
-      # A release candidate is a prerelease and never the latest release.
+      # A release candidate is a prerelease and never the latest release. A rerun finds the release
+      # and keeps it: the binaries step uploads with --clobber.
       - name: Create GitHub Release
+        if: needs.plan.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRERELEASE: ${{ needs.validate-version.outputs.prerelease }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
         run: |
+          if gh release view "${RELEASE_TAG}" > /dev/null 2>&1; then
+            echo "The release ${RELEASE_TAG} exists: keeping it."
+            exit 0
+          fi
           if [ "${PRERELEASE}" = true ]; then flags=(--prerelease --latest=false); else flags=(--latest); fi
           gh release create "${RELEASE_TAG}" --verify-tag --title "${RELEASE_TAG}" --notes-file "${RUNNER_TEMP}/release-notes.md" "${flags[@]}"
 
   binaries:
     name: Build Binaries (${{ matrix.target }})
-    needs: create-release
+    needs: [plan, create-release]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -96,7 +213,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
 
       - name: Install Nix
@@ -119,18 +236,21 @@ jobs:
         run: tools release package "${RELEASE_TAG}" "${{ matrix.target }}" dist
 
       - name: Upload the archive and its checksum to the release
+        if: needs.plan.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${RELEASE_TAG}" dist/* --clobber --repo "${GITHUB_REPOSITORY}"
 
   images:
     name: Build Images (${{ matrix.arch }})
-    needs: validate-version
+    needs: plan
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
       packages: write
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -143,7 +263,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
 
       - name: Install Nix
@@ -152,16 +272,19 @@ jobs:
           github_access_token: ${{ github.token }}
 
       - name: Log in to GHCR
+        if: needs.plan.outputs.publish == 'true'
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
         run: echo "${GHCR_TOKEN}" | docker login ghcr.io --username "${GHCR_USER}" --password-stdin
 
       # The per-architecture tags (X.Y.Z-amd64, X.Y.Z-arm64) are the inputs of the manifest list
-      # the manifests job publishes, and stay in GHCR as arch-pinned tags.
+      # the manifests job publishes, and stay in GHCR as arch-pinned tags. A rehearsal builds and
+      # loads the images and pushes nothing.
       - name: Build and push the images
         env:
           ARCH: ${{ matrix.arch }}
+          PUBLISH: ${{ needs.plan.outputs.publish }}
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           version="${RELEASE_TAG#v}"
@@ -169,23 +292,26 @@ jobs:
             nix build ".#${name}-image" --out-link "image-${name}"
             "./image-${name}" | docker load
             docker tag "${name}:${version}" "ghcr.io/${owner}/${name}:${version}-${ARCH}"
-            docker push "ghcr.io/${owner}/${name}:${version}-${ARCH}"
+            if [ "${PUBLISH}" = true ]; then docker push "ghcr.io/${owner}/${name}:${version}-${ARCH}"; fi
           done
 
   # After the release and binaries, so a failed release never leaves moved floating tags behind.
   manifests:
     name: Publish Image Manifests
-    needs: [create-release, binaries, images]
+    needs: [plan, create-release, binaries, images]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
 
       - name: Log in to GHCR
@@ -212,25 +338,78 @@ jobs:
             docker buildx imagetools inspect "${image}:${version}"
           done
 
-  # After the release and binaries, so the binstall archives exist when a crate is installable.
-  # A release candidate is never published: a crates.io version cannot be removed.
-  publish-crates:
-    name: Publish Crates
-    needs: [validate-version, create-release, binaries]
-    if: needs.validate-version.outputs.prerelease != 'true'
+  # What only a release publishes, run as dry runs on a pull request: the image tags, the
+  # crates (packaged in dependency order, nothing uploaded), the PKGBUILD checks and the AUR diff
+  # of the current PKGBUILDs (nothing pushed, no key). Not part of a release, whose publish jobs
+  # below run the real thing.
+  rehearsal:
+    name: Rehearse the publish steps
+    needs: plan
+    if: needs.plan.outputs.publish != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The trusted publisher on crates.io is bound to tag-release.yml, the top-level workflow that
-    # calls this one, and to the `release` environment.
-    environment: release
-    permissions:
-      contents: read
-      id-token: write
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          github_access_token: ${{ github.token }}
+
+      - name: Check the image tags
+        run: nix develop -c tools release image tags "${RELEASE_TAG}"
+
+      - name: Package every crate
+        run: nix develop -c just publish-check
+
+      - name: Check the PKGBUILDs
+        run: nix develop -c just pkgbuild-check
+
+      # The PKGBUILDs name the last published release, not this commit's version.
+      - name: Preview the AUR publish
+        run: |
+          pkgver="$(sed -n 's/^pkgver=//p' contrib/arch/aegis/PKGBUILD | head -n 1)"
+          nix develop -c just arch-publish "${pkgver}" --dry-run
+
+  # After the release and binaries, so the binstall archives exist when a crate is installable.
+  # A release candidate is never published: a crates.io version cannot be removed.
+  publish-crates:
+    name: Publish Crates
+    needs: [plan, create-release, binaries]
+    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The trusted publisher on crates.io is bound to this workflow (release.yml) and to the
+    # `release` environment.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      # The crates are the tag's source, in `source/`; the publish script comes from main, in
+      # `tooling/` beside it, so a script bug is fixed without a new version and cargo sees no
+      # untracked files in the package.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          path: source
+          persist-credentials: false
+
+      - name: Checkout the publish tooling from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: tooling
+          sparse-checkout: scripts
           persist-credentials: false
 
       - name: Install Nix
@@ -246,21 +425,28 @@ jobs:
       - name: Publish the crates
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: nix develop -c scripts/publish-crates.sh "${RELEASE_TAG}"
+        working-directory: source
+        run: nix develop -c "${GITHUB_WORKSPACE}/tooling/scripts/publish-crates.sh" "${RELEASE_TAG}"
 
   # After the release and binaries: `just arch-update` reads the published archives and their
-  # .sha256 files. A release candidate has no PKGBUILD. The pull request is opened with the
-  # release App token, not GITHUB_TOKEN, so the required checks run on it (a pull request opened
-  # with GITHUB_TOKEN triggers no workflow). The App secrets live in the `release` environment.
+  # .sha256 files. A release candidate has no PKGBUILD. The job runs from main (the PKGBUILDs change
+  # on main, and a rerun takes the fixed tooling), publishes the updated PKGBUILDs to the AUR with
+  # the `release` environment's AUR_SSH_KEY (never printed) and then opens the pull request that
+  # brings main in line. A failed push is retried by re-running this job or dispatching the release
+  # again: the update, the publish and the pull request are idempotent. The pull request is opened
+  # with the release App token, not GITHUB_TOKEN, so the required checks run on it. `aegis-git`
+  # follows main and is published once by hand (docs/arch.md).
   arch-pkgbuilds:
-    name: Update Arch PKGBUILDs
-    needs: [validate-version, create-release, binaries]
-    if: needs.validate-version.outputs.prerelease != 'true'
+    name: Publish the Arch packages
+    needs: [plan, create-release, binaries]
+    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.prerelease != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
     permissions:
       contents: read
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - name: Create the release App token
         id: app-token
@@ -286,10 +472,13 @@ jobs:
       - name: Update the PKGBUILDs
         run: nix develop -c just arch-update "${RELEASE_TAG#v}"
 
-      # Shows what `just arch-publish` would push to the AUR, with no key and no push; the real
-      # publish is a manual step once the pull request below is merged (docs/arch.md).
-      - name: Preview the AUR publish
-        run: nix develop -c just arch-publish "${RELEASE_TAG#v}" --dry-run
+      - name: Check the PKGBUILDs
+        run: nix develop -c just pkgbuild-check
+
+      - name: Publish the PKGBUILDs to the AUR
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: nix develop -c just arch-publish "${RELEASE_TAG#v}"
 
       - name: Open the pull request
         env:
@@ -298,3 +487,30 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           nix develop -c just arch-pr "${RELEASE_TAG#v}"
+
+  # A stable tag closes its milestone live; tools.toml already says `closed` (the bump pull request
+  # carries it), and `tools repo milestones sync` applies that. A release candidate closes nothing.
+  milestone:
+    name: Close the release milestone
+    needs: plan
+    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          github_access_token: ${{ github.token }}
+
+      - name: Close the milestone
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: nix develop -c just milestones-sync
