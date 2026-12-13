@@ -42,7 +42,7 @@ Aegis is GitOps for Docker Compose stacks: a Rust workspace of a controller, per
 
 ## 3. Developer setup and Git hooks
 
-- **Nix devShell (mandatory).** The `flake.nix` devShell, pinned by `flake.lock` and `rust-toolchain.toml`, is the only supported toolchain. Enter it with `nix develop` (or `direnv allow` with the checked-in `.envrc`), or run one recipe with `nix develop -c just <recipe>`. The justfile's `_devshell` guard makes every recipe fail outside it; only `just --list` works anywhere.
+- **Nix devShell (mandatory).** The `flake.nix` devShell, pinned by `flake.lock` and `rust-toolchain.toml`, is the only supported toolchain. `rust-toolchain.toml` tracks `channel = "stable"`, so the Rust version is the one the locked `rust-overlay` provides and upgrades come from `nix flake update rust-overlay`, never a manual version bump. Enter it with `nix develop` (or `direnv allow` with the checked-in `.envrc`), or run one recipe with `nix develop -c just <recipe>`. The justfile's `_devshell` guard makes every recipe fail outside it; only `just --list` works anywhere.
 - **Setup.** `just setup` installs the Lefthook hooks. Hooks call `just` recipes only.
 - **`pre-commit`**: `just fmt-check` (Rust and Markdown files) and `just lint` (Rust, TOML and lock files).
 - **`pre-push`**: `just check-offline`, `just actions-check`, `just deny-advisories`, `just images-check` and `just repo-check`. All but the first need network access; `actions-check` and `repo-check` also need `gh` authentication. `just issues-check` runs in CI only.
