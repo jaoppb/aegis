@@ -9,6 +9,9 @@
 # - release.yml runs on pull requests, as a rehearsal of the release.
 # - Every job that uses the `release` environment is skipped on a pull request (the environment
 #   is limited to main and holds the secrets the rehearsal must never see).
+# - Every job that needs `plan` guards with `!cancelled()` (or `always()`) and `needs.plan.result`:
+#   the implicit success() is false when any ancestor job is skipped, and `tag` is skipped on a pull
+#   request, which would skip the whole rehearsal.
 set -euo pipefail
 
 dir="${1:-.github/workflows}"
@@ -38,6 +41,16 @@ awk '
     END { for (j in env) if (!guarded[j]) { print j; bad = 1 } exit bad }
 ' "${release}" | while read -r job; do
     echo "Error: job ${job%:} uses the release environment but runs on pull requests." >&2
+done
+[ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+
+awk '
+    /^  [a-z][a-z0-9-]*:[[:space:]]*$/ { job = $1; sub(/:$/, "", job); planned[job] = 0 }
+    /^    needs:.*plan/ { planned[job] = 1; jobs[job] = 1 }
+    /^    if:.*(!cancelled\(\)|always\(\)).*needs\.plan\.result/ { guarded[job] = 1 }
+    END { for (j in jobs) if (!guarded[j]) { print j; bad = 1 } exit bad }
+' "${release}" | while read -r job; do
+    echo "Error: job ${job} needs plan without an if: of !cancelled() and needs.plan.result: a skipped ancestor skips it." >&2
 done
 [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
 

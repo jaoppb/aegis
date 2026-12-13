@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
   publish:
     needs: plan
-    if: needs.plan.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' }}
     environment: release
     runs-on: ubuntu-latest
 YAML
@@ -57,6 +57,10 @@ expect "a release with no pull request rehearsal fails" 1 "${work}/norehearsal"
 good "${work}/unguarded"
 sed -i '/^    if: /d' "${work}/unguarded/release.yml"
 expect "an environment job that runs on pull requests fails" 1 "${work}/unguarded"
+
+good "${work}/skipped"
+sed -i "s/!cancelled() && needs.plan.result == 'success' && //" "${work}/skipped/release.yml"
+expect "a job after plan without the skipped-ancestor guard fails" 1 "${work}/skipped"
 
 expect "a missing release workflow fails" 1 "${work}/none"
 

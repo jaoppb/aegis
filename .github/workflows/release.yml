@@ -101,6 +101,10 @@ jobs:
           tag: ${{ inputs.tag }}
           ref: ${{ inputs.ref }}
 
+  # Every job below `plan` guards with `!cancelled() && needs.plan.result == 'success'` (plus the
+  # results of the jobs it needs): the implicit success() is false when any ancestor job is skipped,
+  # and `tag` is skipped on a pull request, which would skip the whole rehearsal.
+  #
   # Decides what the run releases: the tag `tag` made, or, in a rehearsal, the tag of the
   # workspace version at the pull request's merge commit (never created).
   plan:
@@ -155,6 +159,7 @@ jobs:
   create-release:
     name: Create GitHub Release
     needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -195,6 +200,7 @@ jobs:
   binaries:
     name: Build Binaries (${{ matrix.target }})
     needs: [plan, create-release]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.create-release.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -244,6 +250,7 @@ jobs:
   images:
     name: Build Images (${{ matrix.arch }})
     needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -299,7 +306,7 @@ jobs:
   manifests:
     name: Publish Image Manifests
     needs: [plan, create-release, binaries, images]
-    if: needs.plan.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' && needs.create-release.result == 'success' && needs.binaries.result == 'success' && needs.images.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -345,7 +352,7 @@ jobs:
   rehearsal:
     name: Rehearse the publish steps
     needs: plan
-    if: needs.plan.outputs.publish != 'true'
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -382,7 +389,7 @@ jobs:
   publish-crates:
     name: Publish Crates
     needs: [plan, create-release, binaries]
-    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.prerelease != 'true'
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' && needs.plan.outputs.prerelease != 'true' && needs.create-release.result == 'success' && needs.binaries.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The trusted publisher on crates.io is bound to this workflow (release.yml) and to the
@@ -439,7 +446,7 @@ jobs:
   arch-pkgbuilds:
     name: Publish the Arch packages
     needs: [plan, create-release, binaries]
-    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.prerelease != 'true'
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' && needs.plan.outputs.prerelease != 'true' && needs.create-release.result == 'success' && needs.binaries.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
@@ -493,7 +500,7 @@ jobs:
   milestone:
     name: Close the release milestone
     needs: plan
-    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.prerelease != 'true'
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' && needs.plan.outputs.prerelease != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
