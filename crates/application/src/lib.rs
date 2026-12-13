@@ -81,7 +81,7 @@ pub use forge::{
 };
 pub use handoff::{
     Containers, HEALTHY_STREAK, Health, Hosting, ImageReference, Images, PROBE_ATTEMPTS,
-    PROBE_INTERVAL, ServiceImage, Upgrade, Upgraded,
+    PROBE_INTERVAL, ServiceImage, Upgrade, Upgraded, await_healthy,
 };
 pub use link::{LinkWatch, Presence, TailnetLink};
 pub use loader::load_desired_state;

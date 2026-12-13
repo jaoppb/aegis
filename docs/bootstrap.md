@@ -280,9 +280,17 @@ controller gets its own write-enabled deploy key, the SOPS secret above, used fo
 `.ssh` needs the compose secret `target` and an owner and mode OpenSSH accepts (`aegis`, `0600`); check it on a live host.
 Anyone holding the host's SOPS key can then push branches, so protect the followed branch so that this stays to pull requests.
 
-**Recovering a controller edit that breaks at run time.** A controller that does not start stops the reconciles (the agent waits
-for the controller's push). Merge the fix, then run `docker compose up -d` for the controller stack from the checkout
-(`<checkout>/aegis/controller`), or rerun bootstrap. Rolling the controller back by itself is tracked in #222.
+**A controller edit that breaks at run time is rolled back.** A controller that does not start would stop the
+reconciles (the agent waits for the controller's push), so the agent guards `aegis/controller` like its own stack. It
+records the image of every container of the project, applies the commit and then probes the containers as the
+[handoff](#upgrading-through-git) does (every 5 seconds, up to 24 times, 3 probes in a row healthy). When they are not
+healthy, it runs the stack again, through the same SOPS decryption, with every service on its previous image, and
+reports the stack as failed for that commit (`the upgrade to commit <sha> was rolled back: <reason>`). It does not try
+that commit again, not even after an agent restart (it is written to `.git/aegis-rollback-failed-aegis-controller` in
+the checkout), until `main` has another commit. A reconcile that changes the controller therefore lasts up to two minutes
+longer. A controller that did not run before is deployed without a wait, and a service the new compose file removed is
+not restored. If the rollback itself fails, run `docker compose up -d` for the controller stack from the checkout
+(`<checkout>/aegis/controller`) after merging the fix, or rerun bootstrap.
 
 ## Upgrading through git
 
