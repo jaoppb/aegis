@@ -298,7 +298,7 @@ fn only_an_agent_may_enrol_a_node() {
 #[test]
 fn a_controller_that_cannot_be_reached_is_a_controller_error() {
     runtime().block_on(async {
-        let base = BaseUrl::new("http://127.0.0.1:1");
+        let base = BaseUrl::new(world::refused::url());
         let desk = ControllerDesk::new(ApiClient::new(base).unwrap());
         let result = desk
             .enroll(&request(StateVolume::Empty, &["tag:app"]))
