@@ -198,7 +198,7 @@ async fn clean_world(name: &str) -> World {
 async fn unloaded_world() -> World {
     let nowhere = |name: &str| {
         let host = HostName::new(name).unwrap();
-        AgentAddress::new(host, BaseUrl::new("http://127.0.0.1:1"))
+        AgentAddress::new(host, BaseUrl::new(world::refused::url()))
     };
     let hub = Hub::limited(&[nowhere("h"), nowhere("g")], MintLimits::standard());
     world_over(hub.unwrap()).await
@@ -208,7 +208,7 @@ async fn unloaded_world() -> World {
 async fn world_over(hub: Hub) -> World {
     let minted = Arc::new(AtomicUsize::new(0));
     let credentials = OAuthCredentials::new(ClientId::new("id"), ClientSecret::new("secret"));
-    let dead = BaseUrl::new("http://127.0.0.1:1");
+    let dead = BaseUrl::new(world::refused::url());
     let tags = TailnetTags::new(vec![TailnetTag::new("tag:app").unwrap()]);
     let api = TailscaleApi::with_base(dead, credentials)
         .unwrap()

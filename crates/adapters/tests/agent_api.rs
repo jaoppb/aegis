@@ -1,6 +1,9 @@
 //! `POST /v1/reconciliations` on a real socket: admission, validation of the body, the answer and the
 //! report sent to the controller.
 
+#[path = "refused/mod.rs"]
+pub mod refused;
+
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex};
 
@@ -238,7 +241,7 @@ fn a_failed_checkout_is_a_bad_gateway() {
 #[test]
 fn an_unreachable_controller_does_not_fail_the_reconcile() {
     runtime().block_on(async {
-        let nowhere = BaseUrl::new("http://127.0.0.1:1");
+        let nowhere = BaseUrl::new(refused::url());
         let (client, runs, _) = agent_for(Some("tag:aegis-controller"), None, nowhere).await;
         let answer = client
             .reconcile(&ReconcileRequest::new("abc1234"))

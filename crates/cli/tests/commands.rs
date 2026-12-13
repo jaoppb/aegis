@@ -14,6 +14,21 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 
+/// The URL of a local port that stays bound, never listens and so refuses every connection: a
+/// released port could be taken by another test's server before the command connects.
+#[cfg(test)]
+fn refused() -> String {
+    static RESERVED: std::sync::Mutex<Vec<tokio::net::TcpSocket>> =
+        std::sync::Mutex::new(Vec::new());
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket
+        .bind(std::net::SocketAddr::from(([127, 0, 0, 1], 0)))
+        .unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
+    RESERVED.lock().unwrap().push(socket);
+    url
+}
+
 #[cfg(test)]
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
@@ -205,7 +220,7 @@ fn status_exits_two_when_the_controller_refuses_the_caller_and_says_why() {
 
 #[test]
 fn status_exits_two_when_the_controller_cannot_be_reached() {
-    let output = run(&words("status --controller http://127.0.0.1:1"));
+    let output = run(&words(&format!("status --controller {}", refused())));
     assert_eq!(output.exit(), Exit::Failed);
     assert!(output.err().contains("cannot reach the controller"));
 }
@@ -235,8 +250,11 @@ fn diff_exits_one_when_a_declared_stack_is_not_running() {
 
 #[test]
 fn diff_exits_two_before_calling_the_controller_when_the_path_is_wrong() {
-    let line = "diff /nonexistent/aegis-checkout --controller http://127.0.0.1:1";
-    let output = run(&words(line));
+    let line = format!(
+        "diff /nonexistent/aegis-checkout --controller {}",
+        refused()
+    );
+    let output = run(&words(&line));
     assert_eq!(output.exit(), Exit::Failed);
     assert!(output.err().contains("is not a directory"));
 }
@@ -267,7 +285,10 @@ fn sync_exits_two_when_the_controller_has_no_commit_to_sync_to() {
 
 #[test]
 fn sync_exits_two_for_a_bad_host_before_calling_anything() {
-    let output = run(&words("sync --host ../x --controller http://127.0.0.1:1"));
+    let output = run(&words(&format!(
+        "sync --host ../x --controller {}",
+        refused()
+    )));
     assert_eq!(output.exit(), Exit::Failed);
     assert!(output.err().contains("--host"));
 }

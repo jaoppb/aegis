@@ -1,5 +1,8 @@
 //! The `/v1` API over a real socket, with a scripted `WhoIs` standing in for Tailscale.
 
+#[path = "refused/mod.rs"]
+pub mod refused;
+
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex};
 
@@ -33,7 +36,7 @@ impl WhoIs for Scripted {
 
 #[cfg(test)]
 mod cases {
-    use super::Scripted;
+    use super::{Scripted, refused};
     use aegis_adapters::BaseUrl;
     use aegis_adapters::api::{ApiClient, ClientError, serve};
     use aegis_api::version_1::{Health, Role};
@@ -155,7 +158,7 @@ mod cases {
     /// the client must install it itself.
     #[test]
     fn the_api_client_builds_in_a_fresh_process() {
-        let client = ApiClient::new(BaseUrl::new("http://127.0.0.1:1"));
+        let client = ApiClient::new(BaseUrl::new(refused::url()));
         assert!(client.is_ok());
     }
 

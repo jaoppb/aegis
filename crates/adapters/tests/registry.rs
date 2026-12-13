@@ -1,6 +1,9 @@
 //! The registry client against a fixture registry on a real socket: the bearer-token flow, paged
 //! tag lists, digests and the ways a registry says no.
 
+#[path = "refused/mod.rs"]
+pub mod refused;
+
 use aegis_adapters::OciRegistry;
 use aegis_application::{Registry, RegistryError};
 use aegis_domain::{Image, ImageRef, Selection, TagName, UpdateLevel, UpdateRule};
@@ -117,12 +120,6 @@ async fn serve(access: Access) -> String {
 }
 
 #[cfg(test)]
-async fn closed_address() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    listener.local_addr().unwrap().to_string()
-}
-
-#[cfg(test)]
 fn image(address: &str, rest: &str) -> Image {
     Image::parse(&ImageRef::new(format!("{address}/{rest}")).unwrap()).unwrap()
 }
@@ -194,7 +191,7 @@ fn a_private_image_is_denied_and_an_unknown_one_is_missing() {
 #[test]
 fn a_registry_that_is_down_is_unreachable() {
     block_on(async {
-        let address = closed_address().await;
+        let address = refused::address();
         let found = image(&address, "team/app:1");
         let result = OciRegistry::new().unwrap().tags(found.address()).await;
         assert_eq!(result, Err(RegistryError::Unreachable));

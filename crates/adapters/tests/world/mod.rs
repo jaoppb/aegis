@@ -9,6 +9,9 @@ use aegis_application::{MintLimits, Poller, Repository};
 use aegis_domain::HostName;
 use tokio::process::Command;
 
+#[path = "../refused/mod.rs"]
+pub mod refused;
+
 async fn git(directory: &Path, arguments: &[&str]) {
     let output = Command::new("git")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -59,7 +62,7 @@ pub async fn loaded_hub(name: &str, files: &[(&str, &str)], limits: MintLimits) 
     let poller = Poller::new(GitFollower::new(&work, remote), repository);
     let nowhere = |name: &str| {
         let host = HostName::new(name).unwrap();
-        AgentAddress::new(host, BaseUrl::new("http://127.0.0.1:1"))
+        AgentAddress::new(host, BaseUrl::new(refused::url()))
     };
     let hub = Hub::limited(&[nowhere("h"), nowhere("g")], limits).unwrap();
     hub.tick(&poller).await;

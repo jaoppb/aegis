@@ -245,9 +245,7 @@ fn a_controller_without_the_route_does_not_count_as_node_gone() {
 #[test]
 fn an_unreachable_tailscale_is_a_bad_gateway() {
     runtime().block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let dead = BaseUrl::new(format!("http://{}", listener.local_addr().unwrap()));
-        drop(listener);
+        let dead = BaseUrl::new(world::refused::url());
         let credentials = OAuthCredentials::new(ClientId::new("id"), ClientSecret::new("secret"));
         let allowed = TailnetTags::new(vec![TailnetTag::new("tag:app").unwrap()]);
         let api = TailscaleApi::with_base(dead, credentials)
