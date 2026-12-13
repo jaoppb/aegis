@@ -4,7 +4,7 @@
 use aegis_adapters::sidecar_guard::check;
 use aegis_application::{KeyUse, SidecarSpec};
 use aegis_domain::{
-    NodeLabel, Port, Route, RoutePath, Routes, ServiceName, TailnetName, TailnetNode,
+    ExitNode, NodeLabel, Port, Route, RoutePath, Routes, ServiceName, TailnetName, TailnetNode,
 };
 
 #[cfg(test)]
@@ -100,4 +100,38 @@ fn a_top_level_key_aegis_does_not_write_is_rejected() {
 #[test]
 fn text_that_is_not_an_override_is_rejected() {
     assert!(rejects("- just\n- a list\n").contains("not a mapping"));
+}
+
+#[cfg(test)]
+fn exit_node() -> String {
+    let tailnet = TailnetName::new("taildfab0.ts.net").unwrap();
+    let node = TailnetNode::new(node()).with_exit_node(ExitNode::Offered);
+    SidecarSpec::new(&node, tailnet)
+        .render(KeyUse::Fresh)
+        .compose()
+        .as_str()
+        .to_owned()
+}
+
+#[test]
+fn the_override_of_an_exit_node_passes_with_its_forwarding_sysctls() {
+    assert_eq!(check(&exit_node(), &node()), Ok(()));
+}
+
+#[test]
+fn another_sysctl_on_the_sidecar_is_rejected() {
+    let yaml = exit_node().replace(
+        "      - net.ipv4.ip_forward=1\n",
+        "      - net.ipv4.ip_forward=1\n      - kernel.shmmax=1\n",
+    );
+    assert!(rejects(&yaml).contains("`sysctls`"));
+}
+
+#[test]
+fn sysctls_on_a_service_other_than_the_sidecar_are_rejected() {
+    let yaml = rendered(KeyUse::Fresh).replace(
+        "  caddy-app:\n",
+        "  caddy-app:\n    sysctls:\n      - net.ipv4.ip_forward=1\n",
+    );
+    assert!(rejects(&yaml).contains("`sysctls`"), "{yaml}");
 }

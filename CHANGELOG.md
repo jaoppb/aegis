@@ -8,6 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Added
 
+- A `[nodes.<host>]` table can set `exit_node = true` and `advertise_routes = ["<cidr>", ...]`: the sidecar advertises an exit node and subnet routes (`TS_EXTRA_ARGS`, `TS_ROUTES`) and gets the IP forwarding sysctls it needs, `aegis validate` rejects a bad, repeated or default-route network, and a node that only advertises is valid; see `docs/exposure.md` and `docs/tailscale-acl.md` (`autoApprovers`) (#143, #290).
 - `aegis validate` checks the committed `aegis/agent` and `aegis/controller` against the fleet (backup destinations mounted at the same path, `AEGIS_BACKUP_IMAGE`, the push settings, `_FILE` paths and the webhook secret) and reads `AEGIS_HOST_*` from the agent stack; `docs/bootstrap.md` documents customising the reserved stacks (#220, #279)
 
 ### Fixed

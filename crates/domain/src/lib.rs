@@ -36,8 +36,8 @@ pub use image::{
 pub use peer::{AegisRole, Login, Logins, PeerIdentity};
 pub use pins::{ImagePins, Sidecar, pinned_image};
 pub use policy::{
-    PathHandling, Route, Routes, ServiceNames, StackPolicy, StackState, TailnetNode, TailnetNodes,
-    TailnetTags,
+    Cidrs, ExitNode, PathHandling, Route, Routes, ServiceNames, StackPolicy, StackState,
+    TailnetNode, TailnetNodes, TailnetTags,
 };
 pub use removal::{
     HostPaths, Leftover, Leftovers, NodeLabels, ProjectNames, Remains, Tombstone, TombstoneError,
@@ -51,7 +51,7 @@ pub use updates::{
     UpdateRule, VersionRange,
 };
 pub use value::{
-    ComposeSource, ContainerPath, DeclaredPath, HostName, HostPath, ImageRef, KeyPath, Line,
+    Cidr, ComposeSource, ContainerPath, DeclaredPath, HostName, HostPath, ImageRef, KeyPath, Line,
     NodeLabel, Place, Port, RepoPath, RoutePath, Secret, SecretName, ServiceName, SlotName,
     StackName, TailnetName, TailnetTag, ValueError, VariableName, VariableValue, VolumeName,
 };

@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 
 use aegis_application::ParseError;
 use aegis_domain::{
-    ArgWord, Argv, BackupPolicy, CommitMode, Consistency, HostPath, ImagePins, ImageRef, Interval,
-    Keep, KeyPath, Line, NodeLabel, PathHandling, Place, Port, PreCommand, Recipient, Recipients,
-    Route, RoutePath, Routes, Schedule, Selection, ServiceName, ServiceNames, ServiceRule,
-    ServiceRules, StackPolicy, StackState, Stopping, TagPattern, TailnetNode, TailnetNodes,
-    TailnetTag, TailnetTags, UpdateLevel, UpdatePolicy, UpdateRule, ValueError, VersionRange,
-    VolumeName, VolumeNames, pinned_image,
+    ArgWord, Argv, BackupPolicy, Cidr, Cidrs, CommitMode, Consistency, ExitNode, HostPath,
+    ImagePins, ImageRef, Interval, Keep, KeyPath, Line, NodeLabel, PathHandling, Place, Port,
+    PreCommand, Recipient, Recipients, Route, RoutePath, Routes, Schedule, Selection, ServiceName,
+    ServiceNames, ServiceRule, ServiceRules, StackPolicy, StackState, Stopping, TagPattern,
+    TailnetNode, TailnetNodes, TailnetTag, TailnetTags, UpdateLevel, UpdatePolicy, UpdateRule,
+    ValueError, VersionRange, VolumeName, VolumeNames, pinned_image,
 };
 use serde::Deserialize;
 use serde_path_to_error::Segment;
@@ -212,10 +212,9 @@ pub fn parse(text: &str) -> Result<StackPolicy, ParseError> {
     let commit = take_commit(document.get_mut());
     let backup = take_backup(text, document.get_mut())?;
     let images = take_images(text, document.get_mut())?;
-    let starts = node_starts(document.get_ref());
+    let reader = reader_of(text, document.get_mut())?;
     let raw: RawPolicy = serde_path_to_error::deserialize(Deserializer::from(document))
         .map_err(|error| shaped(text, &error, KeyPath::root()))?;
-    let reader = Reader { text, starts };
     let policy = reader.policy(raw, commit)?;
     let policy = match images {
         Some(declared) => policy.with_images(reader.images(declared)?),
@@ -240,6 +239,7 @@ pub fn parse_fleet(text: &str) -> Result<ImagePins, ParseError> {
     let reader = Reader {
         text,
         starts: BTreeMap::new(),
+        advertising: BTreeMap::new(),
     };
     raw.images
         .map_or_else(|| Ok(ImagePins::none()), |images| reader.images(images))
@@ -338,6 +338,94 @@ fn key_steps(path: &serde_path_to_error::Path, base: KeyPath) -> Vec<KeyPath> {
     steps
 }
 
+/// What a node writes under `exit_node` and `advertise_routes`.
+#[derive(Default, Clone)]
+struct RawAdvertising {
+    exit: Option<bool>,
+    networks: Vec<Spanned<String>>,
+}
+
+/// Take `exit_node` and `advertise_routes` out of every node table, so the strict node struct
+/// stays small; their errors are blamed on the keys under the node.
+fn take_advertising(
+    text: &str,
+    top: &mut DeTable<'_>,
+) -> Result<BTreeMap<String, RawAdvertising>, ParseError> {
+    let Some(nodes) = top.get_mut("nodes") else {
+        return Ok(BTreeMap::new());
+    };
+    let DeValue::Table(nodes) = nodes.get_mut() else {
+        return Ok(BTreeMap::new());
+    };
+    nodes
+        .iter_mut()
+        .filter_map(|(hostname, node)| match node.get_mut() {
+            DeValue::Table(table) => Some((hostname.get_ref().to_string(), table)),
+            _ => None,
+        })
+        .map(|(hostname, table)| {
+            let base = KeyPath::root().key("nodes").key(&hostname);
+            Ok((hostname, take_advertised(text, table, base)?))
+        })
+        .collect()
+}
+
+fn take_advertised(
+    text: &str,
+    node: &mut DeTable<'_>,
+    base: KeyPath,
+) -> Result<RawAdvertising, ParseError> {
+    let table = Taking { text, base };
+    let exit = table.take(node, "exit_node")?;
+    let networks = table.take(node, "advertise_routes")?;
+    Ok(RawAdvertising {
+        exit,
+        networks: networks.unwrap_or_default(),
+    })
+}
+
+/// Read `value`, whose key is at `path`, blamed on that key.
+fn read_value<T: serde::de::DeserializeOwned>(
+    text: &str,
+    value: toml::Spanned<DeValue<'_>>,
+    path: KeyPath,
+) -> Result<T, ParseError> {
+    serde_path_to_error::deserialize(ValueDeserializer::from(value))
+        .map_err(|error| shaped(text, &error, path))
+}
+
+/// The table keys are taken out of, and where it is in the file.
+struct Taking<'text> {
+    text: &'text str,
+    base: KeyPath,
+}
+
+impl Taking<'_> {
+    /// Remove `name` from `table` and read its value, blamed on the key.
+    fn take<T: serde::de::DeserializeOwned>(
+        &self,
+        table: &mut DeTable<'_>,
+        name: &str,
+    ) -> Result<Option<T>, ParseError> {
+        let path = self.base.key(name);
+        let taken = table.remove_entry(name);
+        let read = |(_, value)| read_value(self.text, value, path);
+        taken.map(read).transpose()
+    }
+}
+
+/// The reader of `text`, with where each node starts and what it advertises, which it takes out
+/// of the document.
+fn reader_of<'text>(text: &'text str, top: &mut DeTable<'_>) -> Result<Reader<'text>, ParseError> {
+    let starts = node_starts(top);
+    let advertising = take_advertising(text, top)?;
+    Ok(Reader {
+        text,
+        starts,
+        advertising,
+    })
+}
+
 /// Where each node's key starts, by hostname.
 fn node_starts(top: &DeTable<'_>) -> BTreeMap<String, usize> {
     let nodes = top
@@ -411,6 +499,7 @@ impl Site {
 struct Reader<'text> {
     text: &'text str,
     starts: BTreeMap<String, usize>,
+    advertising: BTreeMap<String, RawAdvertising>,
 }
 
 impl Reader<'_> {
@@ -647,6 +736,18 @@ impl Reader<'_> {
             .collect()
     }
 
+    fn networks(&self, path: &KeyPath, names: Vec<Spanned<String>>) -> Result<Cidrs, ParseError> {
+        let networks = names.into_iter().enumerate();
+        networks
+            .map(|(position, name)| self.network(path.index(position), name))
+            .collect()
+    }
+
+    fn network(&self, path: KeyPath, name: Spanned<String>) -> Result<Cidr, ParseError> {
+        let site = Site::spanning(path, &name);
+        self.check(&site, Cidr::new(name.into_inner()))
+    }
+
     fn service(&self, path: KeyPath, name: Spanned<String>) -> Result<ServiceName, ParseError> {
         let site = Site::spanning(path, &name);
         self.check(&site, ServiceName::new(name.into_inner()))
@@ -667,10 +768,21 @@ impl Reader<'_> {
             .with_routes(routes)
             .with_join(join)
             .in_place(place);
+        let node = self.advertised(hostname, node)?;
         match raw.tags {
             Some(names) => Ok(node.with_tags(self.tags(&path.key("tags"), names)?)),
             None => Ok(node),
         }
+    }
+
+    /// The node with what its table says under `exit_node` and `advertise_routes`.
+    fn advertised(&self, hostname: &str, node: TailnetNode) -> Result<TailnetNode, ParseError> {
+        let written = self.advertising.get(hostname).cloned().unwrap_or_default();
+        let path = KeyPath::root().key("nodes").key(hostname);
+        let networks = self.networks(&path.key("advertise_routes"), written.networks)?;
+        Ok(node
+            .with_exit_node(exit_of(written.exit))
+            .with_advertised_routes(networks))
     }
 
     fn routes(&self, path: &KeyPath, raw: Vec<Spanned<RawRoute>>) -> Result<Routes, ParseError> {
@@ -710,6 +822,14 @@ impl Reader<'_> {
             start: 0,
         };
         self.check(&site, RoutePath::new("/".to_owned()))
+    }
+}
+
+/// Whether the `exit_node` key of a node, when it is written, offers an exit node.
+const fn exit_of(written: Option<bool>) -> ExitNode {
+    match written {
+        Some(true) => ExitNode::Offered,
+        Some(false) | None => ExitNode::Declined,
     }
 }
 

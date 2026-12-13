@@ -5,9 +5,9 @@ use aegis_application::{
     is_sidecar_volume, key_variable_of, sidecar_privileges, state_volume_of,
 };
 use aegis_domain::{
-    ImagePins, ImageRef, NodeLabel, PathHandling, Port, Route, RoutePath, Routes, ServiceName,
-    ServiceNames, StackPolicy, StackState, TailnetName, TailnetNode, TailnetNodes, TailnetTag,
-    TailnetTags,
+    Cidr, Cidrs, ExitNode, ImagePins, ImageRef, NodeLabel, PathHandling, Port, Route, RoutePath,
+    Routes, ServiceName, ServiceNames, StackPolicy, StackState, TailnetName, TailnetNode,
+    TailnetNodes, TailnetTag, TailnetTags,
 };
 
 #[cfg(test)]
@@ -409,4 +409,48 @@ fn the_exposure_of_a_policy_carries_the_images_it_pins() {
     let asked = exposure.each();
     assert_eq!(asked[0].images().caddy(), "caddy:9.9.9");
     assert_eq!(asked[0].images().tailscale(), TAILSCALE_IMAGE);
+}
+
+#[test]
+fn an_exit_node_advertises_itself_and_forwards_packets() {
+    let node = raw("proxy", &["vpn"]).with_exit_node(ExitNode::Offered);
+    let yaml = spec(&node).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(
+        yaml.contains("      TS_EXTRA_ARGS: \"--advertise-exit-node\"\n"),
+        "{yaml}"
+    );
+    assert!(!yaml.contains("TS_ROUTES"), "{yaml}");
+    assert!(
+        yaml.contains(
+            "    sysctls:\n      - net.ipv4.ip_forward=1\n      - net.ipv6.conf.all.forwarding=1\n"
+        ),
+        "{yaml}"
+    );
+}
+
+#[test]
+fn subnet_routes_are_advertised_as_a_comma_list_and_forward_packets() {
+    let networks = Cidrs::new(vec![
+        Cidr::new("192.168.1.0/24").unwrap(),
+        Cidr::new("fd00::/8").unwrap(),
+    ]);
+    let node = web("lan").with_advertised_routes(networks);
+    let yaml = spec(&node).render(KeyUse::Reused);
+    let yaml = yaml.compose().as_str();
+    assert!(
+        yaml.contains("      TS_ROUTES: \"192.168.1.0/24,fd00::/8\"\n"),
+        "{yaml}"
+    );
+    assert!(!yaml.contains("TS_EXTRA_ARGS"), "{yaml}");
+    assert!(yaml.contains("    sysctls:\n"), "{yaml}");
+}
+
+#[test]
+fn a_node_that_advertises_nothing_gets_no_advertising_and_no_sysctls() {
+    let yaml = spec(&web("plain")).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    for absent in ["TS_EXTRA_ARGS", "TS_ROUTES", "sysctls"] {
+        assert!(!yaml.contains(absent), "{absent} in {yaml}");
+    }
 }
