@@ -12,7 +12,7 @@ use aegis_domain::{
     ImageRef, Line, Mount, Mounts, NodeLabel, Place, Port, Presence, Problem, Rejection,
     Rejections, RepoPath, Route, RoutePath, Service, ServiceName, ServiceNames, ServiceSource,
     Services, Stack, StackDefinition, StackIdentity, StackKind, StackName, StackPolicy, StackState,
-    Stacks, TailnetNode, TailnetNodes, TailnetTags, Violations, VolumeName, Volumes,
+    Stacks, TailnetNode, TailnetNodes, TailnetTags, TunnelMode, Violations, VolumeName, Volumes,
 };
 
 /// A repository of files; a file is "encrypted" when its text starts with `ENC`.
@@ -990,4 +990,11 @@ fn a_via_service_that_another_node_joins_or_routes_to_is_a_violation() {
             "{found:?}"
         );
     }
+}
+
+#[test]
+fn a_userspace_node_with_join_is_a_violation() {
+    let node = joined("proxy", &["web"]).with_tunnel_mode(TunnelMode::Userspace);
+    let found = problems_of(with_nodes(vec![node]), plain(&["web"]), &[]);
+    assert_eq!(found.len(), 1, "{found:?}");
 }

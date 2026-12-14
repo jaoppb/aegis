@@ -21,6 +21,7 @@ Each key of `[nodes]` is a node's hostname, a DNS label (lower-case letters, dig
 | `join` | Services that join the node's network namespace, to serve raw TCP and UDP (NFS, SMB, DNS). |
 | `exit_node` | `true` offers the node as a Tailscale exit node (default `false`); see [Exit nodes and subnet routes](#exit-nodes-and-subnet-routes). |
 | `advertise_routes` | Networks the node advertises as subnet routes, such as `["192.168.1.0/24"]`. |
+| `userspace` | `true` runs the sidecar with tailscale userspace networking: no TUN device and no `NET_ADMIN` (default `false`, kernel networking); see [Userspace networking](#userspace-networking). |
 | `via` | A service of the stack, a VPN container, whose network namespace the node's sidecar joins, so the node's traffic leaves through the VPN; see [A node behind a VPN service](#a-node-behind-a-vpn-service). |
 
 A route has these keys:
@@ -123,7 +124,7 @@ exit_node = true
 advertise_routes = ["192.168.1.0/24", "fd00:1::/64"]
 ```
 
-`exit_node = true` makes the node's sidecar advertise `0.0.0.0/0` and `::/0` (`TS_EXTRA_ARGS: "--advertise-exit-node"`), and `advertise_routes` advertises each listed network (`TS_ROUTES`, comma-separated). A node that advertises is also given the `net.ipv4.ip_forward=1` and `net.ipv6.conf.all.forwarding=1` sysctls in its namespace, which the sidecar needs to forward packets between `tailscale0` and its other interfaces; a node that advertises nothing gets no sysctls. The sidecar runs kernel networking with a TUN device, so no userspace mode is involved. A node that only advertises, with no `routes` and no `join`, is valid: its sidecar runs on its own.
+`exit_node = true` makes the node's sidecar advertise `0.0.0.0/0` and `::/0` (`TS_EXTRA_ARGS: "--advertise-exit-node"`), and `advertise_routes` advertises each listed network (`TS_ROUTES`, comma-separated). A node that advertises is also given the `net.ipv4.ip_forward=1` and `net.ipv6.conf.all.forwarding=1` sysctls in its namespace, which the sidecar needs to forward packets between `tailscale0` and its other interfaces; a node that advertises nothing gets no sysctls. The sidecar runs kernel networking with a TUN device unless the node sets `userspace = true`. A node that only advertises, with no `routes` and no `join`, is valid: its sidecar runs on its own.
 
 `aegis validate` rejects an `advertise_routes` entry that is not an IPv4 or IPv6 network with a prefix length and no host bits (`10.0.0.1/24` is wrong, `10.0.0.0/24` is right), a network listed twice and a default route (`0.0.0.0/0`, `::/0`): offer those with `exit_node`. Every node already needs tags, and the tags decide what the tailnet policy approves.
 
@@ -160,7 +161,7 @@ A hand-written VPN service needs the TUN device and `NET_ADMIN`, both already ac
 - It is the `via` of one node, is not in any node's `join` and is not a route's upstream. A node with `via` cannot have `routes` or `join`.
 - The service must exist in `compose.yaml`.
 
-A VPN container that restarts outside Compose leaves the sidecar on a dead namespace, so after each deploy the agent restarts the sidecar when it started before the VPN service's latest start, as it does for the services of a node ([A sidecar that restarts outside Compose](#a-sidecar-that-restarts-outside-compose)). The sidecar keeps its own TUN device and `NET_ADMIN` ([why](#why-the-sidecar-has-the-tun-device-and-net_admin)), because `tailscaled` opens the device in its own container. Declaring devices and capabilities for other services, and userspace networking, are separate designs (#178, #172).
+A VPN container that restarts outside Compose leaves the sidecar on a dead namespace, so after each deploy the agent restarts the sidecar when it started before the VPN service's latest start, as it does for the services of a node ([A sidecar that restarts outside Compose](#a-sidecar-that-restarts-outside-compose)). The sidecar keeps its own TUN device and `NET_ADMIN` ([why](#why-the-sidecar-has-the-tun-device-and-net_admin)), because `tailscaled` opens the device in its own container. Declaring devices and capabilities for other services is a separate design (#178); the sidecar can drop its own with [userspace networking](#userspace-networking).
 
 ### Moving from `expose` and `node`
 
@@ -182,7 +183,7 @@ The hostname used to be the service's name; it is now the key, so write the old 
 
 For each node the agent adds a compose override (merged after the stack's own `compose.yaml`, one file per node) with:
 
-- a `tailscale-<hostname>` service: `TS_HOSTNAME` is the node's hostname, while the container's own hostname is the service name `tailscale-<hostname>`, so a node named like a service of the stack (`vaultwarden` routing to `vaultwarden`) never shadows it for Caddy and the joined services, which share the sidecar's hostname. The node identity lives in the named volume `tailscale-state-<hostname>` (`aegis-<stack>_tailscale-state-<hostname>`). It runs kernel networking (`TS_USERSPACE: "false"`), so the namespace it shares with Caddy and the joined services has a `tailscale0` interface; that needs `/dev/net/tun` and `NET_ADMIN`; see [Why the sidecar has the TUN device and `NET_ADMIN`](#why-the-sidecar-has-the-tun-device-and-net_admin).
+- a `tailscale-<hostname>` service: `TS_HOSTNAME` is the node's hostname, while the container's own hostname is the service name `tailscale-<hostname>`, so a node named like a service of the stack (`vaultwarden` routing to `vaultwarden`) never shadows it for Caddy and the joined services, which share the sidecar's hostname. The node identity lives in the named volume `tailscale-state-<hostname>` (`aegis-<stack>_tailscale-state-<hostname>`). It runs kernel networking (`TS_USERSPACE: "false"`, unless the node sets `userspace = true`), so the namespace it shares with Caddy and the joined services has a `tailscale0` interface; that needs `/dev/net/tun` and `NET_ADMIN`; see [Why the sidecar has the TUN device and `NET_ADMIN`](#why-the-sidecar-has-the-tun-device-and-net_admin).
 - for a node with `routes`, a `caddy-<hostname>` service with `network_mode: service:tailscale-<hostname>`, the socket volume `tailscale-socket-<hostname>` shared read-only with it and a generated Caddyfile (an inline compose `config` named `aegis-caddyfile-<hostname>`, which needs Docker Compose 2.24.4 or later, as for the rest of the generated overrides). Caddy fetches the ts.net certificate through the socket. For `monitoring` above it is:
 
   ```text
@@ -244,13 +245,33 @@ Every node needs at least one effective tag, its own `tags` or else the stack's,
 - a node's `via` that breaks the rules of [A node behind a VPN service](#a-node-behind-a-vpn-service);
 - a hand-written `devices:` entry other than `/dev/net/tun:/dev/net/tun`: a raw host device such as `/dev/sda` is host access the mount rules cannot see (see below).
 
+## Userspace networking
+
+`userspace = true` on a node runs its sidecar with `TS_USERSPACE: "true"`: no `/dev/net/tun`, no `cap_add`, no forwarding `sysctls`. **Kernel networking stays the default, and is the faster mode**: userspace runs the whole network stack inside `tailscaled` and adds one more hop for HTTPS, so use it where a host cannot grant the TUN device and `NET_ADMIN`, and for testing.
+
+```toml
+[nodes.vaultwarden]
+userspace = true
+routes = [{ service = "vaultwarden", port = 80 }]
+```
+
+There is no `tailscale0` in that namespace, so Caddy cannot bind on the tailnet address. The sidecar gets a `tailscale serve` configuration instead (`TS_SERVE_CONFIG`, an inline compose config `aegis-serve-<hostname>` mounted at `/config/serve.json`):
+
+- `tailscaled` terminates TLS on port 443 with the certificate of `<hostname>.<tailnet>.ts.net` and adds the `Tailscale-User-Login` identity headers to the proxied request, so ts.net certificates and the caller's identity work as in kernel mode.
+- A node with exactly one route, at `/` with `strip_prefix` off, is proxied straight to `http://<service>:<port>` and runs no Caddy.
+- Any other node proxies to a Caddy on the sidecar's loopback (`http://127.0.0.1:8080`, `auto_https off`, bound to `127.0.0.1`), which routes by path as usual. That Caddy needs no tailscale socket, so there is no socket volume.
+- It combines with `exit_node`, `advertise_routes` and `via`: tailscale forwards in userspace, so no sysctl is set, and a `via` sidecar joins the VPN service's namespace without any privilege (the VPN service keeps its own TUN grant).
+- `aegis validate` rejects `join` on a userspace node: the joined services bind in the sidecar's namespace, which receives no tailnet packets without `tailscale0`, and serve cannot carry UDP.
+
+The override check (`sidecar_guard`) pins a userspace sidecar to no `devices`, `cap_add` or `sysctls` at all. The `aegis install` sidecars of the controller and the agent stay in kernel mode, because they bind on and watch `tailscale0`.
+
 ## Why the sidecar has the TUN device and `NET_ADMIN`
 
-The sidecar runs kernel networking (`TS_USERSPACE: "false"`), so it needs `/dev/net/tun` and `cap_add: [NET_ADMIN]`, and nothing else of the privileged kind. Userspace networking (`TS_USERSPACE=true`) would need neither, but it has no `tailscale0` interface: Caddy and the joined services bind on the node's tailnet address inside the sidecar's namespace, and the agent and controller watch for `tailscale0` (see [bootstrap.md](bootstrap.md#limits)). Reaching them would need a `tailscale serve` based routing, which is a separate design; the kernel mode stays the default and a userspace option is tracked on its own (#70 decided against replacing it).
+The sidecar runs kernel networking (`TS_USERSPACE: "false"`) unless its node opts into [userspace networking](#userspace-networking), so it needs `/dev/net/tun` and `cap_add: [NET_ADMIN]`, and nothing else of the privileged kind. Kernel mode is the default and the one to use: it is faster, and it gives the namespace a `tailscale0` interface that Caddy and the joined services bind on, and that the agent and controller watch for (see [bootstrap.md](bootstrap.md#limits)). Userspace mode needs neither privilege but is slower and meant for hosts that cannot grant them, and for testing.
 
 The privileges come from one place, `sidecar_privileges()` in `crates/application/src/sidecar.rs` (`devices: [/dev/net/tun:/dev/net/tun]`, `cap_add: [NET_ADMIN]`), for the override of a node and for the `aegis install` sidecar of the agent and the controller. The rules that keep them narrow, next to the compose allowlist rules above:
 
-- The generated override is not read by the compose allowlist. It is checked right before it is placed, against an allowlist of its own (`sidecar_guard`): only the service `tailscale-<hostname>` has `devices` (exactly `/dev/net/tun:/dev/net/tun`) and `cap_add` (exactly `NET_ADMIN`); no service has `privileged`, `security_opt`, `device_cgroup_rules`, `pid`, `ipc`, `uts`, `userns_mode`, `cgroup`, `cgroup_parent` or `sysctls`; no service mounts a host path; and the document has only `services`, `volumes` and `configs`. A violation fails the stack's deploy, naming the service and key, so a renderer bug cannot widen them.
+- The generated override is not read by the compose allowlist. It is checked right before it is placed, against an allowlist of its own (`sidecar_guard`): only the service `tailscale-<hostname>` has `devices` (exactly `/dev/net/tun:/dev/net/tun`) and `cap_add` (exactly `NET_ADMIN`); no service has `privileged`, `security_opt`, `device_cgroup_rules`, `pid`, `ipc`, `uts`, `userns_mode`, `cgroup`, `cgroup_parent` or `sysctls`; no service mounts a host path; and the document has only `services`, `volumes` and `configs`. A userspace sidecar has none of them. A violation fails the stack's deploy, naming the service and key, so a renderer bug cannot widen them.
 - The compose allowlist (hand-written stacks, and the bootstrap stacks the agent deploys) accepts `devices` only when every entry is exactly `/dev/net/tun:/dev/net/tun`; any other device is rejected with its path.
 
 ## How a node is enrolled
