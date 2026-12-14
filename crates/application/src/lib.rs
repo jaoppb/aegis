@@ -44,6 +44,7 @@ pub mod source;
 pub mod syncer;
 pub mod tailnet;
 pub mod updates;
+pub mod userspace;
 pub mod validate;
 
 pub use access::{AccessError, Admit, Authorizer, Caller, PeerAddress, WhoIs, WhoIsError};

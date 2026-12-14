@@ -101,8 +101,12 @@ where
             .with_images(asked.images().clone());
         let rendered = spec.render(key_use(&grant));
         let hostname = asked.node().hostname();
-        sidecar_guard::check(rendered.compose().as_str(), hostname)
-            .map_err(|error| failure("the sidecar override is outside its allowlist", &error))?;
+        sidecar_guard::check(
+            rendered.compose().as_str(),
+            hostname,
+            asked.node().tunnel_mode(),
+        )
+        .map_err(|error| failure("the sidecar override is outside its allowlist", &error))?;
         let slot = slot_of(request.target().project(), asked.node())?;
         let path = self.place(&slot, rendered.compose().as_str()).await?;
         let merged = with_file(request, path);

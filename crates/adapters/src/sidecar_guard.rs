@@ -10,7 +10,7 @@
 use aegis_application::{
     FORWARD_IPV4, FORWARD_IPV6, SIDECAR_CAPABILITY, TUN_DEVICE, tailscale_service_of,
 };
-use aegis_domain::NodeLabel;
+use aegis_domain::{NodeLabel, TunnelMode};
 use serde_norway::{Mapping, Value};
 
 /// The top-level keys the override may have.
@@ -44,13 +44,14 @@ impl Violation {
     }
 }
 
-/// Accept `yaml`, the override of `node`, only if it stays inside the narrow allowlist.
+/// Accept `yaml`, the override of `node` run in `mode`, only if it stays inside the narrow
+/// allowlist. A userspace sidecar has none of the privileges, so it is pinned to nothing.
 ///
 /// # Errors
 ///
 /// Returns a [`Violation`] naming the first service or key outside the allowlist, or when the text
 /// is not the YAML mapping of an override.
-pub fn check(yaml: &str, node: &NodeLabel) -> Result<(), Violation> {
+pub fn check(yaml: &str, node: &NodeLabel, mode: TunnelMode) -> Result<(), Violation> {
     let document: Value = serde_norway::from_str(yaml)
         .map_err(|error| Violation::new(format!("it is not YAML: {error}")))?;
     let top = mapping(&document, "the document")?;
@@ -62,7 +63,9 @@ pub fn check(yaml: &str, node: &NodeLabel) -> Result<(), Violation> {
     let sidecar = tailscale_service_of(node);
     mapping(services, "`services`")?
         .iter()
-        .try_for_each(|(name, keys)| Service::read(name, keys, &sidecar)?.check())
+        .try_for_each(|(name, keys)| {
+            Service::read(name, keys, &Sidecar::new(&sidecar, mode))?.check()
+        })
 }
 
 fn mapping<'doc>(value: &'doc Value, what: &str) -> Result<&'doc Mapping, Violation> {
@@ -78,20 +81,33 @@ fn known_top_key(key: &str) -> Result<(), Violation> {
         .ok_or_else(|| Violation::new(format!("top-level key `{key}` is not one Aegis writes")))
 }
 
-/// Whether a service is the sidecar, the only one that has privileges.
+/// Whether a service is the sidecar, the only one that has privileges, and which tunnel mode it
+/// runs in.
 #[derive(Debug, Clone, Copy)]
 enum Role {
-    Sidecar,
+    Sidecar(TunnelMode),
     Other,
+}
+
+/// The name of the sidecar service of a node and the mode it runs in.
+struct Sidecar<'name> {
+    name: &'name str,
+    mode: TunnelMode,
+}
+
+impl<'name> Sidecar<'name> {
+    const fn new(name: &'name str, mode: TunnelMode) -> Self {
+        Self { name, mode }
+    }
 }
 
 impl Role {
     /// What the role is pinned to for `key`: nothing for any key but the sidecar's three.
     fn pinned(self, key: &str) -> Option<&'static [&'static str]> {
         match (self, key) {
-            (Self::Sidecar, "devices") => Some(&[TUN_DEVICE]),
-            (Self::Sidecar, "cap_add") => Some(&[SIDECAR_CAPABILITY]),
-            (Self::Sidecar, "sysctls") => Some(&[FORWARD_IPV4, FORWARD_IPV6]),
+            (Self::Sidecar(TunnelMode::Kernel), "devices") => Some(&[TUN_DEVICE]),
+            (Self::Sidecar(TunnelMode::Kernel), "cap_add") => Some(&[SIDECAR_CAPABILITY]),
+            (Self::Sidecar(TunnelMode::Kernel), "sysctls") => Some(&[FORWARD_IPV4, FORWARD_IPV6]),
             _ => None,
         }
     }
@@ -99,13 +115,13 @@ impl Role {
     /// Whether the sidecar may leave `key` out: only the forwarding `sysctls`, which a node that
     /// advertises nothing does not get.
     fn optional(self, key: &str) -> bool {
-        matches!((self, key), (Self::Sidecar, "sysctls"))
+        matches!((self, key), (Self::Sidecar(TunnelMode::Kernel), "sysctls"))
     }
 }
 
-fn role_of(name: &str, sidecar: &str) -> Role {
-    if name == sidecar {
-        return Role::Sidecar;
+fn role_of(name: &str, sidecar: &Sidecar<'_>) -> Role {
+    if name == sidecar.name {
+        return Role::Sidecar(sidecar.mode);
     }
     Role::Other
 }
@@ -118,7 +134,11 @@ struct Service<'doc> {
 }
 
 impl<'doc> Service<'doc> {
-    fn read(name: &'doc Value, service: &'doc Value, sidecar: &str) -> Result<Self, Violation> {
+    fn read(
+        name: &'doc Value,
+        service: &'doc Value,
+        sidecar: &Sidecar<'_>,
+    ) -> Result<Self, Violation> {
         let name = name.as_str().unwrap_or_default();
         let keys = mapping(service, &format!("service `{name}`"))?;
         let role = role_of(name, sidecar);
