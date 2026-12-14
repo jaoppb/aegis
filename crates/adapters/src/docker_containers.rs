@@ -124,26 +124,24 @@ impl<Run: Execute> Interruptions for DockerContainers<Run> {
     async fn applied(&self, project: &ProjectName, commit: &CommitSha) -> Result<Applied, Reason> {
         let members = self.inspected(project).await?;
         let cut = applied_of(&members);
-        if cut == Applied::Complete && !members.is_empty() && self.behind(project, commit).await {
-            return Ok(Applied::Behind);
-        }
-        Ok(cut)
+        let running = cut == Applied::Complete && !members.is_empty();
+        let markers = self.markers.as_ref().filter(|_| running);
+        Ok(behind(markers, project, commit).await.unwrap_or(cut))
     }
 }
 
-impl<Run> DockerContainers<Run> {
-    /// Whether the commit recorded as applied for `project` is not `commit`, and `commit` was not
-    /// rolled back already. An unknown record is not behind.
-    async fn behind(&self, project: &ProjectName, commit: &CommitSha) -> bool {
-        let Some(markers) = &self.markers else {
-            return false;
-        };
-        let Some(recorded) = markers.applied(project).await else {
-            return false;
-        };
-        let held = markers.read(project, Kind::Rollback).await;
-        recorded != *commit && held.is_none_or(|marker| marker.commit() != commit)
-    }
+/// [`Applied::Behind`] when the commit recorded as applied for `project` is not `commit`, and
+/// `commit` was not rolled back already. An unknown record, or no `markers`, is not behind.
+async fn behind(
+    markers: Option<&Markers>,
+    project: &ProjectName,
+    commit: &CommitSha,
+) -> Option<Applied> {
+    let markers = markers?;
+    let recorded = markers.applied(project).await?;
+    let held = markers.read(project, Kind::Rollback).await;
+    let rolled_back = held.is_some_and(|marker| marker.commit() == commit);
+    (recorded != *commit && !rolled_back).then_some(Applied::Behind)
 }
 
 /// Whether a container is left half made (`created`) or stopped (`exited`, `dead`), the marks an

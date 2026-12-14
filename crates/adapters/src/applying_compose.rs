@@ -34,10 +34,15 @@ impl<Runner> ApplyingCompose<Runner> {
 impl<Runner: ComposeRunner + Sync> ComposeRunner for ApplyingCompose<Runner> {
     async fn converge(&self, request: &DeployRequest) -> Result<(), ComposeError> {
         self.runner.converge(request).await?;
-        let project = request.target().project();
-        if self.reserved.contains(project) {
-            self.markers.record_applied(project, request.commit()).await;
-        }
+        record(&self.markers, &self.reserved, request).await;
         Ok(())
+    }
+}
+
+/// Record the commit of `request` when its project is one of the `reserved` ones.
+async fn record(markers: &Markers, reserved: &[ProjectName], request: &DeployRequest) {
+    let project = request.target().project();
+    if reserved.contains(project) {
+        markers.record_applied(project, request.commit()).await;
     }
 }

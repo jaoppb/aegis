@@ -181,7 +181,7 @@ impl Wire {
         }
     }
 
-    fn is_empty(&self) -> bool {
+    const fn is_empty(&self) -> bool {
         self.rolled_back.is_none() && self.applied.is_none()
     }
 
@@ -327,13 +327,7 @@ impl Markers {
     }
 
     async fn store(&self, project: &ProjectName, record: &Wire) -> Option<()> {
-        if record.is_empty() {
-            tokio::fs::remove_file(self.path(project)).await.ok();
-            return Some(());
-        }
-        let text = toml::to_string(record).ok()?;
-        tokio::fs::create_dir_all(&self.state).await.ok()?;
-        tokio::fs::write(self.path(project), text).await.ok()
+        persist(&self.state, self.path(project), record).await
     }
 
     /// Forget the marker of `project`, including the loose file of an older agent for `legacy`.
@@ -358,6 +352,16 @@ impl Markers {
         found.sort_by_key(|marker| marker.project.to_string());
         found
     }
+}
+
+/// Write `record` to `path`, or delete the file when the record is empty.
+async fn persist(state: &Path, path: PathBuf, record: &Wire) -> Option<()> {
+    if record.is_empty() {
+        return tokio::fs::remove_file(path).await.ok();
+    }
+    let text = toml::to_string(record).ok()?;
+    tokio::fs::create_dir_all(state).await.ok()?;
+    tokio::fs::write(path, text).await.ok()
 }
 
 fn parse(text: &str, project: &ProjectName) -> Option<Marker> {

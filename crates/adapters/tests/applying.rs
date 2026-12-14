@@ -8,10 +8,10 @@ use aegis_application::{
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
 
-/// A runner that succeeds, or fails when `broken`.
+/// A runner that answers every deploy with `answer`.
 #[cfg(test)]
 struct Runner {
-    broken: bool,
+    answer: Result<(), &'static str>,
 }
 
 #[cfg(test)]
@@ -20,8 +20,10 @@ impl ComposeRunner for Runner {
         &self,
         _request: &DeployRequest,
     ) -> impl Future<Output = Result<(), ComposeError>> + Send {
-        let failure = ComposeError::new(Reason::new(&"compose failed"));
-        std::future::ready(if self.broken { Err(failure) } else { Ok(()) })
+        let answer = self
+            .answer
+            .map_err(|text| ComposeError::new(Reason::new(&text)));
+        std::future::ready(answer)
     }
 }
 
@@ -47,18 +49,18 @@ fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
 }
 
 #[cfg(test)]
-fn setup(name: &str, broken: bool) -> (ApplyingCompose<Runner>, Markers) {
+fn setup(name: &str, answer: Result<(), &'static str>) -> (ApplyingCompose<Runner>, Markers) {
     let root = std::env::temp_dir().join(format!("aegis-applying-{}-{name}", std::process::id()));
     block_on(tokio::fs::remove_dir_all(&root)).ok();
     let markers = Markers::new(root.join("state"), root.join("repo"));
     let reserved = vec![project("controller")];
-    let compose = ApplyingCompose::new(Runner { broken }, markers.clone(), reserved);
+    let compose = ApplyingCompose::new(Runner { answer }, markers.clone(), reserved);
     (compose, markers)
 }
 
 #[test]
 fn a_deploy_that_succeeds_records_its_commit_for_a_reserved_stack() {
-    let (compose, markers) = setup("success", false);
+    let (compose, markers) = setup("success", Ok(()));
     block_on(compose.converge(&request("controller"))).unwrap();
     let applied = block_on(markers.applied(&project("controller")));
     assert_eq!(applied, Some(CommitSha::new("abcdef1").unwrap()));
@@ -66,14 +68,14 @@ fn a_deploy_that_succeeds_records_its_commit_for_a_reserved_stack() {
 
 #[test]
 fn a_deploy_that_fails_records_nothing() {
-    let (compose, markers) = setup("failure", true);
+    let (compose, markers) = setup("failure", Err("compose failed"));
     block_on(compose.converge(&request("controller"))).unwrap_err();
     assert_eq!(block_on(markers.applied(&project("controller"))), None);
 }
 
 #[test]
 fn a_stack_that_is_not_reserved_records_nothing() {
-    let (compose, markers) = setup("other", false);
+    let (compose, markers) = setup("other", Ok(()));
     block_on(compose.converge(&request("web"))).unwrap();
     assert_eq!(block_on(markers.applied(&project("web"))), None);
 }

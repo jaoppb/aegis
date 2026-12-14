@@ -87,22 +87,26 @@ struct Docker {
 }
 
 #[cfg(test)]
+impl Docker {
+    fn state(&self, project: &ProjectName) -> Applied {
+        let name = project.stack_name();
+        match (self.cut.contains(&name), self.behind.contains(&name)) {
+            (true, _) => Applied::Interrupted,
+            (false, true) => Applied::Behind,
+            (false, false) => Applied::Complete,
+        }
+    }
+}
+
+#[cfg(test)]
 impl Interruptions for Docker {
     fn applied(
         &self,
         project: &ProjectName,
         _commit: &CommitSha,
     ) -> impl Future<Output = Result<Applied, Reason>> + Send {
-        let interrupted = self.cut.iter().any(|name| project.stack_name() == *name);
+        let found = self.state(project);
         let down = Reason::new(&"docker is down");
-        let behind = self.behind.iter().any(|name| project.stack_name() == *name);
-        let found = if interrupted {
-            Applied::Interrupted
-        } else if behind {
-            Applied::Behind
-        } else {
-            Applied::Complete
-        };
         ready(match self.trouble {
             Trouble::DockerIsDown => Err(down),
             _ => Ok(found),
