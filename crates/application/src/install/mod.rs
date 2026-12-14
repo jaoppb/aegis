@@ -18,8 +18,8 @@ pub use account::{
     ACCOUNT_NAME, AccountPolicy, AgentAccount, CONTAINER_HOME, CREATE_COMMAND, CreateUser, Fix,
     Fixes, Handover, HostAccount, HostIdentity, STATE_ROOT,
 };
-pub use report::{BootstrapReport, Joined, Outcomes, StackOutcome};
-pub use run::Bootstrap;
+pub use report::{InstallReport, Joined, Outcomes, StackOutcome};
+pub use run::Install;
 
 use crate::source::Reason;
 use crate::tailnet::{AuthKey, TailnetError};
@@ -438,7 +438,7 @@ impl ControllerSetup {
         }
     }
 
-    /// The same controller that also reaches the agents of other hosts, besides the one bootstrap
+    /// The same controller that also reaches the agents of other hosts, besides the one install
     /// installs on this host.
     #[must_use]
     pub fn with_agents(self, agents: AgentEndpoints) -> Self {
@@ -479,16 +479,16 @@ impl ControllerSetup {
 
 /// What `aegis install` is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BootstrapPlan {
+pub struct InstallPlan {
     host: HostName,
     sources: Sources,
     image: ImageTag,
     controller: ControllerChoice,
 }
 
-impl BootstrapPlan {
+impl InstallPlan {
     /// Install `image` on `host`, with the `sources`; the agent only, until
-    /// [`BootstrapPlan::with_controller`] says otherwise.
+    /// [`InstallPlan::with_controller`] says otherwise.
     #[must_use]
     pub const fn new(host: HostName, sources: Sources, image: ImageTag) -> Self {
         Self {
@@ -530,7 +530,7 @@ impl BootstrapPlan {
     }
 }
 
-/// The text of a file Bootstrap writes.
+/// The text of a file Install writes.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FileText(String);
 
@@ -563,7 +563,7 @@ pub enum Existing {
     Keep,
 }
 
-/// A file of a stack, relative to the bootstrap directory.
+/// A file of a stack, relative to the install directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedFile {
     path: RepoPath,
@@ -610,9 +610,9 @@ impl Written {
     }
 }
 
-/// A step of the bootstrap failed.
+/// A step of the install failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum BootstrapError {
+pub enum InstallError {
     /// A value derived for a stack is invalid.
     #[error("invalid value: {0}")]
     Invalid(#[source] ValueError),
@@ -661,7 +661,7 @@ pub enum BootstrapError {
     Run(Reason),
 }
 
-impl From<ValueError> for BootstrapError {
+impl From<ValueError> for InstallError {
     fn from(error: ValueError) -> Self {
         Self::Invalid(error)
     }
@@ -673,38 +673,38 @@ pub trait HostFiles {
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::AgeKey`] when the key cannot be read or generated.
-    fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send;
+    /// Returns [`InstallError::AgeKey`] when the key cannot be read or generated.
+    fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, InstallError>> + Send;
 
     /// Clone the repository, or fetch it when it is already cloned. The checkout is read-only:
     /// nothing is ever pushed.
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::Checkout`] when git fails.
+    /// Returns [`InstallError::Checkout`] when git fails.
     fn ensure_checkout(
         &self,
         repo: &RepoUrl,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send;
+    ) -> impl Future<Output = Result<(), InstallError>> + Send;
 
     /// The sidecar images the fleet file `aegis/aegis.toml` of the checkout pins, none when the
     /// checkout holds no such file.
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::Fleet`] when the file cannot be read or is not valid.
-    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, BootstrapError>> + Send;
+    /// Returns [`InstallError::Fleet`] when the file cannot be read or is not valid.
+    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, InstallError>> + Send;
 
-    /// Write `file` below the bootstrap directory.
+    /// Write `file` below the install directory.
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::Write`] when the file cannot be written.
+    /// Returns [`InstallError::Write`] when the file cannot be written.
     fn write(
         &self,
         file: &RenderedFile,
         existing: Existing,
-    ) -> impl Future<Output = Result<Written, BootstrapError>> + Send;
+    ) -> impl Future<Output = Result<Written, InstallError>> + Send;
 }
 
 /// Encrypts a secret to an age recipient.
@@ -713,15 +713,15 @@ pub trait SecretEncryptor {
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::Encrypt`] when `sops` fails. The error never holds the plaintext.
+    /// Returns [`InstallError::Encrypt`] when `sops` fails. The error never holds the plaintext.
     fn encrypt(
         &self,
         plaintext: &Secret,
         recipient: &AgeRecipient,
-    ) -> impl Future<Output = Result<FileText, BootstrapError>> + Send;
+    ) -> impl Future<Output = Result<FileText, InstallError>> + Send;
 }
 
-/// Brings a stack of the bootstrap directory up.
+/// Brings a stack of the install directory up.
 pub trait StackRunner {
     /// Remove the containers of the stack `stack` that were created and never started, which a
     /// failed recreate leaves behind and whose names make the next `docker compose up` fail.
@@ -729,35 +729,35 @@ pub trait StackRunner {
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::Run`] when the containers cannot be listed or removed; the
+    /// Returns [`InstallError::Run`] when the containers cannot be listed or removed; the
     /// error names the command that fixes it.
     fn clear_stale(
         &self,
         stack: &StackName,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send;
+    ) -> impl Future<Output = Result<(), InstallError>> + Send;
 
     /// `docker compose up -d` for the stack `stack`, with `key` as `TS_AUTHKEY` in the process
     /// environment of Compose when it is given.
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::Run`] when Compose fails. The error never holds the key.
+    /// Returns [`InstallError::Run`] when Compose fails. The error never holds the key.
     fn start(
         &self,
         stack: &StackName,
         key: Option<&AuthKey>,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send;
+    ) -> impl Future<Output = Result<(), InstallError>> + Send;
 
     /// Whether every service of the stack `stack` is already running (and healthy, where it has a
     /// health check), so that bringing it up again would change nothing.
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::Run`] when Compose cannot tell.
+    /// Returns [`InstallError::Run`] when Compose cannot tell.
     fn is_running(
         &self,
         stack: &StackName,
-    ) -> impl Future<Output = Result<bool, BootstrapError>> + Send;
+    ) -> impl Future<Output = Result<bool, InstallError>> + Send;
 }
 
 /// The ports that touch the host's files: the stack files and the encryption of the credentials.

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use aegis_application::{BootstrapError, Reason};
+use aegis_application::{InstallError, Reason};
 use aegis_domain::ImagePins;
 
 use crate::policy;
@@ -11,7 +11,7 @@ use crate::policy;
 const FLEET_FILE: &str = "aegis/aegis.toml";
 
 /// The images the fleet file of `checkout` pins: none when the checkout holds no such file.
-pub(super) async fn pinned_by(checkout: &Path) -> Result<ImagePins, BootstrapError> {
+pub(super) async fn pinned_by(checkout: &Path) -> Result<ImagePins, InstallError> {
     let path = checkout.join(FLEET_FILE);
     let text = match tokio::fs::read_to_string(&path).await {
         Ok(text) => text,
@@ -23,6 +23,6 @@ pub(super) async fn pinned_by(checkout: &Path) -> Result<ImagePins, BootstrapErr
     policy::parse_fleet(&text).map_err(|error| failed(&format!("{FLEET_FILE}: {error}")))
 }
 
-fn failed(reason: &str) -> BootstrapError {
-    BootstrapError::Fleet(Reason::new(&reason))
+fn failed(reason: &str) -> InstallError {
+    InstallError::Fleet(Reason::new(&reason))
 }

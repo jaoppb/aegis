@@ -4,8 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use aegis_application::{
-    AgentEndpoint, AgentEndpoints, BootstrapPlan, ControllerChoice, ControllerSetup, ControllerUrl,
-    ImageTag, InstallRecord, InstallRecords, Reason, RecordError, RepoUrl, Sources, no_credentials,
+    AgentEndpoint, AgentEndpoints, ControllerChoice, ControllerSetup, ControllerUrl, ImageTag,
+    InstallPlan, InstallRecord, InstallRecords, Reason, RecordError, RepoUrl, Sources,
+    no_credentials,
 };
 use aegis_domain::{HostName, HostPath, Login, Logins, TailnetTags, ValueError};
 use serde::{Deserialize, Serialize};
@@ -58,7 +59,7 @@ struct ControllerTable {
     operators: Vec<String>,
 }
 
-fn install_of(plan: &BootstrapPlan) -> InstallTable {
+fn install_of(plan: &InstallPlan) -> InstallTable {
     InstallTable {
         host: plan.host().to_string(),
         image_tag: plan.image().to_string(),
@@ -66,7 +67,7 @@ fn install_of(plan: &BootstrapPlan) -> InstallTable {
     }
 }
 
-fn source_of(plan: &BootstrapPlan) -> SourceTable {
+fn source_of(plan: &InstallPlan) -> SourceTable {
     let sources = plan.sources();
     SourceTable {
         repo: sources.repo().as_str().to_owned(),
@@ -121,10 +122,10 @@ fn setup_of(table: &ControllerTable) -> Result<ControllerSetup, ValueError> {
     Ok(setup.with_agents(agents).with_operators(operators))
 }
 
-fn plan_of(file: &RecordFile) -> Result<BootstrapPlan, ValueError> {
+fn plan_of(file: &RecordFile) -> Result<InstallPlan, ValueError> {
     let install = &file.install;
     let host = HostName::new(&install.host)?;
-    let plan = BootstrapPlan::new(
+    let plan = InstallPlan::new(
         host,
         sources_of(&file.source, install)?,
         ImageTag::new(&install.image_tag)?,

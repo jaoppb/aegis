@@ -6,17 +6,17 @@ use std::future::Future;
 
 use aegis_domain::Secret;
 
-use crate::bootstrap::{BootstrapPlan, ControllerChoice, ControllerSetup};
+use crate::install::{ControllerChoice, ControllerSetup, InstallPlan};
 use crate::source::Reason;
 
 /// The inputs of an install, without the OAuth credentials, which a record never holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstallRecord(BootstrapPlan);
+pub struct InstallRecord(InstallPlan);
 
 impl InstallRecord {
     /// The record of `plan`: the credentials of its controller are dropped, not kept.
     #[must_use]
-    pub fn from_plan(plan: &BootstrapPlan) -> Self {
+    pub fn from_plan(plan: &InstallPlan) -> Self {
         let controller = bare(plan.controller());
         Self(plan.clone().with_controller(controller))
     }
@@ -24,7 +24,7 @@ impl InstallRecord {
     /// What the record says to install. Its controller, if any, has no credentials, so it renders
     /// the stacks but cannot encrypt `controller.env`.
     #[must_use]
-    pub const fn plan(&self) -> &BootstrapPlan {
+    pub const fn plan(&self) -> &InstallPlan {
         &self.0
     }
 
@@ -39,7 +39,7 @@ impl InstallRecord {
 }
 
 /// The names of the settings of the host, the sources and the image that differ.
-fn same_sources(old: &BootstrapPlan, new: &BootstrapPlan) -> Vec<&'static str> {
+fn same_sources(old: &InstallPlan, new: &InstallPlan) -> Vec<&'static str> {
     let (before, after) = (old.sources(), new.sources());
     let pairs = [
         ("host", old.host() == new.host()),
@@ -67,7 +67,7 @@ fn bare(choice: &ControllerChoice) -> ControllerChoice {
     }
 }
 
-const fn setup_of(plan: &BootstrapPlan) -> Option<&ControllerSetup> {
+const fn setup_of(plan: &InstallPlan) -> Option<&ControllerSetup> {
     match plan.controller() {
         ControllerChoice::Skip => None,
         ControllerChoice::Install(setup) => Some(setup),
@@ -75,7 +75,7 @@ const fn setup_of(plan: &BootstrapPlan) -> Option<&ControllerSetup> {
 }
 
 /// The names of the controller settings that differ.
-fn same_controller(old: &BootstrapPlan, new: &BootstrapPlan) -> Vec<&'static str> {
+fn same_controller(old: &InstallPlan, new: &InstallPlan) -> Vec<&'static str> {
     let (before, after) = (setup_of(old), setup_of(new));
     let mut names = Vec::new();
     if before.is_some() != after.is_some() {

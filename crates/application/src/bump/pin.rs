@@ -2,7 +2,7 @@
 //! `aegis.toml` that holds it.
 //!
 //! A bump of a pin of the fleet file also moves the `tailscale` sidecar of Aegis's own stacks
-//! (`aegis/agent`, `aegis/controller`), which bootstrap renders with a literal image: merging the
+//! (`aegis/agent`, `aegis/controller`), which install renders with a literal image: merging the
 //! pull request then deploys them, and the deploy of the agent's own stack goes through the
 //! self-upgrade handoff.
 

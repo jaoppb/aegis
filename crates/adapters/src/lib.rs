@@ -3,7 +3,6 @@
 
 pub mod allowlist;
 pub mod api;
-pub mod bootstrap;
 pub mod cli;
 pub mod compose;
 mod decrypting;
@@ -23,6 +22,7 @@ mod handing_off_compose;
 mod handoff;
 mod host_values;
 pub(crate) mod http;
+pub mod install;
 mod link_watch;
 pub mod logging;
 pub mod markers;

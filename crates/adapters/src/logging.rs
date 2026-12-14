@@ -6,7 +6,9 @@
 
 use std::future::Future;
 
-use aegis_application::{BootstrapEvent, Event, Events, LookEvent, ReconcileEvent, SyncEvent};
+use aegis_application::{
+    Event, Events, InstallEvent, LookEvent, ReconcileEvent, RenderEvent, SyncEvent,
+};
 use aegis_domain::HostName;
 use tracing::Instrument;
 use tracing_subscriber::EnvFilter;
@@ -155,7 +157,8 @@ impl Events for Tracing {
             Event::Reconcile(each) => reconciled(each),
             Event::Look(each) => looked(each),
             Event::Sync(each) => synced(each),
-            Event::Bootstrap(each) => bootstrapped(each),
+            Event::Install(each) => installed(each),
+            Event::Render(each) => rendered(each),
         }
     }
 }
@@ -261,23 +264,39 @@ fn synced(event: &SyncEvent) {
     }
 }
 
-fn bootstrapped(event: &BootstrapEvent) {
+fn installed(event: &InstallEvent) {
     match event {
-        BootstrapEvent::Prepared { stack, files, node } => {
+        InstallEvent::Prepared { stack, files, node } => {
             tracing::info!(target: EVENT_TARGET, %stack, files = ?files, node = ?node, "stack prepared");
         }
-        BootstrapEvent::StartSkipped { stack } => {
+        InstallEvent::StartSkipped { stack } => {
             tracing::info!(target: EVENT_TARGET, %stack, "start skipped: already running");
         }
-        BootstrapEvent::Started { stack } => {
+        InstallEvent::Started { stack } => {
             tracing::info!(target: EVENT_TARGET, %stack, "stack started");
         }
     }
 }
 
-/// Run `work`, the bootstrap of `host`, inside a `bootstrap` span, so the events and the IO spans
+fn rendered(event: &RenderEvent) {
+    match event {
+        RenderEvent::Rendered { stack, files } => {
+            tracing::info!(target: EVENT_TARGET, %stack, files = ?files, "stack rendered");
+        }
+        RenderEvent::RecordKept { state } => {
+            tracing::info!(target: EVENT_TARGET, state = ?state, "install record kept");
+        }
+    }
+}
+
+/// Run `work`, the render of `host`, inside a `render` span, so the events and the IO spans of its
+/// steps nest under it.
+pub async fn rendering<Work: Future>(host: &HostName, work: Work) -> Work::Output {
+    work.instrument(tracing::info_span!("render", %host)).await
+}
+
+/// Run `work`, the install of `host`, inside an `install` span, so the events and the IO spans
 /// of its steps nest under it.
-pub async fn bootstrapping<Work: Future>(host: &HostName, work: Work) -> Work::Output {
-    work.instrument(tracing::info_span!("bootstrap", %host))
-        .await
+pub async fn installing<Work: Future>(host: &HostName, work: Work) -> Work::Output {
+    work.instrument(tracing::info_span!("install", %host)).await
 }

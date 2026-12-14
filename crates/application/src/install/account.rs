@@ -1,4 +1,4 @@
-//! The dedicated `aegis` user everything Aegis owns on a host runs as, and how bootstrap hands a
+//! The dedicated `aegis` user everything Aegis owns on a host runs as, and how install hands a
 //! host over to it.
 
 use std::fmt;
@@ -6,7 +6,7 @@ use std::future::Future;
 
 use aegis_domain::HostPath;
 
-use super::{BootstrapError, HostKey, HostSide};
+use super::{HostKey, HostSide, InstallError};
 use crate::owner::{GroupId, OwnerId};
 
 /// The name of the user and of its group.
@@ -126,7 +126,7 @@ pub enum CreateUser {
     Create,
 }
 
-/// Whether bootstrap fixes what a root-owned install left behind.
+/// Whether install fixes what a root-owned install left behind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handover {
     /// Stop and say which commands fix it.
@@ -135,7 +135,7 @@ pub enum Handover {
     Apply,
 }
 
-/// What a person asked bootstrap to do about the user.
+/// What a person asked install to do about the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AccountPolicy {
     create: CreateUser,
@@ -292,46 +292,46 @@ pub trait HostAccount {
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::NoAccount`] for a missing user that is not created,
-    /// [`BootstrapError::Account`] when the user cannot be read or created, and
-    /// [`BootstrapError::DockerSocket`] when no group but root's owns the Docker socket.
+    /// Returns [`InstallError::NoAccount`] for a missing user that is not created,
+    /// [`InstallError::Account`] when the user cannot be read or created, and
+    /// [`InstallError::DockerSocket`] when no group but root's owns the Docker socket.
     fn account(
         &self,
         create: CreateUser,
-    ) -> impl Future<Output = Result<AgentAccount, BootstrapError>> + Send;
+    ) -> impl Future<Output = Result<AgentAccount, InstallError>> + Send;
 
     /// What an existing install still needs for `account` to use it: the directories it does not
     /// own and an age key that is still where a root-owned install put it.
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::Account`] when a path cannot be inspected.
+    /// Returns [`InstallError::Account`] when a path cannot be inspected.
     fn fixes(
         &self,
         account: &AgentAccount,
-    ) -> impl Future<Output = Result<Fixes, BootstrapError>> + Send;
+    ) -> impl Future<Output = Result<Fixes, InstallError>> + Send;
 
     /// Run the steps of `fixes`.
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::Handover`] when a step fails.
+    /// Returns [`InstallError::Handover`] when a step fails.
     fn apply(
         &self,
         fixes: &Fixes,
         account: &AgentAccount,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send;
+    ) -> impl Future<Output = Result<(), InstallError>> + Send;
 
-    /// Give everything bootstrap wrote to `account`, and make the runtime directory of the agent
+    /// Give everything install wrote to `account`, and make the runtime directory of the agent
     /// exist at every boot, owned by it.
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::Handover`] when a path cannot be handed over.
+    /// Returns [`InstallError::Handover`] when a path cannot be handed over.
     fn hand_over(
         &self,
         account: &AgentAccount,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send;
+    ) -> impl Future<Output = Result<(), InstallError>> + Send;
 }
 
 /// The user to run as, once an existing install is usable by it: refuse what a person has to fix,
@@ -339,7 +339,7 @@ pub trait HostAccount {
 pub(super) async fn settle<Files: HostAccount + Sync>(
     files: &Files,
     policy: AccountPolicy,
-) -> Result<AgentAccount, BootstrapError> {
+) -> Result<AgentAccount, InstallError> {
     let account = files.account(policy.create()).await?;
     let found = files.fixes(&account).await?;
     let remaining = if policy.applies() {
@@ -351,7 +351,7 @@ pub(super) async fn settle<Files: HostAccount + Sync>(
     let usable = remaining.is_empty();
     usable
         .then_some(account)
-        .ok_or(BootstrapError::NotOwned(remaining))
+        .ok_or(InstallError::NotOwned(remaining))
 }
 
 impl<Files, Cipher> HostSide<Files, Cipher> {

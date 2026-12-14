@@ -166,10 +166,10 @@ mod cases {
     }
 
     #[test]
-    fn an_agent_node_stands_for_the_host_it_is_named_after_or_bootstrapped_for() {
+    fn an_agent_node_stands_for_the_host_it_is_named_after_or_installed_for() {
         assert_eq!(hosts_of("jao-server"), ["jao-server"]);
-        let bootstrapped = hosts_of("jao-server-aegis-agent");
-        assert_eq!(bootstrapped, ["jao-server-aegis-agent", "jao-server"]);
+        let installed = hosts_of("jao-server-aegis-agent");
+        assert_eq!(installed, ["jao-server-aegis-agent", "jao-server"]);
         assert!(Caller::Operator.hosts().is_empty());
     }
 }

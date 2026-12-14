@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use aegis_adapters::bootstrap::{FileRecords, RECORD_FILE};
+use aegis_adapters::install::{FileRecords, RECORD_FILE};
 use aegis_application::{
-    AgentEndpoints, BootstrapPlan, ControllerChoice, ControllerSetup, ControllerUrl, ImageTag,
+    AgentEndpoints, ControllerChoice, ControllerSetup, ControllerUrl, ImageTag, InstallPlan,
     InstallRecord, InstallRecords, RecordError, RepoUrl, Sources,
 };
 use aegis_domain::{HostName, HostPath, Logins, TailnetTags};
@@ -18,7 +18,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 #[cfg(test)]
-fn plan(controller: ControllerChoice) -> BootstrapPlan {
+fn plan(controller: ControllerChoice) -> InstallPlan {
     let sources = Sources::new(
         RepoUrl::new("git@github.com:me/infra.git").unwrap(),
         ControllerUrl::new("http://jao-server-aegis-controller:7480").unwrap(),
@@ -26,7 +26,7 @@ fn plan(controller: ControllerChoice) -> BootstrapPlan {
     )
     .with_ssh_key_dir(HostPath::new("/var/lib/aegis/ssh").unwrap());
     let host = HostName::new("jao-server").unwrap();
-    BootstrapPlan::new(host, sources, ImageTag::new("0.3.0").unwrap()).with_controller(controller)
+    InstallPlan::new(host, sources, ImageTag::new("0.3.0").unwrap()).with_controller(controller)
 }
 
 #[cfg(test)]
@@ -106,7 +106,7 @@ mod cases {
         let sources = plan(ControllerChoice::Skip).sources().clone();
         let sources = sources.with_state(HostPath::new("/srv/aegis-state").unwrap());
         let moved = plan(ControllerChoice::Skip);
-        let moved = BootstrapPlan::new(moved.host().clone(), sources, moved.image().clone());
+        let moved = InstallPlan::new(moved.host().clone(), sources, moved.image().clone());
         let records = FileRecords::in_stacks(&stacks);
         saved(&records, &InstallRecord::from_plan(&moved));
         let text = block_on(tokio::fs::read_to_string(stacks.join(RECORD_FILE))).unwrap();

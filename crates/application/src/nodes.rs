@@ -5,8 +5,8 @@ use std::future::Future;
 
 use aegis_domain::{AegisRole, ProjectName, TailnetTags, VolumeName};
 
-use crate::bootstrap::BootstrapError;
 use crate::enroll::{StateLocation, StateProbe};
+use crate::install::InstallError;
 use crate::sidecar::{STATE_VOLUME, SidecarImages};
 use crate::tailnet::{AuthKey, Enrolled, Enrollment, KeyMinter};
 
@@ -54,12 +54,12 @@ pub trait NodeKeys {
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::State`] when the state cannot be read and
-    /// [`BootstrapError::Mint`] when no key can be minted.
+    /// Returns [`InstallError::State`] when the state cannot be read and
+    /// [`InstallError::Mint`] when no key can be minted.
     fn key_for(
         &self,
         seat: &NodeSeat,
-    ) -> impl Future<Output = Result<Option<AuthKey>, BootstrapError>> + Send;
+    ) -> impl Future<Output = Result<Option<AuthKey>, InstallError>> + Send;
 }
 
 /// The nodes of Aegis itself: a key is minted for one only while its sidecar has no state.
@@ -82,15 +82,15 @@ impl<Probe, Minter> AegisNodes<Probe, Minter> {
 }
 
 impl<Probe: StateProbe + Sync, Minter: KeyMinter + Sync> NodeKeys for AegisNodes<Probe, Minter> {
-    async fn key_for(&self, seat: &NodeSeat) -> Result<Option<AuthKey>, BootstrapError> {
+    async fn key_for(&self, seat: &NodeSeat) -> Result<Option<AuthKey>, InstallError> {
         let volume = VolumeName::new(STATE_VOLUME)?;
         let location = StateLocation::new(seat.project().clone(), volume);
         let location = location.with_images(seat.images().clone());
         let state = self.probe.probe(&location).await;
-        let state = state.map_err(BootstrapError::State)?;
+        let state = state.map_err(InstallError::State)?;
         let tags = TailnetTags::new(vec![seat.role().tag()?]);
         let enrolled = self.enrollment.enroll_tagged(&tags, state).await;
-        Ok(match enrolled.map_err(BootstrapError::Mint)? {
+        Ok(match enrolled.map_err(InstallError::Mint)? {
             Enrolled::Minted(key) => Some(key),
             Enrolled::AlreadyEnrolled => None,
         })

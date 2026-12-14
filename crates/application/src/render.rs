@@ -1,13 +1,13 @@
-//! The compose files Bootstrap renders for the agent and the controller. Everything a template
+//! The compose files Install renders for the agent and the controller. Everything a template
 //! takes is validated first, so no value can break out of its YAML scalar or its volume mapping.
 
 use aegis_domain::{
     AegisRole, HostName, HostPath, Login, ProjectName, RepoPath, StackName, ValueError,
 };
 
-use crate::bootstrap::{
-    AgentAccount, AgentEndpoint, AgentUrl, BootstrapPlan, ControllerChoice, ControllerSetup,
-    Existing, FileText, HostIdentity, ImageTag, Sources,
+use crate::install::{
+    AgentAccount, AgentEndpoint, AgentUrl, ControllerChoice, ControllerSetup, Existing, FileText,
+    HostIdentity, ImageTag, InstallPlan, Sources,
 };
 use crate::sidecar::{
     KEY_VARIABLE, STATE_DIRECTORY, STATE_VOLUME, SidecarImages, sidecar_privileges,
@@ -164,7 +164,7 @@ pub struct PlannedFile {
 }
 
 impl PlannedFile {
-    /// Where the file goes, relative to the bootstrap directory.
+    /// Where the file goes, relative to the install directory.
     #[must_use]
     pub const fn path(&self) -> &RepoPath {
         &self.path
@@ -351,7 +351,7 @@ fn image(name: &str, tag: &ImageTag) -> String {
     format!("{name}:{tag}")
 }
 
-fn agent_text(plan: &BootstrapPlan, host: &HostIdentity) -> Result<String, ValueError> {
+fn agent_text(plan: &InstallPlan, host: &HostIdentity) -> Result<String, ValueError> {
     let sources = plan.sources();
     let key = host.key();
     let reserved = match plan.controller() {
@@ -376,7 +376,7 @@ fn agent_text(plan: &BootstrapPlan, host: &HostIdentity) -> Result<String, Value
 }
 
 fn agent_document(
-    plan: &BootstrapPlan,
+    plan: &InstallPlan,
     host: &HostIdentity,
     side: &str,
 ) -> Result<String, ValueError> {
@@ -384,9 +384,9 @@ fn agent_document(
     Ok(format!("{head}{}", volumes(host.account())))
 }
 
-/// The `AEGIS_AGENTS` list: the agent bootstrap installs on this host, reached by its tailnet
+/// The `AEGIS_AGENTS` list: the agent install installs on this host, reached by its tailnet
 /// name, then the ones of other hosts.
-fn agents_of(plan: &BootstrapPlan, setup: &ControllerSetup) -> Result<String, ValueError> {
+fn agents_of(plan: &InstallPlan, setup: &ControllerSetup) -> Result<String, ValueError> {
     let agent = node_of(plan, &StackName::new("agent")?)?;
     let url = AgentUrl::new(format!("http://{agent}:{PORT}"))?;
     let local = AgentEndpoint::new(plan.host().clone(), url);
@@ -398,7 +398,7 @@ fn agents_of(plan: &BootstrapPlan, setup: &ControllerSetup) -> Result<String, Va
 }
 
 fn controller_document(
-    plan: &BootstrapPlan,
+    plan: &InstallPlan,
     setup: &ControllerSetup,
     rendering: &Rendering<'_>,
 ) -> Result<String, ValueError> {
@@ -429,20 +429,17 @@ fn compose_file(directory: &str, text: String) -> Result<PlannedFile, ValueError
     })
 }
 
-fn node_of(plan: &BootstrapPlan, stack: &StackName) -> Result<HostName, ValueError> {
+fn node_of(plan: &InstallPlan, stack: &StackName) -> Result<HostName, ValueError> {
     HostName::new(format!("{}-aegis-{stack}", plan.host()))
 }
 
-/// What every stack of a bootstrap is rendered with: its sidecar images and the host's identity.
+/// What every stack of an install is rendered with: its sidecar images and the host's identity.
 struct Rendering<'host> {
     images: &'host SidecarImages,
     host: &'host HostIdentity,
 }
 
-fn agent_stack(
-    plan: &BootstrapPlan,
-    rendering: &Rendering<'_>,
-) -> Result<RenderedStack, ValueError> {
+fn agent_stack(plan: &InstallPlan, rendering: &Rendering<'_>) -> Result<RenderedStack, ValueError> {
     let (images, host) = (rendering.images, rendering.host);
     let name = StackName::new("agent")?;
     let side = sidecar(&node_of(plan, &name)?, images);
@@ -460,7 +457,7 @@ fn agent_stack(
 }
 
 fn controller_stack(
-    plan: &BootstrapPlan,
+    plan: &InstallPlan,
     setup: &ControllerSetup,
     rendering: &Rendering<'_>,
 ) -> Result<RenderedStack, ValueError> {
@@ -491,7 +488,7 @@ fn controller_stack(
 ///
 /// Returns a [`ValueError`] when a value derived from the plan cannot be used in a compose file.
 pub fn stacks(
-    plan: &BootstrapPlan,
+    plan: &InstallPlan,
     images: &SidecarImages,
     host: &HostIdentity,
 ) -> Result<Stacks, ValueError> {

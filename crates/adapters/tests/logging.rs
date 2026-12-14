@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use aegis_adapters::logging::{Defaults, Format, LoggingError, Tracing, settings};
 use aegis_application::{
-    BootstrapEvent, Count, Event, Events, FailureKind, Joined, LookEvent, PurgeKind,
-    ReconcileEvent, SkipKind, SweepSkip, SyncEvent, Written,
+    Count, Event, Events, FailureKind, InstallEvent, Joined, LookEvent, PurgeKind, ReconcileEvent,
+    RecordKind, RenderEvent, SkipKind, SweepSkip, SyncEvent, Written,
 };
 use aegis_domain::{CommitSha, HostName, NodeLabel, RepoPath, StackName, TombstoneError};
 use tracing::field::{Field, Visit};
@@ -218,16 +218,33 @@ fn a_sync_decision_names_its_host_and_is_loud_only_when_a_call_failed() {
 }
 
 #[test]
-fn bootstrap_decisions_are_info_with_the_stack() {
-    let prepared = BootstrapEvent::Prepared {
+fn render_decisions_are_info_with_the_stack_or_the_record_state() {
+    let rendered = RenderEvent::Rendered {
+        stack: stack(),
+        files: Written::Changed,
+    };
+    let kept = RenderEvent::RecordKept {
+        state: RecordKind::Created,
+    };
+    let found = seen(&Event::Render(rendered));
+    assert_eq!(found.level, Level::INFO);
+    assert!(found.fields.contains(&"stack".to_owned()));
+    let found = seen(&Event::Render(kept));
+    assert_eq!(found.level, Level::INFO);
+    assert!(found.fields.contains(&"state".to_owned()));
+}
+
+#[test]
+fn install_decisions_are_info_with_the_stack() {
+    let prepared = InstallEvent::Prepared {
         stack: stack(),
         files: Written::Changed,
         node: Joined::NewNode,
     };
-    let skipped = BootstrapEvent::StartSkipped { stack: stack() };
-    let started = BootstrapEvent::Started { stack: stack() };
+    let skipped = InstallEvent::StartSkipped { stack: stack() };
+    let started = InstallEvent::Started { stack: stack() };
     for event in [prepared, skipped, started] {
-        let found = seen(&Event::Bootstrap(event));
+        let found = seen(&Event::Install(event));
         assert_eq!(found.level, Level::INFO);
         assert!(found.fields.contains(&"stack".to_owned()));
     }

@@ -148,7 +148,7 @@ impl SidecarEnroller for Minting {
 struct World {
     agent: String,
     agent_g: String,
-    bootstrapped: String,
+    installed: String,
     stranger: String,
     operator: String,
     minted: Arc<AtomicUsize>,
@@ -221,7 +221,7 @@ async fn world_over(hub: Hub) -> World {
     World {
         agent: serve_as(&routes, agent_of("h")).await,
         agent_g: serve_as(&routes, agent_of("g")).await,
-        bootstrapped: serve_as(&routes, agent_of("h-aegis-agent")).await,
+        installed: serve_as(&routes, agent_of("h-aegis-agent")).await,
         stranger: serve_as(&routes, agent_of("stranger")).await,
         operator: serve_as(&routes, Caller::Operator).await,
         minted,
@@ -363,12 +363,12 @@ fn an_agent_reads_its_own_host_and_an_operator_reads_the_fleet() {
 }
 
 #[test]
-fn the_bootstrap_node_of_an_agent_is_the_agent_of_its_host() {
+fn the_install_node_of_an_agent_is_the_agent_of_its_host() {
     runtime().block_on(async {
-        let world = world("bootstrapped").await;
-        let seen = status_at(&world.bootstrapped).await;
+        let world = world("installed").await;
+        let seen = status_at(&world.installed).await;
         assert_eq!(host_names(&seen), ["h"]);
-        let answer = enroll_at(&world.bootstrapped, &vaultwarden()).await;
+        let answer = enroll_at(&world.installed, &vaultwarden()).await;
         assert_eq!(answer.status(), StatusCode::OK);
     });
 }

@@ -9,9 +9,10 @@ use std::future::Future;
 
 use aegis_domain::{RepoPath, StackName, ValueError};
 
-use crate::bootstrap::{
-    BootstrapError, BootstrapPlan, CreateUser, Existing, HostAccount, HostFiles, HostIdentity,
-    HostKey, RenderedFile, Written,
+use crate::events::{Event, Events, Quiet, RecordKind, RenderEvent};
+use crate::install::{
+    CreateUser, Existing, HostAccount, HostFiles, HostIdentity, HostKey, InstallError, InstallPlan,
+    RenderedFile, Written,
 };
 use crate::record::{Changes, InstallRecord, InstallRecords, RecordError};
 use crate::render::{self, Content, PlannedFile, RenderedStack, Stacks};
@@ -24,18 +25,15 @@ pub trait RenderHost {
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::AgeKey`] when there is no key or it cannot be read.
-    fn age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send;
+    /// Returns [`InstallError::AgeKey`] when there is no key or it cannot be read.
+    fn age_key(&self) -> impl Future<Output = Result<HostKey, InstallError>> + Send;
 
     /// Whether the file `path`, relative to the stacks directory, exists.
     ///
     /// # Errors
     ///
-    /// Returns [`BootstrapError::Write`] when it cannot be told.
-    fn has_file(
-        &self,
-        path: &RepoPath,
-    ) -> impl Future<Output = Result<bool, BootstrapError>> + Send;
+    /// Returns [`InstallError::Write`] when it cannot be told.
+    fn has_file(&self, path: &RepoPath) -> impl Future<Output = Result<bool, InstallError>> + Send;
 }
 
 /// A render could not complete.
@@ -46,7 +44,7 @@ pub enum RenderError {
     NotInstalled(Reason),
     /// A step on the host failed.
     #[error("{0}")]
-    Host(BootstrapError),
+    Host(InstallError),
     /// A value derived from the record and the flags cannot be used in a compose file.
     #[error("invalid value: {0}")]
     Invalid(#[source] ValueError),
@@ -65,11 +63,11 @@ fn no_account() -> Reason {
     Reason::new(&"the user `aegis` does not exist")
 }
 
-impl From<BootstrapError> for RenderError {
-    fn from(error: BootstrapError) -> Self {
+impl From<InstallError> for RenderError {
+    fn from(error: InstallError) -> Self {
         match error {
-            BootstrapError::NoAccount => Self::NotInstalled(no_account()),
-            BootstrapError::AgeKey(reason) => Self::NotInstalled(reason),
+            InstallError::NoAccount => Self::NotInstalled(no_account()),
+            InstallError::AgeKey(reason) => Self::NotInstalled(reason),
             other => Self::Host(other),
         }
     }
@@ -188,23 +186,41 @@ impl fmt::Display for RenderReport {
 
 /// The use case: render the stacks of a plan from the record and the flags.
 #[derive(Debug)]
-pub struct Render<Files, Records> {
+pub struct Render<Files, Records, Recorder = Quiet> {
     files: Files,
     records: Records,
+    events: Recorder,
 }
 
 impl<Files, Records> Render<Files, Records> {
     /// A render that reads the host through `files` and keeps the record in `records`.
     #[must_use]
     pub const fn new(files: Files, records: Records) -> Self {
-        Self { files, records }
+        Self {
+            files,
+            records,
+            events: Quiet,
+        }
     }
 }
 
-impl<Files, Records> Render<Files, Records>
+impl<Files, Records, Recorder> Render<Files, Records, Recorder> {
+    /// Report each decision of the render to `events`.
+    #[must_use]
+    pub fn with_events<Next: Events>(self, events: Next) -> Render<Files, Records, Next> {
+        Render {
+            files: self.files,
+            records: self.records,
+            events,
+        }
+    }
+}
+
+impl<Files, Records, Recorder> Render<Files, Records, Recorder>
 where
     Files: HostFiles + HostAccount + RenderHost + Sync,
     Records: InstallRecords + Sync,
+    Recorder: Events + Sync,
 {
     /// Render the stacks `plan` asks for and keep it as the install record. `previous` is the
     /// record the plan was merged with, if there was one.
@@ -218,12 +234,13 @@ where
     /// `controller.env` is missing, and the error of the step that failed otherwise.
     pub async fn run(
         &self,
-        plan: &BootstrapPlan,
+        plan: &InstallPlan,
         previous: Option<&InstallRecord>,
     ) -> Result<RenderReport, RenderError> {
         let stacks = stacks_of(&self.files, plan).await?;
         let rendered = write_all(&self.files, stacks).await?;
         let record = keep(&self.records, plan, previous).await?;
+        self.tell(&rendered, &record);
         Ok(RenderReport {
             stacks: RenderedStacks(rendered),
             record,
@@ -231,8 +248,26 @@ where
     }
 }
 
+impl<Files, Records, Recorder: Events> Render<Files, Records, Recorder> {
+    fn tell(&self, rendered: &[Rendered], record: &RecordState) {
+        tell_stacks(&self.events, rendered);
+        let state = record.kind();
+        self.events
+            .record(&Event::Render(RenderEvent::RecordKept { state }));
+    }
+}
+
+fn tell_stacks<Recorder: Events>(events: &Recorder, rendered: &[Rendered]) {
+    for each in rendered {
+        events.record(&Event::Render(RenderEvent::Rendered {
+            stack: each.stack.clone(),
+            files: each.files,
+        }));
+    }
+}
+
 /// The stacks `plan` asks for, rendered for the host as it is now.
-async fn stacks_of<Files>(files: &Files, plan: &BootstrapPlan) -> Result<Stacks, RenderError>
+async fn stacks_of<Files>(files: &Files, plan: &InstallPlan) -> Result<Stacks, RenderError>
 where
     Files: HostFiles + HostAccount + RenderHost + Sync,
 {
@@ -295,7 +330,7 @@ async fn require<Files: RenderHost + Sync>(
 
 async fn keep<Records: InstallRecords + Sync>(
     records: &Records,
-    plan: &BootstrapPlan,
+    plan: &InstallPlan,
     previous: Option<&InstallRecord>,
 ) -> Result<RecordState, RenderError> {
     let record = InstallRecord::from_plan(plan);
@@ -309,6 +344,15 @@ async fn keep<Records: InstallRecords + Sync>(
 }
 
 impl RecordState {
+    /// The kind of the state, without its changes.
+    const fn kind(&self) -> RecordKind {
+        match self {
+            Self::Created => RecordKind::Created,
+            Self::Updated(_) => RecordKind::Updated,
+            Self::Unchanged => RecordKind::Unchanged,
+        }
+    }
+
     /// `Unchanged` for no changes, else `Updated`.
     fn updated(changes: Changes) -> Self {
         let unchanged = changes.is_empty().then_some(Self::Unchanged);

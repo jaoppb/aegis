@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use aegis_application::{
-    AegisNodes, AuthKey, BootstrapError, Enrollment, KeyMinter, NodeKeys, NodeSeat, Reason,
+    AegisNodes, AuthKey, Enrollment, InstallError, KeyMinter, NodeKeys, NodeSeat, Reason,
     SidecarImages, StateLocation, StateProbe, StateVolume, TailnetError,
 };
 use aegis_domain::{AegisRole, ImagePins, ImageRef, ProjectName, StackName, TailnetTags};
@@ -116,7 +116,7 @@ mod joining {
         let broken = Err(Reason::new(&"docker down"));
         let joiner = AegisNodes::new(Broken(broken), Enrollment::new(&minter));
         let failure = block_on(joiner.key_for(&seat(AegisRole::Agent))).unwrap_err();
-        assert!(matches!(failure, BootstrapError::State(_)));
+        assert!(matches!(failure, InstallError::State(_)));
         assert_eq!(minter.mints.load(Ordering::SeqCst), 0);
     }
 
@@ -124,7 +124,7 @@ mod joining {
     fn a_refused_mint_is_reported_as_a_mint_failure() {
         let joiner = AegisNodes::new(Volume(StateVolume::Empty), Enrollment::new(Refusing));
         let failure = block_on(joiner.key_for(&seat(AegisRole::Agent))).unwrap_err();
-        assert!(matches!(failure, BootstrapError::Mint(_)));
+        assert!(matches!(failure, InstallError::Mint(_)));
     }
 
     #[test]

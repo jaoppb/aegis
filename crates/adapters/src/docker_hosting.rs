@@ -19,7 +19,7 @@ const DOCKER_TIMEOUT: Duration = Duration::from_mins(2);
 /// Where Docker bind-mounts the container's `hostname` file, and so tells the container its id.
 const MOUNTINFO: &str = "/proc/self/mountinfo";
 
-/// The Compose service the bootstrap render gives the agent (`render.rs`).
+/// The Compose service the install render gives the agent (`render.rs`).
 const AGENT_SERVICE: &str = "agent";
 
 /// The length of a full container id.

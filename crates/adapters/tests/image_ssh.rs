@@ -24,7 +24,7 @@ fn ssh_runs_inside_every_daemon_image() {
 
 #[test]
 #[ignore = "builds and loads the images: run it with `just images-ssh-check`"]
-fn ssh_runs_as_the_host_user_bootstrap_names_in_a_mounted_passwd() {
+fn ssh_runs_as_the_host_user_install_names_in_a_mounted_passwd() {
     let passwd = std::env::temp_dir().join(format!("aegis-passwd-{}", std::process::id()));
     let line = "root:x:0:0:root:/var/lib/aegis/home:/sbin/nologin\n\
                 aegis:x:964:964:aegis:/var/lib/aegis/home:/sbin/nologin\n";
