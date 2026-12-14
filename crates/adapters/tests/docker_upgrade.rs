@@ -131,7 +131,7 @@ async fn hostname_of(container: &str, project: &str) -> std::path::PathBuf {
     path
 }
 
-/// The agent behind a `network_mode: service:` sidecar, as the bootstrap render makes it: the
+/// The agent behind a `network_mode: service:` sidecar, as the install render makes it: the
 /// `hostname` file it sees is the sidecar's, and the handoff helper must still run the agent's image.
 #[test]
 #[ignore = "needs a Docker daemon"]

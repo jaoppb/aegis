@@ -6,7 +6,7 @@ use std::future::Future;
 
 use aegis_domain::StackName;
 
-/// A step of the bootstrap, in the order it runs.
+/// A step of the install, in the order it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     /// Read or generate the host's age key.

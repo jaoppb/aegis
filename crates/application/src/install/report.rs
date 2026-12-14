@@ -1,10 +1,10 @@
-//! What a bootstrap did, per stack and as a whole.
+//! What an install did, per stack and as a whole.
 
 use std::fmt;
 
 use aegis_domain::StackName;
 
-use crate::events::BootstrapEvent;
+use crate::events::InstallEvent;
 
 use super::{AgeRecipient, Written};
 
@@ -17,7 +17,7 @@ pub enum Joined {
     ExistingNode,
 }
 
-/// What bootstrap did for one stack.
+/// What install did for one stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackOutcome {
     stack: StackName,
@@ -43,8 +43,8 @@ impl StackOutcome {
     }
 
     /// The event that reports this outcome.
-    pub(super) fn prepared(&self) -> BootstrapEvent {
-        BootstrapEvent::Prepared {
+    pub(super) fn prepared(&self) -> InstallEvent {
+        InstallEvent::Prepared {
             stack: self.stack.clone(),
             files: self.files,
             node: self.joined,
@@ -96,14 +96,14 @@ impl<'items> IntoIterator for &'items Outcomes {
     }
 }
 
-/// What a bootstrap did.
+/// What an install did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BootstrapReport {
+pub struct InstallReport {
     recipient: AgeRecipient,
     outcomes: Outcomes,
 }
 
-impl BootstrapReport {
+impl InstallReport {
     /// The recipient to put in `.sops.yaml`, and what happened to each stack.
     #[must_use]
     pub const fn new(recipient: AgeRecipient, outcomes: Outcomes) -> Self {
@@ -132,7 +132,7 @@ impl BootstrapReport {
     }
 }
 
-impl fmt::Display for BootstrapReport {
+impl fmt::Display for InstallReport {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(formatter, "age recipient: {}", self.recipient)?;
         let mut lines = self.outcomes.into_iter();

@@ -1,12 +1,12 @@
-//! The compose runner of bootstrap for the stacks rendered below the bootstrap directory.
+//! The compose runner of install for the stacks rendered below the install directory.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aegis_application::{
-    AuthKey, BootstrapError, BuiltServices, ComposeRunner, DeployRequest, Environment, Execute,
-    ExtraFiles, Extras, KEY_VARIABLE, ProcessRequest, Program, Reason, StackParser, StackRunner,
+    AuthKey, BuiltServices, ComposeRunner, DeployRequest, Environment, Execute, ExtraFiles, Extras,
+    InstallError, KEY_VARIABLE, ProcessRequest, Program, Reason, StackParser, StackRunner,
     Surroundings, Target,
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
@@ -18,7 +18,7 @@ use crate::{
     TmpfsStore,
 };
 
-/// The commit a bootstrap deploy names. No service is built, so no image is tagged with it.
+/// The commit an install deploy names. No service is built, so no image is tagged with it.
 const NO_BUILD_COMMIT: &str = "0000000";
 
 /// How long listing the services or the containers of a stack may take.
@@ -167,7 +167,7 @@ fn fix_command(project: &str) -> String {
 
 fn unremoved(project: &str) -> String {
     let fix = fix_command(project);
-    format!("could not remove the stale containers of {project}; run `{fix}` and rerun bootstrap")
+    format!("could not remove the stale containers of {project}; run `{fix}` and rerun install")
 }
 
 impl ComposeStacks {
@@ -194,28 +194,28 @@ impl ComposeStacks {
 }
 
 impl StackRunner for ComposeStacks {
-    async fn clear_stale(&self, stack: &StackName) -> Result<(), BootstrapError> {
+    async fn clear_stale(&self, stack: &StackName) -> Result<(), InstallError> {
         let project = format!("aegis-{stack}");
         let removed = self.remove(&project).await;
-        removed.ok_or_else(|| BootstrapError::Run(Reason::new(&unremoved(&project))))
+        removed.ok_or_else(|| InstallError::Run(Reason::new(&unremoved(&project))))
     }
 
-    async fn is_running(&self, stack: &StackName) -> Result<bool, BootstrapError> {
+    async fn is_running(&self, stack: &StackName) -> Result<bool, InstallError> {
         let snapshot = self.snapshot(stack).await;
         Ok(snapshot.is_some_and(|found| found.all_running()))
     }
 
-    async fn start(&self, stack: &StackName, key: Option<&AuthKey>) -> Result<(), BootstrapError> {
+    async fn start(&self, stack: &StackName, key: Option<&AuthKey>) -> Result<(), InstallError> {
         let deploy = request(&self.directory, stack, key).await;
-        let deploy = deploy.map_err(BootstrapError::Run)?;
+        let deploy = deploy.map_err(InstallError::Run)?;
         let secrets = SecretPorts::new(SopsDecrypt::default(), TmpfsStore::from_environment());
         let values = HostValues::of_this_user().await;
-        let values = values.map_err(|failure| BootstrapError::Run(Reason::new(&failure)))?;
+        let values = values.map_err(|failure| InstallError::Run(Reason::new(&failure)))?;
         let docker =
             DockerCompose::with_program(&self.program, &self.directory).with_host_values(values);
         let compose = DecryptingCompose::new(docker, secrets, &self.directory);
         let done = compose.converge(&deploy).await;
-        done.map_err(|failure| BootstrapError::Run(failure.reason().clone()))
+        done.map_err(|failure| InstallError::Run(failure.reason().clone()))
     }
 }
 

@@ -1,11 +1,11 @@
-//! The host's own files for bootstrap: the age key made by `age-keygen`, the read-only git
-//! checkout and the stack files below the bootstrap directory.
+//! The host's own files for install: the age key made by `age-keygen`, the read-only git
+//! checkout and the stack files below the install directory.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aegis_application::{
-    AgeRecipient, BootstrapError, Execute, Existing, FileText, HostFiles, HostKey, ProcessRequest,
+    AgeRecipient, Execute, Existing, FileText, HostFiles, HostKey, InstallError, ProcessRequest,
     Program, RUNTIME_DIRECTORY, Reason, RenderHost, RenderedFile, RepoUrl, STATE_ROOT,
     Surroundings, Written,
 };
@@ -26,7 +26,7 @@ const GIT_TIMEOUT: Duration = Duration::from_mins(10);
 /// The environment `age-keygen` inherits, and nothing else.
 const AGE_INHERITED: [&str; 2] = ["PATH", "HOME"];
 
-/// Where the files of a bootstrap live on the host.
+/// Where the files of an install live on the host.
 #[derive(Debug, Clone)]
 pub struct Layout {
     checkout: PathBuf,
@@ -35,7 +35,7 @@ pub struct Layout {
     extra: Extra,
 }
 
-/// The places beyond the three every bootstrap writes.
+/// The places beyond the three every install writes.
 #[derive(Debug, Clone)]
 struct Extra {
     agent_state: PathBuf,
@@ -44,7 +44,7 @@ struct Extra {
     system: System,
 }
 
-/// The parts of the host's own system bootstrap reads or configures.
+/// The parts of the host's own system install reads or configures.
 #[derive(Debug, Clone)]
 struct System {
     state: PathBuf,
@@ -145,7 +145,7 @@ impl Layout {
             .join("keys.txt")
     }
 
-    /// The age key file `sops` read by default for the user that ran bootstrap before it moved
+    /// The age key file `sops` read by default for the user that ran install before it moved
     /// to the `aegis` user: `$XDG_CONFIG_HOME/sops/age/keys.txt`, else
     /// `$HOME/.config/sops/age/keys.txt`.
     #[must_use]
@@ -158,7 +158,7 @@ impl Layout {
     }
 }
 
-/// Bootstrap's view of the local machine.
+/// Install's view of the local machine.
 #[derive(Debug, Clone)]
 pub struct LocalHost<Run = TokioRunner> {
     layout: Layout,
@@ -309,24 +309,24 @@ async fn store(path: &Path, text: &FileText, existing: Existing) -> Result<Writt
 }
 
 impl<Run: Execute> HostFiles for LocalHost<Run> {
-    async fn ensure_age_key(&self) -> Result<HostKey, BootstrapError> {
+    async fn ensure_age_key(&self) -> Result<HostKey, InstallError> {
         let path = &self.layout.key;
         generate(&self.runner, path)
             .await
-            .map_err(BootstrapError::AgeKey)?;
+            .map_err(InstallError::AgeKey)?;
         let recipient = recipient_of(&self.runner, path)
             .await
-            .map_err(BootstrapError::AgeKey)?;
+            .map_err(InstallError::AgeKey)?;
         let location = HostPath::new(path.to_string_lossy())?;
         Ok(HostKey::new(recipient, location))
     }
 
-    async fn ensure_checkout(&self, repo: &RepoUrl) -> Result<(), BootstrapError> {
+    async fn ensure_checkout(&self, repo: &RepoUrl) -> Result<(), InstallError> {
         let done = checkout(&self.runner, repo, &self.layout.checkout).await;
-        done.map_err(BootstrapError::Checkout)
+        done.map_err(InstallError::Checkout)
     }
 
-    async fn fleet_images(&self) -> Result<ImagePins, BootstrapError> {
+    async fn fleet_images(&self) -> Result<ImagePins, InstallError> {
         super::fleet::pinned_by(&self.layout.checkout).await
     }
 
@@ -334,32 +334,30 @@ impl<Run: Execute> HostFiles for LocalHost<Run> {
         &self,
         file: &RenderedFile,
         existing: Existing,
-    ) -> Result<Written, BootstrapError> {
+    ) -> Result<Written, InstallError> {
         let path = self.layout.stacks.join(file.path().as_str());
         let stored = store(&path, file.text(), existing).await;
-        stored.map_err(BootstrapError::Write)
+        stored.map_err(InstallError::Write)
     }
 }
 
 impl<Run: Execute> RenderHost for LocalHost<Run> {
-    async fn age_key(&self) -> Result<HostKey, BootstrapError> {
+    async fn age_key(&self) -> Result<HostKey, InstallError> {
         let path = &self.layout.key;
-        let present = exists(path).await.map_err(BootstrapError::AgeKey)?;
+        let present = exists(path).await.map_err(InstallError::AgeKey)?;
         let missing = Reason::new(&format!("no age key at {}", path.display()));
-        present
-            .then_some(())
-            .ok_or(BootstrapError::AgeKey(missing))?;
+        present.then_some(()).ok_or(InstallError::AgeKey(missing))?;
         let recipient = recipient_of(&self.runner, path)
             .await
-            .map_err(BootstrapError::AgeKey)?;
+            .map_err(InstallError::AgeKey)?;
         Ok(HostKey::new(
             recipient,
             HostPath::new(path.to_string_lossy())?,
         ))
     }
 
-    async fn has_file(&self, path: &RepoPath) -> Result<bool, BootstrapError> {
+    async fn has_file(&self, path: &RepoPath) -> Result<bool, InstallError> {
         let found = exists(&self.layout.stacks.join(path.as_str())).await;
-        found.map_err(BootstrapError::Write)
+        found.map_err(InstallError::Write)
     }
 }

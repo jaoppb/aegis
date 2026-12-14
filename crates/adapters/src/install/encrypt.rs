@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use aegis_application::{
-    AgeRecipient, BootstrapError, Execute, FileText, ProcessOutput, ProcessRequest, Program,
-    Reason, SecretEncryptor, Surroundings,
+    AgeRecipient, Execute, FileText, InstallError, ProcessOutput, ProcessRequest, Program, Reason,
+    SecretEncryptor, Surroundings,
 };
 use aegis_domain::Secret;
 
@@ -70,10 +70,10 @@ impl<Run: Execute> SecretEncryptor for SopsEncrypt<Run> {
         &self,
         plaintext: &Secret,
         recipient: &AgeRecipient,
-    ) -> Result<FileText, BootstrapError> {
+    ) -> Result<FileText, InstallError> {
         let request = request(recipient, plaintext.expose());
         let output = self.runner.execute(&request, SOPS_TIMEOUT).await;
-        let output = output.map_err(BootstrapError::Encrypt)?;
-        ciphertext(&output).map_err(BootstrapError::Encrypt)
+        let output = output.map_err(InstallError::Encrypt)?;
+        ciphertext(&output).map_err(InstallError::Encrypt)
     }
 }

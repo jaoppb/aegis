@@ -4,10 +4,11 @@ use std::future::{Future, ready};
 use std::sync::Mutex;
 
 use aegis_application::{
-    AgeRecipient, AgentAccount, BootstrapError, BootstrapPlan, ControllerChoice, ControllerSetup,
-    ControllerUrl, CreateUser, Existing, Fixes, GroupId, HostAccount, HostFiles, HostKey, ImageTag,
-    InstallRecord, InstallRecords, OwnerId, Reason, RecordError, RecordState, Render, RenderError,
-    RenderHost, RenderReport, RenderedFile, RepoUrl, Sources, Written, no_credentials,
+    AgeRecipient, AgentAccount, ControllerChoice, ControllerSetup, ControllerUrl, CreateUser,
+    Event, Events, Existing, Fixes, GroupId, HostAccount, HostFiles, HostKey, ImageTag,
+    InstallError, InstallPlan, InstallRecord, InstallRecords, OwnerId, Reason, RecordError,
+    RecordKind, RecordState, Render, RenderError, RenderEvent, RenderHost, RenderReport,
+    RenderedFile, RepoUrl, Sources, Written, no_credentials,
 };
 use aegis_domain::{HostName, HostPath, ImagePins, RepoPath, TailnetTags};
 
@@ -18,7 +19,7 @@ const RECIPIENT: &str = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9a
 #[derive(Default)]
 struct Host {
     missing: Vec<&'static str>,
-    no_account: Option<BootstrapError>,
+    no_account: Option<InstallError>,
     written: Mutex<Vec<(String, Existing)>>,
     outcome: Option<Written>,
     saved: Mutex<Vec<InstallRecord>>,
@@ -26,8 +27,8 @@ struct Host {
 
 #[cfg(test)]
 impl HostFiles for &Host {
-    fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send {
-        ready(Err(BootstrapError::AgeKey(Reason::new(
+    fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, InstallError>> + Send {
+        ready(Err(InstallError::AgeKey(Reason::new(
             &"render never creates one",
         ))))
     }
@@ -36,14 +37,14 @@ impl HostFiles for &Host {
     fn ensure_checkout(
         &self,
         _repo: &RepoUrl,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
-        ready(Err(BootstrapError::Checkout(Reason::new(
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
+        ready(Err(InstallError::Checkout(Reason::new(
             &"render never clones",
         ))))
     }
 
     #[cfg(test)]
-    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, BootstrapError>> + Send {
+    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, InstallError>> + Send {
         ready(Ok(ImagePins::none()))
     }
 
@@ -52,7 +53,7 @@ impl HostFiles for &Host {
         &self,
         file: &RenderedFile,
         existing: Existing,
-    ) -> impl Future<Output = Result<Written, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Written, InstallError>> + Send {
         let path = file.path().to_string();
         self.written.lock().unwrap().push((path, existing));
         ready(Ok(self.outcome.unwrap_or(Written::Changed)))
@@ -64,7 +65,7 @@ impl HostAccount for &Host {
     fn account(
         &self,
         create: CreateUser,
-    ) -> impl Future<Output = Result<AgentAccount, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<AgentAccount, InstallError>> + Send {
         assert_eq!(create, CreateUser::Refuse, "render never creates the user");
         let account = AgentAccount::new(OwnerId::new(964), GroupId::new(964), GroupId::new(963));
         ready(self.no_account.clone().map_or(Ok(account), Err))
@@ -74,7 +75,7 @@ impl HostAccount for &Host {
     fn fixes(
         &self,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<Fixes, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Fixes, InstallError>> + Send {
         ready(Ok(Fixes::none()))
     }
 
@@ -83,7 +84,7 @@ impl HostAccount for &Host {
         &self,
         _fixes: &Fixes,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         ready(Ok(()))
     }
 
@@ -91,14 +92,14 @@ impl HostAccount for &Host {
     fn hand_over(
         &self,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         ready(Ok(()))
     }
 }
 
 #[cfg(test)]
 impl RenderHost for &Host {
-    fn age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send {
+    fn age_key(&self) -> impl Future<Output = Result<HostKey, InstallError>> + Send {
         let path = HostPath::new("/var/lib/aegis/home/.config/sops/age/keys.txt").unwrap();
         ready(Ok(HostKey::new(
             AgeRecipient::new(RECIPIENT).unwrap(),
@@ -107,10 +108,7 @@ impl RenderHost for &Host {
     }
 
     #[cfg(test)]
-    fn has_file(
-        &self,
-        path: &RepoPath,
-    ) -> impl Future<Output = Result<bool, BootstrapError>> + Send {
+    fn has_file(&self, path: &RepoPath) -> impl Future<Output = Result<bool, InstallError>> + Send {
         ready(Ok(!self.missing.contains(&path.as_str())))
     }
 }
@@ -129,14 +127,14 @@ impl InstallRecords for &Host {
 }
 
 #[cfg(test)]
-fn plan(controller: ControllerChoice) -> BootstrapPlan {
+fn plan(controller: ControllerChoice) -> InstallPlan {
     let sources = Sources::new(
         RepoUrl::new("git@github.com:me/infra.git").unwrap(),
         ControllerUrl::new("http://jao-server-aegis-controller:7480").unwrap(),
         HostPath::new("/var/lib/aegis/repo").unwrap(),
     );
     let host = HostName::new("jao-server").unwrap();
-    BootstrapPlan::new(host, sources, ImageTag::new("0.3.0").unwrap()).with_controller(controller)
+    InstallPlan::new(host, sources, ImageTag::new("0.3.0").unwrap()).with_controller(controller)
 }
 
 #[cfg(test)]
@@ -156,15 +154,44 @@ fn block_on<Output>(future: impl std::future::Future<Output = Output>) -> Output
 #[cfg(test)]
 fn rendered(
     host: &Host,
-    plan: &BootstrapPlan,
+    plan: &InstallPlan,
     previous: Option<&InstallRecord>,
 ) -> Result<RenderReport, RenderError> {
     block_on(Render::new(host, host).run(plan, previous))
 }
 
 #[cfg(test)]
+#[derive(Default)]
+struct Heard(Mutex<Vec<Event>>);
+
+#[cfg(test)]
+impl Events for Heard {
+    fn record(&self, event: &Event) {
+        self.0.lock().unwrap().push(event.clone());
+    }
+}
+
+#[cfg(test)]
 mod cases {
     use super::*;
+
+    #[test]
+    fn a_render_reports_each_stack_it_wrote_and_what_became_of_the_record() {
+        let host = Host::default();
+        let heard = Heard::default();
+        let render = Render::new(&host, &host).with_events(&heard);
+        block_on(render.run(&plan(ControllerChoice::Skip), None)).unwrap();
+        let events = heard.0.lock().unwrap().clone();
+        let last = Event::Render(RenderEvent::RecordKept {
+            state: RecordKind::Created,
+        });
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            events.first(),
+            Some(Event::Render(RenderEvent::Rendered { .. }))
+        ));
+        assert_eq!(events.last(), Some(&last));
+    }
 
     #[test]
     fn render_writes_only_the_compose_files_and_creates_the_record() {
@@ -224,7 +251,7 @@ mod cases {
     #[test]
     fn a_missing_aegis_user_sends_the_person_to_install() {
         let host = Host {
-            no_account: Some(BootstrapError::NoAccount),
+            no_account: Some(InstallError::NoAccount),
             ..Host::default()
         };
         let plan = plan(ControllerChoice::Skip);

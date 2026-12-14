@@ -4,7 +4,6 @@
 pub mod access;
 pub mod backup;
 pub mod backup_duty;
-pub mod bootstrap;
 pub mod bump;
 pub mod clock;
 pub mod deploy;
@@ -16,6 +15,7 @@ pub mod fleet;
 pub mod forge;
 pub mod handoff;
 pub mod history;
+pub mod install;
 pub mod link;
 pub mod loader;
 pub mod mint_limit;
@@ -55,14 +55,6 @@ pub use backup::{
     VolumeSource,
 };
 pub use backup_duty::{Duty, Failures, Round, StackBackup, StackBackups};
-pub use bootstrap::{
-    ACCOUNT_NAME, AccountPolicy, AgeRecipient, AgentAccount, AgentEndpoint, AgentEndpoints,
-    AgentUrl, Bootstrap, BootstrapError, BootstrapPlan, BootstrapReport, CONTAINER_HOME,
-    CREATE_COMMAND, ControllerChoice, ControllerSetup, ControllerUrl, CreateUser, Existing,
-    FileText, Fix, Fixes, Handover, HostAccount, HostFiles, HostIdentity, HostKey, HostSide,
-    ImageTag, Joined, Outcomes, RenderedFile, RepoUrl, STATE_ROOT, SecretEncryptor, Sources,
-    StackOutcome, StackRunner, Written,
-};
 pub use bump::{BumpOutcome, BumpPorts, Bumper, Bumps, PinBump, PinBumps, StackBump};
 pub use clock::{Clock, Elapsed};
 pub use deploy::{
@@ -75,8 +67,8 @@ pub use enroll::{
     StateProbe, TailnetNames,
 };
 pub use events::{
-    BootstrapEvent, Count, Event, Events, FailureKind, LookEvent, PurgeKind, Quiet, ReconcileEvent,
-    SkipKind, SweepSkip, SyncEvent,
+    Count, Event, Events, FailureKind, InstallEvent, LookEvent, PurgeKind, Quiet, ReconcileEvent,
+    RecordKind, RenderEvent, SkipKind, SweepSkip, SyncEvent,
 };
 pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order, Unsyncable};
@@ -89,6 +81,14 @@ pub use handoff::{
     PROBE_INTERVAL, ServiceImage, Upgrade, Upgraded, await_healthy,
 };
 pub use history::{Chronicle, Ending, Entries, Entry, Happening, HistoryError, Timing, Took};
+pub use install::{
+    ACCOUNT_NAME, AccountPolicy, AgeRecipient, AgentAccount, AgentEndpoint, AgentEndpoints,
+    AgentUrl, CONTAINER_HOME, CREATE_COMMAND, ControllerChoice, ControllerSetup, ControllerUrl,
+    CreateUser, Existing, FileText, Fix, Fixes, Handover, HostAccount, HostFiles, HostIdentity,
+    HostKey, HostSide, ImageTag, Install, InstallError, InstallPlan, InstallReport, Joined,
+    Outcomes, RenderedFile, RepoUrl, STATE_ROOT, SecretEncryptor, Sources, StackOutcome,
+    StackRunner, Written,
+};
 pub use link::{LinkWatch, Presence, TailnetLink};
 pub use loader::load_desired_state;
 pub use mint_limit::{Allowance, Exceeded, MintLimiter, MintLimits, Minting, Scope};

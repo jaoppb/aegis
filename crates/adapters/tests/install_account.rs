@@ -1,4 +1,4 @@
-//! The `aegis` user of bootstrap on the real filesystem, with the programs it runs (`getent`,
+//! The `aegis` user of install on the real filesystem, with the programs it runs (`getent`,
 //! `useradd`, `chown`, `install`, `systemd-tmpfiles`) replaced by a recorder.
 
 use std::future::Future;
@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use aegis_adapters::bootstrap::{Layout, LocalHost};
+use aegis_adapters::install::{Layout, LocalHost};
 use aegis_application::{
-    AgentAccount, BootstrapError, CreateUser, Execute, Exit, Fix, GroupId, HostAccount, OwnerId,
+    AgentAccount, CreateUser, Execute, Exit, Fix, GroupId, HostAccount, InstallError, OwnerId,
     ProcessOutput, ProcessRequest, Reason,
 };
 use aegis_application::{Fixes, Printed};
@@ -143,7 +143,7 @@ mod lookup {
         let root = scratch("missing");
         let local = host(&root, Recorder::knowing(vec![None]));
         let refused = block_on(local.account(CreateUser::Refuse)).unwrap_err();
-        assert_eq!(refused, BootstrapError::NoAccount);
+        assert_eq!(refused, InstallError::NoAccount);
     }
 
     #[test]
@@ -168,7 +168,7 @@ mod lookup {
         block_on(tokio::fs::remove_file(root.join("docker.sock"))).unwrap();
         let failure = block_on(local.account(CreateUser::Refuse)).unwrap_err();
         assert!(
-            matches!(failure, BootstrapError::DockerSocket(_)),
+            matches!(failure, InstallError::DockerSocket(_)),
             "{failure}"
         );
     }

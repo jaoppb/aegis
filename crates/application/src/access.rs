@@ -95,15 +95,15 @@ impl Caller {
     }
 
     /// The hosts an agent with this node name may be the agent of: the host named like the node,
-    /// or the host the node is the bootstrap agent node of (`<host>-aegis-agent`). An operator
+    /// or the host the node is the install agent node of (`<host>-aegis-agent`). An operator
     /// serves none.
     #[must_use]
     pub fn hosts(&self) -> HostNames {
         let node = self.node();
         let named = node.cloned();
         let stripped = node.and_then(|name| name.as_str().strip_suffix(AGENT_NODE_SUFFIX));
-        let bootstrapped = stripped.and_then(|host| HostName::new(host).ok());
-        named.into_iter().chain(bootstrapped).collect()
+        let installed = stripped.and_then(|host| HostName::new(host).ok());
+        named.into_iter().chain(installed).collect()
     }
 }
 

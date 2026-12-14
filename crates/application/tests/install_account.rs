@@ -1,13 +1,13 @@
-//! How bootstrap treats the `aegis` user: creating it, refusing or fixing a root-owned install,
+//! How install treats the `aegis` user: creating it, refusing or fixing a root-owned install,
 //! handing the host over and rendering the services that run as it.
 
 use std::future::{Future, ready};
 use std::sync::Mutex;
 
 use aegis_application::{
-    AccountPolicy, AgeRecipient, AgentAccount, AuthKey, Bootstrap, BootstrapError, BootstrapPlan,
-    ControllerChoice, ControllerSetup, ControllerUrl, CreateUser, Existing, FileText, Fix, Fixes,
-    GroupId, HostAccount, HostFiles, HostKey, HostSide, ImageTag, NodeKeys, NodeSeat, OwnerId,
+    AccountPolicy, AgeRecipient, AgentAccount, AuthKey, ControllerChoice, ControllerSetup,
+    ControllerUrl, CreateUser, Existing, FileText, Fix, Fixes, GroupId, HostAccount, HostFiles,
+    HostKey, HostSide, ImageTag, Install, InstallError, InstallPlan, NodeKeys, NodeSeat, OwnerId,
     RenderedFile, RepoUrl, SecretEncryptor, Sources, StackRunner, Written,
 };
 use aegis_domain::{HostName, HostPath, ImagePins, Secret, StackName, TailnetTag, TailnetTags};
@@ -21,7 +21,7 @@ const RECIPIENT: &str = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9a
 struct Host {
     calls: Mutex<Vec<&'static str>>,
     written: Mutex<Vec<RenderedFile>>,
-    missing: Option<BootstrapError>,
+    missing: Option<InstallError>,
     fixes: Fixes,
 }
 
@@ -52,7 +52,7 @@ impl HostAccount for &Host {
     fn account(
         &self,
         create: CreateUser,
-    ) -> impl Future<Output = Result<AgentAccount, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<AgentAccount, InstallError>> + Send {
         self.note(match create {
             CreateUser::Create => "account (create)",
             CreateUser::Refuse => "account",
@@ -67,7 +67,7 @@ impl HostAccount for &Host {
     fn fixes(
         &self,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<Fixes, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Fixes, InstallError>> + Send {
         ready(Ok(self.fixes.clone()))
     }
 
@@ -75,7 +75,7 @@ impl HostAccount for &Host {
         &self,
         fixes: &Fixes,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         self.note(match fixes.iter().count() {
             0 => "apply nothing",
             _ => "apply",
@@ -86,7 +86,7 @@ impl HostAccount for &Host {
     fn hand_over(
         &self,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         self.note("hand over");
         ready(Ok(()))
     }
@@ -94,7 +94,7 @@ impl HostAccount for &Host {
 
 #[cfg(test)]
 impl HostFiles for &Host {
-    fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send {
+    fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, InstallError>> + Send {
         self.note("age key");
         let path = HostPath::new("/var/lib/aegis/home/.config/sops/age/keys.txt").unwrap();
         ready(Ok(HostKey::new(
@@ -106,12 +106,12 @@ impl HostFiles for &Host {
     fn ensure_checkout(
         &self,
         _repo: &RepoUrl,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         self.note("checkout");
         ready(Ok(()))
     }
 
-    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, BootstrapError>> + Send {
+    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, InstallError>> + Send {
         ready(Ok(ImagePins::default()))
     }
 
@@ -119,7 +119,7 @@ impl HostFiles for &Host {
         &self,
         file: &RenderedFile,
         _existing: Existing,
-    ) -> impl Future<Output = Result<Written, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Written, InstallError>> + Send {
         self.note("write");
         self.written.lock().unwrap().push(file.clone());
         ready(Ok(Written::Changed))
@@ -135,7 +135,7 @@ impl SecretEncryptor for Cipher {
         &self,
         _plaintext: &Secret,
         _recipient: &AgeRecipient,
-    ) -> impl Future<Output = Result<FileText, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<FileText, InstallError>> + Send {
         ready(Ok(FileText::new("ENC[]")))
     }
 }
@@ -148,7 +148,7 @@ impl NodeKeys for Keys {
     fn key_for(
         &self,
         _seat: &NodeSeat,
-    ) -> impl Future<Output = Result<Option<AuthKey>, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Option<AuthKey>, InstallError>> + Send {
         ready(Ok(None))
     }
 }
@@ -165,7 +165,7 @@ impl StackRunner for &Runner {
     fn clear_stale(
         &self,
         _stack: &StackName,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         ready(Ok(()))
     }
 
@@ -173,7 +173,7 @@ impl StackRunner for &Runner {
         &self,
         stack: &StackName,
         _key: Option<&AuthKey>,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         self.started.lock().unwrap().push(stack.to_string());
         ready(Ok(()))
     }
@@ -181,19 +181,19 @@ impl StackRunner for &Runner {
     fn is_running(
         &self,
         _stack: &StackName,
-    ) -> impl Future<Output = Result<bool, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<bool, InstallError>> + Send {
         ready(Ok(false))
     }
 }
 
 #[cfg(test)]
-fn plan() -> BootstrapPlan {
+fn plan() -> InstallPlan {
     let sources = Sources::new(
         RepoUrl::new("git@github.com:me/infra.git").unwrap(),
         ControllerUrl::new("http://jao-server-aegis-controller:7480").unwrap(),
         HostPath::new("/var/lib/aegis/repo").unwrap(),
     );
-    let plan = BootstrapPlan::new(
+    let plan = InstallPlan::new(
         HostName::new("jao-server").unwrap(),
         sources,
         ImageTag::new("0.1.0").unwrap(),
@@ -217,11 +217,11 @@ fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
 #[cfg(test)]
 fn run(host: &Host, runner: &Runner, policy: AccountPolicy) -> Outcome {
     let side = HostSide::new(host, Cipher).with_policy(policy);
-    block_on(Bootstrap::new(side, Keys, runner).run(&plan()))
+    block_on(Install::new(side, Keys, runner).run(&plan()))
 }
 
 #[cfg(test)]
-type Outcome = Result<aegis_application::BootstrapReport, BootstrapError>;
+type Outcome = Result<aegis_application::InstallReport, InstallError>;
 
 #[cfg(test)]
 fn root_owned() -> Fixes {
@@ -289,9 +289,9 @@ mod users {
     use super::*;
 
     #[test]
-    fn a_missing_user_stops_the_bootstrap_with_the_command_that_creates_it() {
+    fn a_missing_user_stops_the_install_with_the_command_that_creates_it() {
         let host = Host {
-            missing: Some(BootstrapError::NoAccount),
+            missing: Some(InstallError::NoAccount),
             ..Host::default()
         };
         let runner = Runner::default();
@@ -309,7 +309,7 @@ mod users {
     #[test]
     fn create_user_reaches_the_port() {
         let host = Host {
-            missing: Some(BootstrapError::NoAccount),
+            missing: Some(InstallError::NoAccount),
             ..Host::default()
         };
         let runner = Runner::default();

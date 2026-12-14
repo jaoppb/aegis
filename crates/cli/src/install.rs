@@ -4,16 +4,16 @@
 use std::path::PathBuf;
 
 use aegis_adapters::DockerStateProbe;
-use aegis_adapters::bootstrap::{
+use aegis_adapters::install::{
     ComposeStacks, CredentialsError, FileRecords, Layout, LineProgress, LocalHost,
     OAuthEnvironment, SopsEncrypt,
 };
-use aegis_adapters::logging::{Tracing, bootstrapping};
+use aegis_adapters::logging::{Tracing, installing};
 use aegis_adapters::tailscale::TailscaleApi;
 use aegis_application::{
-    AccountPolicy, AegisNodes, AgentEndpoints, Bootstrap, BootstrapError, BootstrapPlan,
-    BootstrapReport, ControllerChoice, ControllerSetup, ControllerUrl, Enrollment, HostSide,
-    ImageTag, InstallRecord, InstallRecords, RecordError, RepoUrl, Sources, TailnetError,
+    AccountPolicy, AegisNodes, AgentEndpoints, ControllerChoice, ControllerSetup, ControllerUrl,
+    Enrollment, HostSide, ImageTag, Install, InstallError, InstallPlan, InstallRecord,
+    InstallRecords, InstallReport, RecordError, RepoUrl, Sources, TailnetError,
 };
 use aegis_domain::{AegisRole, HostName, HostPath, Logins, Secret, TailnetTags, ValueError};
 
@@ -29,9 +29,9 @@ const DEFAULT_CHECKOUT: &str = "/var/lib/aegis/repo";
 /// Where the stack files are rendered, unless `--stacks` says otherwise.
 pub(crate) const DEFAULT_STACKS: &str = "/var/lib/aegis/stacks";
 
-/// Something went wrong while bootstrapping.
+/// Something went wrong while installing.
 #[derive(Debug, thiserror::Error)]
-pub enum BootstrapFailure {
+pub enum InstallFailure {
     /// A flag is missing or invalid.
     #[error("{0}")]
     Usage(#[from] UsageError),
@@ -41,9 +41,9 @@ pub enum BootstrapFailure {
     /// The Tailscale client could not be built.
     #[error("{0}")]
     Tailnet(TailnetError),
-    /// A step of the bootstrap failed.
+    /// A step of the install failed.
     #[error("{0}")]
-    Step(#[from] BootstrapError),
+    Step(#[from] InstallError),
     /// The install went through but its record could not be kept.
     #[error("{0}")]
     Record(#[from] RecordError),
@@ -164,7 +164,7 @@ pub fn image_tag_notice(flags: &Flags, version: &str) -> Result<Option<String>, 
 /// # Errors
 ///
 /// Returns a [`UsageError`] for a missing or invalid flag.
-pub fn plan(flags: &Flags, oauth: &OAuthEnvironment) -> Result<BootstrapPlan, UsageError> {
+pub fn plan(flags: &Flags, oauth: &OAuthEnvironment) -> Result<InstallPlan, UsageError> {
     planned(flags, oauth.dotenv())
 }
 
@@ -173,11 +173,11 @@ pub fn plan(flags: &Flags, oauth: &OAuthEnvironment) -> Result<BootstrapPlan, Us
 /// # Errors
 ///
 /// Returns a [`UsageError`] for a missing or invalid flag.
-pub fn planned(flags: &Flags, credentials: &Secret) -> Result<BootstrapPlan, UsageError> {
+pub fn planned(flags: &Flags, credentials: &Secret) -> Result<InstallPlan, UsageError> {
     let host = parsed("--host", HostName::new(flags.required("--host")?))?;
     let tag = flags.value("--image-tag").unwrap_or(VERSION);
     let image = parsed("--image-tag", ImageTag::new(tag))?;
-    let plan = BootstrapPlan::new(host, sources(flags)?, image);
+    let plan = InstallPlan::new(host, sources(flags)?, image);
     Ok(plan.with_controller(choice(flags, credentials)?))
 }
 
@@ -196,8 +196,8 @@ fn policy(flags: &Flags) -> AccountPolicy {
     }
 }
 
-/// Where the files of this bootstrap live: the key of the `aegis` user, offering the key of the
-/// user who ran an earlier bootstrap, and the ssh key directory when there is one.
+/// Where the files of this install live: the key of the `aegis` user, offering the key of the
+/// user who ran an earlier install, and the ssh key directory when there is one.
 pub(crate) fn layout(flags: &Flags, checkout: PathBuf, stacks: PathBuf) -> Layout {
     let layout = Layout::new(checkout, stacks, Layout::default_key());
     let layout = match flags.value("--state") {
@@ -214,24 +214,24 @@ pub(crate) fn layout(flags: &Flags, checkout: PathBuf, stacks: PathBuf) -> Layou
     }
 }
 
-/// Run the bootstrap the flags ask for on this host.
+/// Run the install the flags ask for on this host.
 ///
 /// # Errors
 ///
-/// Returns a [`BootstrapFailure`] for a bad flag, missing credentials or a failed step.
-pub async fn run(flags: &Flags) -> Result<BootstrapReport, BootstrapFailure> {
+/// Returns a [`InstallFailure`] for a bad flag, missing credentials or a failed step.
+pub async fn run(flags: &Flags) -> Result<InstallReport, InstallFailure> {
     let oauth = OAuthEnvironment::from_environment()?;
     let plan = plan(flags, &oauth)?;
     let stacks = PathBuf::from(path_of(flags, "--stacks", DEFAULT_STACKS)?.as_str());
     let checkout = PathBuf::from(plan.sources().checkout().as_str());
     let layout = layout(flags, checkout, stacks.clone());
-    let api = TailscaleApi::new(oauth.credentials().clone()).map_err(BootstrapFailure::Tailnet)?;
+    let api = TailscaleApi::new(oauth.credentials().clone()).map_err(InstallFailure::Tailnet)?;
     let host = HostSide::new(LocalHost::new(layout), SopsEncrypt::new()).with_policy(policy(flags));
     let keys = AegisNodes::new(DockerStateProbe::default(), Enrollment::new(api));
-    let bootstrap = Bootstrap::new(host, keys, ComposeStacks::new(stacks.clone()))
+    let install = Install::new(host, keys, ComposeStacks::new(stacks.clone()))
         .with_progress(LineProgress::stderr())
         .with_events(Tracing);
-    let report = Box::pin(bootstrapping(plan.host(), bootstrap.run(&plan))).await?;
+    let report = Box::pin(installing(plan.host(), install.run(&plan))).await?;
     FileRecords::in_stacks(&stacks)
         .save(&InstallRecord::from_plan(&plan))
         .await?;
@@ -257,7 +257,7 @@ mod tests {
         OAuthEnvironment::from_values(client, Some("def".to_owned())).unwrap()
     }
 
-    fn installed(plan: &BootstrapPlan) -> &ControllerSetup {
+    fn installed(plan: &InstallPlan) -> &ControllerSetup {
         match plan.controller() {
             ControllerChoice::Install(setup) => setup,
             ControllerChoice::Skip => panic!("the controller is not installed"),

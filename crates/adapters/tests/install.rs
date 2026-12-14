@@ -1,4 +1,4 @@
-//! The bootstrap adapters: real `age-keygen`, `sops` and `git` where the machine has them, a fake
+//! The install adapters: real `age-keygen`, `sops` and `git` where the machine has them, a fake
 //! `docker` that records how it was run, and the rendered stacks checked by the real validator.
 
 use std::future::{Future, ready};
@@ -6,13 +6,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use aegis_adapters::bootstrap::{ComposeStacks, Layout, LocalHost, SopsEncrypt};
+use aegis_adapters::install::{ComposeStacks, Layout, LocalHost, SopsEncrypt};
 use aegis_adapters::{FsRepo, SerdeStackParser, SopsCheck};
 use aegis_application::{
-    AgentAccount, AuthKey, Bootstrap, BootstrapError, BootstrapPlan, ControllerChoice,
-    ControllerSetup, ControllerUrl, CreateUser, Existing, FileText, Fixes, GroupId, HostAccount,
-    HostFiles, HostKey, HostSide, ImageTag, NodeKeys, NodeSeat, OwnerId, RenderedFile, RepoUrl,
-    SecretEncryptor, Sources, StackRunner, Written, load_desired_state, validate_desired_state,
+    AgentAccount, AuthKey, ControllerChoice, ControllerSetup, ControllerUrl, CreateUser, Existing,
+    FileText, Fixes, GroupId, HostAccount, HostFiles, HostKey, HostSide, ImageTag, Install,
+    InstallError, InstallPlan, NodeKeys, NodeSeat, OwnerId, RenderedFile, RepoUrl, SecretEncryptor,
+    Sources, StackRunner, Written, load_desired_state, validate_desired_state,
 };
 use aegis_domain::{
     HostName, HostPath, ImagePins, ImageRef, RepoPath, Secret, StackName, TailnetTag, TailnetTags,
@@ -44,7 +44,7 @@ fn scratch(name: &str) -> PathBuf {
     static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let root = std::env::temp_dir().join(format!(
-        "aegis-bootstrap-{}-{unique}-{name}",
+        "aegis-install-{}-{unique}-{name}",
         std::process::id()
     ));
     block_on(tokio::fs::remove_dir_all(&root)).ok();
@@ -94,7 +94,7 @@ mod files {
         block_on(tokio::fs::create_dir_all(key.parent().unwrap())).unwrap();
         block_on(tokio::fs::write(&key, "not-a-key super-secret-material")).unwrap();
         let failure = block_on(host_in(&root).ensure_age_key()).unwrap_err();
-        assert!(matches!(failure, BootstrapError::AgeKey(_)));
+        assert!(matches!(failure, InstallError::AgeKey(_)));
         assert!(!failure.to_string().contains("super-secret"), "{failure}");
         assert_eq!(read(&key), "not-a-key super-secret-material");
     }
@@ -372,7 +372,7 @@ impl HostAccount for Disk {
     fn account(
         &self,
         _create: CreateUser,
-    ) -> impl Future<Output = Result<AgentAccount, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<AgentAccount, InstallError>> + Send {
         let account = AgentAccount::new(OwnerId::new(964), GroupId::new(964), GroupId::new(963));
         ready(Ok(account))
     }
@@ -380,7 +380,7 @@ impl HostAccount for Disk {
     fn fixes(
         &self,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<Fixes, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Fixes, InstallError>> + Send {
         ready(Ok(Fixes::none()))
     }
 
@@ -388,32 +388,32 @@ impl HostAccount for Disk {
         &self,
         _fixes: &Fixes,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         ready(Ok(()))
     }
 
     fn hand_over(
         &self,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         ready(Ok(()))
     }
 }
 
 #[cfg(test)]
 impl HostFiles for Disk {
-    fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send {
+    fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, InstallError>> + Send {
         ready(Ok(self.key.clone()))
     }
 
     fn ensure_checkout(
         &self,
         _repo: &RepoUrl,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         ready(Ok(()))
     }
 
-    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, BootstrapError>> + Send {
+    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, InstallError>> + Send {
         self.host.fleet_images()
     }
 
@@ -421,7 +421,7 @@ impl HostFiles for Disk {
         &self,
         file: &RenderedFile,
         existing: Existing,
-    ) -> impl Future<Output = Result<Written, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Written, InstallError>> + Send {
         self.host.write(file, existing)
     }
 }
@@ -434,7 +434,7 @@ impl NodeKeys for Joined {
     fn key_for(
         &self,
         _seat: &NodeSeat,
-    ) -> impl Future<Output = Result<Option<AuthKey>, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Option<AuthKey>, InstallError>> + Send {
         ready(Ok(None))
     }
 }
@@ -448,14 +448,14 @@ impl StackRunner for &Started {
     fn is_running(
         &self,
         _stack: &StackName,
-    ) -> impl Future<Output = Result<bool, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<bool, InstallError>> + Send {
         ready(Ok(false))
     }
 
     fn clear_stale(
         &self,
         _stack: &StackName,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         ready(Ok(()))
     }
 
@@ -463,7 +463,7 @@ impl StackRunner for &Started {
         &self,
         stack: &StackName,
         _key: Option<&AuthKey>,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         self.0.lock().unwrap().push(stack.to_string());
         ready(Ok(()))
     }
@@ -471,13 +471,13 @@ impl StackRunner for &Started {
 
 #[cfg(test)]
 fn render_to_disk(root: &Path, choice: ControllerChoice) -> PathBuf {
-    bootstrap_on_disk(root, choice);
+    install_on_disk(root, choice);
     root.join("stacks")
 }
 
 #[cfg(test)]
-fn bootstrap_on_disk(root: &Path, choice: ControllerChoice) -> aegis_application::BootstrapReport {
-    bootstrap_with(root, choice, SopsEncrypt::new())
+fn install_on_disk(root: &Path, choice: ControllerChoice) -> aegis_application::InstallReport {
+    install_with(root, choice, SopsEncrypt::new())
 }
 
 /// A cipher that "encrypts" to the plaintext, so a test can read what the controller will see.
@@ -490,17 +490,17 @@ impl SecretEncryptor for Clear {
         &self,
         plaintext: &Secret,
         _recipient: &aegis_application::AgeRecipient,
-    ) -> impl Future<Output = Result<FileText, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<FileText, InstallError>> + Send {
         ready(Ok(FileText::new(plaintext.expose())))
     }
 }
 
 #[cfg(test)]
-fn bootstrap_with<Cipher: SecretEncryptor + Sync>(
+fn install_with<Cipher: SecretEncryptor + Sync>(
     root: &Path,
     choice: ControllerChoice,
     cipher: Cipher,
-) -> aegis_application::BootstrapReport {
+) -> aegis_application::InstallReport {
     let host = host_in(root);
     let key = block_on(host.ensure_age_key()).unwrap();
     let sources = Sources::new(
@@ -509,11 +509,11 @@ fn bootstrap_with<Cipher: SecretEncryptor + Sync>(
         HostPath::new("/var/lib/aegis/repo").unwrap(),
     );
     let image = ImageTag::new("0.1.0").unwrap();
-    let plan = BootstrapPlan::new(HostName::new("jao-server").unwrap(), sources, image);
+    let plan = InstallPlan::new(HostName::new("jao-server").unwrap(), sources, image);
     let disk = Disk { host, key };
     let started = Started::default();
-    let bootstrap = Bootstrap::new(HostSide::new(disk, cipher), Joined, &started);
-    block_on(bootstrap.run(&plan.with_controller(choice))).unwrap()
+    let install = Install::new(HostSide::new(disk, cipher), Joined, &started);
+    block_on(install.run(&plan.with_controller(choice))).unwrap()
 }
 
 #[cfg(test)]
@@ -561,7 +561,7 @@ mod rendered {
     #[test]
     fn the_controller_stack_provides_every_variable_the_controller_requires() {
         let root = scratch("required");
-        bootstrap_with(&root, controller(), Clear);
+        install_with(&root, controller(), Clear);
         let directory = root.join("stacks/aegis/controller");
         let provided = format!(
             "{}{}",
@@ -577,7 +577,7 @@ mod rendered {
     }
 
     #[test]
-    fn a_second_bootstrap_rewrites_nothing() {
+    fn a_second_install_rewrites_nothing() {
         let root = scratch("twice");
         render_to_disk(&root, controller());
         let env = root.join("stacks/aegis/controller/controller.env");
@@ -587,12 +587,12 @@ mod rendered {
     }
 
     #[test]
-    fn a_second_bootstrap_reports_nothing_to_do_and_keeps_every_file_byte_identical() {
+    fn a_second_install_reports_nothing_to_do_and_keeps_every_file_byte_identical() {
         let root = scratch("noop");
-        let first = bootstrap_on_disk(&root, controller());
+        let first = install_on_disk(&root, controller());
         let compose = root.join("stacks/aegis/agent/compose.yaml");
         let before = read(&compose);
-        let second = bootstrap_on_disk(&root, controller());
+        let second = install_on_disk(&root, controller());
         assert!(!first.is_noop());
         assert!(second.is_noop(), "{second}");
         assert_eq!(read(&compose), before);
@@ -630,7 +630,7 @@ mod rendered {
     }
 
     #[test]
-    fn an_invalid_fleet_file_stops_the_bootstrap_instead_of_falling_back() {
+    fn an_invalid_fleet_file_stops_the_install_instead_of_falling_back() {
         let root = scratch("bad-fleet");
         let aegis = root.join("repo/aegis");
         block_on(tokio::fs::create_dir_all(&aegis)).unwrap();
@@ -640,7 +640,7 @@ mod rendered {
         ))
         .unwrap();
         let failure = block_on(host_in(&root).fleet_images()).unwrap_err();
-        assert!(matches!(failure, BootstrapError::Fleet(_)), "{failure}");
+        assert!(matches!(failure, InstallError::Fleet(_)), "{failure}");
         assert!(
             failure.to_string().contains("aegis/aegis.toml"),
             "{failure}"

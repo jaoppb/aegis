@@ -3,9 +3,10 @@
 
 use std::path::PathBuf;
 
-use aegis_adapters::bootstrap::{FileRecords, LocalHost};
+use aegis_adapters::install::{FileRecords, LocalHost};
+use aegis_adapters::logging::{Tracing, rendering};
 use aegis_application::{
-    AgentEndpoint, BootstrapPlan, ControllerChoice, InstallRecord, InstallRecords, RecordError,
+    AgentEndpoint, ControllerChoice, InstallPlan, InstallRecord, InstallRecords, RecordError,
     Render, RenderError, RenderReport, no_credentials,
 };
 use aegis_domain::Login;
@@ -45,7 +46,7 @@ pub fn record_flags(record: &InstallRecord) -> Flags {
     controller_flags(flags, plan)
 }
 
-fn controller_flags(flags: Flags, plan: &BootstrapPlan) -> Flags {
+fn controller_flags(flags: Flags, plan: &InstallPlan) -> Flags {
     let ControllerChoice::Install(setup) = plan.controller() else {
         return flags;
     };
@@ -64,7 +65,7 @@ fn controller_flags(flags: Flags, plan: &BootstrapPlan) -> Flags {
 ///
 /// Returns a [`UsageError`] for a missing or invalid setting. Without a record the flags must be
 /// the required ones of `aegis install`.
-pub fn plan(flags: &Flags, record: Option<&InstallRecord>) -> Result<BootstrapPlan, UsageError> {
+pub fn plan(flags: &Flags, record: Option<&InstallRecord>) -> Result<InstallPlan, UsageError> {
     let recorded = record.map_or_else(Flags::default, record_flags);
     planned(&recorded.overlaid(flags), &no_credentials())
 }
@@ -81,13 +82,13 @@ pub async fn run(flags: &Flags) -> Result<RenderReport, RenderFailure> {
     let plan = plan(flags, previous.as_ref())?;
     let checkout = PathBuf::from(plan.sources().checkout().as_str());
     let host = LocalHost::new(layout(&flags_for(&plan), checkout, stacks));
-    let render = Render::new(host, records);
-    Ok(render.run(&plan, previous.as_ref()).await?)
+    let render = Render::new(host, records).with_events(Tracing);
+    Ok(rendering(plan.host(), render.run(&plan, previous.as_ref())).await?)
 }
 
 /// The ssh key directory of `plan` as the flag `layout` reads, since a render may take it from
 /// the record.
-fn flags_for(plan: &BootstrapPlan) -> Flags {
+fn flags_for(plan: &InstallPlan) -> Flags {
     let flags = Flags::default().with("--state", plan.sources().state().as_str());
     match plan.sources().ssh_key_dir() {
         Some(directory) => flags.with("--ssh-key-dir", directory.as_str()),

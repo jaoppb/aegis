@@ -1,15 +1,14 @@
-//! The bootstrap use case against in-memory fakes of every port.
+//! The install use case against in-memory fakes of every port.
 
 use std::future::{Future, ready};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aegis_application::{
-    AgeRecipient, AgentAccount, AgentEndpoints, AuthKey, Bootstrap, BootstrapError, BootstrapPlan,
-    ControllerChoice, ControllerSetup, ControllerUrl, CreateUser, Existing, FileText, Fixes,
-    GroupId, HostAccount, HostFiles, HostKey, HostSide, ImageTag, NodeKeys, NodeSeat, OwnerId,
-    Reason, RenderedFile, RepoUrl, SecretEncryptor, Sources, StackRunner, Written,
-    sidecar_privileges,
+    AgeRecipient, AgentAccount, AgentEndpoints, AuthKey, ControllerChoice, ControllerSetup,
+    ControllerUrl, CreateUser, Existing, FileText, Fixes, GroupId, HostAccount, HostFiles, HostKey,
+    HostSide, ImageTag, Install, InstallError, InstallPlan, NodeKeys, NodeSeat, OwnerId, Reason,
+    RenderedFile, RepoUrl, SecretEncryptor, Sources, StackRunner, Written, sidecar_privileges,
 };
 use aegis_domain::{
     HostName, HostPath, ImagePins, Logins, Secret, StackName, TailnetTag, TailnetTags,
@@ -59,7 +58,7 @@ struct Files {
     written: Mutex<Vec<RenderedFile>>,
     existing: Mutex<Vec<Existing>>,
     outcome: Option<Written>,
-    checkout_error: Option<BootstrapError>,
+    checkout_error: Option<InstallError>,
     fleet: ImagePins,
     calls: Mutex<Vec<&'static str>>,
 }
@@ -87,7 +86,7 @@ impl Files {
 
 #[cfg(test)]
 impl HostFiles for &Files {
-    fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, BootstrapError>> + Send {
+    fn ensure_age_key(&self) -> impl Future<Output = Result<HostKey, InstallError>> + Send {
         self.calls.lock().unwrap().push("age key");
         let key = HostKey::new(
             AgeRecipient::new(RECIPIENT).unwrap(),
@@ -99,14 +98,14 @@ impl HostFiles for &Files {
     fn ensure_checkout(
         &self,
         _repo: &RepoUrl,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         self.calls.lock().unwrap().push("checkout");
         let witness = self.witness.clone();
         let result = self.checkout_error.clone().map_or(Ok(()), Err);
         watched(witness, result)
     }
 
-    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, BootstrapError>> + Send {
+    fn fleet_images(&self) -> impl Future<Output = Result<ImagePins, InstallError>> + Send {
         ready(Ok(self.fleet.clone()))
     }
 
@@ -114,7 +113,7 @@ impl HostFiles for &Files {
         &self,
         file: &RenderedFile,
         existing: Existing,
-    ) -> impl Future<Output = Result<Written, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Written, InstallError>> + Send {
         self.written.lock().unwrap().push(file.clone());
         self.existing.lock().unwrap().push(existing);
         ready(Ok(self.outcome.unwrap_or(Written::Changed)))
@@ -131,14 +130,14 @@ impl HostAccount for &Files {
     fn account(
         &self,
         _create: CreateUser,
-    ) -> impl Future<Output = Result<AgentAccount, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<AgentAccount, InstallError>> + Send {
         ready(Ok(account()))
     }
 
     fn fixes(
         &self,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<Fixes, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Fixes, InstallError>> + Send {
         ready(Ok(Fixes::none()))
     }
 
@@ -146,14 +145,14 @@ impl HostAccount for &Files {
         &self,
         _fixes: &Fixes,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         ready(Ok(()))
     }
 
     fn hand_over(
         &self,
         _account: &AgentAccount,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         ready(Ok(()))
     }
 }
@@ -167,7 +166,7 @@ impl SecretEncryptor for Cipher {
         &self,
         plaintext: &Secret,
         recipient: &AgeRecipient,
-    ) -> impl Future<Output = Result<FileText, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<FileText, InstallError>> + Send {
         let text = format!("ENC[{recipient}:{}]", plaintext.expose().len());
         ready(Ok(FileText::new(text)))
     }
@@ -184,7 +183,7 @@ impl NodeKeys for PerRole {
     fn key_for(
         &self,
         seat: &NodeSeat,
-    ) -> impl Future<Output = Result<Option<AuthKey>, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Option<AuthKey>, InstallError>> + Send {
         ready(Ok(Some(AuthKey::new(format!("key-for-{:?}", seat.role())))))
     }
 }
@@ -194,7 +193,7 @@ impl NodeKeys for Keys {
     fn key_for(
         &self,
         _seat: &NodeSeat,
-    ) -> impl Future<Output = Result<Option<AuthKey>, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<Option<AuthKey>, InstallError>> + Send {
         ready(Ok(self.0.map(AuthKey::new)))
     }
 }
@@ -225,7 +224,7 @@ impl StackRunner for &Runner {
     fn is_running(
         &self,
         _stack: &StackName,
-    ) -> impl Future<Output = Result<bool, BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<bool, InstallError>> + Send {
         let witness = self.witness.clone();
         let running = self.running.is_some();
         watched(witness, Ok(running))
@@ -234,7 +233,7 @@ impl StackRunner for &Runner {
     fn clear_stale(
         &self,
         stack: &StackName,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         self.cleared.lock().unwrap().push(stack.to_string());
         ready(Ok(()))
     }
@@ -243,14 +242,14 @@ impl StackRunner for &Runner {
         &self,
         stack: &StackName,
         key: Option<&AuthKey>,
-    ) -> impl Future<Output = Result<(), BootstrapError>> + Send {
+    ) -> impl Future<Output = Result<(), InstallError>> + Send {
         self.started.lock().unwrap().push(stack.to_string());
         let key = key.map(|key| key.expose().to_owned());
         self.keys.lock().unwrap().push((stack.to_string(), key));
         let broken = self.failing == Some(stack.as_str());
         ready(
             broken
-                .then(|| BootstrapError::Run(Reason::new(&"boom")))
+                .then(|| InstallError::Run(Reason::new(&"boom")))
                 .map_or(Ok(()), Err),
         )
     }
@@ -265,13 +264,13 @@ fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
 }
 
 #[cfg(test)]
-fn plan(controller: ControllerChoice) -> BootstrapPlan {
+fn plan(controller: ControllerChoice) -> InstallPlan {
     let sources = Sources::new(
         RepoUrl::new("git@github.com:me/infra.git").unwrap(),
         ControllerUrl::new("http://jao-server-aegis-controller:7480").unwrap(),
         HostPath::new("/var/lib/aegis/repo").unwrap(),
     );
-    let plan = BootstrapPlan::new(
+    let plan = InstallPlan::new(
         HostName::new("jao-server").unwrap(),
         sources,
         ImageTag::new("0.1.0").unwrap(),
@@ -306,25 +305,25 @@ fn try_run(
     files: &Files,
     runner: &Runner,
     scenario: Scenario,
-) -> Result<aegis_application::BootstrapReport, BootstrapError> {
+) -> Result<aegis_application::InstallReport, InstallError> {
     let host = HostSide::new(files, Cipher);
-    let bootstrap = Bootstrap::new(host, Keys(scenario.key), runner);
-    block_on(bootstrap.run(&plan(scenario.choice)))
+    let install = Install::new(host, Keys(scenario.key), runner);
+    block_on(install.run(&plan(scenario.choice)))
 }
 
 #[cfg(test)]
-fn run_plan(files: &Files, runner: &Runner, plan: &BootstrapPlan) -> Result<(), BootstrapError> {
+fn run_plan(files: &Files, runner: &Runner, plan: &InstallPlan) -> Result<(), InstallError> {
     let host = HostSide::new(files, Cipher);
-    block_on(Bootstrap::new(host, Keys(None), runner).run(plan)).map(|_| ())
+    block_on(Install::new(host, Keys(None), runner).run(plan)).map(|_| ())
 }
 
 /// The plan of [`plan`] fetched over ssh with the keys in `directory`.
 #[cfg(test)]
-fn ssh_plan(directory: &str, controller: ControllerChoice) -> BootstrapPlan {
+fn ssh_plan(directory: &str, controller: ControllerChoice) -> InstallPlan {
     let base = plan(controller);
     let sources = base.sources().clone();
     let keyed = sources.with_ssh_key_dir(HostPath::new(directory).unwrap());
-    BootstrapPlan::new(base.host().clone(), keyed, base.image().clone())
+    InstallPlan::new(base.host().clone(), keyed, base.image().clone())
         .with_controller(base.controller().clone())
 }
 
@@ -338,7 +337,7 @@ fn operators(list: &str) -> ControllerChoice {
 }
 
 #[cfg(test)]
-fn run(files: &Files, runner: &Runner, scenario: Scenario) -> aegis_application::BootstrapReport {
+fn run(files: &Files, runner: &Runner, scenario: Scenario) -> aegis_application::InstallReport {
     try_run(files, runner, scenario).unwrap()
 }
 
@@ -613,7 +612,7 @@ mod cases {
         let (files, runner) = (Files::default(), Runner::default());
         let plan = ssh_plan("/var/lib/aegis/a:b", ControllerChoice::Skip);
         let error = run_plan(&files, &runner, &plan).unwrap_err();
-        assert!(matches!(error, BootstrapError::Invalid(_)), "{error}");
+        assert!(matches!(error, InstallError::Invalid(_)), "{error}");
         assert_eq!(files.paths(), Vec::<String>::new());
     }
 
@@ -762,7 +761,7 @@ mod cases {
 
     #[test]
     fn a_failed_checkout_starts_nothing() {
-        let failure = BootstrapError::Checkout(Reason::new(&"git exited with 128"));
+        let failure = InstallError::Checkout(Reason::new(&"git exited with 128"));
         let files = Files {
             checkout_error: Some(failure.clone()),
             ..Files::default()
@@ -781,7 +780,7 @@ mod cases {
             ..Runner::default()
         };
         let result = try_run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
-        assert!(matches!(result, Err(BootstrapError::Run(_))));
+        assert!(matches!(result, Err(InstallError::Run(_))));
         assert_eq!(*runner.started.lock().unwrap(), ["controller"]);
     }
 
@@ -789,8 +788,8 @@ mod cases {
     fn each_stack_gets_the_key_of_its_own_role() {
         let (files, runner) = (Files::default(), Runner::default());
         let host = HostSide::new(&files, Cipher);
-        let bootstrap = Bootstrap::new(host, PerRole, &runner);
-        block_on(bootstrap.run(&plan(install()))).unwrap();
+        let runner_install = Install::new(host, PerRole, &runner);
+        block_on(runner_install.run(&plan(install()))).unwrap();
         assert_eq!(
             *runner.keys.lock().unwrap(),
             [
@@ -892,8 +891,8 @@ mod progress {
         let heard = Heard::default();
         let files = Files::unchanged();
         let host = HostSide::new(&files, Cipher);
-        let bootstrap = Bootstrap::new(host, Keys(None), runner).with_progress(&heard);
-        let _ = block_on(bootstrap.run(&plan(ControllerChoice::Skip)));
+        let install = Install::new(host, Keys(None), runner).with_progress(&heard);
+        let _ = block_on(install.run(&plan(ControllerChoice::Skip)));
         heard.0.lock().unwrap().clone()
     }
 
@@ -943,15 +942,15 @@ impl aegis_application::Events for Decisions {
 
 #[cfg(test)]
 mod decisions {
-    use aegis_application::{BootstrapEvent, Event, Joined};
+    use aegis_application::{Event, InstallEvent, Joined};
 
     use super::*;
 
     fn decided(files: &Files, keys: Keys, runner: &Runner) -> Vec<Event> {
         let heard = Decisions::default();
         let host = HostSide::new(files, Cipher);
-        let bootstrap = Bootstrap::new(host, keys, runner).with_events(&heard);
-        block_on(bootstrap.run(&plan(ControllerChoice::Skip))).unwrap();
+        let install = Install::new(host, keys, runner).with_events(&heard);
+        block_on(install.run(&plan(ControllerChoice::Skip))).unwrap();
         heard.0.lock().unwrap().clone()
     }
 
@@ -963,31 +962,25 @@ mod decisions {
     fn a_fresh_run_reports_a_prepared_stack_and_its_start() {
         let files = Files::default();
         let heard = decided(&files, Keys(Some("key")), &Runner::default());
-        let prepared = BootstrapEvent::Prepared {
+        let prepared = InstallEvent::Prepared {
             stack: agent(),
             files: Written::Changed,
             node: Joined::NewNode,
         };
-        let started = BootstrapEvent::Started { stack: agent() };
-        assert_eq!(
-            heard,
-            [Event::Bootstrap(prepared), Event::Bootstrap(started)]
-        );
+        let started = InstallEvent::Started { stack: agent() };
+        assert_eq!(heard, [Event::Install(prepared), Event::Install(started)]);
     }
 
     #[test]
     fn a_rerun_reports_the_start_it_skipped() {
         let files = Files::unchanged();
         let heard = decided(&files, Keys(None), &Runner::running());
-        let prepared = BootstrapEvent::Prepared {
+        let prepared = InstallEvent::Prepared {
             stack: agent(),
             files: Written::Unchanged,
             node: Joined::ExistingNode,
         };
-        let skipped = BootstrapEvent::StartSkipped { stack: agent() };
-        assert_eq!(
-            heard,
-            [Event::Bootstrap(prepared), Event::Bootstrap(skipped)]
-        );
+        let skipped = InstallEvent::StartSkipped { stack: agent() };
+        assert_eq!(heard, [Event::Install(prepared), Event::Install(skipped)]);
     }
 }

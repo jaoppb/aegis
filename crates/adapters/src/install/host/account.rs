@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aegis_application::{
-    ACCOUNT_NAME, AgentAccount, BootstrapError, CreateUser, Execute, Fix, Fixes, GroupId,
-    HostAccount, OwnerId, ProcessRequest, Program, RUNTIME_DIRECTORY, Reason, STATE_ROOT,
+    ACCOUNT_NAME, AgentAccount, CreateUser, Execute, Fix, Fixes, GroupId, HostAccount,
+    InstallError, OwnerId, ProcessRequest, Program, RUNTIME_DIRECTORY, Reason, STATE_ROOT,
     Surroundings,
 };
 
@@ -71,37 +71,37 @@ async fn create<Run: Execute>(runner: &Run) -> Result<(), Reason> {
     cli::succeeded(&output, "useradd")
 }
 
-const fn account_error(failure: Reason) -> BootstrapError {
-    BootstrapError::Account(failure)
+const fn account_error(failure: Reason) -> InstallError {
+    InstallError::Account(failure)
 }
 
-const fn handover_error(failure: Reason) -> BootstrapError {
-    BootstrapError::Handover(failure)
+const fn handover_error(failure: Reason) -> InstallError {
+    InstallError::Handover(failure)
 }
 
 /// The user, created first when it is missing and `policy` says so.
-async fn find<Run: Execute>(runner: &Run, policy: CreateUser) -> Result<Known, BootstrapError> {
+async fn find<Run: Execute>(runner: &Run, policy: CreateUser) -> Result<Known, InstallError> {
     let first = lookup(runner).await.map_err(account_error)?;
     if let Some(known) = first {
         return Ok(known);
     }
     if policy == CreateUser::Refuse {
-        return Err(BootstrapError::NoAccount);
+        return Err(InstallError::NoAccount);
     }
     create(runner).await.map_err(account_error)?;
     let again = lookup(runner).await.map_err(account_error)?;
-    again.ok_or(BootstrapError::NoAccount)
+    again.ok_or(InstallError::NoAccount)
 }
 
 /// The group that owns the Docker socket, which the agent joins to reach it.
-async fn socket_group(socket: &Path) -> Result<GroupId, BootstrapError> {
+async fn socket_group(socket: &Path) -> Result<GroupId, InstallError> {
     let metadata = tokio::fs::metadata(socket).await;
     let unreadable = |failure: std::io::Error| Reason::new(&failure.kind());
-    let metadata = metadata.map_err(|failure| BootstrapError::DockerSocket(unreadable(failure)))?;
+    let metadata = metadata.map_err(|failure| InstallError::DockerSocket(unreadable(failure)))?;
     let group = GroupId::new(metadata.gid());
     let shared = !group.is_root();
     shared.then_some(group).ok_or_else(|| {
-        BootstrapError::DockerSocket(Reason::new(&format!(
+        InstallError::DockerSocket(Reason::new(&format!(
             "{} belongs to root's group, so the agent cannot be given access to it by a group; \
              give it to the `docker` group",
             socket.display()
@@ -430,13 +430,13 @@ async fn give<Run: Execute>(host: &LocalHost<Run>, account: &AgentAccount) -> Re
 }
 
 impl<Run: Execute> HostAccount for LocalHost<Run> {
-    async fn account(&self, policy: CreateUser) -> Result<AgentAccount, BootstrapError> {
+    async fn account(&self, policy: CreateUser) -> Result<AgentAccount, InstallError> {
         let known = find(&self.runner, policy).await?;
         let docker = socket_group(&self.layout.extra.system.socket).await?;
         Ok(AgentAccount::new(known.owner, known.group, docker))
     }
 
-    async fn fixes(&self, account: &AgentAccount) -> Result<Fixes, BootstrapError> {
+    async fn fixes(&self, account: &AgentAccount) -> Result<Fixes, InstallError> {
         let audit = Audit {
             layout: &self.layout,
             account,
@@ -444,12 +444,12 @@ impl<Run: Execute> HostAccount for LocalHost<Run> {
         foreign(&audit).await.map_err(account_error)
     }
 
-    async fn apply(&self, fixes: &Fixes, account: &AgentAccount) -> Result<(), BootstrapError> {
+    async fn apply(&self, fixes: &Fixes, account: &AgentAccount) -> Result<(), InstallError> {
         let applied = apply_all(&self.runner, fixes, account).await;
         applied.map_err(handover_error)
     }
 
-    async fn hand_over(&self, account: &AgentAccount) -> Result<(), BootstrapError> {
+    async fn hand_over(&self, account: &AgentAccount) -> Result<(), InstallError> {
         give(self, account).await.map_err(handover_error)
     }
 }

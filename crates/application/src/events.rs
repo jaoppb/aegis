@@ -8,7 +8,7 @@
 
 use aegis_domain::{CommitSha, HostName, NodeLabel, RepoPath, StackName, TombstoneError};
 
-use crate::bootstrap::{Joined, Written};
+use crate::install::{Joined, Written};
 
 /// How many of something, such as the stacks a commit rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,7 +191,7 @@ pub enum SyncEvent {
 
 /// A decision of `aegis install`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BootstrapEvent {
+pub enum InstallEvent {
     /// The files and node of `stack` are ready.
     Prepared {
         /// The stack.
@@ -213,6 +213,34 @@ pub enum BootstrapEvent {
     },
 }
 
+/// What a render did to the install record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordKind {
+    /// The record was written for the first time.
+    Created,
+    /// The record changed.
+    Updated,
+    /// The record already said this.
+    Unchanged,
+}
+
+/// A decision of `aegis render`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderEvent {
+    /// The compose files of `stack` were rendered.
+    Rendered {
+        /// The stack.
+        stack: StackName,
+        /// Whether a file changed.
+        files: Written,
+    },
+    /// The install record was kept.
+    RecordKept {
+        /// What happened to it.
+        state: RecordKind,
+    },
+}
+
 /// Everything a use case reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -222,8 +250,10 @@ pub enum Event {
     Look(LookEvent),
     /// From the controller telling agents to converge.
     Sync(SyncEvent),
-    /// From a bootstrap.
-    Bootstrap(BootstrapEvent),
+    /// From an install.
+    Install(InstallEvent),
+    /// From a render.
+    Render(RenderEvent),
 }
 
 /// Hears what a use case decides.
