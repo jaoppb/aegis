@@ -1,7 +1,8 @@
 //! The reqwest client of the Tailscale API.
 
 use aegis_application::{
-    AuthKey, DeviceId, DeviceRef, KeyMinter, NodeRemover, Reason, TailnetError, TailnetNames,
+    AuthKey, DeviceId, DeviceRef, KeyMinter, Ledger, NodeRemover, Reason, RouteLedger,
+    TailnetError, TailnetNames,
 };
 use aegis_domain::{HostName, TailnetName, TailnetTags};
 use reqwest::{RequestBuilder, Response, StatusCode};
@@ -18,6 +19,8 @@ const OFFICIAL_API: &str = "https://api.tailscale.com";
 const TOKEN_PATH: &str = "/api/v2/oauth/token";
 const KEYS_PATH: &str = "/api/v2/tailnet/-/keys";
 const DEVICES_PATH: &str = "/api/v2/tailnet/-/devices";
+/// The device list with every field, which holds the advertised and the approved routes.
+const DEVICES_WITH_ROUTES_PATH: &str = "/api/v2/tailnet/-/devices?fields=all";
 
 /// The most an answer may weigh. The largest one is the device list of a homelab tailnet.
 const MAX_ANSWER_BYTES: usize = 1 << 20;
@@ -110,7 +113,11 @@ impl TailscaleApi {
     }
 
     async fn devices(&self, token: &str) -> Result<DeviceList, TailnetError> {
-        let url = self.base.join(DEVICES_PATH);
+        self.device_list(DEVICES_PATH, token).await
+    }
+
+    async fn device_list(&self, path: &str, token: &str) -> Result<DeviceList, TailnetError> {
+        let url = self.base.join(path);
         fetch(
             self.http.get(url).bearer_auth(token),
             self.credentials.secret(),
@@ -178,6 +185,14 @@ impl TailnetNames for TailscaleApi {
         let list = self.devices(&token).await?;
         list.tailnet()
             .ok_or_else(|| unavailable(&"no device names the tailnet"))
+    }
+}
+
+impl RouteLedger for TailscaleApi {
+    async fn ledger(&self) -> Result<Ledger, TailnetError> {
+        let token = self.token(Scope::Devices).await?;
+        let list = self.device_list(DEVICES_WITH_ROUTES_PATH, &token).await?;
+        Ok(list.ledger())
     }
 }
 

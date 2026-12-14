@@ -23,6 +23,7 @@ pub fn status(status: &ControllerStatus) -> Rendered {
         host_lines(&mut page, host);
     }
     history::drift(&mut page, status);
+    history::approvals(&mut page, status);
     history::events(&mut page, status);
     page.finish()
 }

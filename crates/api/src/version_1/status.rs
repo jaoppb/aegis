@@ -433,6 +433,72 @@ impl Drifted {
     }
 }
 
+/// What a node advertises that the tailnet has not approved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalKind {
+    /// Subnet routes.
+    Routes,
+    /// The exit node.
+    ExitNode,
+}
+
+/// A tailnet node of a stack that advertises routes or an exit node the tailnet has not approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingApproval {
+    host: String,
+    stack: String,
+    node: String,
+    kind: ApprovalKind,
+}
+
+impl PendingApproval {
+    /// The `node` of `stack` on `host` waits for its subnet routes to be approved.
+    #[must_use]
+    pub fn new<Host: Into<String>, Stack: Into<String>, Node: Into<String>>(
+        host: Host,
+        stack: Stack,
+        node: Node,
+    ) -> Self {
+        Self {
+            host: host.into(),
+            stack: stack.into(),
+            node: node.into(),
+            kind: ApprovalKind::Routes,
+        }
+    }
+
+    /// The same approval, waited for by `kind`.
+    #[must_use]
+    pub fn of_kind(self, kind: ApprovalKind) -> Self {
+        Self { kind, ..self }
+    }
+
+    /// The host.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The stack directory name.
+    #[must_use]
+    pub fn stack(&self) -> &str {
+        &self.stack
+    }
+
+    /// The node's hostname.
+    #[must_use]
+    pub fn node(&self) -> &str {
+        &self.node
+    }
+
+    /// What waits.
+    #[must_use]
+    pub const fn kind(&self) -> ApprovalKind {
+        self.kind
+    }
+}
+
 /// What is wrong, beside what each host reported: shown flat in [`ControllerStatus`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Trouble {
@@ -452,6 +518,10 @@ struct History {
     drift: Vec<Drifted>,
     #[serde(default)]
     events: Vec<EventStatus>,
+    #[serde(default)]
+    pending_approvals: Vec<PendingApproval>,
+    #[serde(default)]
+    approvals_unread: Option<String>,
 }
 
 /// The body of `GET /v1/fleet`.
@@ -542,6 +612,47 @@ impl ControllerStatus {
         Self { trouble, ..self }
     }
 
+    /// The same status with the nodes that advertise `pending` routes or exit nodes the tailnet
+    /// has not approved.
+    #[must_use]
+    pub fn with_pending_approvals(self, pending: Vec<PendingApproval>) -> Self {
+        let history = History {
+            pending_approvals: pending,
+            ..self.trouble.history
+        };
+        let trouble = Trouble {
+            history,
+            ..self.trouble
+        };
+        Self { trouble, ..self }
+    }
+
+    /// The same status where the approvals could not be read, for `reason`.
+    #[must_use]
+    pub fn with_approvals_unread<Reason: Into<String>>(self, reason: Reason) -> Self {
+        let history = History {
+            approvals_unread: Some(reason.into()),
+            ..self.trouble.history
+        };
+        let trouble = Trouble {
+            history,
+            ..self.trouble
+        };
+        Self { trouble, ..self }
+    }
+
+    /// The nodes that advertise routes or an exit node the tailnet has not approved.
+    #[must_use]
+    pub fn pending_approvals(&self) -> &[PendingApproval] {
+        &self.trouble.history.pending_approvals
+    }
+
+    /// Why the approvals could not be read, when they could not.
+    #[must_use]
+    pub fn approvals_unread(&self) -> Option<&str> {
+        self.trouble.history.approvals_unread.as_deref()
+    }
+
     /// The commit the hosts should be at, once one has loaded.
     #[must_use]
     pub const fn target(&self) -> Option<&TargetStatus> {
@@ -595,7 +706,7 @@ mod tests {
         let status = ControllerStatus::new(None, vec![host]).with_fetch_error("offline");
         let json = serde_json::to_string(&status).unwrap();
         let expected = concat!(
-            r#"{"target":null,"invalid":null,"fetch_error":"offline","refusals":[],"drift":[],"events":[],"#,
+            r#"{"target":null,"invalid":null,"fetch_error":"offline","refusals":[],"drift":[],"events":[],"pending_approvals":[],"approvals_unread":null,"#,
             r#""hosts":[{"host":"jao-server","agent":"mapped","confirmation":"pending","report":null}]}"#
         );
         assert_eq!(json, expected);

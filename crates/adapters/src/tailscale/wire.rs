@@ -1,6 +1,9 @@
 //! The JSON and form bodies of the Tailscale API.
 
-use aegis_domain::{AegisRole, TailnetName, TailnetTag, TailnetTags};
+use aegis_application::{Ledger, Reach, Standing};
+use aegis_domain::{
+    AegisRole, Cidr, Cidrs, ExitNode, NodeLabel, TailnetName, TailnetTag, TailnetTags,
+};
 use serde::{Deserialize, Serialize};
 
 /// How long a minted key stays valid. It is single-use, so this only bounds an unused key.
@@ -114,6 +117,17 @@ struct Device {
     /// The device's full `MagicDNS` name, such as `app.taildfab0.ts.net`.
     name: Option<String>,
     tags: Option<Vec<String>>,
+    #[serde(flatten)]
+    routes: DeviceRoutes,
+}
+
+/// The routes a device advertises and the ones the tailnet approved.
+#[derive(Deserialize)]
+struct DeviceRoutes {
+    #[serde(default, rename = "advertisedRoutes")]
+    advertised: Vec<String>,
+    #[serde(default, rename = "enabledRoutes")]
+    enabled: Vec<String>,
 }
 
 fn is_role_tag(tag: &str) -> bool {
@@ -157,7 +171,40 @@ impl Device {
     }
 }
 
+/// The routes Tailscale writes for an exit node.
+const EXIT_ROUTES: [&str; 2] = ["0.0.0.0/0", "::/0"];
+
+/// The exit node and the networks among `routes`; a route that is no network is left out.
+fn reach_of(routes: &[String]) -> Reach {
+    let exit = routes
+        .iter()
+        .any(|route| EXIT_ROUTES.contains(&route.as_str()));
+    let networks = routes.iter().filter_map(|route| Cidr::new(route).ok());
+    let exit = if exit {
+        ExitNode::Offered
+    } else {
+        ExitNode::Declined
+    };
+    Reach::new(exit, Cidrs::new(networks.collect()))
+}
+
+impl Device {
+    /// What the device advertises and what is approved, when it is a stack's node.
+    fn standing(&self) -> Option<Standing> {
+        let hostname = NodeLabel::new(self.hostname.as_deref()?).ok()?;
+        let named = self.is_named(hostname.as_str());
+        let advertised = reach_of(&self.routes.advertised);
+        let approved = reach_of(&self.routes.enabled);
+        named.then(|| Standing::new(hostname, advertised, approved))
+    }
+}
+
 impl DeviceList {
+    /// The stack nodes among the devices and what each advertises and has approved.
+    pub(super) fn ledger(&self) -> Ledger {
+        Ledger::new(self.devices.iter().filter_map(Device::standing).collect())
+    }
+
     /// The tailnet the devices belong to, read from the first device that names it.
     pub(super) fn tailnet(&self) -> Option<TailnetName> {
         self.devices.iter().find_map(Device::tailnet)
@@ -262,6 +309,31 @@ mod tests {
         let devices = list(r#"{"devices":[{"id":"1","name":"app.example.com"}]}"#);
         assert!(devices.tailnet().is_none());
         assert!(list(r#"{"devices":[]}"#).tailnet().is_none());
+    }
+
+    #[test]
+    fn the_ledger_splits_the_exit_node_from_the_networks_and_skips_other_devices() {
+        let devices = list(
+            r#"{"devices":[
+                {"id":"1","hostname":"gate","tags":["tag:a"],
+                 "advertisedRoutes":["0.0.0.0/0","::/0","10.0.0.0/24"],"enabledRoutes":["10.0.0.0/24"]},
+                {"id":"2","hostname":"mine","advertisedRoutes":["10.1.0.0/24"]},
+                {"id":"3","hostname":"agent","tags":["tag:aegis-agent"]}
+            ]}"#,
+        );
+        let ledger = devices.ledger();
+        let expected = Ledger::new(vec![Standing::new(
+            NodeLabel::new("gate").unwrap(),
+            Reach::new(
+                ExitNode::Offered,
+                Cidrs::new(vec![Cidr::new("10.0.0.0/24").unwrap()]),
+            ),
+            Reach::new(
+                ExitNode::Declined,
+                Cidrs::new(vec![Cidr::new("10.0.0.0/24").unwrap()]),
+            ),
+        )]);
+        assert_eq!(ledger, expected);
     }
 
     #[test]

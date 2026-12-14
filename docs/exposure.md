@@ -128,7 +128,7 @@ advertise_routes = ["192.168.1.0/24", "fd00:1::/64"]
 
 `aegis validate` rejects an `advertise_routes` entry that is not an IPv4 or IPv6 network with a prefix length and no host bits (`10.0.0.1/24` is wrong, `10.0.0.0/24` is right), a network listed twice and a default route (`0.0.0.0/0`, `::/0`): offer those with `exit_node`. Every node already needs tags, and the tags decide what the tailnet policy approves.
 
-Advertising is not enough: Tailscale uses a route or exit node only after the tailnet approves it. Add `autoApprovers` for the node's tags to the policy, or approve the node's routes by hand in the admin console ([tailscale-acl.md](tailscale-acl.md)). Aegis does not read the policy and does not report a pending approval. Changing `exit_node` or `advertise_routes` redeploys the stack and the sidecar re-advertises on start.
+Advertising is not enough: Tailscale uses a route or exit node only after the tailnet approves it. Add `autoApprovers` for the node's tags to the policy, or approve the node's routes by hand in the admin console ([tailscale-acl.md](tailscale-acl.md)). Aegis does not read the policy, but `aegis status` lists a node whose advertised routes or exit node are not approved yet ([tailscale-acl.md](tailscale-acl.md#exit-nodes-and-subnet-routes)). Changing `exit_node` or `advertise_routes` redeploys the stack and the sidecar re-advertises on start.
 
 ### A node behind a VPN service
 
