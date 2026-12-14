@@ -203,3 +203,24 @@ fn a_kernel_override_is_rejected_when_the_node_is_userspace() {
     let yaml = rendered(KeyUse::Fresh);
     assert!(check(&yaml, &node(), TunnelMode::Userspace).is_err());
 }
+
+#[test]
+fn the_override_of_a_node_that_exports_certs_passes_with_no_privilege() {
+    let tailnet = TailnetName::new("taildfab0.ts.net").unwrap();
+    let export = aegis_domain::CertExport::to_services(
+        std::iter::once(ServiceName::new("web").unwrap()).collect(),
+    );
+    let joined = std::iter::once(ServiceName::new("web").unwrap()).collect();
+    let found = TailnetNode::new(node())
+        .with_join(joined)
+        .with_certs(export);
+    let rendered = SidecarSpec::new(&found, tailnet).render(KeyUse::Fresh);
+    let yaml = rendered.compose().as_str();
+    assert_eq!(check(yaml, &node(), TunnelMode::Kernel), Ok(()));
+}
+
+#[test]
+fn a_certs_service_that_widens_its_privileges_is_rejected() {
+    let yaml = "services:\n  certs-n:\n    privileged: true\n";
+    assert!(check(yaml, &node(), TunnelMode::Kernel).is_err());
+}

@@ -205,6 +205,22 @@ For each node the agent adds a compose override (merged after the stack's own `c
 
 - for each service of `join`, `network_mode: service:tailscale-<hostname>` and `depends_on` the sidecar with `restart: true`, so Compose restarts the service when it restarts the sidecar (Caddy has the same); `restart` under `depends_on` needs Docker Compose 2.17 or later.
 
+### Exporting certificates
+
+An app that terminates TLS itself needs the ts.net certificate as files. `certs = ["<service>", ...]` on a node exports them, replacing a hand-written `certificate.sh`:
+
+```toml
+[nodes.clip]
+join = ["clip-cascade"]
+certs = ["clip-cascade"]
+cert_owner = "1000:1000" # optional
+```
+
+- A `certs-<hostname>` service (the sidecar's tailscale image, no network of its own) runs `tailscale cert` through the sidecar's socket volume at start and every 12 hours, and retries a failed attempt after a minute. `tailscaled` only issues a new certificate when the current one is near expiry, so the files are renewed in time without a schedule of their own. The tailnet needs HTTPS certificates enabled (the admin console's DNS page).
+- The files live in the named volume `tailscale-certs-<hostname>` (`aegis-<stack>_tailscale-certs-<hostname>`): `fullchain.pem` (mode 0644) and `privkey.pem` (mode 0600). Each service in `certs` mounts the volume read-only at `/certs` and starts after the key exists (the certs service is healthy once it does). A listed service may be one of `join`, a route's upstream or any other service of the stack, and must exist in `compose.yaml`.
+- The files belong to root. `cert_owner = "<uid>:<gid>"` makes both belong to that user and group, so an app that runs as a non-root user can read the key; it is rejected without `certs`. An app reads the files on start, so it needs to reload them (or be restarted) after a renewal.
+- Kernel and userspace nodes behave alike: the sidecar shares its socket volume with the certs service in both modes. The certs service has no device, capability or host path, which `sidecar_guard` checks like the rest of the override. Aegis never logs or reads the files; the names `certs-<hostname>` and `tailscale-certs-<hostname>` are reserved like the other sidecar names.
+
 ### The sidecar images
 
 The sidecars run `tailscale/tailscale` and `caddy`, which track their own upstream releases and security fixes, so Aegis does not tie them to its own release: an operator pins them in git with an `[images]` table and bumps them with a commit. Each key is optional and takes a tagged image reference (a digest may follow the tag, as in `caddy:2.11.9@sha256:...`); a bare name and the `latest` tag are refused, because an image that moves is no pin.

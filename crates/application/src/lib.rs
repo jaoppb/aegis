@@ -5,6 +5,7 @@ pub mod access;
 pub mod backup;
 pub mod backup_duty;
 pub mod bump;
+pub mod certs;
 pub mod clock;
 pub mod deploy;
 pub mod edit;
