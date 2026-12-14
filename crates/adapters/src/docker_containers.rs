@@ -8,10 +8,11 @@ use aegis_application::{
     Applied, Containers, DeployRequest, Execute, Health, ImageReference, Images, Interruptions,
     ProcessRequest, Program, Reason, ServiceImage, Surroundings,
 };
-use aegis_domain::{ProjectName, ServiceName};
+use aegis_domain::{CommitSha, ProjectName, ServiceName};
 
 use crate::COMPOSE_FILE;
 use crate::cli;
+use crate::markers::{Kind, Markers};
 use crate::tokio_runtime::TokioRunner;
 
 /// How long one `docker` call may take.
@@ -27,6 +28,7 @@ pub struct DockerContainers<Run = TokioRunner> {
     program: String,
     checkout: PathBuf,
     runner: Run,
+    markers: Option<Markers>,
 }
 
 impl DockerContainers {
@@ -50,7 +52,16 @@ impl<Run> DockerContainers<Run> {
             program: program.into(),
             checkout: checkout.into(),
             runner,
+            markers: None,
         }
+    }
+
+    /// The same containers whose stacks are also behind when the commit `markers` record as
+    /// applied is not the desired one.
+    #[must_use]
+    pub fn with_markers(mut self, markers: Markers) -> Self {
+        self.markers = Some(markers);
+        self
     }
 
     fn process(&self) -> ProcessRequest {
@@ -110,10 +121,27 @@ impl<Run: Execute> Containers for DockerContainers<Run> {
 }
 
 impl<Run: Execute> Interruptions for DockerContainers<Run> {
-    async fn applied(&self, project: &ProjectName) -> Result<Applied, Reason> {
+    async fn applied(&self, project: &ProjectName, commit: &CommitSha) -> Result<Applied, Reason> {
         let members = self.inspected(project).await?;
-        Ok(applied_of(&members))
+        let cut = applied_of(&members);
+        let running = cut == Applied::Complete && !members.is_empty();
+        let markers = self.markers.as_ref().filter(|_| running);
+        Ok(behind(markers, project, commit).await.unwrap_or(cut))
     }
+}
+
+/// [`Applied::Behind`] when the commit recorded as applied for `project` is not `commit`, and
+/// `commit` was not rolled back already. An unknown record, or no `markers`, is not behind.
+async fn behind(
+    markers: Option<&Markers>,
+    project: &ProjectName,
+    commit: &CommitSha,
+) -> Option<Applied> {
+    let markers = markers?;
+    let recorded = markers.applied(project).await?;
+    let held = markers.read(project, Kind::Rollback).await;
+    let rolled_back = held.is_some_and(|marker| marker.commit() == commit);
+    (recorded != *commit && !rolled_back).then_some(Applied::Behind)
 }
 
 /// Whether a container is left half made (`created`) or stopped (`exited`, `dead`), the marks an

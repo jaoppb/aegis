@@ -156,3 +156,72 @@ fn a_marker_file_that_is_not_valid_is_ignored() {
     .unwrap();
     assert!(block_on(markers.read(&project("web"), Kind::Rollback)).is_none());
 }
+
+#[cfg(test)]
+fn commit(sha: &str) -> CommitSha {
+    CommitSha::new(sha).unwrap()
+}
+
+#[test]
+fn the_applied_commit_reads_back_and_is_unknown_when_nothing_was_recorded() {
+    let markers = markers("applied");
+    assert_eq!(block_on(markers.applied(&project("controller"))), None);
+    block_on(markers.record_applied(&project("controller"), &commit("abcdef1")));
+    let read = block_on(markers.applied(&project("controller")));
+    assert_eq!(read, Some(commit("abcdef1")));
+}
+
+#[test]
+fn an_unreadable_record_is_a_lost_record() {
+    let markers = markers("lost");
+    block_on(tokio::fs::create_dir_all(markers.state())).unwrap();
+    let path = markers.path(&project("controller"));
+    block_on(tokio::fs::write(path, "applied = [not toml")).unwrap();
+    assert_eq!(block_on(markers.applied(&project("controller"))), None);
+}
+
+#[test]
+fn writing_a_marker_keeps_the_applied_commit() {
+    let markers = markers("keep-on-write");
+    block_on(markers.record_applied(&project("controller"), &commit("1111111")));
+    block_on(markers.write(&marker("controller", Kind::Rollback)));
+    assert_eq!(
+        block_on(markers.applied(&project("controller"))),
+        Some(commit("1111111"))
+    );
+    let read = block_on(markers.read(&project("controller"), Kind::Rollback));
+    assert_eq!(read, Some(marker("controller", Kind::Rollback)));
+}
+
+#[test]
+fn clearing_a_marker_keeps_the_applied_commit() {
+    let markers = markers("keep-on-clear");
+    block_on(markers.record_applied(&project("controller"), &commit("1111111")));
+    block_on(markers.write(&marker("controller", Kind::Rollback)));
+    block_on(markers.clear(&project("controller"), Kind::Rollback));
+    assert_eq!(
+        block_on(markers.read(&project("controller"), Kind::Rollback)),
+        None
+    );
+    assert_eq!(
+        block_on(markers.applied(&project("controller"))),
+        Some(commit("1111111"))
+    );
+}
+
+#[test]
+fn clearing_a_marker_deletes_a_file_that_holds_nothing_else() {
+    let markers = markers("delete-empty");
+    block_on(markers.write(&marker("controller", Kind::Rollback)));
+    block_on(markers.clear(&project("controller"), Kind::Rollback));
+    assert!(!markers.path(&project("controller")).exists());
+}
+
+#[test]
+fn a_file_with_only_the_applied_commit_is_not_listed_as_a_marker() {
+    let markers = markers("list");
+    block_on(markers.record_applied(&project("controller"), &commit("1111111")));
+    block_on(markers.write(&marker("agent", Kind::Handoff)));
+    let listed = block_on(markers.list());
+    assert_eq!(listed, [marker("agent", Kind::Handoff)]);
+}
