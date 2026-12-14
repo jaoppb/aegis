@@ -131,12 +131,86 @@ pub enum TunnelMode {
     Userspace,
 }
 
-/// Where a node's sidecar runs and how: the VPN service whose namespace it joins, if any, and its
-/// tunnel mode.
+/// Where a node's sidecar runs and how: the VPN service whose namespace it joins, if any, its
+/// tunnel mode and the certificate files it exports to services.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Attachment {
     via: Option<ServiceName>,
     mode: TunnelMode,
+    certs: CertExport,
+}
+
+/// The user and group, as `<uid>:<gid>`, that own the exported certificate files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CertOwner(String);
+
+impl CertOwner {
+    /// Wrap `value`, which is a numeric user id and group id joined by `:`, such as `1000:1000`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValueError::BadOwner`] when it is anything else.
+    pub fn new(value: impl Into<String>) -> Result<Self, ValueError> {
+        let value = value.into();
+        let numeric =
+            |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+        let valid = value
+            .split_once(':')
+            .is_some_and(|(user, group)| numeric(user) && numeric(group));
+        valid.then_some(Self(value)).ok_or(ValueError::BadOwner)
+    }
+
+    /// The owner as `<uid>:<gid>`.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The ts.net certificate files a node exports to services: the services that mount them and the
+/// owner of the files.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CertExport {
+    services: ServiceNames,
+    owner: Option<CertOwner>,
+}
+
+impl CertExport {
+    /// An export of the certificate files to `services`, owned by root.
+    #[must_use]
+    pub const fn to_services(services: ServiceNames) -> Self {
+        Self {
+            services,
+            owner: None,
+        }
+    }
+
+    /// The same export whose files belong to `owner`.
+    #[must_use]
+    pub fn owned_by(self, owner: CertOwner) -> Self {
+        Self {
+            owner: Some(owner),
+            ..self
+        }
+    }
+
+    /// The services that mount the files.
+    #[must_use]
+    pub const fn services(&self) -> &ServiceNames {
+        &self.services
+    }
+
+    /// The owner of the files, `None` for root.
+    #[must_use]
+    pub const fn owner(&self) -> Option<&CertOwner> {
+        self.owner.as_ref()
+    }
+
+    /// Whether nothing is exported.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.services.is_empty()
+    }
 }
 
 collection!(
@@ -177,6 +251,7 @@ impl TailnetNode {
                 attachment: Attachment {
                     via: None,
                     mode: TunnelMode::Kernel,
+                    certs: CertExport::default(),
                 },
             },
             tags: None,
@@ -252,6 +327,26 @@ impl TailnetNode {
             ..self.serves
         };
         Self { serves, ..self }
+    }
+
+    /// The same node that exports its certificate files as `certs` says.
+    #[must_use]
+    pub fn with_certs(self, certs: CertExport) -> Self {
+        let attachment = Attachment {
+            certs,
+            ..self.serves.attachment
+        };
+        let serves = Serves {
+            attachment,
+            ..self.serves
+        };
+        Self { serves, ..self }
+    }
+
+    /// The certificate files the node exports to services.
+    #[must_use]
+    pub const fn certs(&self) -> &CertExport {
+        &self.serves.attachment.certs
     }
 
     /// How the node's sidecar runs tailscale.

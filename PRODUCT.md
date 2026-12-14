@@ -54,7 +54,7 @@ The tailscale sidecar and Caddy boilerplate that each stack used to hand-write i
 - **Backups:** a stack declares scheduled backups of its named volumes in `[backup]` in `aegis.toml`. The agent copies each listed volume into an `age`-encrypted archive in a directory of its host, optionally after a pre-command or with the stack stopped, keeps the newest `keep` archives and reports failed or overdue backups in `aegis status`. Backups never go into git. Restore is a documented, tested procedure ([docs/backups.md](docs/backups.md)).
 - **Tailscale:** an OAuth client mints **single-use, pre-authorized, tagged, non-ephemeral** keys, only when a sidecar has no state yet. Node state lives in a named volume, so hostnames stay stable. Purge deletes the node through the API. Agents enroll the same way.
 - **Sidecars:** **Aegis injects them.** `compose.yaml` describes only the app. `[nodes.<hostname>]` in `aegis.toml` makes Aegis render, per node, a compose override with the tailscale sidecar and, for HTTPS `routes` (one or several paths of the hostname, each to a service and port), Caddy (generated Caddyfile, ts.net certificate through the socket). The rendered overrides can be viewed with `aegis diff`. A node that serves raw TCP or UDP rather than HTTP (NFS, SMB, DNS) lists the services to `join` to its network namespace instead, with no Caddy, and one node may have both. A stack may declare several nodes, each with its own hostname, key and state; every node carries the stack's `tags` unless it sets its own, which replace them for that node and never merge, every node needs at least one effective tag, and a stack with `tags` and no node is rejected.
-- **Certificates:** v0.1.0 uses ts.net HTTPS only. Public domains with ACME DNS-01 come later.
+- **Certificates:** v0.1.0 uses ts.net HTTPS only. Public domains with ACME DNS-01 come later. An app that needs the raw certificate files gets them exported: `certs = ["<service>", ...]` on a node renews `fullchain.pem` and `privkey.pem` into a named volume that those services mount read-only (v0.3.0, [docs/exposure.md](docs/exposure.md#exporting-certificates)).
 - **Mounts:** persistent data uses **named volumes or absolute host paths only**. A relative bind mount is valid only if the path exists in the repo and is mounted `:ro` (config files). Anything else fails validation at sync time.
 - **Builds:** compose `build:` is supported. The agent builds from the checked-out repo and tags the image with the commit SHA.
 - **Removal:** deleting a stack from git runs `compose down`. Volumes and data are kept and shown as orphaned. A full wipe is declarative: set `state = "purged"` under `[lifecycle]` in `aegis.toml`, a tombstone kept in git. Aegis then runs down, deletes the named volumes and declared absolute paths, and removes the tailnet node.
@@ -69,12 +69,11 @@ The tailscale sidecar and Caddy boilerplate that each stack used to hand-write i
 - Working without Tailscale. Aegis depends on Tailscale by design.
 - Deleting data implicitly. Only the `purged` tombstone deletes volumes.
 - Floating-tag, in-place updates in the style of Watchtower.
-- In v0.1.0: the web UI, ACME/public domains, exporting raw cert files, image auto-update and a verified multi-host fleet. Webhooks arrived in v0.2.0.
+- In v0.1.0: the web UI, ACME/public domains, image auto-update and a verified multi-host fleet. Webhooks arrived in v0.2.0.
 
 ### Open questions
 
 - **Controller state:** decided (#30): the view of the fleet stays derived (git plus what the agents report), and the controller keeps one local store for the history of reconcile events, a `SQLite` file (`events.db` in `AEGIS_STATE_DIR`, memory when unset), at most 1000 events per host. Losing it loses history only; nothing is needed to recover the fleet, so there is nothing to back up.
-- **Apps that need raw cert files** (none in v0.1.0; the one that did, clip-cascade, is dropped): should Aegis export certs into a volume, or should such apps sit behind the injected Caddy? Export keeps the app as it is; Caddy means less code. Still open: it is decided with the raw cert export planned for v0.3.0.
 - **Poll interval:** set the default during implementation. **Per-host reconcile concurrency:** decided: hosts reconcile in parallel with no cap, and one host never has two calls at once.
 
 ### Risks

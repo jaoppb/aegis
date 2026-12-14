@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 
 use aegis_application::ParseError;
 use aegis_domain::{
-    ArgWord, Argv, BackupPolicy, Cidr, Cidrs, CommitMode, Consistency, ExitNode, HostPath,
-    ImagePins, ImageRef, Interval, Keep, KeyPath, Line, NodeLabel, PathHandling, Place, Port,
-    PreCommand, Recipient, Recipients, Route, RoutePath, Routes, Schedule, Selection, ServiceName,
-    ServiceNames, ServiceRule, ServiceRules, StackPolicy, StackState, Stopping, TagPattern,
-    TailnetNode, TailnetNodes, TailnetTag, TailnetTags, TunnelMode, UpdateLevel, UpdatePolicy,
-    UpdateRule, ValueError, VersionRange, VolumeName, VolumeNames, pinned_image,
+    ArgWord, Argv, BackupPolicy, CertExport, CertOwner, Cidr, Cidrs, CommitMode, Consistency,
+    ExitNode, HostPath, ImagePins, ImageRef, Interval, Keep, KeyPath, Line, NodeLabel,
+    PathHandling, Place, Port, PreCommand, Recipient, Recipients, Route, RoutePath, Routes,
+    Schedule, Selection, ServiceName, ServiceNames, ServiceRule, ServiceRules, StackPolicy,
+    StackState, Stopping, TagPattern, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
+    TunnelMode, UpdateLevel, UpdatePolicy, UpdateRule, ValueError, VersionRange, VolumeName,
+    VolumeNames, pinned_image,
 };
 mod privileges;
 
@@ -342,12 +343,20 @@ fn key_steps(path: &serde_path_to_error::Path, base: KeyPath) -> Vec<KeyPath> {
     steps
 }
 
-/// What a node writes under `exit_node`, `advertise_routes` and `userspace`.
+/// What a node writes under `certs` and `cert_owner`.
+#[derive(Default, Clone)]
+struct RawCerts {
+    services: Vec<Spanned<String>>,
+    owner: Option<Spanned<String>>,
+}
+
+/// What a node writes under `exit_node`, `advertise_routes`, `userspace` and `certs`.
 #[derive(Default, Clone)]
 struct RawAdvertising {
     exit: Option<bool>,
     networks: Vec<Spanned<String>>,
     userspace: Option<bool>,
+    certs: RawCerts,
 }
 
 /// Take `exit_node` and `advertise_routes` out of every node table, so the strict node struct
@@ -384,10 +393,16 @@ fn take_advertised(
     let exit = table.take(node, "exit_node")?;
     let networks = table.take(node, "advertise_routes")?;
     let userspace = table.take(node, "userspace")?;
+    let services = table.take(node, "certs")?;
+    let owner = table.take(node, "cert_owner")?;
     Ok(RawAdvertising {
         exit,
         networks: networks.unwrap_or_default(),
         userspace,
+        certs: RawCerts {
+            services: services.unwrap_or_default(),
+            owner,
+        },
     })
 }
 
@@ -791,10 +806,28 @@ impl Reader<'_> {
         let written = self.advertising.get(hostname).cloned().unwrap_or_default();
         let path = KeyPath::root().key("nodes").key(hostname);
         let networks = self.networks(&path.key("advertise_routes"), written.networks)?;
+        let certs = self.certs(&path, written.certs)?;
         Ok(node
             .with_exit_node(exit_of(written.exit))
             .with_tunnel_mode(tunnel_mode_of(written.userspace))
-            .with_advertised_routes(networks))
+            .with_advertised_routes(networks)
+            .with_certs(certs))
+    }
+
+    /// The certificate export a node's `certs` and `cert_owner` ask for.
+    fn certs(&self, path: &KeyPath, written: RawCerts) -> Result<CertExport, ParseError> {
+        let services = self.services(&path.key("certs"), written.services)?;
+        let export = CertExport::to_services(services);
+        let owner = written.owner.map(|owner| self.cert_owner(path, owner));
+        match owner.transpose()? {
+            Some(owner) => Ok(export.owned_by(owner)),
+            None => Ok(export),
+        }
+    }
+
+    fn cert_owner(&self, path: &KeyPath, owner: Spanned<String>) -> Result<CertOwner, ParseError> {
+        let site = Site::spanning(path.key("cert_owner"), &owner);
+        self.check(&site, CertOwner::new(owner.into_inner()))
     }
 
     fn routes(&self, path: &KeyPath, raw: Vec<Spanned<RawRoute>>) -> Result<Routes, ParseError> {
