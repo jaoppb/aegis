@@ -82,7 +82,20 @@ impl Reconcile for Inner {
 #[cfg(test)]
 struct Docker {
     cut: Vec<&'static str>,
+    behind: Vec<&'static str>,
     trouble: Trouble,
+}
+
+#[cfg(test)]
+impl Docker {
+    fn state(&self, project: &ProjectName) -> Applied {
+        let name = project.stack_name();
+        match (self.cut.contains(&name), self.behind.contains(&name)) {
+            (true, _) => Applied::Interrupted,
+            (false, true) => Applied::Behind,
+            (false, false) => Applied::Complete,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -90,10 +103,10 @@ impl Interruptions for Docker {
     fn applied(
         &self,
         project: &ProjectName,
+        _commit: &CommitSha,
     ) -> impl Future<Output = Result<Applied, Reason>> + Send {
-        let interrupted = self.cut.iter().any(|name| project.stack_name() == *name);
+        let found = self.state(project);
         let down = Reason::new(&"docker is down");
-        let found = [Applied::Complete, Applied::Interrupted][usize::from(interrupted)];
         ready(match self.trouble {
             Trouble::DockerIsDown => Err(down),
             _ => Ok(found),
@@ -115,6 +128,7 @@ impl Events for Heard {
 #[cfg(test)]
 struct Setup {
     cut: Vec<&'static str>,
+    behind: Vec<&'static str>,
     trouble: Trouble,
 }
 
@@ -122,6 +136,7 @@ struct Setup {
 fn setup(cut: &[&'static str]) -> Setup {
     Setup {
         cut: cut.to_vec(),
+        behind: Vec::new(),
         trouble: Trouble::Nothing,
     }
 }
@@ -137,6 +152,7 @@ fn recovery(setup: Setup) -> (Recovery<Inner, Docker, Heard>, Asked, Heard) {
     };
     let docker = Docker {
         cut: setup.cut,
+        behind: setup.behind,
         trouble: setup.trouble,
     };
     let names = ["agent", "controller"].map(|name| StackName::new(name).unwrap());
@@ -177,6 +193,23 @@ fn an_interrupted_reserved_stack_is_applied_again() {
         let (recovery, asked, _) = recovery(setup(&["controller"]));
         recovery.recover(&commit()).await;
         assert_eq!(asked.stacks(), [Some("controller".to_owned())]);
+    });
+}
+
+#[test]
+fn a_running_reserved_stack_behind_the_desired_commit_is_applied_again() {
+    block_on(async {
+        let behind = Setup {
+            behind: vec!["controller"],
+            ..setup(&[])
+        };
+        let (recovery, asked, heard) = recovery(behind);
+        recovery.recover(&commit()).await;
+        assert_eq!(asked.stacks(), [Some("controller".to_owned())]);
+        let recovered = ReconcileEvent::Recovered {
+            directory: directory("controller"),
+        };
+        assert_eq!(recorded(&heard), [recovered]);
     });
 }
 

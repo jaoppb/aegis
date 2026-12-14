@@ -3,6 +3,7 @@
 
 pub mod allowlist;
 pub mod api;
+mod applying_compose;
 pub mod cli;
 pub mod compose;
 mod decrypting;
@@ -43,6 +44,7 @@ mod tmpfs_store;
 mod tokio_runtime;
 mod whois;
 
+pub use applying_compose::ApplyingCompose;
 pub use decrypting::{DecryptingCompose, SecretPorts};
 pub use docker_backup::DockerBackup;
 pub use docker_compose::{COMPOSE_FILE, DockerCompose};
