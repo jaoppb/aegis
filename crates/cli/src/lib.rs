@@ -96,6 +96,7 @@ pub fn run(arguments: &[String]) -> Output {
         Ok(Invocation::Diff(flags)) => operated(operate::diff(&flags)),
         Ok(Invocation::Sync(flags)) => operated(operate::sync(&flags)),
         Ok(Invocation::Restore(flags)) => operated(operate::restore(&flags)),
+        Ok(Invocation::Markers(flags)) => operated(operate::markers(&flags)),
         Ok(Invocation::Updates(flags)) => operated(operate::updates(&flags)),
         Ok(Invocation::Version) => Output::said(format!("aegis {VERSION}\n")),
         Ok(Invocation::Completions(flags)) => artefact(artefacts::completions(&flags)),

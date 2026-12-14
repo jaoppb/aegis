@@ -10,6 +10,7 @@ use aegis_application::{
 use aegis_domain::ProjectName;
 
 use crate::cli;
+use crate::markers::Markers;
 use crate::tokio_runtime::TokioRunner;
 
 /// How long one `docker` call may take; starting the helper may pull nothing, the image is local.
@@ -34,7 +35,7 @@ const FORMAT: &str = "{{index .Config.Labels \"com.docker.compose.project\"}}|{{
 #[derive(Debug, Clone)]
 pub struct DockerHosting<Run = TokioRunner> {
     program: String,
-    checkout: PathBuf,
+    markers: Markers,
     runner: Run,
     mountinfo: PathBuf,
 }
@@ -58,10 +59,17 @@ impl<Run> DockerHosting<Run> {
     ) -> Self {
         Self {
             program: program.into(),
-            checkout: checkout.into(),
+            markers: Markers::beside(checkout),
             runner,
             mountinfo: PathBuf::from(MOUNTINFO),
         }
+    }
+
+    /// The same hosting whose helper keeps its markers in `state`.
+    #[must_use]
+    pub fn with_state<Directory: Into<PathBuf>>(mut self, state: Directory) -> Self {
+        self.markers = self.markers.with_state(state);
+        self
     }
 
     /// Read the mounts of the agent's process from `path` instead of `/proc/self/mountinfo`.
@@ -149,7 +157,7 @@ impl<Run: Execute> DockerHosting<Run> {
             .arguments(["run", "-d", "--rm", "--name", &name]);
         let start = start.arguments(forwarded());
         let start = start.arguments(["--volumes-from", &own.identifier, &own.image]);
-        let start = start.arguments(handoff_arguments(request, &self.checkout));
+        let start = start.arguments(handoff_arguments(request, &self.markers));
         self.docker(&start).await.map(drop)
     }
 
@@ -202,15 +210,19 @@ fn forwarded() -> Vec<String> {
 }
 
 /// The arguments of the helper: `handoff --project <p> --directory <d> --commit <c> --checkout
-/// <path> [--built <service>]...`.
-fn handoff_arguments(request: &DeployRequest, checkout: &std::path::Path) -> Vec<String> {
+/// <path> --state <path> [--built <service>]...`.
+fn handoff_arguments(request: &DeployRequest, markers: &Markers) -> Vec<String> {
     let target = request.target();
     let mut arguments = vec!["handoff".to_owned()];
     let named = [
         ("--project", target.project().to_string()),
         ("--directory", target.directory().to_string()),
         ("--commit", request.commit().to_string()),
-        ("--checkout", checkout.to_string_lossy().into_owned()),
+        (
+            "--checkout",
+            markers.checkout().to_string_lossy().into_owned(),
+        ),
+        ("--state", markers.state().to_string_lossy().into_owned()),
     ];
     for (flag, value) in named {
         arguments.extend([flag.to_owned(), value]);

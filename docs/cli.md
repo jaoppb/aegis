@@ -11,6 +11,7 @@
 | `aegis diff [path] [--host-value NAME=VALUE]...` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
 | `aegis sync [--host <name>] [--stack <name>]` | Fetches the repository and makes the agents converge now, instead of at the next poll. |
 | `aegis restore --host <name> --stack <name> --volume <name> [--list] [--archive <time>] [--identity <file>] [--wait-timeout <s>] [--yes]` | Restores a volume from a backup archive, decrypted on this machine, and rolls back when the stack is not healthy on it; `--list` shows the archives ([backups.md](backups.md#restoring-with-aegis-restore)). |
+| `aegis markers [--state <dir>] [--checkout <dir>] [--clear <stack>]` | On the agent's host, lists the commits the agent rolled back and will not try again, or with `--clear` forgets the one of a stack ([agent.md](agent.md#rollback-markers)). |
 | `aegis updates` | Shows the newer image tags and digests the controller found at its last look at the registries ([updates.md](updates.md)). |
 | `aegis completions <bash\|zsh\|fish>` | Writes the completion script of that shell to the standard output. An unknown shell exits `2`. |
 | `aegis man --dir <dir>` | Writes one man page per command into the existing directory `dir`: `aegis.1`, `aegis-sync.1`, and so on. |
@@ -162,6 +163,16 @@ jao-server: at 3fe0623
 ```
 
 It exits `2` when the controller has no commit to sync to (`409`) or cannot fetch the repository (`502`). A host that is already reconciling is reported as not synced rather than queued.
+
+## `aegis markers`
+
+Runs on the host of an agent, with no controller: it reads the state directory of the agent (`--state`, default `/var/lib/aegis/state`) and prints one line per marker with the project, the mechanism, the commit and why it was rolled back. It exits `1` when there is a marker and `0` when none holds a commit back:
+
+```text
+aegis-controller  rollback  3fe0623  the new containers were not healthy
+```
+
+`--clear <stack>` deletes the marker of the stack, and the loose file an older agent left in the `.git` directory of the checkout (`--checkout`, default `/var/lib/aegis/repo`), so the agent tries its commit again at the next reconcile. See [agent.md](agent.md#rollback-markers).
 
 ## `aegis updates`
 

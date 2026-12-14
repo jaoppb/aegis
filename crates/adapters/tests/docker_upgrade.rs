@@ -6,7 +6,8 @@ use std::path::Path;
 use std::process::Stdio;
 
 use aegis_adapters::{
-    DockerCompose, DockerContainers, DockerHosting, Guarded, RollingBackCompose, TokioClock,
+    DockerCompose, DockerContainers, DockerHosting, Guarded, Markers, RollingBackCompose,
+    TokioClock,
 };
 use aegis_application::{
     BuiltServices, ComposeRunner, DeployRequest, Hosting, Target, Upgrade, Upgraded,
@@ -175,7 +176,10 @@ async fn guarded_compose(
     tokio::fs::create_dir_all(checkout.join(".git"))
         .await
         .unwrap();
-    let guarded = Guarded::new(project.clone(), checkout);
+    let guarded = Guarded::new(
+        project.clone(),
+        Markers::new(checkout.join("state"), checkout),
+    );
     let containers = DockerContainers::new(checkout);
     RollingBackCompose::new(DockerCompose::new(checkout), containers, guarded)
 }

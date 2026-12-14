@@ -2,7 +2,7 @@
 //! deploy changes it, the runner waits for its containers to be healthy and, when they are not,
 //! brings the stack up again on the images it ran before.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use aegis_application::{
     Clock, ComposeError, ComposeRunner, Containers, DeployRequest, ExtraFiles, Images, Reason,
@@ -13,39 +13,25 @@ use aegis_domain::{HostPath, ProjectName};
 use crate::TokioClock;
 use crate::docker_containers::pinned;
 use crate::handing_off_compose::refuse_rolled_back;
+use crate::markers::{Cause, Kind, Marker, Markers};
 
-/// The file in the git directory of the checkout that remembers the commit rolled back for
-/// `project`. The git directory is never cleaned by a checkout.
-#[must_use]
-pub fn rollback_marker_path(checkout: &Path, project: &ProjectName) -> PathBuf {
-    checkout.join(format!(".git/aegis-rollback-failed-{project}"))
-}
-
-/// The stack a [`RollingBackCompose`] guards, and the checkout whose git directory holds what it
-/// remembers.
+/// The stack a [`RollingBackCompose`] guards, and the markers that remember its rolled-back
+/// commits.
 #[derive(Debug, Clone)]
 pub struct Guarded {
     project: ProjectName,
-    checkout: PathBuf,
+    markers: Markers,
 }
 
 impl Guarded {
-    /// The stack of `project`, remembered in the checkout at `checkout`.
+    /// The stack of `project`, remembered in `markers`.
     #[must_use]
-    pub fn new<Directory: Into<PathBuf>>(project: ProjectName, checkout: Directory) -> Self {
-        Self {
-            project,
-            checkout: checkout.into(),
-        }
-    }
-
-    fn marker(&self) -> PathBuf {
-        rollback_marker_path(&self.checkout, &self.project)
+    pub const fn new(project: ProjectName, markers: Markers) -> Self {
+        Self { project, markers }
     }
 
     fn pins(&self) -> PathBuf {
-        let name = format!(".git/aegis-rollback-pins-{}.yaml", self.project);
-        self.checkout.join(name)
+        self.markers.pins_path(&self.project)
     }
 }
 
@@ -108,7 +94,7 @@ where
     if *project != this.guarded.project {
         return this.runner.converge(request).await;
     }
-    refuse_rolled_back(&this.guarded.marker(), request).await?;
+    refuse_rolled_back(&this.guarded.markers, Kind::Rollback, request).await?;
     let before = this
         .containers
         .images(project)
@@ -132,33 +118,42 @@ where
     Time: Clock + Sync,
 {
     let project = request.target().project();
-    let deployed = this.runner.converge(request).await;
-    let verdict = match deployed {
-        Ok(()) => await_healthy(&this.containers, &this.clock, project).await,
-        Err(error) => Err(error.reason().clone()),
-    };
-    let Err(reason) = verdict else {
-        tokio::fs::remove_file(this.guarded.marker()).await.ok();
+    let markers = &this.guarded.markers;
+    let Err(cause) = deploy(this, request).await else {
+        markers.clear(project, Kind::Rollback).await;
         return Ok(());
     };
     let restored = pin_again(this, request, before).await;
-    let reason = explain(reason, restored);
-    let text = format!("{}\n{reason}\n", request.commit());
-    tokio::fs::write(this.guarded.marker(), text).await.ok();
+    let cause = if restored.is_err() {
+        Cause::RestoreFailed
+    } else {
+        cause
+    };
     let commit = request.commit();
-    let rolled = format!("the upgrade to commit {commit} was rolled back: {reason}");
+    let marker = Marker::new(project.clone(), commit.clone(), Kind::Rollback).because(cause);
+    markers.write(&marker).await;
+    let rolled = format!("the upgrade to commit {commit} was rolled back: {cause}");
     Err(ComposeError::new(Reason::new(&rolled)))
 }
 
-/// What the rollback came to: `reason`, and why putting the previous images back failed, if it did.
-fn explain(reason: Reason, restored: Result<(), ComposeError>) -> Reason {
-    match restored {
-        Ok(()) => reason,
-        Err(failed) => Reason::new(&format!(
-            "{reason}; putting the previous images back failed: {}",
-            failed.reason()
-        )),
-    }
+/// Deploy `request`, and say why the stack is not healthy on it.
+async fn deploy<Runner, Boxes, Time>(
+    this: &RollingBackCompose<Runner, Boxes, Time>,
+    request: &DeployRequest,
+) -> Result<(), Cause>
+where
+    Runner: ComposeRunner + Sync,
+    Boxes: Containers + Sync,
+    Time: Clock + Sync,
+{
+    let project = request.target().project();
+    this.runner
+        .converge(request)
+        .await
+        .map_err(|_| Cause::DeployFailed)?;
+    await_healthy(&this.containers, &this.clock, project)
+        .await
+        .map_err(|_| Cause::Unhealthy)
 }
 
 /// Bring the stack up again on `before`.
@@ -173,6 +168,9 @@ where
     Time: Sync,
 {
     let path = this.guarded.pins();
+    tokio::fs::create_dir_all(this.guarded.markers.state())
+        .await
+        .map_err(|error| ComposeError::new(Reason::new(&error)))?;
     tokio::fs::write(&path, pinned(before))
         .await
         .map_err(|error| ComposeError::new(Reason::new(&error)))?;

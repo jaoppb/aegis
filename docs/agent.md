@@ -11,13 +11,14 @@ The agent reads its configuration from the environment and exits at start-up whe
 | `AEGIS_LISTEN` | yes | Socket address to listen on, normally the node's tailnet address (see [tailscale-acl.md](tailscale-acl.md)). |
 | `AEGIS_HOST` | yes | The host this agent deploys: the directory name under `hosts/`. |
 | `AEGIS_CHECKOUT` | yes | Absolute path of a git working tree of the repository, cloned beforehand with an `origin` remote. |
+| `AEGIS_STATE` | yes | Absolute path of the agent's state directory, which holds the [rollback markers](#rollback-markers). It must be writable by the agent and outside the checkout. `aegis install` sets it to `/var/lib/aegis/state`. |
 | `AEGIS_CONTROLLER` | yes | Base URL of the controller API, such as `http://100.64.0.2:7480`. |
 | `AEGIS_BACKUP_IMAGE` | no | The image the scheduled backups of volumes are copied in; it needs `sh`, `tar` and `age` ([backups.md](backups.md)). Without it a stack that declares `[backup]` reports a failed backup. |
 | `AEGIS_LOG`, `AEGIS_LOG_FORMAT` | no | The log level (default `info`) and format (`human` or `json`), see [logging.md](logging.md). |
 | `AEGIS_RESERVED` | no | Comma-separated names of the reserved `aegis/` stacks this host deploys. Empty by default, so nothing under `aegis/` runs unless a host opts in. |
 
 ```sh
-AEGIS_LISTEN=100.64.0.7:7480 AEGIS_HOST=jao-server AEGIS_CHECKOUT=/var/lib/aegis/repo \
+AEGIS_LISTEN=100.64.0.7:7480 AEGIS_HOST=jao-server AEGIS_CHECKOUT=/var/lib/aegis/repo AEGIS_STATE=/var/lib/aegis/state \
   AEGIS_CONTROLLER=http://100.64.0.2:7480 aegis-agent
 ```
 
@@ -104,6 +105,15 @@ Removal is declarative and never deletes data on its own.
 - **Reporting.** `orphaned` and `purged` are stack states in the status report, carried like `running`; `aegis status` and `aegis diff` ([cli.md](cli.md)) show them.
 
 The controller needs the `devices:core` scope on its Tailscale OAuth client for the node delete.
+
+## Rollback markers
+
+When the agent rolls a commit back, it writes a marker and does not try that commit again, not even after a restart, until `main` has another commit. That covers the reserved `aegis/controller` stack the agent guards and the agent's own stack, which a detached helper upgrades (see [bootstrap.md](bootstrap.md#upgrading-through-git)). One scheme holds both:
+
+- **Where.** One file per project in the state directory (`AEGIS_STATE`), `<state>/<project>.toml`, such as `/var/lib/aegis/state/aegis-controller.toml`. The state directory is not in the checkout, so a checkout, a re-clone or an `aegis install` rerun leaves it alone. It is the agent's alone: the controller never reads it, and `aegis install` mounts only this directory into the agent (never all of `/var/lib/aegis`, which holds the age key). The helper of the agent's own stack gets the same directory through `--volumes-from` and `--state`.
+- **What.** `rolled_back` is the commit, `kind` is the mechanism (`rollback` for a stack the agent deploys, `handoff` for the helper) and `reason` is a closed word: `unhealthy`, `deploy_failed`, `restore_failed` (the previous images could not be put back either) or `unspecified`. It never holds error text, so a marker cannot hold a secret; the stack's status shows `the upgrade to commit <sha> was rolled back: <what the word means>`, and the text of the failure is in the helper's `docker logs aegis-handoff-<project>` while the container exists. The rollback pins of a project sit beside its marker as `<project>.pins.yaml` while a rollback runs. A later record of the applied commit per stack can share the file.
+- **Inspect and clear.** On the host, `aegis markers [--state DIR]` lists the markers (exit code `1` when there is one) and `aegis markers --clear <stack>` forgets the marker of a stack, so the agent tries its commit again at the next reconcile ([cli.md](cli.md#aegis-markers)). A marker also clears itself when the stack deploys healthy.
+- **Older agents.** Before this scheme the markers were loose files in the `.git` directory of the checkout (`.git/aegis-handoff-failed`, `.git/aegis-rollback-failed-<project>`, `.git/aegis-rollback-pins-<project>.yaml`). The agent still honours one when the project has no marker file, as a rollback with the reason `unspecified`, and deletes it when it writes the marker file (the pins file was only ever transient). `aegis markers --clear` also deletes them, but `aegis markers` does not list them.
 
 ## Sidecar restarts
 

@@ -198,6 +198,30 @@ const RESTORE: Spec = Spec {
     first: First::Flag,
 };
 
+/// The flags of `aegis markers`.
+const MARKERS: Spec = Spec {
+    about: "List the commits this host's agent rolled back, or clear one",
+    switches: &[],
+    valued: &[
+        Opt::valued(
+            "--state",
+            "DIR",
+            "the agent's state directory (default: /var/lib/aegis/state)",
+        ),
+        Opt::valued(
+            "--checkout",
+            "DIR",
+            "the agent's checkout, for markers of an older agent (default: /var/lib/aegis/repo)",
+        ),
+        Opt::valued(
+            "--clear",
+            "STACK",
+            "forget the marker of this stack, so the agent tries its commit again",
+        ),
+    ],
+    first: First::Flag,
+};
+
 /// The flags of `aegis updates`.
 const UPDATES: Spec = Spec {
     about: "Show the newer images the controller found",
@@ -416,6 +440,8 @@ pub enum Invocation {
     Updates(Flags),
     /// `aegis restore`.
     Restore(Flags),
+    /// `aegis markers`.
+    Markers(Flags),
     /// Print the version of this binary.
     Version,
     /// Print the usage: the help of the whole command line or of one command.
@@ -488,6 +514,12 @@ const COMMANDS: [Command; 11] = [
         name: "restore",
         spec: RESTORE,
         invoke: Invocation::Restore,
+        listing: Listing::Shown,
+    },
+    Command {
+        name: "markers",
+        spec: MARKERS,
+        invoke: Invocation::Markers,
         listing: Listing::Shown,
     },
     Command {

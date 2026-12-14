@@ -1,37 +1,27 @@
 //! A [`ComposeRunner`] that never recreates the agent from inside the agent: a deploy of the stack
 //! the agent itself runs in is handed to a detached helper, and every other deploy runs as usual.
 
-use std::path::{Path, PathBuf};
-
 use aegis_application::{ComposeError, ComposeRunner, DeployRequest, Hosting, Reason};
 
-/// The file in the git directory of the checkout that remembers the commit a helper rolled back.
-/// The git directory is never cleaned by a checkout, and the helper shares it with the agent.
-const MARKER: &str = ".git/aegis-handoff-failed";
-
-/// Where the helper writes down a rolled-back commit, and the agent reads it.
-#[must_use]
-pub fn marker_path(checkout: &Path) -> PathBuf {
-    checkout.join(MARKER)
-}
+use crate::markers::{Kind, Markers};
 
 /// Runs `runner`, except for the stack of the agent itself, which `host` hands off.
 #[derive(Debug)]
 pub struct HandingOffCompose<Runner, Host> {
     runner: Runner,
     host: Host,
-    checkout: PathBuf,
+    markers: Markers,
 }
 
 impl<Runner, Host> HandingOffCompose<Runner, Host> {
-    /// Run `runner`, and hand the agent's own stack off through `host`. The checkout at
-    /// `checkout` holds the memory of rolled-back commits.
+    /// Run `runner`, and hand the agent's own stack off through `host`. `markers` remembers the
+    /// rolled-back commits.
     #[must_use]
-    pub fn new<Directory: Into<PathBuf>>(runner: Runner, host: Host, checkout: Directory) -> Self {
+    pub const fn new(runner: Runner, host: Host, markers: Markers) -> Self {
         Self {
             runner,
             host,
-            checkout: checkout.into(),
+            markers,
         }
     }
 }
@@ -59,28 +49,32 @@ where
     if own.as_ref() != Some(request.target().project()) {
         return this.runner.converge(request).await;
     }
-    refuse_rolled_back(&marker_path(&this.checkout), request).await?;
+    refuse_rolled_back(&this.markers, Kind::Handoff, request).await?;
     this.host.hand_off(request).await.map_err(ComposeError::new)
 }
 
-/// An error when the helper already rolled back `request`'s commit, so that the same commit is
-/// not handed off again on every poll. The `marker` file holds the commit and the reason.
+/// An error when `request`'s commit was already rolled back, so that the same commit is not
+/// deployed again on every poll. `legacy` names the loose file of an older agent that still
+/// counts.
 ///
 /// # Errors
 ///
-/// Returns a [`ComposeError`] when `marker` names the commit of `request`.
+/// Returns a [`ComposeError`] when the marker of the project names the commit of `request`.
 pub async fn refuse_rolled_back(
-    marker: &Path,
+    markers: &Markers,
+    legacy: Kind,
     request: &DeployRequest,
 ) -> Result<(), ComposeError> {
-    let marker = tokio::fs::read_to_string(marker).await;
-    let text = marker.unwrap_or_default();
-    let (commit, reason) = text.split_once('\n').unwrap_or((text.as_str(), ""));
-    if commit.trim() != request.commit().as_str() {
+    let project = request.target().project();
+    let Some(marker) = markers.read(project, legacy).await else {
+        return Ok(());
+    };
+    if marker.commit() != request.commit() {
         return Ok(());
     }
     Err(ComposeError::new(Reason::new(&format!(
-        "the upgrade to commit {commit} was rolled back: {}",
-        reason.trim()
+        "the upgrade to commit {} was rolled back: {}",
+        marker.commit(),
+        marker.cause()
     ))))
 }

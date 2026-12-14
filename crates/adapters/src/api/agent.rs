@@ -33,9 +33,9 @@ use crate::logging::Tracing;
 use crate::{
     DecryptingCompose, DockerBackup, DockerCompose, DockerContainers, DockerHosting,
     DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe, FsRepo, FsVault, GitCheckout,
-    Guarded, HandingOffCompose, HostValues, RejoiningCompose, RollingBackCompose, SecretPorts,
-    SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck, SopsDecrypt, SystemCalendar,
-    TailscaleWhois, TmpfsStore,
+    Guarded, HandingOffCompose, HostValues, Markers, RejoiningCompose, RollingBackCompose,
+    SecretPorts, SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck, SopsDecrypt,
+    SystemCalendar, TailscaleWhois, TmpfsStore,
 };
 
 /// The reserved stack whose deploys are rolled back when they leave it unhealthy.
@@ -74,6 +74,7 @@ type Removal = Remover<
 
 const HOST_VAR: &str = "AEGIS_HOST";
 const CHECKOUT_VAR: &str = "AEGIS_CHECKOUT";
+const STATE_VAR: &str = "AEGIS_STATE";
 const CONTROLLER_VAR: &str = "AEGIS_CONTROLLER";
 const RESERVED_VAR: &str = "AEGIS_RESERVED";
 /// The container id Docker gives the agent as its hostname, so the agent never takes itself down.
@@ -242,6 +243,7 @@ struct Hosting {
     host: HostName,
     reserved: ReservedStacks,
     values: HostValues,
+    markers: Markers,
 }
 
 pub(super) fn required(name: &'static str) -> Result<String, ServeError> {
@@ -268,16 +270,27 @@ fn reserved_from(variable: Option<&str>) -> Result<ReservedStacks, ServeError> {
 /// `AEGIS_CHECKOUT`, which the secret paths and Docker bind mounts are built from, so it must be
 /// absolute.
 fn absolute_checkout(value: &str) -> Result<PathBuf, ServeError> {
+    absolute(CHECKOUT_VAR, value)
+}
+
+/// `AEGIS_STATE`, the directory that keeps the markers of rolled-back commits.
+fn absolute_state(value: &str) -> Result<PathBuf, ServeError> {
+    absolute(STATE_VAR, value)
+}
+
+fn absolute(variable: &'static str, value: &str) -> Result<PathBuf, ServeError> {
     let path = PathBuf::from(value);
     path.is_absolute()
         .then_some(path)
-        .ok_or_else(|| invalid(CHECKOUT_VAR, &"must be an absolute path"))
+        .ok_or_else(|| invalid(variable, &"must be an absolute path"))
 }
 
 impl Settings {
     fn from_env() -> Result<Self, ServeError> {
         let listen = listen_from(std::env::var(LISTEN_VAR))?;
         let host = HostName::new(required(HOST_VAR)?).map_err(|error| invalid(HOST_VAR, &error))?;
+        let checkout = absolute_checkout(&required(CHECKOUT_VAR)?)?;
+        let state = absolute_state(&required(STATE_VAR)?)?;
         Ok(Self {
             listen,
             hosting: Hosting {
@@ -285,8 +298,9 @@ impl Settings {
                 reserved: reserved_from(std::env::var(RESERVED_VAR).ok().as_deref())?,
                 values: HostValues::from_environment()
                     .map_err(|error| invalid("AEGIS_HOST_*", &error))?,
+                markers: Markers::new(state, &checkout),
             },
-            checkout: absolute_checkout(&required(CHECKOUT_VAR)?)?,
+            checkout,
             controller: BaseUrl::new(required(CONTROLLER_VAR)?),
         })
     }
@@ -307,11 +321,12 @@ impl Settings {
         let controller = StackName::new(CONTROLLER_STACK)
             .and_then(|name| ProjectName::for_stack(&name))
             .map_err(|error| invalid("controller stack", &error))?;
-        let guarded = Guarded::new(controller, &self.checkout);
+        let markers = self.hosting.markers.clone();
+        let guarded = Guarded::new(controller, markers.clone());
         let rolling =
             RollingBackCompose::new(rejoining, DockerContainers::new(&self.checkout), guarded);
-        let host = DockerHosting::new(&self.checkout);
-        Ok(HandingOffCompose::new(rolling, host, &self.checkout))
+        let host = DockerHosting::new(&self.checkout).with_state(markers.state());
+        Ok(HandingOffCompose::new(rolling, host, markers))
     }
 
     fn removal(&self) -> Result<Removal, ServeError> {
