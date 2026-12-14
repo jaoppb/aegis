@@ -81,7 +81,13 @@
             # and the binary jumps to a null `__libc_start_main` (SIGSEGV in whichever build script
             # runs first, e.g. `icu_normalizer_data`). The musl target links static through
             # `-C target-feature=+crt-static`, so the variable is not needed.
-            preBuild = "unset NIX_CFLAGS_LINK";
+            # nixpkgs' cargo setup hook exports LIBSQLITE3_SYS_USE_PKG_CONFIG=1, which makes
+            # libsqlite3-sys (the event history, #30) link a system libsqlite3 instead of the SQLite
+            # it bundles; there is none for the static musl target, and the binary must carry its own.
+            preBuild = ''
+              unset NIX_CFLAGS_LINK
+              export LIBSQLITE3_SYS_USE_PKG_CONFIG=0
+            '';
             postInstall = pkgs.lib.optionalString (crate == "aegis") completions;
             meta = {
               description = "Aegis: GitOps for Docker Compose stacks (${crate})";

@@ -1,10 +1,13 @@
 //! The controller's side of the API: `PUT /v1/hosts/{host}/status` and `GET /v1/fleet`, and the
 //! loop that polls the repository and tells the agents to converge.
 //!
-//! The controller keeps no state on disk. Its view is derived: a restart looks at the repository
-//! again and tells every agent again, and a reconcile is idempotent.
+//! The view of the fleet is derived: a restart looks at the repository again and tells every agent
+//! again, and a reconcile is idempotent. Only the event history is kept, in `SQLite` (a file in
+//! `AEGIS_STATE_DIR`, else memory).
 
 mod binding;
+mod drift;
+mod history;
 mod orchestration;
 mod restore;
 mod sync;
@@ -23,16 +26,17 @@ use super::Routes;
 use super::wire::rejection_status;
 use super::{ApiClient, ClientError};
 use crate::http::BaseUrl;
+use crate::sqlite_history::SqliteChronicle;
 use aegis_api::version_1::{
-    Agent, Confirmation, ControllerStatus, FLEET_PATH, HOST_STATUS_PATH, HostStatus, InvalidCommit,
-    MAX_REPLY_BYTES, StatusReport, TargetStatus,
+    Agent, Confirmation, ControllerStatus, Drifted, EVENTS_QUERY, EventStatus, FLEET_PATH,
+    HOST_STATUS_PATH, HostStatus, InvalidCommit, MAX_REPLY_BYTES, StatusReport, TargetStatus,
 };
 use aegis_application::{
-    Answer, CallFailure, Caller, Confirmed, FailureKind, Fleet, Forge, Goal, Invalid, MintLimits,
-    Notice, Observe, Publisher, Registry, UpdateScan,
+    Answer, CallFailure, Caller, Confirmed, Entries, FailureKind, Fleet, Forge, Goal, Invalid,
+    MintLimits, Notice, Observe, Publisher, Registry, UpdateScan,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, RepoPath, Secret};
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
@@ -110,6 +114,8 @@ struct Memory {
     looked: Mutex<Option<Looked>>,
     /// A webhook arrived: the poll loop looks now instead of sleeping on.
     wake: tokio::sync::Notify,
+    /// What the agents did, kept by `SQLite`; opened in memory when nothing opened it first.
+    history: tokio::sync::OnceCell<SqliteChronicle>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -173,13 +179,40 @@ impl Shared {
         Ok(Confirmed::new(host, commit, report))
     }
 
-    /// The whole fleet, as an operator sees it.
-    fn snapshot(&self) -> ControllerStatus {
+    /// The history of events, opened in memory when nobody opened it.
+    async fn chronicle(&self) -> Option<&SqliteChronicle> {
+        let opened = self
+            .memory
+            .history
+            .get_or_try_init(SqliteChronicle::in_memory)
+            .await;
+        opened.ok()
+    }
+
+    /// Keep `entries` in the history in a task of its own, so a call never waits for the store.
+    fn remember(self: &Arc<Self>, entries: Entries) {
+        drop(tokio::spawn(store(Arc::clone(self), entries)));
+    }
+
+    /// The newest `shown` events of `host`, or of every host.
+    async fn events(&self, host: Option<&HostName>, shown: usize) -> Vec<EventStatus> {
+        match self.chronicle().await {
+            Some(chronicle) => history::shown(chronicle, host, shown).await,
+            None => Vec::new(),
+        }
+    }
+
+    /// The whole fleet, as an operator sees it, with the newest `shown` events of each host.
+    async fn snapshot(&self, shown: usize) -> ControllerStatus {
+        let events = self.events(None, shown).await;
         let refused = self.vigil().refused(None);
         let book = self.book();
         let target = book.fleet.goal().map(target_status);
+        let everyone: Vec<&HostName> = book.reports.keys().collect();
+        let drift = drift_among(&book, &everyone);
         let status = ControllerStatus::new(target, self.host_statuses(&book));
-        let status = status.with_refusals(refused);
+        let status = status.with_refusals(refused).with_drift(drift);
+        let status = status.with_events(events);
         match book.fleet.notice() {
             Notice::Clear => status,
             Notice::Unloadable(found) => status.with_invalid(invalid_commit(found)),
@@ -189,13 +222,16 @@ impl Shared {
 
     /// What an agent sees: the target with the rejected stacks of its own host, its own status and
     /// its own refusals, and nothing about the other hosts.
-    fn snapshot_for(&self, host: &HostName) -> ControllerStatus {
+    async fn snapshot_for(&self, host: &HostName, shown: usize) -> ControllerStatus {
+        let events = self.events(Some(host), shown).await;
         let refused = self.vigil().refused(Some(host));
         let book = self.book();
         let target = book.fleet.goal().map(|goal| own_target(goal, host));
         let own = vec![self.host_status(&book, host)];
+        let drift = drift_among(&book, &[host]);
         drop(book);
-        ControllerStatus::new(target, own).with_refusals(refused)
+        let status = ControllerStatus::new(target, own).with_refusals(refused);
+        status.with_drift(drift).with_events(events)
     }
 
     fn host_statuses(&self, book: &Book) -> Vec<HostStatus> {
@@ -218,6 +254,23 @@ impl Shared {
             None => status,
         }
     }
+}
+
+/// Keep `entries` in the history of `shared`.
+async fn store(shared: Arc<Shared>, entries: Entries) {
+    let Some(chronicle) = shared.chronicle().await else {
+        tracing::warn!("the event history is not open");
+        return;
+    };
+    history::keep(chronicle, &entries).await;
+}
+
+/// The hosts and stacks whose last report differs from the target, among `hosts`.
+fn drift_among(book: &Book, hosts: &[&HostName]) -> Vec<Drifted> {
+    let reports = hosts.iter().filter_map(|host| book.reports.get(*host));
+    let target = book.fleet.goal().map(|goal| goal.commit().as_str());
+    let found = reports.flat_map(|report| drift::drift_of(report, target));
+    found.collect()
 }
 
 /// Whether `host` confirmed the target, and if not, whether the last call to it failed.
@@ -323,16 +376,27 @@ async fn receive(
     accepted.map_or_else(|status| status, |()| StatusCode::NO_CONTENT)
 }
 
+/// How many events each host shows, from `?events=N`; the default when the query has no valid one.
+fn shown_in(query: Option<&str>) -> usize {
+    let pairs = query.unwrap_or_default().split('&');
+    let prefix = format!("{EVENTS_QUERY}=");
+    let mut named = pairs.filter_map(|pair| pair.strip_prefix(prefix.as_str()));
+    let number = named.find_map(|value| value.parse::<usize>().ok());
+    number.unwrap_or(history::DEFAULT_SHOWN)
+}
+
 /// The whole status for an operator, and the agent's own part for an agent.
 async fn snapshot(
     State(shared): State<Arc<Shared>>,
     Extension(caller): Extension<Caller>,
+    RawQuery(query): RawQuery,
 ) -> Result<Json<ControllerStatus>, StatusCode> {
+    let shown = shown_in(query.as_deref());
     match caller {
-        Caller::Operator => Ok(Json(shared.snapshot())),
+        Caller::Operator => Ok(Json(shared.snapshot(shown).await)),
         Caller::Agent(_) => {
             let host = shared.host_of(&caller)?;
-            Ok(Json(shared.snapshot_for(&host)))
+            Ok(Json(shared.snapshot_for(&host, shown).await))
         }
     }
 }
@@ -381,11 +445,18 @@ impl Hub {
                 vigil: Mutex::new(Vigil::new(limits)),
                 looked: Mutex::new(None),
                 wake: tokio::sync::Notify::new(),
+                history: tokio::sync::OnceCell::new(),
             },
         };
         let shared = Arc::new(shared);
         let syncer = Arc::new(orchestrator(&shared));
         Ok(Self { shared, syncer })
+    }
+
+    /// Keep the event history in `chronicle` instead of in memory. Call it before the first
+    /// reconcile; a history that is already open stays.
+    pub fn keep_history(&self, chronicle: SqliteChronicle) {
+        drop(self.shared.memory.history.set(chronicle));
     }
 
     /// How the routes of the sidecar enrolment and of the node deletion bind a request to the

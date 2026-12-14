@@ -4,6 +4,7 @@ use aegis_api::version_1::{
     Agent, Confirmation, ControllerStatus, HostStatus, RefusalReason, Refused, StackStatus,
 };
 
+use super::history;
 use super::page::{Page, Rendered};
 use super::stacks::report_lines;
 
@@ -21,6 +22,8 @@ pub fn status(status: &ControllerStatus) -> Rendered {
     for host in status.hosts() {
         host_lines(&mut page, host);
     }
+    history::drift(&mut page, status);
+    history::events(&mut page, status);
     page.finish()
 }
 

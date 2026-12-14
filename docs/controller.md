@@ -1,6 +1,6 @@
 # Running the controller
 
-The controller polls the GitOps repository, loads and validates each new commit, tells every agent to converge to it, serves the status of the fleet and enrols the Tailscale sidecars of the nodes of stacks (`POST /v1/enrollments`, see [exposure.md](exposure.md)) and deletes the node of a purged stack (`DELETE /v1/nodes/{hostname}`, see [agent.md](agent.md)). One router serves `/v1/fleet`, `/v1/hosts/{host}/status`, `/v1/enrollments`, `/v1/nodes/{hostname}`, `/v1/updates` and the sync routes. Every route is behind the tag check that admits only `tag:aegis-agent` peers, and every agent route but `GET /v1/health` is bound to the host the caller serves ([Which host a caller is](#which-host-a-caller-is)), with two differences for operators (see `AEGIS_OPERATORS`): `GET /v1/fleet` and `GET /v1/health` also admit an operator, and `GET /v1/updates` and the sync routes admit operators only (an agent gets `403`). It keeps no state on disk: a restart looks at the repository again and tells the agents again, and a reconcile is idempotent.
+The controller polls the GitOps repository, loads and validates each new commit, tells every agent to converge to it, serves the status of the fleet and enrols the Tailscale sidecars of the nodes of stacks (`POST /v1/enrollments`, see [exposure.md](exposure.md)) and deletes the node of a purged stack (`DELETE /v1/nodes/{hostname}`, see [agent.md](agent.md)). One router serves `/v1/fleet`, `/v1/hosts/{host}/status`, `/v1/enrollments`, `/v1/nodes/{hostname}`, `/v1/updates` and the sync routes. Every route is behind the tag check that admits only `tag:aegis-agent` peers, and every agent route but `GET /v1/health` is bound to the host the caller serves ([Which host a caller is](#which-host-a-caller-is)), with two differences for operators (see `AEGIS_OPERATORS`): `GET /v1/fleet` and `GET /v1/health` also admit an operator, and `GET /v1/updates` and the sync routes admit operators only (an agent gets `403`). Its view of the fleet is derived, so a restart looks at the repository again and tells the agents again, and a reconcile is idempotent; the only thing it keeps on disk is the event history, and only when `AEGIS_STATE_DIR` is set.
 
 ## Routes
 
@@ -26,6 +26,7 @@ The controller calls the agent's `POST /v1/reconciliations` ([agent.md](agent.md
 |----------|----------|---------|
 | `AEGIS_LISTEN` | yes | The socket address to serve on, normally the tailnet address, such as `100.64.0.7:7480`. |
 | `AEGIS_REPO_URL` | yes | The repository to follow. A URL with credentials (`https://token@host/...`, or a password in any URL) is refused. |
+| `AEGIS_STATE_DIR` | no | An absolute path, without `..`, for the controller's own state: the event history `events.db` (`SQLite`, see [Event history and drift](#event-history-and-drift)). It is created when missing, and the user the controller runs as must own it (a native unit gets `StateDirectory=aegis-controller`). Unset or empty keeps the history in memory, lost when the controller restarts. |
 | `AEGIS_WORKDIR` | yes | An absolute path for the disposable checkout. It is rebuilt when missing or damaged (including a checkout a failed `git init` left half-made, because the marker is written before `git init`), and everything in it that the commit does not hold is deleted, so give it a directory of its own: a non-empty directory, or a git repository the controller did not create (it marks its own with `.git/aegis-managed`), is refused. Git refuses a repository whose top belongs to another user, so when the directory exists and another uid owns it (the root-owned `/var/lib/aegis/work` of the images), the controller uses its `repo` subdirectory instead; bootstrap sets `/var/lib/aegis/work/repo`. |
 | `AEGIS_REPO_BRANCH` | no | The branch to follow. Default `main`. |
 | `AEGIS_POLL_SECS` | no | Seconds between two looks at the repository. Default `60`, at least `5`. |
@@ -104,9 +105,28 @@ An agent is the node it joined the tailnet as, and the controller binds each req
 - `agent` is `mapped` or `unmapped` (the repository declares the host, but `AEGIS_AGENTS` has no address for it).
 - `confirmation` is `"confirmed"` (the host reported the target commit), `"pending"`, or `{"failing": "<reason>"}` (the last call to its agent failed).
 - `report` is the last report of the host, for any commit.
+- `drift` lists what differs from git, see [Event history and drift](#event-history-and-drift); `events` lists the newest recorded events, newest first within each host. A status without either field (from an older controller) reads as having none.
 - `refusals` lists the requests for a node the controller refused, one entry per host, stack and `reason` with how many times (`count`) and how long ago the last one was (`seconds_ago`), at most 10 per host and 50 in all, forgotten when the controller restarts. `stack` is `null` for `not_purged`, and for a request that named a stack the host does not have. A `reason` is `rate_limited` (too many keys, see [exposure.md](exposure.md)), `not_placed` (the desired state does not place that stack, or a node of that hostname, on the host), `wrong_tags` (the tags are not the node's effective tags: its own `tags`, else the stack's) or `not_purged` (a node delete the desired state does not allow: no purged stack of the host declares a node of that hostname, or another stack, a reserved `aegis/` stack or a rejected stack still holds the name). A status without the field (from an older controller) reads as having none.
 
+`GET /v1/fleet?events=<n>` sets how many recent events each host lists (default `5`, at most `100`, `0` for none).
+
 An agent reads a smaller `GET /v1/fleet`: the target with only the rejected stacks of its own host, its own host and its own refusals. It never sees `invalid` or `fetch_error` (they are `null`), the other hosts or their refusals.
+
+## Event history and drift
+
+The controller records what the agents did. Every reconcile of a whole host that an agent answers adds one event per stack of its report (host, stack directory, commit, result, when, and how long the agent's reconcile took in milliseconds, `took_ms`, which an older agent does not send), and every call that gave no report (the agent unreachable, timed out or answered wrongly) adds one `unanswered` event with no stack or commit. A `result` is `running`, `failed`, `invalid`, `orphaned`, `purged` or `unanswered`; the reason of a failure is not recorded, because the agent's text can carry anything. A reconcile of one stack and a skipped call (no agent, or a call still running) record nothing.
+
+```json
+"events": [{"host": "jao-server", "commit": "3fe0623", "stack": "hosts/jao-server/web", "result": "failed", "seconds_ago": 40, "took_ms": 5200}]
+```
+
+The history is a `SQLite` database: `events.db` in `AEGIS_STATE_DIR`, or memory when it is unset (lost when the controller restarts, nothing else is). Each host keeps its newest 1000 events, and older ones are deleted as new ones come in. It is the only state the controller keeps: the view of the fleet stays derived from git and the agents' reports, so there is nothing to back up for recovery. A history that cannot be opened stops the controller at start when `AEGIS_STATE_DIR` is set; one that fails later is logged and shows no events.
+
+`drift` is derived from the last report of each host, so it also tells what the controller knows and no more: a host whose last report is for another commit than the target is `behind`, and a stack of a host that reports the target commit but is `failed` or `invalid` is `not_running`. The stacks the target rejects are listed on their own and are not drift. A change made to Docker by hand shows up only when the next reconcile reports it. `aegis status` lists drift as a finding and the events as information ([cli.md](cli.md#aegis-status)).
+
+```json
+"drift": [{"host": "jao-server", "stack": "hosts/jao-server/web", "reason": "not_running"}]
+```
 
 ## `GET /v1/updates`
 

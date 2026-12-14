@@ -110,6 +110,9 @@ const CONTROLLER: Opt = Opt::valued(
     "where the controller is (default: AEGIS_CONTROLLER)",
 );
 
+/// The name of the flag that sets how many events `aegis status` shows per host.
+pub const EVENTS: &str = "--events";
+
 /// The name of the flag that sets a host variable, which may be given more than once.
 pub const HOST_VALUE: &str = "--host-value";
 
@@ -127,9 +130,16 @@ const VALIDATE: Spec = Spec {
 
 /// The flags of `aegis status`.
 const STATUS: Spec = Spec {
-    about: "Show the commit, hosts and stacks the controller knows",
+    about: "Show the commit, hosts, stacks, drift and recent events the controller knows",
     switches: &[],
-    valued: &[CONTROLLER],
+    valued: &[
+        CONTROLLER,
+        Opt::valued(
+            EVENTS,
+            "COUNT",
+            "how many recent events to show per host (default: 5)",
+        ),
+    ],
     first: First::Flag,
 };
 
