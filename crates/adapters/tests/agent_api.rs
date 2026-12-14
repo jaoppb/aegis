@@ -8,7 +8,9 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex};
 
 use aegis_adapters::BaseUrl;
-use aegis_adapters::api::{ApiClient, ClientError, reconcile_routes, serve_agent};
+use aegis_adapters::api::{
+    ApiClient, ClientError, reconcile_at_start, reconcile_routes, serve_agent,
+};
 use aegis_api::version_1::{HOST_STATUS_PATH, ReconcileRequest, StackState, StatusReport};
 use aegis_application::{
     GitError, PeerAddress, Reason, Reconcile, ReconcileError, WhoIs, WhoIsError,
@@ -149,6 +151,22 @@ fn the_controller_gets_the_report_and_so_does_the_caller() {
         assert_eq!(answer.stacks()[0].state(), StackState::Running);
         assert_eq!(*running.runs.lock().unwrap(), ["abc1234"]);
         assert_eq!(*running.reports.lock().unwrap(), [answer]);
+    });
+}
+
+#[test]
+fn a_started_agent_reconciles_the_checkout_commit_and_reports_it() {
+    runtime().block_on(async {
+        let (base, reports) = controller().await;
+        let runs = Arc::new(Mutex::new(Vec::new()));
+        let fixed = Fixed {
+            runs: runs.clone(),
+            failure: None,
+        };
+        let commit = CommitSha::new("abc1234").unwrap();
+        reconcile_at_start(fixed, ApiClient::new(base).unwrap(), commit).await;
+        assert_eq!(*runs.lock().unwrap(), ["abc1234"]);
+        assert_eq!(reports.lock().unwrap()[0].commit(), "abc1234");
     });
 }
 

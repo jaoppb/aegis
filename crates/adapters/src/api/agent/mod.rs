@@ -24,6 +24,8 @@ use tracing::Instrument;
 
 mod startup;
 
+pub use startup::reconcile_at_start;
+
 use super::restoring;
 use super::server::{
     Guard, LISTEN_VAR, ListenAddress, Routes, ServeError, listen_from, serve_routes, tailnet_lost,
@@ -506,17 +508,17 @@ fn warn_of_leftovers(leftovers: &aegis_application::Leftovers) {
 /// Reconcile once at the commit the checkout is at: that applies again the reserved stacks a crash
 /// cut off, and every stack an earlier agent left behind, such as one the agent before a handoff
 /// rejected. It waits for its turn, so it never overlaps a reconcile.
-async fn reconcile_at_start(agent: Arc<Agent<Recovering>>, checkout: PathBuf) {
+async fn reconcile_when_started(agent: Arc<Agent<Recovering>>, checkout: PathBuf) {
     let Ok(commit) = GitCheckout::new(checkout).head().await else {
         tracing::warn!("the checkout has no commit to reconcile at start-up");
         return;
     };
-    startup::reconcile_at_start(agent, commit).await;
+    startup::announce(agent, commit).await;
 }
 
 /// Start the background duties: the reconcile at start-up, and the backups.
 fn start_duties(agent: &Arc<Agent<Recovering>>, settings: &Settings) {
-    tokio::spawn(reconcile_at_start(
+    tokio::spawn(reconcile_when_started(
         Arc::clone(agent),
         settings.checkout().to_path_buf(),
     ));
