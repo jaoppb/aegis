@@ -88,6 +88,7 @@ fn announce(waiting: &Waiting) {
 impl Shared {
     fn remembered(&self) -> MutexGuard<'_, Remembered> {
         self.memory
+            .observed
             .approving
             .remembered
             .lock()
@@ -114,7 +115,7 @@ impl Shared {
 }
 
 async fn approvals_of(shared: &Shared) -> Option<Reading> {
-    let reader = shared.memory.approving.reader.get()?;
+    let reader = shared.memory.observed.approving.reader()?;
     let goal = shared.book().fleet.goal().cloned()?;
     let kept = shared.remembered().fresh();
     if kept.is_some() {
@@ -129,7 +130,7 @@ pub(super) type Reader = Approvals<TailscaleApi>;
 /// What reads the tailnet, when the controller has the Tailscale client, and what it read last.
 #[derive(Default)]
 pub(super) struct Approving {
-    pub(super) reader: tokio::sync::OnceCell<Reader>,
+    reader: tokio::sync::OnceCell<Reader>,
     remembered: Mutex<Remembered>,
 }
 
@@ -157,5 +158,17 @@ pub(super) fn shown(
                 .filter(|each| host.is_none_or(|only| each.host() == only));
             status.with_pending_approvals(own.map(pending_of).collect())
         }
+    }
+}
+
+impl Approving {
+    /// The reader, once it was set.
+    pub(super) fn reader(&self) -> Option<&Reader> {
+        self.reader.get()
+    }
+
+    /// Keep `reader`; the first one set stays.
+    pub(super) fn set_reader(&self, reader: Reader) {
+        drop(self.reader.set(reader));
     }
 }

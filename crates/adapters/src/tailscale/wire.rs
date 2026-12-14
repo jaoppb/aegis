@@ -113,12 +113,19 @@ pub(super) struct DeviceList {
 struct Device {
     #[serde(rename = "id")]
     identifier: String,
-    hostname: Option<String>,
-    /// The device's full `MagicDNS` name, such as `app.taildfab0.ts.net`.
-    name: Option<String>,
+    #[serde(flatten)]
+    names: DeviceNames,
     tags: Option<Vec<String>>,
     #[serde(flatten)]
     routes: DeviceRoutes,
+}
+
+/// What a device is called.
+#[derive(Deserialize)]
+struct DeviceNames {
+    hostname: Option<String>,
+    /// The device's full `MagicDNS` name, such as `app.taildfab0.ts.net`.
+    name: Option<String>,
 }
 
 /// The routes a device advertises and the ones the tailnet approved.
@@ -141,7 +148,7 @@ impl Device {
     fn is_named(&self, hostname: &str) -> bool {
         let tagged = self.tags.as_ref().is_some_and(|tags| !tags.is_empty());
         let aegis = self.tags.iter().flatten().any(|tag| is_role_tag(tag));
-        let found = self.hostname.as_deref();
+        let found = self.names.hostname.as_deref();
         tagged && !aegis && found.is_some_and(|name| name.eq_ignore_ascii_case(hostname))
     }
 }
@@ -161,6 +168,7 @@ impl Device {
     /// The tailnet in this device's `MagicDNS` name: everything after its first label.
     fn tailnet(&self) -> Option<TailnetName> {
         let full = self
+            .names
             .name
             .as_deref()?
             .trim_end_matches('.')
@@ -191,7 +199,7 @@ fn reach_of(routes: &[String]) -> Reach {
 impl Device {
     /// What the device advertises and what is approved, when it is a stack's node.
     fn standing(&self) -> Option<Standing> {
-        let hostname = NodeLabel::new(self.hostname.as_deref()?).ok()?;
+        let hostname = NodeLabel::new(self.names.hostname.as_deref()?).ok()?;
         let named = self.is_named(hostname.as_str());
         let advertised = reach_of(&self.routes.advertised);
         let approved = reach_of(&self.routes.enabled);

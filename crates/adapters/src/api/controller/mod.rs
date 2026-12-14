@@ -113,12 +113,17 @@ struct Shared {
 /// refused, and what the last look at the registries found.
 struct Memory {
     vigil: Mutex<Vigil>,
-    looked: Mutex<Option<Looked>>,
+    observed: Observed,
     /// A webhook arrived: the poll loop looks now instead of sleeping on.
     wake: tokio::sync::Notify,
     /// What the agents did, kept by `SQLite`; opened in memory when nothing opened it first.
     history: tokio::sync::OnceCell<SqliteChronicle>,
-    /// What the controller read of the tailnet's approvals.
+}
+
+/// What the controller looked at: the registries and the tailnet's approvals.
+#[derive(Default)]
+struct Observed {
+    looked: Mutex<Option<Looked>>,
     approving: approvals::Approving,
 }
 
@@ -150,6 +155,7 @@ impl Shared {
 
     fn looked(&self) -> MutexGuard<'_, Option<Looked>> {
         self.memory
+            .observed
             .looked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -450,10 +456,9 @@ impl Hub {
             agents: clients.0,
             memory: Memory {
                 vigil: Mutex::new(Vigil::new(limits)),
-                looked: Mutex::new(None),
+                observed: Observed::default(),
                 wake: tokio::sync::Notify::new(),
                 history: tokio::sync::OnceCell::new(),
-                approving: approvals::Approving::default(),
             },
         };
         let shared = Arc::new(shared);
@@ -470,7 +475,7 @@ impl Hub {
     /// Read what the tailnet approved of the advertised routes and exit nodes with `reader`, for
     /// `GET /v1/fleet`. Without it the status has no approvals.
     pub fn read_approvals(&self, reader: Approvals<TailscaleApi>) {
-        drop(self.shared.memory.approving.reader.set(reader));
+        self.shared.memory.observed.approving.set_reader(reader);
     }
 
     /// How the routes of the sidecar enrolment and of the node deletion bind a request to the
