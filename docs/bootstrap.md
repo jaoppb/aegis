@@ -292,6 +292,17 @@ longer. A controller that did not run before is deployed without a wait, and a s
 not restored. If the rollback itself fails, run `docker compose up -d` for the controller stack from the checkout
 (`<checkout>/aegis/controller`) after merging the fix, or rerun bootstrap.
 
+## Rendering again
+
+`aegis render` writes `aegis/agent/compose.yaml` (and `aegis/controller/compose.yaml` when the controller is installed) below `--stacks` again for the release of this `aegis`, without root, the Tailscale OAuth credentials or any change to the host: it creates no user, age key or checkout, mints no key, runs no `docker compose up`, changes no owner and never rewrites `controller.env`. Use it after an upgrade of `aegis` or a pin bump, then commit the rendered `aegis/` and let the agent apply it.
+
+`aegis install` keeps what it was given in `install.toml` directly in the `--stacks` directory (beside `aegis/`, so copying `aegis/` into the repository never carries it) once it succeeded. The file is TOML, `version = 1`, with an `[install]` table (`host`, `repo`, `controller`, `checkout`, `ssh_key_dir`, `image_tag`) and a `[controller]` table (`with_controller`, `agents`, `enroll_tags`, `operators`); it rejects unknown fields and never holds the OAuth credentials. `aegis render` reads it:
+
+- A flag you pass (the flags of `aegis install` that shape the files) replaces that setting, and the record is rewritten with the result; the report names what changed. `--with-controller` can be added but not removed.
+- With no record, `render` needs the same required flags as `install` (`--host`, `--repo`, `--controller`, and `--enroll-tags` with `--with-controller`) and creates the record, so an existing install needs no rerun of `install`.
+- The image tag is the version of `aegis`, never the recorded one; another `--image-tag` needs `--allow-image-tag-mismatch`, as for `install`.
+- A missing `aegis` user, age key or `controller.env` exits `2` and says to run `aegis install` first. When nothing changed the report says "nothing to do".
+
 ## Upgrading through git
 
 From v0.2.0 an upgrade is a commit: change the image tag of `aegis/agent` (and `aegis/controller`) and merge it.

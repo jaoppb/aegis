@@ -5,16 +5,17 @@ use std::path::PathBuf;
 
 use aegis_adapters::DockerStateProbe;
 use aegis_adapters::bootstrap::{
-    ComposeStacks, CredentialsError, Layout, LineProgress, LocalHost, OAuthEnvironment, SopsEncrypt,
+    ComposeStacks, CredentialsError, FileRecords, Layout, LineProgress, LocalHost,
+    OAuthEnvironment, SopsEncrypt,
 };
 use aegis_adapters::logging::{Tracing, bootstrapping};
 use aegis_adapters::tailscale::TailscaleApi;
 use aegis_application::{
     AccountPolicy, AegisNodes, AgentEndpoints, Bootstrap, BootstrapError, BootstrapPlan,
     BootstrapReport, ControllerChoice, ControllerSetup, ControllerUrl, Enrollment, HostSide,
-    ImageTag, RepoUrl, Sources, TailnetError,
+    ImageTag, InstallRecord, InstallRecords, RecordError, RepoUrl, Sources, TailnetError,
 };
-use aegis_domain::{AegisRole, HostName, HostPath, Logins, TailnetTags, ValueError};
+use aegis_domain::{AegisRole, HostName, HostPath, Logins, Secret, TailnetTags, ValueError};
 
 use crate::VERSION;
 use crate::args::{Flags, UsageError};
@@ -23,7 +24,7 @@ use crate::args::{Flags, UsageError};
 const DEFAULT_CHECKOUT: &str = "/var/lib/aegis/repo";
 
 /// Where the stack files are rendered, unless `--stacks` says otherwise.
-const DEFAULT_STACKS: &str = "/var/lib/aegis/stacks";
+pub(crate) const DEFAULT_STACKS: &str = "/var/lib/aegis/stacks";
 
 /// Something went wrong while bootstrapping.
 #[derive(Debug, thiserror::Error)]
@@ -40,6 +41,9 @@ pub enum BootstrapFailure {
     /// A step of the bootstrap failed.
     #[error("{0}")]
     Step(#[from] BootstrapError),
+    /// The install went through but its record could not be kept.
+    #[error("{0}")]
+    Record(#[from] RecordError),
 }
 
 fn parsed<Value>(
@@ -49,7 +53,11 @@ fn parsed<Value>(
     result.map_err(|cause| UsageError::Invalid { flag, cause })
 }
 
-fn path_of(flags: &Flags, flag: &'static str, default: &str) -> Result<HostPath, UsageError> {
+pub(crate) fn path_of(
+    flags: &Flags,
+    flag: &'static str,
+    default: &str,
+) -> Result<HostPath, UsageError> {
     let text = flags.value(flag).unwrap_or(default);
     parsed(flag, HostPath::new(text))
 }
@@ -106,11 +114,11 @@ fn without_controller(flags: &Flags) -> Result<ControllerChoice, UsageError> {
     Ok(ControllerChoice::Skip)
 }
 
-fn choice(flags: &Flags, oauth: &OAuthEnvironment) -> Result<ControllerChoice, UsageError> {
+fn choice(flags: &Flags, credentials: &Secret) -> Result<ControllerChoice, UsageError> {
     if !flags.has("--with-controller") {
         return without_controller(flags);
     }
-    let setup = ControllerSetup::new(oauth.dotenv().clone(), enroll_tags(flags)?);
+    let setup = ControllerSetup::new(credentials.clone(), enroll_tags(flags)?);
     let setup = setup
         .with_agents(agents(flags)?)
         .with_operators(operators(flags)?);
@@ -153,11 +161,20 @@ pub fn image_tag_notice(flags: &Flags, version: &str) -> Result<Option<String>, 
 ///
 /// Returns a [`UsageError`] for a missing or invalid flag.
 pub fn plan(flags: &Flags, oauth: &OAuthEnvironment) -> Result<BootstrapPlan, UsageError> {
+    planned(flags, oauth.dotenv())
+}
+
+/// The plan the flags ask for, whose controller, if any, has these `credentials`.
+///
+/// # Errors
+///
+/// Returns a [`UsageError`] for a missing or invalid flag.
+pub fn planned(flags: &Flags, credentials: &Secret) -> Result<BootstrapPlan, UsageError> {
     let host = parsed("--host", HostName::new(flags.required("--host")?))?;
     let tag = flags.value("--image-tag").unwrap_or(VERSION);
     let image = parsed("--image-tag", ImageTag::new(tag))?;
     let plan = BootstrapPlan::new(host, sources(flags)?, image);
-    Ok(plan.with_controller(choice(flags, oauth)?))
+    Ok(plan.with_controller(choice(flags, credentials)?))
 }
 
 /// What the flags say about the `aegis` user: whether to create it and whether to change owners.
@@ -177,7 +194,7 @@ fn policy(flags: &Flags) -> AccountPolicy {
 
 /// Where the files of this bootstrap live: the key of the `aegis` user, offering the key of the
 /// user who ran an earlier bootstrap, and the ssh key directory when there is one.
-fn layout(flags: &Flags, checkout: PathBuf, stacks: PathBuf) -> Layout {
+pub(crate) fn layout(flags: &Flags, checkout: PathBuf, stacks: PathBuf) -> Layout {
     let layout = Layout::new(checkout, stacks, Layout::default_key());
     let layout = match Layout::invoker_key() {
         Some(key) => layout.with_legacy_key(key),
@@ -203,10 +220,14 @@ pub async fn run(flags: &Flags) -> Result<BootstrapReport, BootstrapFailure> {
     let api = TailscaleApi::new(oauth.credentials().clone()).map_err(BootstrapFailure::Tailnet)?;
     let host = HostSide::new(LocalHost::new(layout), SopsEncrypt::new()).with_policy(policy(flags));
     let keys = AegisNodes::new(DockerStateProbe::default(), Enrollment::new(api));
-    let bootstrap = Bootstrap::new(host, keys, ComposeStacks::new(stacks))
+    let bootstrap = Bootstrap::new(host, keys, ComposeStacks::new(stacks.clone()))
         .with_progress(LineProgress::stderr())
         .with_events(Tracing);
-    Ok(Box::pin(bootstrapping(plan.host(), bootstrap.run(&plan))).await?)
+    let report = Box::pin(bootstrapping(plan.host(), bootstrap.run(&plan))).await?;
+    FileRecords::in_stacks(&stacks)
+        .save(&InstallRecord::of(&plan))
+        .await?;
+    Ok(report)
 }
 
 #[cfg(test)]

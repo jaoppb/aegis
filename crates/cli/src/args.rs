@@ -247,6 +247,42 @@ const INSTALL: Spec = Spec {
     ],
 };
 
+/// The flags of `aegis render`: those of `aegis install` that shape the stack files.
+const RENDER: Spec = Spec {
+    about: "Render the stack files of this host again for this release",
+    switches: &[
+        Opt::switch(
+            "--with-controller",
+            "also render the controller of this host",
+        ),
+        Opt::switch(
+            "--allow-image-tag-mismatch",
+            "go on although --image-tag is not the version of this aegis",
+        ),
+    ],
+    first: First::Flag,
+    valued: &[
+        Opt::valued("--repo", "GIT_URL", "the repository of the stacks"),
+        Opt::valued("--host", "NAME", "the name of this host"),
+        CONTROLLER,
+        Opt::valued("--checkout", "DIR", "where the repository is checked out"),
+        Opt::valued("--stacks", "DIR", "where the stacks are installed"),
+        Opt::valued("--image-tag", "TAG", "the release of the images to render"),
+        Opt::valued(
+            "--enroll-tags",
+            "TAG,...",
+            "the tags the agents enroll with",
+        ),
+        Opt::valued("--agents", "HOST=URL,...", "where the other agents are"),
+        Opt::valued("--ssh-key-dir", "DIR", "where the SSH keys are kept"),
+        Opt::valued(
+            "--operators",
+            "LOGIN,...",
+            "the logins accepted as operators",
+        ),
+    ],
+};
+
 /// The flags of `aegis completions`: the shell.
 const COMPLETIONS: Spec = Spec {
     about: "Write the completions of a shell (bash, zsh or fish) to the standard output",
@@ -314,8 +350,15 @@ pub enum UsageError {
 pub struct Flags(BTreeMap<String, String>);
 
 impl Flags {
-    fn with(mut self, name: &str, value: &str) -> Self {
+    pub(crate) fn with(mut self, name: &str, value: &str) -> Self {
         self.0.insert(name.to_owned(), value.to_owned());
+        self
+    }
+
+    /// These flags with the ones of `other` on top: a flag `other` gives replaces this one.
+    #[must_use]
+    pub fn overlaid(mut self, other: &Self) -> Self {
+        self.0.extend(other.0.clone());
         self
     }
 
@@ -359,6 +402,8 @@ pub enum Invocation {
     Install(Flags),
     /// `aegis install`, the deprecated name of `aegis install`, with its flags.
     Bootstrap(Flags),
+    /// `aegis render`, with its flags.
+    Render(Flags),
     /// `aegis validate [path]`.
     Validate(Flags),
     /// `aegis status`.
@@ -396,7 +441,7 @@ struct Command {
     listing: Listing,
 }
 
-const COMMANDS: [Command; 10] = [
+const COMMANDS: [Command; 11] = [
     Command {
         name: "install",
         spec: INSTALL,
@@ -408,6 +453,12 @@ const COMMANDS: [Command; 10] = [
         spec: INSTALL,
         invoke: Invocation::Bootstrap,
         listing: Listing::Hidden,
+    },
+    Command {
+        name: "render",
+        spec: RENDER,
+        invoke: Invocation::Render,
+        listing: Listing::Shown,
     },
     Command {
         name: "validate",
@@ -464,7 +515,9 @@ const AFTER_HELP: &str =
     "status, diff, sync and updates need the controller URL from --controller or \
 AEGIS_CONTROLLER, and call it with your Tailscale identity: your login must be listed in \
 AEGIS_OPERATORS on the controller.
-install reads AEGIS_TS_CLIENT_ID and AEGIS_TS_CLIENT_SECRET from the environment.
+install reads AEGIS_TS_CLIENT_ID and AEGIS_TS_CLIENT_SECRET from the environment and keeps what it was \
+given in install.toml in the stacks directory; render reads that file, needs no credentials and \
+rewrites only the compose files.
 
 exit codes: 0 clean, 1 a check found something, 2 the command could not complete";
 

@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use aegis_application::{
     AgeRecipient, BootstrapError, Execute, Existing, FileText, HostFiles, HostKey, ProcessRequest,
-    Program, RUNTIME_DIRECTORY, Reason, RenderedFile, RepoUrl, STATE_ROOT, Surroundings, Written,
+    Program, RUNTIME_DIRECTORY, Reason, RenderHost, RenderedFile, RepoUrl, STATE_ROOT,
+    Surroundings, Written,
 };
-use aegis_domain::{HostPath, ImagePins};
+use aegis_domain::{HostPath, ImagePins, RepoPath};
 use tokio::io::AsyncWriteExt;
 
 use crate::cli;
@@ -326,5 +327,28 @@ impl<Run: Execute> HostFiles for LocalHost<Run> {
         let path = self.layout.stacks.join(file.path().as_str());
         let stored = store(&path, file.text(), existing).await;
         stored.map_err(BootstrapError::Write)
+    }
+}
+
+impl<Run: Execute> RenderHost for LocalHost<Run> {
+    async fn age_key(&self) -> Result<HostKey, BootstrapError> {
+        let path = &self.layout.key;
+        let present = exists(path).await.map_err(BootstrapError::AgeKey)?;
+        if !present {
+            let missing = Reason::new(&format!("no age key at {}", path.display()));
+            return Err(BootstrapError::AgeKey(missing));
+        }
+        let recipient = recipient_of(&self.runner, path)
+            .await
+            .map_err(BootstrapError::AgeKey)?;
+        Ok(HostKey::new(
+            recipient,
+            HostPath::new(path.to_string_lossy())?,
+        ))
+    }
+
+    async fn has_file(&self, path: &RepoPath) -> Result<bool, BootstrapError> {
+        let found = exists(&self.layout.stacks.join(path.as_str())).await;
+        found.map_err(BootstrapError::Write)
     }
 }

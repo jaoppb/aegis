@@ -5,6 +5,7 @@ pub mod artefacts;
 pub mod exit;
 pub mod install;
 pub mod operate;
+pub mod render;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -41,6 +42,29 @@ fn installed(flags: &args::Flags) -> Output {
     }
 }
 
+fn render(flags: &args::Flags) -> Output {
+    let notice = install::image_tag_notice(flags, VERSION);
+    let notice = match notice {
+        Ok(notice) => notice,
+        Err(failure) => return Output::failed(format!("aegis: {failure}\n")),
+    };
+    let rendered = rendered(flags);
+    notice.map_or(rendered.clone(), |text| rendered.with_notice(&text))
+}
+
+fn rendered(flags: &args::Flags) -> Output {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build();
+    let Ok(runtime) = runtime else {
+        return Output::failed("aegis: cannot start the async runtime\n");
+    };
+    match runtime.block_on(render::run(flags)) {
+        Ok(done) => Output::said(done.to_string()),
+        Err(failure) => Output::failed(format!("aegis: {failure}\n")),
+    }
+}
+
 fn artefact<E: std::fmt::Display>(result: Result<String, E>) -> Output {
     match result {
         Ok(text) => Output::said(text),
@@ -63,6 +87,7 @@ pub fn run(arguments: &[String]) -> Output {
     match args::parse(arguments) {
         Ok(Invocation::Install(flags)) => install(&flags),
         Ok(Invocation::Bootstrap(flags)) => install(&flags).with_notice(DEPRECATED),
+        Ok(Invocation::Render(flags)) => render(&flags),
         Ok(Invocation::Validate(flags)) => operated(operate::validate(&flags)),
         Ok(Invocation::Status(flags)) => operated(operate::status(&flags)),
         Ok(Invocation::Diff(flags)) => operated(operate::diff(&flags)),
