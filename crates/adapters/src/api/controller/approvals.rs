@@ -1,0 +1,174 @@
+//! What the controller read of the tailnet's approval of advertised routes and exit nodes, and the
+//! events for the ones that start to wait.
+
+use std::collections::BTreeSet;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use aegis_api::version_1::{ApprovalKind, ControllerStatus, PendingApproval};
+use aegis_application::{
+    Approval, ApprovalEvent, Approvals, Event, Events, Goal, TailnetError, Waiting, Waitings,
+};
+use aegis_domain::HostName;
+
+use super::Shared;
+use crate::logging::Tracing;
+use crate::tailscale::TailscaleApi;
+
+/// How long a read of the tailnet is reused.
+const FRESH_FOR: Duration = Duration::from_secs(60);
+
+/// What the tailnet said.
+#[derive(Debug, Clone)]
+pub(super) enum Reading {
+    /// The nodes that wait for an approval.
+    Waiting(Waitings),
+    /// The tailnet could not be read.
+    Unread(&'static str),
+}
+
+/// The last reading and the nodes already reported as waiting.
+#[derive(Default)]
+pub(super) struct Remembered {
+    last: Option<Taken>,
+    announced: BTreeSet<Waiting>,
+}
+
+struct Taken {
+    when: Instant,
+    reading: Reading,
+}
+
+const fn unread_because(error: &TailnetError) -> &'static str {
+    match error {
+        TailnetError::Rejected(_) => {
+            "tailscale refused the request: does the OAuth client have the devices scope?"
+        }
+        _ => "the tailscale API could not be read",
+    }
+}
+
+impl Remembered {
+    fn fresh(&self) -> Option<Reading> {
+        let taken = self.last.as_ref()?;
+        let young = taken.when.elapsed() < FRESH_FOR;
+        young.then(|| taken.reading.clone())
+    }
+
+    /// Keep `reading`, and name the nodes that were not waiting before.
+    fn keep(&mut self, reading: &Reading) -> Vec<Waiting> {
+        self.last = Some(Taken {
+            when: Instant::now(),
+            reading: reading.clone(),
+        });
+        let now = waiting_set(reading);
+        let fresh = now.difference(&self.announced).cloned().collect();
+        self.announced = now;
+        fresh
+    }
+}
+
+/// The nodes `reading` says wait; none when the tailnet was not read.
+fn waiting_set(reading: &Reading) -> BTreeSet<Waiting> {
+    match reading {
+        Reading::Waiting(waitings) => waitings.iter().cloned().collect(),
+        Reading::Unread(_) => BTreeSet::new(),
+    }
+}
+
+fn announce(waiting: &Waiting) {
+    Tracing.record(&Event::Approval(ApprovalEvent::Waiting {
+        host: waiting.host().clone(),
+        stack: waiting.stack().clone(),
+        node: waiting.node().clone(),
+        kind: waiting.kind(),
+    }));
+}
+
+impl Shared {
+    fn remembered(&self) -> MutexGuard<'_, Remembered> {
+        self.memory
+            .observed
+            .approving
+            .remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What the tailnet approved of the advertising nodes of the goal, read at most once a minute.
+    /// `None` when the controller has no reader or no commit has loaded.
+    pub(super) async fn approvals(&self) -> Option<Reading> {
+        approvals_of(self).await
+    }
+
+    /// Read the tailnet now, remember the reading and announce the nodes that start to wait.
+    async fn reread(&self, reader: &Reader, goal: &Goal) -> Reading {
+        let read = reader.waiting(goal.outcome().state()).await;
+        let reading = read.map_or_else(
+            |error| Reading::Unread(unread_because(&error)),
+            Reading::Waiting,
+        );
+        let fresh = self.remembered().keep(&reading);
+        fresh.iter().for_each(announce);
+        reading
+    }
+}
+
+async fn approvals_of(shared: &Shared) -> Option<Reading> {
+    let reader = shared.memory.observed.approving.reader()?;
+    let goal = shared.book().fleet.goal().cloned()?;
+    let kept = shared.remembered().fresh();
+    if kept.is_some() {
+        return kept;
+    }
+    Some(shared.reread(reader, &goal).await)
+}
+
+/// The reader of the tailnet and what it remembers.
+pub(super) type Reader = Approvals<TailscaleApi>;
+
+/// What reads the tailnet, when the controller has the Tailscale client, and what it read last.
+#[derive(Default)]
+pub(super) struct Approving {
+    reader: tokio::sync::OnceCell<Reader>,
+    remembered: Mutex<Remembered>,
+}
+
+fn pending_of(waiting: &Waiting) -> PendingApproval {
+    let kind = match waiting.kind() {
+        Approval::Routes => ApprovalKind::Routes,
+        Approval::ExitNode => ApprovalKind::ExitNode,
+    };
+    let (host, stack) = (waiting.host().as_str(), waiting.stack().as_str());
+    PendingApproval::new(host, stack, waiting.node().as_str()).of_kind(kind)
+}
+
+/// `status` with what the tailnet has not approved, only of `host` when one is given.
+pub(super) fn shown(
+    status: ControllerStatus,
+    reading: Option<Reading>,
+    host: Option<&HostName>,
+) -> ControllerStatus {
+    match reading {
+        None => status,
+        Some(Reading::Unread(reason)) => status.with_approvals_unread(reason),
+        Some(Reading::Waiting(waitings)) => {
+            let own = waitings
+                .iter()
+                .filter(|each| host.is_none_or(|only| each.host() == only));
+            status.with_pending_approvals(own.map(pending_of).collect())
+        }
+    }
+}
+
+impl Approving {
+    /// The reader, once it was set.
+    pub(super) fn reader(&self) -> Option<&Reader> {
+        self.reader.get()
+    }
+
+    /// Keep `reader`; the first one set stays.
+    pub(super) fn set_reader(&self, reader: Reader) {
+        drop(self.reader.set(reader));
+    }
+}

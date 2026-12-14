@@ -553,6 +553,7 @@ async fn serve(settings: Settings) -> Result<(), ServeError> {
         hub,
     } = prepare(&settings).await?;
     let poller = settings.poller();
+    hub.read_approvals(settings.serving.enroll.approvals());
     let routes = routes_for(settings.serving.enroll, &hub, &poller);
     let operators = settings.watch.operators.clone();
     let served = serve_controller_for(

@@ -7,7 +7,7 @@
 use std::future::Future;
 
 use aegis_application::{
-    Event, Events, InstallEvent, LookEvent, ReconcileEvent, RenderEvent, SyncEvent,
+    ApprovalEvent, Event, Events, InstallEvent, LookEvent, ReconcileEvent, RenderEvent, SyncEvent,
 };
 use aegis_domain::HostName;
 use tracing::Instrument;
@@ -159,6 +159,7 @@ impl Events for Tracing {
             Event::Sync(each) => synced(each),
             Event::Install(each) => installed(each),
             Event::Render(each) => rendered(each),
+            Event::Approval(each) => approval(each),
         }
     }
 }
@@ -260,6 +261,19 @@ fn synced(event: &SyncEvent) {
         }
         SyncEvent::Failed { host, kind } => {
             tracing::warn!(target: EVENT_TARGET, %host, kind = ?kind, "agent call failed");
+        }
+    }
+}
+
+fn approval(event: &ApprovalEvent) {
+    match event {
+        ApprovalEvent::Waiting {
+            host,
+            stack,
+            node,
+            kind,
+        } => {
+            tracing::warn!(target: EVENT_TARGET, %host, %stack, %node, kind = ?kind, "advertised routes wait for approval");
         }
     }
 }

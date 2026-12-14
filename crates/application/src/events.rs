@@ -8,6 +8,7 @@
 
 use aegis_domain::{CommitSha, HostName, NodeLabel, RepoPath, StackName, TombstoneError};
 
+use crate::approval::Approval;
 use crate::install::{Joined, Written};
 
 /// How many of something, such as the stacks a commit rejected.
@@ -241,6 +242,22 @@ pub enum RenderEvent {
     },
 }
 
+/// A decision of the controller about routes and exit nodes the tailnet has not approved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApprovalEvent {
+    /// The `node` of `stack` on `host` advertises `kind` and the tailnet has not approved it.
+    Waiting {
+        /// The host.
+        host: HostName,
+        /// The stack.
+        stack: StackName,
+        /// The node.
+        node: NodeLabel,
+        /// What waits.
+        kind: Approval,
+    },
+}
+
 /// Everything a use case reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -254,6 +271,8 @@ pub enum Event {
     Install(InstallEvent),
     /// From a render.
     Render(RenderEvent),
+    /// From the controller reading what the tailnet approved.
+    Approval(ApprovalEvent),
 }
 
 /// Hears what a use case decides.

@@ -45,7 +45,7 @@ You also need a Tailscale OAuth client with the `auth_keys` (write) scope and bo
 "tag:aegis-controller"]`, and the same for `tag:aegis-controller`); owned by `autogroup:admin` alone, the mint
 fails with `requested tags [...] are invalid or not permitted`. `docs/tailscale-acl.md` has the full snippet and
 the reason. With `--with-controller` the same client becomes the controller's:
-it also needs the `devices:core` scope (the controller reads the tailnet's name and deletes nodes) and
+it also needs the `devices:core` scope (the controller reads the tailnet's name, the routes its devices advertise and deletes nodes) and
 every tag you pass to `--enroll-tags` declared in `tagOwners` and either selected on it or owned by
 `tag:aegis-controller`, or the controller's first enrolment fails (`docs/exposure.md` has the controller settings). An agent-only bootstrap needs only
 `auth_keys` and the two role tags. Every bootstrap needs it in the environment, including an

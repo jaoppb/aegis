@@ -63,7 +63,7 @@ What counts as a finding:
 | Command | `1` when |
 |---------|----------|
 | `validate` | any stack is rejected. `2` when `path` is not a directory with a `hosts/` or `aegis/` directory. |
-| `status` | no commit has loaded, the newest commit cannot be read, the remote cannot be fetched, a host has no agent address, has not confirmed the target commit or has a failing agent, a stack is rejected, `failed` or `invalid`, or a host or stack drifts from the target. The recent events and the requests the controller refused are listed and never make it exit `1`. |
+| `status` | no commit has loaded, the newest commit cannot be read, the remote cannot be fetched, a host has no agent address, has not confirmed the target commit or has a failing agent, a stack is rejected, `failed` or `invalid`, or a host or stack drifts from the target, or a node advertises routes or an exit node the tailnet has not approved. The recent events and the requests the controller refused are listed and never make it exit `1`. |
 | `diff` | a stack of the checkout is not `running` on its host (or a tombstoned one is not `purged`), a host the checkout declares stacks for has not reported, a host is at another commit than the controller's target, the controller has no target commit yet, an override cannot be rendered, a stack is rejected in the checkout, or a stack still `running`, `failed` or `invalid` on a host is not in the checkout. |
 | `sync` | a host could not be synced, a stack failed or is invalid after the sync, or the sync reached no host. |
 | `updates` | a service or a sidecar pin has a newer tag, a pinned digest that moved, or an image the registry could not answer for, or a stack's bump did not reach git. A controller that has not looked yet, an unpinned image, a manual or built service, a manual or built-in sidecar pin are listed and never make it exit `1`. |
@@ -134,7 +134,7 @@ jao-server  agent mapped  confirmed
 
 Rejected stacks of the target, an unreadable newest commit and a failed fetch are listed above the hosts, followed by the requests for a node the controller refused (`refused jao-server vault: too many keys, 2 time(s), last 40s ago`), which are shown and never make `status` exit `1`. Each host line says whether the controller has an agent address for it and whether it confirmed the target commit (`confirmed`, `pending` or `failing: <reason>`).
 
-After the hosts come the drift, one finding per host or stack whose last report differs from git, and the recent events of each host, newest first, which are information:
+After the hosts come the drift, one finding per host or stack whose last report differs from git, one finding per node whose advertised routes or exit node the tailnet has not approved (`approval gate (hosts/box/vpn on box): the exit node wait for the tailnet to approve them`; `approvals unknown: <reason>` when the tailnet could not be read, which is information), and the recent events of each host, newest first, which are information:
 
 ```text
 drift hosts/jao-server/web on jao-server: is not running the target

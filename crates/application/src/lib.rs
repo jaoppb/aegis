@@ -2,6 +2,7 @@
 //! validation rules built on them. It does no IO.
 
 pub mod access;
+pub mod approval;
 pub mod backup;
 pub mod backup_duty;
 pub mod bump;
@@ -51,6 +52,9 @@ pub mod userspace;
 pub mod validate;
 
 pub use access::{AccessError, Admit, Authorizer, Caller, PeerAddress, WhoIs, WhoIsError};
+pub use approval::{
+    Approval, Approvals, Ledger, Placement, Reach, RouteLedger, Standing, Waiting, Waitings,
+};
 pub use backup::{
     ArchiveJob, BackupDocker, Backups, Calendar, Failure, RETRY_AFTER, Subject, Tended, Vault,
     VolumeSource,
@@ -68,8 +72,8 @@ pub use enroll::{
     StateProbe, TailnetNames,
 };
 pub use events::{
-    Count, Event, Events, FailureKind, InstallEvent, LookEvent, PurgeKind, Quiet, ReconcileEvent,
-    RecordKind, RenderEvent, SkipKind, SweepSkip, SyncEvent,
+    ApprovalEvent, Count, Event, Events, FailureKind, InstallEvent, LookEvent, PurgeKind, Quiet,
+    ReconcileEvent, RecordKind, RenderEvent, SkipKind, SweepSkip, SyncEvent,
 };
 pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order, Unsyncable};

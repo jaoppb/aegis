@@ -5,6 +5,7 @@
 //! again, and a reconcile is idempotent. Only the event history is kept, in `SQLite` (a file in
 //! `AEGIS_STATE_DIR`, else memory).
 
+mod approvals;
 mod binding;
 mod drift;
 mod history;
@@ -27,13 +28,14 @@ use super::wire::rejection_status;
 use super::{ApiClient, ClientError};
 use crate::http::BaseUrl;
 use crate::sqlite_history::SqliteChronicle;
+use crate::tailscale::TailscaleApi;
 use aegis_api::version_1::{
     Agent, Confirmation, ControllerStatus, Drifted, EVENTS_QUERY, EventStatus, FLEET_PATH,
     HOST_STATUS_PATH, HostStatus, InvalidCommit, MAX_REPLY_BYTES, StatusReport, TargetStatus,
 };
 use aegis_application::{
-    Answer, CallFailure, Caller, Confirmed, Entries, FailureKind, Fleet, Forge, Goal, Invalid,
-    MintLimits, Notice, Observe, Publisher, Registry, UpdateScan,
+    Answer, Approvals, CallFailure, Caller, Confirmed, Entries, FailureKind, Fleet, Forge, Goal,
+    Invalid, MintLimits, Notice, Observe, Publisher, Registry, UpdateScan,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, RepoPath, Secret};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, RawQuery, State};
@@ -111,11 +113,18 @@ struct Shared {
 /// refused, and what the last look at the registries found.
 struct Memory {
     vigil: Mutex<Vigil>,
-    looked: Mutex<Option<Looked>>,
+    observed: Observed,
     /// A webhook arrived: the poll loop looks now instead of sleeping on.
     wake: tokio::sync::Notify,
     /// What the agents did, kept by `SQLite`; opened in memory when nothing opened it first.
     history: tokio::sync::OnceCell<SqliteChronicle>,
+}
+
+/// What the controller looked at: the registries and the tailnet's approvals.
+#[derive(Default)]
+struct Observed {
+    looked: Mutex<Option<Looked>>,
+    approving: approvals::Approving,
 }
 
 impl std::fmt::Debug for Shared {
@@ -146,6 +155,7 @@ impl Shared {
 
     fn looked(&self) -> MutexGuard<'_, Option<Looked>> {
         self.memory
+            .observed
             .looked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -205,6 +215,7 @@ impl Shared {
     /// The whole fleet, as an operator sees it, with the newest `shown` events of each host.
     async fn snapshot(&self, shown: usize) -> ControllerStatus {
         let events = self.events(None, shown).await;
+        let reading = self.approvals().await;
         let refused = self.vigil().refused(None);
         let book = self.book();
         let target = book.fleet.goal().map(target_status);
@@ -212,7 +223,7 @@ impl Shared {
         let drift = drift_among(&book, &everyone);
         let status = ControllerStatus::new(target, self.host_statuses(&book));
         let status = status.with_refusals(refused).with_drift(drift);
-        let status = status.with_events(events);
+        let status = approvals::shown(status.with_events(events), reading, None);
         match book.fleet.notice() {
             Notice::Clear => status,
             Notice::Unloadable(found) => status.with_invalid(invalid_commit(found)),
@@ -224,6 +235,7 @@ impl Shared {
     /// its own refusals, and nothing about the other hosts.
     async fn snapshot_for(&self, host: &HostName, shown: usize) -> ControllerStatus {
         let events = self.events(Some(host), shown).await;
+        let reading = self.approvals().await;
         let refused = self.vigil().refused(Some(host));
         let book = self.book();
         let target = book.fleet.goal().map(|goal| own_target(goal, host));
@@ -231,7 +243,8 @@ impl Shared {
         let drift = drift_among(&book, &[host]);
         drop(book);
         let status = ControllerStatus::new(target, own).with_refusals(refused);
-        status.with_drift(drift).with_events(events)
+        let status = status.with_drift(drift).with_events(events);
+        approvals::shown(status, reading, Some(host))
     }
 
     fn host_statuses(&self, book: &Book) -> Vec<HostStatus> {
@@ -443,7 +456,7 @@ impl Hub {
             agents: clients.0,
             memory: Memory {
                 vigil: Mutex::new(Vigil::new(limits)),
-                looked: Mutex::new(None),
+                observed: Observed::default(),
                 wake: tokio::sync::Notify::new(),
                 history: tokio::sync::OnceCell::new(),
             },
@@ -457,6 +470,12 @@ impl Hub {
     /// reconcile; a history that is already open stays.
     pub fn keep_history(&self, chronicle: SqliteChronicle) {
         drop(self.shared.memory.history.set(chronicle));
+    }
+
+    /// Read what the tailnet approved of the advertised routes and exit nodes with `reader`, for
+    /// `GET /v1/fleet`. Without it the status has no approvals.
+    pub fn read_approvals(&self, reader: Approvals<TailscaleApi>) {
+        self.shared.memory.observed.approving.set_reader(reader);
     }
 
     /// How the routes of the sidecar enrolment and of the node deletion bind a request to the

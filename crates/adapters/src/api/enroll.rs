@@ -198,9 +198,15 @@ fn allowed_tags(variable: &str) -> Result<TailnetTags, ServeError> {
 pub(super) struct EnrollDesks {
     enroller: Enroller<TailscaleApi, TailscaleApi>,
     removing: StackNodes,
+    api: TailscaleApi,
 }
 
 impl EnrollDesks {
+    /// What reads the approvals of the tailnet with the same OAuth client.
+    pub(super) fn approvals(&self) -> aegis_application::Approvals<TailscaleApi> {
+        aegis_application::Approvals::new(self.api.clone())
+    }
+
     /// The `POST /v1/enrollments` and `DELETE /v1/nodes/{hostname}` routes, which check each
     /// request with `binding`.
     pub(super) fn routes(self, binding: &Binding) -> Router {
@@ -230,6 +236,10 @@ pub(super) fn enroll_desks_from_env() -> Result<EnrollDesks, ServeError> {
         cause: error.to_string(),
     })?;
     let removing = api.clone().for_stack_nodes(allowed.clone());
-    let enroller = Enroller::new(api.clone(), api, allowed);
-    Ok(EnrollDesks { enroller, removing })
+    let enroller = Enroller::new(api.clone(), api.clone(), allowed);
+    Ok(EnrollDesks {
+        enroller,
+        removing,
+        api,
+    })
 }

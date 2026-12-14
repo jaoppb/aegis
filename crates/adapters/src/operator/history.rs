@@ -1,6 +1,8 @@
 //! The drift and the recent events of `aegis status`.
 
-use aegis_api::version_1::{ControllerStatus, DriftReason, Drifted, EventResult, EventStatus};
+use aegis_api::version_1::{
+    ApprovalKind, ControllerStatus, DriftReason, Drifted, EventResult, EventStatus, PendingApproval,
+};
 
 use super::page::Page;
 
@@ -21,6 +23,26 @@ fn drift_line(drifted: &Drifted) -> String {
         || format!("drift {host}: {reason}"),
         |stack| format!("drift {stack} on {host}: {reason}"),
     )
+}
+
+/// The nodes that advertise something the tailnet has not approved, each a finding, and why the
+/// approvals could not be read, which is information.
+pub(super) fn approvals(page: &mut Page, status: &ControllerStatus) {
+    for pending in status.pending_approvals() {
+        page.finding(approval_line(pending));
+    }
+    if let Some(reason) = status.approvals_unread() {
+        page.line(format!("approvals unknown: {reason}"));
+    }
+}
+
+fn approval_line(pending: &PendingApproval) -> String {
+    let what = match pending.kind() {
+        ApprovalKind::Routes => "subnet routes",
+        ApprovalKind::ExitNode => "the exit node",
+    };
+    let (node, stack, host) = (pending.node(), pending.stack(), pending.host());
+    format!("approval {node} ({stack} on {host}): {what} wait for the tailnet to approve them")
 }
 
 /// The recent events, newest first within each host. They are information, never a finding.
@@ -69,6 +91,7 @@ mod tests {
     fn rendered(status: &ControllerStatus) -> (String, Finding) {
         let mut page = Page::default();
         drift(&mut page, status);
+        approvals(&mut page, status);
         events(&mut page, status);
         let done = page.finish();
         (done.text().to_owned(), done.finding())
@@ -94,6 +117,24 @@ mod tests {
         assert!(text.contains("  box hosts/box/web failed at abc1234 in 1500ms, 12s ago"));
         assert!(text.contains("  box no report: unanswered, 70s ago"));
         assert_eq!(finding, Finding::Clean);
+    }
+
+    #[test]
+    fn an_unapproved_exit_node_is_listed_and_is_a_finding() {
+        let waiting =
+            PendingApproval::new("box", "hosts/box/vpn", "gate").of_kind(ApprovalKind::ExitNode);
+        let status = ControllerStatus::new(None, Vec::new()).with_pending_approvals(vec![waiting]);
+        let (text, finding) = rendered(&status);
+        assert!(text.contains("approval gate (hosts/box/vpn on box): the exit node wait"));
+        assert_eq!(finding, Finding::Found);
+    }
+
+    #[test]
+    fn unreadable_approvals_are_information_and_not_a_finding() {
+        let status = ControllerStatus::new(None, Vec::new()).with_approvals_unread("offline");
+        let (text, finding) = rendered(&status);
+        assert!(text.contains("approvals unknown: offline"));
+        assert_ne!(finding, Finding::Found);
     }
 
     #[test]
