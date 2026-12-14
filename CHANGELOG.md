@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- The agent reconciles the commit its checkout is at once when it starts, so after a handoff a stack the old agent rejected (such as one using a feature only the new version knows) is applied without a new commit or `aegis sync` (#310, #PR).
+
 ## [0.3.0-rc.1] - 2026-12-14
 
 ### Added

@@ -22,6 +22,8 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tracing::Instrument;
 
+mod startup;
+
 use super::restoring;
 use super::server::{
     Guard, LISTEN_VAR, ListenAddress, Routes, ServeError, listen_from, serve_routes, tailnet_lost,
@@ -227,17 +229,26 @@ where
     let whole = focus.is_none();
     let started = std::time::Instant::now();
     let done = converge(&agent, commit, focus).await?;
-    let report = status_report(&done).lasting(took_ms(started));
-    let report = match &agent.upkeep {
-        Some(upkeep) => upkeep.annotate(report).await,
-        None => report,
-    };
+    let report = presented(&agent, &done, started).await;
     // Reporting is best effort: the controller also gets the report as the answer. A report of one
     // stack is not pushed, because it would stand for the whole host.
     if whole {
         agent.controller.report_status(&report).await.ok();
     }
     Ok(Json(report))
+}
+
+/// The status report of a finished reconcile, with its duration and the backups' standing.
+async fn presented<Run: Send + Sync>(
+    agent: &Agent<Run>,
+    done: &Report,
+    started: std::time::Instant,
+) -> StatusReport {
+    let report = status_report(done).lasting(took_ms(started));
+    match &agent.upkeep {
+        Some(upkeep) => upkeep.annotate(report).await,
+        None => report,
+    }
 }
 
 /// The milliseconds since `started`, saturating.
@@ -492,20 +503,20 @@ fn warn_of_leftovers(leftovers: &aegis_application::Leftovers) {
     }
 }
 
-/// Apply again the reserved stacks whose apply was cut off before this agent started, at the
-/// commit the checkout is at. It waits for its turn, so it never overlaps a reconcile.
-async fn recover_at_start(agent: Arc<Agent<Recovering>>, checkout: PathBuf) {
+/// Reconcile once at the commit the checkout is at: that applies again the reserved stacks a crash
+/// cut off, and every stack an earlier agent left behind, such as one the agent before a handoff
+/// rejected. It waits for its turn, so it never overlaps a reconcile.
+async fn reconcile_at_start(agent: Arc<Agent<Recovering>>, checkout: PathBuf) {
     let Ok(commit) = GitCheckout::new(checkout).head().await else {
-        tracing::warn!("the checkout has no commit to recover the reserved stacks at");
+        tracing::warn!("the checkout has no commit to reconcile at start-up");
         return;
     };
-    let _turn = agent.turn.lock().await;
-    agent.reconciler.recover(&commit).await;
+    startup::reconcile_at_start(agent, commit).await;
 }
 
-/// Start the background duties: recovering the stacks a crash cut off, and the backups.
+/// Start the background duties: the reconcile at start-up, and the backups.
 fn start_duties(agent: &Arc<Agent<Recovering>>, settings: &Settings) {
-    tokio::spawn(recover_at_start(
+    tokio::spawn(reconcile_at_start(
         Arc::clone(agent),
         settings.checkout().to_path_buf(),
     ));
