@@ -9,6 +9,7 @@ let
     AEGIS_LISTEN = cfg.settings.listen;
     AEGIS_HOST = cfg.settings.host;
     AEGIS_CHECKOUT = cfg.settings.checkout;
+    AEGIS_STATE = cfg.settings.state;
     AEGIS_CONTROLLER = cfg.settings.controller;
     AEGIS_RESERVED = cfg.settings.reserved;
     SOPS_AGE_KEY_FILE = if cfg.mode == "container" && cfg.ageKeyFile != null then "${helpers.containerCredentials}/age-key" else null;
@@ -38,7 +39,7 @@ in
     stateDirectory = lib.mkOption {
       type = lib.types.path;
       default = "/var/lib/aegis";
-      description = "Holds the checkout and the agent's HOME. Container mode mounts it at `/var/lib/aegis`.";
+      description = "Holds the checkout, the agent's `state` directory and its HOME. Container mode mounts it at `/var/lib/aegis`.";
     };
     ageKeyFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
@@ -53,6 +54,11 @@ in
         type = lib.types.str;
         default = "/var/lib/aegis/repo";
         description = "`AEGIS_CHECKOUT`: a git working tree of the repository with an `origin` remote, cloned beforehand. The module does not clone it.";
+      };
+      state = lib.mkOption {
+        type = lib.types.str;
+        default = "/var/lib/aegis/state";
+        description = "`AEGIS_STATE`: the directory outside the checkout that holds the agent's rollback markers. The module creates `<stateDirectory>/state` for the agent's user; set this to that path (in container mode, its path inside the container, under `/var/lib/aegis`).";
       };
       controller = mkSetting lib.types.str "`AEGIS_CONTROLLER`: the controller's base URL.";
       reserved = lib.mkOption {
@@ -76,6 +82,10 @@ in
         }
       ];
       virtualisation.docker.enable = lib.mkDefault true;
+      # The agent's rollback markers: native mode owns them as its user, the container runs as root.
+      systemd.tmpfiles.rules = [
+        "d ${cfg.stateDirectory}/state 0700 ${if cfg.mode == "native" then "${cfg.user} ${cfg.group}" else "root root"} -"
+      ];
       networking.firewall.allowedTCPPorts = lib.optional (cfg.openFirewall && cfg.settings.listen != null)
         (helpers.portOf cfg.settings.listen);
     }

@@ -46,6 +46,7 @@ Both roles have the same options under `services.aegis-agent` and `services.aegi
 | `openFirewall` | Open the TCP port of `settings.listen`. Leave it closed: the node is reached over the tailnet. |
 | `user`, `group` | Native mode. The agent defaults to the user `aegis`, which the module creates in the `docker` group; the controller defaults to a systemd `DynamicUser`. A user you name must exist (for the agent, with access to the Docker socket). |
 | `stateDirectory` | Agent: the directory with the checkout and `HOME` (default `/var/lib/aegis`). Controller: the name under `/var/lib` (default `aegis-controller`). |
+| `settings.state` | Agent: `AEGIS_STATE`, the directory for its [rollback markers](agent.md#rollback-markers) (default `/var/lib/aegis/state`, which is `<stateDirectory>/state`). The module creates it, owned by the agent's user. |
 | `ageKeyFile` | Agent: the age key ([sops.md](sops.md)), a path outside the store. systemd loads it as the credential `age-key` (`LoadCredential=`), in both modes. |
 | `tailscaleClientIdFile`, `tailscaleClientSecretFile` | Controller: files with the Tailscale OAuth client, outside the store. systemd loads them as the credentials `aegis-ts-client-id` and `aegis-ts-client-secret`, in both modes, and the controller reads them through `AEGIS_TS_CLIENT_ID_FILE` and `AEGIS_TS_CLIENT_SECRET_FILE`. |
 
