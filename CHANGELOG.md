@@ -6,6 +6,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+## [0.3.0-rc.1] - 2026-12-14
+
 ### Added
 
 - `aegis status` lists a node that advertises subnet routes or an exit node the tailnet has not approved (`approval <node> (<stack> on <host>): ...`, a finding that makes it exit `1`), from the new `pending_approvals` of `GET /v1/fleet`; the controller reads the advertised and approved routes of the tailnet's devices from the Tailscale API with its OAuth client (at most once a minute) and logs a warning event when a node starts to wait; `approvals_unread` says why the tailnet could not be read; see `docs/tailscale-acl.md` (#288, #305)
@@ -158,7 +160,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
 - `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.3.0-rc.1...HEAD
+[0.3.0-rc.1]: https://github.com/jaoppb/aegis/compare/v0.2.4...v0.3.0-rc.1
 [0.2.4]: https://github.com/jaoppb/aegis/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/jaoppb/aegis/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/jaoppb/aegis/compare/v0.2.1...v0.2.2
