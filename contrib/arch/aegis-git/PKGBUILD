@@ -37,7 +37,7 @@ build() {
 }
 
 package_aegis-git() {
-  pkgdesc='Command line to validate, diff, sync and bootstrap GitOps stacks'
+  pkgdesc='Command line to validate, diff, sync and install GitOps stacks'
   provides=(aegis)
   conflicts=(aegis)
   optdepends=('docker: aegis install installs the agent and controller as containers')

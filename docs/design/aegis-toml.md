@@ -120,7 +120,7 @@ Nothing is deployed through Aegis yet (homelab `main` holds no `aegis.toml`), so
 
 Old binaries reject the new keys and new binaries reject the old ones, so the change is lockstep:
 
-1. Deploy the new controller, then the agents (two commits that bump the image tags under `aegis/`, see [bootstrap.md](../bootstrap.md)), and bump homelab's pinned `aegis` CLI, before any repository change that uses `tags` or `join`.
+1. Deploy the new controller, then the agents (two commits that bump the image tags under `aegis/`, see [install.md](../install.md)), and bump homelab's pinned `aegis` CLI, before any repository change that uses `tags` or `join`.
 2. Merge the homelab rename in the same window, which should be short: while the new controller rejects an old-format stack its nodes get `403` and the stack reports `failed`, though running containers stay up. Rename for every `aegis.toml`, tombstones included: an old-format file is an invalid stack, an invalid stack blocks every purge's node delete, and an old-format tombstone does nothing.
 3. Add per-node `tags` overrides to stacks only after the controller, the agents and homelab's pinned `aegis` all carry #98. Before that the stack is rejected as invalid (an unknown key), which also blocks every node delete.
 

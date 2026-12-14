@@ -1,6 +1,6 @@
 # Running Aegis on NixOS
 
-The flake exposes `nixosModules.default` (the agent and the controller), `overlays.default` and a VM test. They are an alternative to `aegis install` ([bootstrap.md](bootstrap.md)) and to the hand-installed units of [systemd.md](systemd.md), whose hardening the native services copy.
+The flake exposes `nixosModules.default` (the agent and the controller), `overlays.default` and a VM test. They are an alternative to `aegis install` ([install.md](install.md)) and to the hand-installed units of [systemd.md](systemd.md), whose hardening the native services copy.
 
 ## Use the flake
 
