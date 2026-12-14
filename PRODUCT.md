@@ -73,7 +73,7 @@ The tailscale sidecar and Caddy boilerplate that each stack used to hand-write i
 
 ### Open questions
 
-- **Controller state:** is it purely derived (git plus a live query to agents), or is there a local store for event history? Derived means nothing to back up; a store gives history for the UI.
+- **Controller state:** decided (#30): the view of the fleet stays derived (git plus what the agents report), and the controller keeps one local store for the history of reconcile events, a `SQLite` file (`events.db` in `AEGIS_STATE_DIR`, memory when unset), at most 1000 events per host. Losing it loses history only; nothing is needed to recover the fleet, so there is nothing to back up.
 - **Apps that need raw cert files** (none in v0.1.0; the one that did, clip-cascade, is dropped): should Aegis export certs into a volume, or should such apps sit behind the injected Caddy? Export keeps the app as it is; Caddy means less code. Still open: it is decided with the raw cert export planned for v0.3.0.
 - **Poll interval:** set the default during implementation. **Per-host reconcile concurrency:** decided: hosts reconcile in parallel with no cap, and one host never has two calls at once.
 

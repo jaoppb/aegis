@@ -18,7 +18,10 @@ pub(super) fn with_backups(report: &StatusReport, backups: &StackBackups) -> Sta
         .stacks()
         .iter()
         .map(|stack| annotated(stack, backups));
-    StatusReport::new(report.host(), report.commit(), stacks.collect())
+    let annotated = StatusReport::new(report.host(), report.commit(), stacks.collect());
+    report
+        .took_ms()
+        .map_or_else(|| annotated.clone(), |took| annotated.clone().lasting(took))
 }
 
 fn annotated(stack: &StackStatus, backups: &StackBackups) -> StackStatus {

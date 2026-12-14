@@ -208,6 +208,8 @@ pub struct StatusReport {
     host: String,
     commit: String,
     stacks: Vec<StackStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    took_ms: Option<u64>,
 }
 
 impl StatusReport {
@@ -222,7 +224,23 @@ impl StatusReport {
             host: host.into(),
             commit: commit.into(),
             stacks,
+            took_ms: None,
         }
+    }
+
+    /// The same report, made by a reconcile that took `took_ms` milliseconds.
+    #[must_use]
+    pub fn lasting(self, took_ms: u64) -> Self {
+        Self {
+            took_ms: Some(took_ms),
+            ..self
+        }
+    }
+
+    /// How long the reconcile took, in milliseconds, when the agent measured it.
+    #[must_use]
+    pub const fn took_ms(&self) -> Option<u64> {
+        self.took_ms
     }
 
     /// The host that reconciled.

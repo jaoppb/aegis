@@ -7,7 +7,7 @@
 | `aegis version` (also `aegis --version`, `aegis -V`) | Prints `aegis <release>`, such as `aegis 0.1.0-rc.5`, the release this binary was built as. `aegis install` installs images of this same release unless told otherwise ([bootstrap.md](bootstrap.md#image-tag-and-the-version-of-aegis)). |
 | `aegis render [flags]` | Renders `aegis/agent` and `aegis/controller` again for this release from the install record `install.toml` and the flags, with no root, OAuth credentials or host change ([bootstrap.md](bootstrap.md#rendering-again)). |
 | `aegis validate [path] [--host-value NAME=VALUE]...` | Loads and validates the checkout at `path` (default: the current directory), offline. |
-| `aegis status` | Shows the commit the controller wants, what is wrong with it, and what each host reported. |
+| `aegis status [--events <count>]` | Shows the commit the controller wants, what is wrong with it, what each host reported, what drifts from git and the recent reconcile events. |
 | `aegis diff [path] [--host-value NAME=VALUE]...` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
 | `aegis sync [--host <name>] [--stack <name>]` | Fetches the repository and makes the agents converge now, instead of at the next poll. |
 | `aegis restore --host <name> --stack <name> --volume <name> [--list] [--archive <time>] [--identity <file>] [--wait-timeout <s>] [--yes]` | Restores a volume from a backup archive, decrypted on this machine, and rolls back when the stack is not healthy on it; `--list` shows the archives ([backups.md](backups.md#restoring-with-aegis-restore)). |
@@ -62,7 +62,7 @@ What counts as a finding:
 | Command | `1` when |
 |---------|----------|
 | `validate` | any stack is rejected. `2` when `path` is not a directory with a `hosts/` or `aegis/` directory. |
-| `status` | no commit has loaded, the newest commit cannot be read, the remote cannot be fetched, a host has no agent address, has not confirmed the target commit or has a failing agent, or a stack is rejected, `failed` or `invalid`. |
+| `status` | no commit has loaded, the newest commit cannot be read, the remote cannot be fetched, a host has no agent address, has not confirmed the target commit or has a failing agent, a stack is rejected, `failed` or `invalid`, or a host or stack drifts from the target. The recent events and the requests the controller refused are listed and never make it exit `1`. |
 | `diff` | a stack of the checkout is not `running` on its host (or a tombstoned one is not `purged`), a host the checkout declares stacks for has not reported, a host is at another commit than the controller's target, the controller has no target commit yet, an override cannot be rendered, a stack is rejected in the checkout, or a stack still `running`, `failed` or `invalid` on a host is not in the checkout. |
 | `sync` | a host could not be synced, a stack failed or is invalid after the sync, or the sync reached no host. |
 | `updates` | a service or a sidecar pin has a newer tag, a pinned digest that moved, or an image the registry could not answer for, or a stack's bump did not reach git. A controller that has not looked yet, an unpinned image, a manual or built service, a manual or built-in sidecar pin are listed and never make it exit `1`. |
@@ -132,6 +132,17 @@ jao-server  agent mapped  confirmed
 ```
 
 Rejected stacks of the target, an unreadable newest commit and a failed fetch are listed above the hosts, followed by the requests for a node the controller refused (`refused jao-server vault: too many keys, 2 time(s), last 40s ago`), which are shown and never make `status` exit `1`. Each host line says whether the controller has an agent address for it and whether it confirmed the target commit (`confirmed`, `pending` or `failing: <reason>`).
+
+After the hosts come the drift, one finding per host or stack whose last report differs from git, and the recent events of each host, newest first, which are information:
+
+```text
+drift hosts/jao-server/web on jao-server: is not running the target
+events
+  jao-server hosts/jao-server/web failed at 3fe0623 in 5200ms, 40s ago
+  jao-server no report: unanswered, 100s ago
+```
+
+`--events <count>` sets how many events each host lists (default `5`, `0` for none, at most `100`). See [controller.md](controller.md#event-history-and-drift) for what is recorded and kept.
 
 ## `aegis diff [path]`
 

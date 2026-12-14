@@ -14,8 +14,9 @@ use aegis_adapters::api::{
 };
 use aegis_adapters::{BaseUrl, FsRepo, GitFollower, Remote, SerdeStackParser, SopsCheck};
 use aegis_api::version_1::{
-    Agent as Wire, Confirmation, ControllerStatus, EnrollRequest, HostStatus, RECONCILIATIONS_PATH,
-    ReconcileRequest, SidecarVolume, StackState, StackStatus, StatusReport, host_status_path,
+    Agent as Wire, Confirmation, ControllerStatus, DriftReason, Drifted, EnrollRequest,
+    EventResult, HEALTH_PATH, Health, HostStatus, RECONCILIATIONS_PATH, ReconcileRequest, Role,
+    SidecarVolume, StackState, StackStatus, StatusReport, host_status_path,
 };
 use aegis_application::{
     Caller, EnrollError, EnrollmentRequest, Grant, PeerAddress, Poller, Reason, Repository,
@@ -23,7 +24,7 @@ use aegis_application::{
 };
 use aegis_domain::{HostName, PeerIdentity, TailnetTag, TailnetTags};
 use axum::extract::State;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use reqwest::StatusCode;
 use tokio::net::TcpListener;
@@ -156,6 +157,7 @@ struct Behaviour {
     failures: usize,
     delay: Duration,
     answers_as: &'static str,
+    state: StackState,
 }
 
 #[cfg(test)]
@@ -163,6 +165,7 @@ const WELL_BEHAVED: Behaviour = Behaviour {
     failures: 0,
     delay: Duration::ZERO,
     answers_as: "h",
+    state: StackState::Running,
 };
 
 #[cfg(test)]
@@ -186,15 +189,22 @@ async fn answer(
     if number <= agent.behaviour.failures {
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
-    let stack = StackStatus::new("hosts/h/web", StackState::Running, Vec::new());
+    let stack = StackStatus::new("hosts/h/web", agent.behaviour.state, Vec::new());
     let host = agent.behaviour.answers_as;
     Ok(Json(StatusReport::new(host, request.commit(), vec![stack])))
+}
+
+/// The agent answers its health probe, so a confirmed host stays confirmed.
+#[cfg(test)]
+async fn healthy() -> Json<Health> {
+    Json(Health::for_role(Role::Agent))
 }
 
 #[cfg(test)]
 async fn fake_agent(agent: Agent) -> BaseUrl {
     let app = Router::new()
         .route(RECONCILIATIONS_PATH, post(answer))
+        .route(HEALTH_PATH, get(healthy))
         .with_state(agent);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = BaseUrl::new(format!("http://{}", listener.local_addr().unwrap()));
@@ -667,5 +677,90 @@ fn one_router_serves_status_and_enrolment_to_agents_only() {
         let (status, enroll) = replies_of(&guarded(None).await).await;
         assert_eq!(status, Reply::Refused(StatusCode::FORBIDDEN));
         assert_eq!(enroll, Reply::Refused(StatusCode::FORBIDDEN));
+    });
+}
+
+/// Poll the operator's status until it lists at least `count` events: they are written in a task
+/// of their own after the call ends.
+#[cfg(test)]
+async fn wait_for_events(world: &World, count: usize) -> ControllerStatus {
+    let client = ApiClient::new(BaseUrl::new(&world.operator_url)).unwrap();
+    let mut status = client.controller_status().await.unwrap();
+    let mut tries: u32 = 0;
+    while status.events().len() < count && tries < 250 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        status = client.controller_status().await.unwrap();
+        tries = tries.saturating_add(1);
+    }
+    assert!(status.events().len() >= count, "the events never came");
+    status
+}
+
+#[test]
+fn a_reconcile_is_recorded_as_an_event_with_its_host_stack_and_commit() {
+    runtime().block_on(async {
+        let world = world("events").await;
+        let commit = world.commit(&GOOD).await;
+        world.hub.tick(&world.poller()).await;
+        let status = wait_for_events(&world, 1).await;
+        let event = &status.events()[0];
+        assert_eq!(
+            (event.host(), event.stack(), event.commit(), event.result()),
+            (
+                "h",
+                Some("hosts/h/web"),
+                Some(commit.as_str()),
+                EventResult::Running
+            )
+        );
+        assert_eq!(status.drift(), []);
+    });
+}
+
+#[test]
+fn a_call_that_gave_no_report_is_recorded_as_unanswered() {
+    runtime().block_on(async {
+        let behaviour = Behaviour {
+            failures: 1,
+            ..WELL_BEHAVED
+        };
+        let world = world_with("unanswered", behaviour).await;
+        world.commit(&GOOD).await;
+        world.hub.tick(&world.poller()).await;
+        let status = wait_for_events(&world, 1).await;
+        let event = &status.events()[0];
+        assert_eq!(
+            (event.stack(), event.commit(), event.result()),
+            (None, None, EventResult::Unanswered)
+        );
+    });
+}
+
+#[test]
+fn the_events_query_limits_how_many_each_host_shows() {
+    runtime().block_on(async {
+        let world = world("limit").await;
+        world.commit(&GOOD).await;
+        world.hub.tick(&world.poller()).await;
+        wait_for_events(&world, 1).await;
+        let client = ApiClient::new(BaseUrl::new(&world.operator_url)).unwrap();
+        let none = client.controller_status_with(0).await.unwrap();
+        assert_eq!(none.events(), []);
+    });
+}
+
+#[test]
+fn a_stack_that_failed_at_the_target_commit_is_drift() {
+    runtime().block_on(async {
+        let behaviour = Behaviour {
+            state: StackState::Failed,
+            ..WELL_BEHAVED
+        };
+        let world = world_with("drift", behaviour).await;
+        world.commit(&GOOD).await;
+        world.hub.tick(&world.poller()).await;
+        let status = wait_for_events(&world, 1).await;
+        let wanted = Drifted::new("h", DriftReason::NotRunning).of_stack("hosts/h/web");
+        assert_eq!(status.drift(), [wanted]);
     });
 }

@@ -23,8 +23,9 @@ pub use restore::{
     restorations_path,
 };
 pub use status::{
-    Agent, Confirmation, ControllerStatus, Counted, FLEET_PATH, HostStatus, InvalidCommit,
-    RefusalReason, Refused, TargetStatus,
+    Agent, Confirmation, ControllerStatus, Counted, DriftReason, Drifted, EVENTS_QUERY,
+    EventResult, EventStatus, FLEET_PATH, HostStatus, InvalidCommit, RefusalReason, Refused,
+    TargetStatus,
 };
 pub use sync::{HOST_SYNCS_PATH, HostSync, SYNCS_PATH, SyncRequest, SyncResponse, host_syncs_path};
 pub use updates::{

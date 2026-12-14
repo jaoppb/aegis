@@ -17,13 +17,14 @@ use super::agent::{invalid, required};
 use super::controller::{AgentAddress, Hub, Upkeep};
 use super::enroll::{EnrollDesks, enroll_desks_from_env};
 use super::server::{
-    LISTEN_VAR, ListenAddress, Operated, ServeError, listen_from, serve_controller_for,
+    LISTEN_VAR, ListenAddress, Operated, Routes, ServeError, listen_from, serve_controller_for,
     tailnet_lost,
 };
 use crate::SecretVariable;
 use crate::git::{GitCheckout, Remote};
 use crate::http::BaseUrl;
 use crate::logging::Tracing;
+use crate::sqlite_history::SqliteChronicle;
 use crate::{
     FsRepo, GitFollower, GitPublisher, GithubForge, GithubRepo, OciRegistry, SerdeStackParser,
     SopsCheck, TailscaleWhois,
@@ -32,6 +33,9 @@ use crate::{
 const REPO_URL_VAR: &str = "AEGIS_REPO_URL";
 const REPO_BRANCH_VAR: &str = "AEGIS_REPO_BRANCH";
 const WORKDIR_VAR: &str = "AEGIS_WORKDIR";
+/// The file of the event history in `AEGIS_STATE_DIR`.
+const HISTORY_FILE: &str = "events.db";
+const STATE_DIR_VAR: &str = "AEGIS_STATE_DIR";
 const POLL_VAR: &str = "AEGIS_POLL_SECS";
 const AGENTS_VAR: &str = "AEGIS_AGENTS";
 const OPERATORS_VAR: &str = "AEGIS_OPERATORS";
@@ -73,8 +77,15 @@ const MIN_UPDATE_CHECK_SECS: u64 = 60;
 struct Settings {
     serving: Serving,
     remote: Remote,
-    workdir: PathBuf,
+    folders: Folders,
     watch: Watch,
+}
+
+/// The directories of the controller: the disposable checkout, and the one place that keeps its
+/// event history when there is one.
+struct Folders {
+    work: PathBuf,
+    state: Option<PathBuf>,
 }
 
 /// Where the controller listens and the Tailscale side of the `POST /v1/enrollments` and
@@ -244,6 +255,51 @@ fn workdir_from(value: &str) -> Result<PathBuf, ServeError> {
     })
 }
 
+/// `AEGIS_STATE_DIR`, where the event history is kept: unset or empty keeps it in memory, otherwise
+/// it must be an absolute path without `..`.
+fn state_from(variable: Option<&str>) -> Result<Option<PathBuf>, ServeError> {
+    let Some(value) = variable.filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(value);
+    let climbs = path.components().any(|part| part == Component::ParentDir);
+    let usable = path.is_absolute() && !climbs;
+    let wrong = || invalid(STATE_DIR_VAR, &"must be an absolute path without ..");
+    usable.then_some(Some(path)).ok_or_else(wrong)
+}
+
+/// The history of events: `events.db` in the state directory, or memory without one.
+async fn history_in(state: Option<&Path>) -> Result<SqliteChronicle, ServeError> {
+    if let Some(directory) = state {
+        let made = tokio::fs::create_dir_all(directory).await;
+        made.map_err(|error| invalid(STATE_DIR_VAR, &error))?;
+    }
+    let opened = match state {
+        Some(directory) => SqliteChronicle::in_file(&directory.join(HISTORY_FILE)).await,
+        None => SqliteChronicle::in_memory().await,
+    };
+    opened.map_err(|error| invalid(STATE_DIR_VAR, &error))
+}
+
+fn serving_from_env(listen: ListenAddress, branch: &str) -> Result<Serving, ServeError> {
+    Ok(Serving {
+        listening: Listening {
+            listen,
+            webhook: hooking_from_env()?,
+        },
+        enroll: enroll_desks_from_env()?,
+        update_check: update_check_from(std::env::var(UPDATE_CHECK_VAR).ok().as_deref())?,
+        publishing: publishing_from_env(branch)?,
+    })
+}
+
+fn folders_from_env() -> Result<Folders, ServeError> {
+    Ok(Folders {
+        work: workdir_from(&required(WORKDIR_VAR)?)?,
+        state: state_from(std::env::var(STATE_DIR_VAR).ok().as_deref())?,
+    })
+}
+
 impl Settings {
     fn from_env() -> Result<Self, ServeError> {
         let listen = listen_from(std::env::var(LISTEN_VAR))?;
@@ -256,26 +312,17 @@ impl Settings {
             operators: operators_from(std::env::var(OPERATORS_VAR).ok().as_deref())?,
             limits: limits_from_env()?,
         };
-        let serving = Serving {
-            listening: Listening {
-                listen,
-                webhook: hooking_from_env()?,
-            },
-            enroll: enroll_desks_from_env()?,
-            update_check: update_check_from(std::env::var(UPDATE_CHECK_VAR).ok().as_deref())?,
-            publishing: publishing_from_env(&branch)?,
-        };
         Ok(Self {
-            serving,
+            serving: serving_from_env(listen, &branch)?,
             remote,
-            workdir: workdir_from(&required(WORKDIR_VAR)?)?,
+            folders: folders_from_env()?,
             watch,
         })
     }
 
     /// The work directories, each replaced by its subdirectory when another uid owns it.
     async fn below_foreign_owners(mut self) -> Self {
-        self.workdir = GitCheckout::work_below_foreign_owner(self.workdir).await;
+        self.folders.work = GitCheckout::work_below_foreign_owner(self.folders.work).await;
         self.serving.publishing = below_foreign_owner(self.serving.publishing).await;
         self
     }
@@ -289,9 +336,9 @@ impl Settings {
     }
 
     fn poller(&self) -> Arc<Poller<GitFollower, Tracing>> {
-        let git = GitFollower::new(&self.workdir, self.remote.clone());
+        let git = GitFollower::new(&self.folders.work, self.remote.clone());
         let repository = Repository::new(
-            FsRepo::new(&self.workdir),
+            FsRepo::new(&self.folders.work),
             SerdeStackParser::offline(),
             SopsCheck,
         );
@@ -431,6 +478,7 @@ struct Ready {
     listener: TcpListener,
     heard: Option<Heard>,
     looking: Looking,
+    hub: Hub,
 }
 
 async fn prepare(settings: &Settings) -> Result<Ready, ServeError> {
@@ -443,10 +491,12 @@ async fn prepare(settings: &Settings) -> Result<Ready, ServeError> {
         None => None,
     };
     let looking = settings.looking().await?;
+    let hub = hub_for(settings).await?;
     Ok(Ready {
         listener,
         heard,
         looking,
+        hub,
     })
 }
 
@@ -482,16 +532,28 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
     serve(settings.below_foreign_owners().await).await
 }
 
+/// The hub of the agents of `settings`, with the event history opened where they say.
+async fn hub_for(settings: &Settings) -> Result<Hub, ServeError> {
+    let hub = Hub::limited(&settings.watch.agents, settings.watch.limits)?;
+    hub.keep_history(history_in(settings.folders.state.as_deref()).await?);
+    Ok(hub)
+}
+
+/// Every route of the controller, grouped by who may call it.
+fn routes_for(desks: EnrollDesks, hub: &Hub, poller: &Arc<Poller<GitFollower, Tracing>>) -> Routes {
+    let enroll = desks.routes(&hub.binding());
+    hub.grouped(enroll, Arc::clone(poller))
+}
+
 async fn serve(settings: Settings) -> Result<(), ServeError> {
     let Ready {
         listener,
         heard,
         looking,
+        hub,
     } = prepare(&settings).await?;
-    let hub = Hub::limited(&settings.watch.agents, settings.watch.limits)?;
     let poller = settings.poller();
-    let enroll = settings.serving.enroll.routes(&hub.binding());
-    let routes = hub.grouped(enroll, Arc::clone(&poller));
+    let routes = routes_for(settings.serving.enroll, &hub, &poller);
     let operators = settings.watch.operators.clone();
     let served = serve_controller_for(
         listener,
@@ -561,6 +623,16 @@ mod tests {
         assert_eq!(minute, Some(Duration::from_mins(1)));
         assert!(update_check_from(Some("59")).is_err());
         assert!(update_check_from(Some("daily")).is_err());
+    }
+
+    #[test]
+    fn the_state_directory_is_optional_and_must_be_absolute() {
+        assert_eq!(state_from(None).unwrap(), None);
+        assert_eq!(state_from(Some("")).unwrap(), None);
+        let kept = state_from(Some("/var/lib/aegis-controller")).unwrap();
+        assert_eq!(kept, Some(PathBuf::from("/var/lib/aegis-controller")));
+        assert!(state_from(Some("state")).is_err());
+        assert!(state_from(Some("/var/../etc")).is_err());
     }
 
     #[test]

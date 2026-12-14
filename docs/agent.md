@@ -79,8 +79,10 @@ curl -X POST -H 'content-type: application/json' -d '{"commit":"3fe0623"}' \
 The answer is the status report: the host, the commit and one entry per stack with its state (`running`, `failed`, `invalid`, `orphaned` or `purged`) and details (the failure, the violations of an invalid stack, which is never deployed, or what a removal kept):
 
 ```json
-{"host":"jao-server","commit":"3fe0623","stacks":[{"directory":"hosts/jao-server/pihole","state":"running","details":[]}]}
+{"host":"jao-server","commit":"3fe0623","stacks":[{"directory":"hosts/jao-server/pihole","state":"running","details":[]}],"took_ms":5200}
 ```
+
+`took_ms` is how long the reconcile took, in milliseconds, for the controller's event history ([controller.md](controller.md#event-history-and-drift)); an older agent leaves it out.
 
 | Status | Meaning |
 |--------|---------|

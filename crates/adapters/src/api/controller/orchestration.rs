@@ -14,7 +14,7 @@ use futures_util::FutureExt;
 use tokio::sync::OwnedMutexGuard;
 use tracing::Instrument;
 
-use super::{Shared, describe, kind_of};
+use super::{Shared, describe, history, kind_of};
 use crate::logging::Tracing;
 
 /// The sync use case, wired to the controller's state.
@@ -87,7 +87,9 @@ impl Claims for Ledger {
     }
 
     fn settle(&self, host: &HostName, answer: Answer<StatusReport>) {
+        let entries = history::entries_of(host, &answer, history::now());
         self.0.book().settle(host, answer);
+        self.0.remember(entries);
     }
 
     fn release(&self, host: &HostName) {
