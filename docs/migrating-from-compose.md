@@ -31,7 +31,7 @@ Nothing here changes a host by itself: you edit files in a checkout, and the onl
 
 Create `hosts/<host>/<stack>/` and copy `compose.yaml` in. The stack name becomes the project `aegis-<stack>`, so use lower-case letters, digits, `-` and `_`. Aegis always reads `compose.yaml`, never `compose.override.yaml`, `compose.yml` or `docker-compose.yml`, so fold an override file into it.
 
-Aegis checks each stack before it deploys it, and rejects what it cannot vouch for. Run `aegis validate` often; the usual rejections are keys outside the allowlist (`devices`, `volumes_from` and `label_file`, among others) and mounts, covered below.
+Aegis checks each stack before it deploys it, and rejects what it cannot vouch for. Run `aegis validate` often; the usual rejections are keys outside the allowlist (`volumes_from` and `label_file`, among others), devices and capabilities a stack has not declared ([Devices and capabilities](#devices-and-capabilities)) and mounts, covered below.
 
 ### 2. Replace the hand-written sidecars with `nodes`
 
@@ -95,6 +95,22 @@ The old node is the only thing you delete by hand. Aegis never needs the old sta
 ### 6. Commit and let Aegis deploy
 
 Commit the stack with its encrypted files, one stack per commit and pull request, and push. The controller polls the repository; to deploy now, run `aegis sync --stack <stack>`. Do the cutover in one sitting: the old stack is already stopped, so the service is down from step 5 until the agent reports it `running`.
+
+## Devices and capabilities
+
+A service that needs a device (a GPU or `/dev/dri` for transcoding, a USB dongle) or a capability (`cap_add`) says so twice: in `compose.yaml`, as Compose expects, and in the stack's `aegis.toml`, so the grant is a reviewed decision and not something one key of a compose file gives itself:
+
+```toml
+[privileges.plex]
+devices = ["/dev/dri:/dev/dri"]
+cap_add = ["SYS_NICE"]
+```
+
+- **Declared per service.** `[privileges.<service>]` names a service of the stack's `compose.yaml` and lists `devices` and `cap_add`. A device matches the compose string exactly (`/dev/dri:/dev/dri`, not `/dev/dri`); a capability matches in any case with or without `CAP_`. A device must be written as a string, not in the long `source`/`target` syntax. The table stays in format version 1.
+- **Undeclared is rejected.** A service that asks for a device or capability its stack does not declare for it is rejected, and the message names the lines that would allow it: ``service `plex` asks for device `/dev/dri:/dev/dri`, which aegis.toml does not declare: add `[privileges.plex] devices = ["/dev/dri:/dev/dri"]` ``. Before #178 only `devices` was checked and `cap_add` passed unchecked, so a stack that adds a capability must now declare it.
+- **`privileged` is never allowed.** `privileged: true` is rejected for every service, declared or not: it defeats any device or capability list. Declare the devices and capabilities the service needs instead.
+- **A host ceiling.** A commit to a stack cannot grant itself a device, because the agent of the host also caps what a stack may declare. Its operator sets `AEGIS_ALLOW_DEVICES` and `AEGIS_ALLOW_CAPS` (comma-separated, outside git, see [agent.md](agent.md)); both are empty by default, so a host allows nothing until its operator lists it. A stack that declares more than the ceiling is rejected and reported `failed`, and the message names the variable: ``[privileges.plex] declares device `/dev/dri:/dev/dri`, which this host does not allow: its operator must list them in AEGIS_ALLOW_DEVICES on the agent``. `aegis validate` checks the declarations and cannot know a host's ceiling; the agent enforces it.
+- **What needs no declaration.** The TUN device and `NET_ADMIN` for the service a node's `via` names ([exposure.md](exposure.md#a-node-behind-a-vpn-service), which keeps its own stricter check) and for every service of a reserved `aegis/` stack. The tailscale sidecar Aegis generates is checked on its own and never reads these tables.
 
 ## Verify
 

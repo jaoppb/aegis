@@ -5,11 +5,11 @@ use std::fmt::Display;
 
 use aegis_application::{ParseError, SIDECAR_CAPABILITY};
 use aegis_domain::{
-    Access, AdditionalContexts, Build, ComposeSummary, ContainerPath, DeclaredPath, EnvFile,
-    EnvFiles, Environment, FileReference, HostPath, ImageRef, Line, Mount, Mounts, Networking,
-    Presence, Privileges, ReferenceKind, ReferencedFiles, RepoPath, SecretFile, SecretFiles,
-    SecretName, Service, ServiceName, ServiceSource, Services, Setting, ValueError, VariableName,
-    VariableValue, VolumeName, Volumes,
+    Access, AdditionalContexts, Build, Capabilities, Capability, ComposeSummary, ContainerPath,
+    DeclaredPath, Device, Devices, Elevation, EnvFile, EnvFiles, Environment, FileReference, Grant,
+    HostPath, ImageRef, Line, Mount, Mounts, Networking, Presence, Privileges, ReferenceKind,
+    ReferencedFiles, RepoPath, SecretFile, SecretFiles, SecretName, Service, ServiceName,
+    ServiceSource, Services, Setting, ValueError, VariableName, VariableValue, VolumeName, Volumes,
 };
 use serde::Deserialize;
 
@@ -79,6 +79,7 @@ struct RawService {
 struct RawPrivileges {
     privileged: Option<serde_norway::Value>,
     cap_add: Option<Vec<String>>,
+    devices: Option<Vec<String>>,
 }
 
 impl RawPrivileges {
@@ -97,6 +98,27 @@ impl RawPrivileges {
             (None, None) => Privileges::Narrow,
             _ => Privileges::Wide,
         }
+    }
+}
+
+impl RawPrivileges {
+    /// The devices and capabilities the service asks for.
+    fn requested(&self) -> Result<Grant, ValueError> {
+        let devices = self.devices.iter().flatten();
+        let devices = devices.map(Device::new).collect::<Result<Devices, _>>()?;
+        let added = self.cap_add.iter().flatten();
+        let capabilities = added.map(|name| Capability::new(name));
+        let capabilities = capabilities.collect::<Result<Capabilities, _>>()?;
+        Ok(Grant::new(devices, capabilities))
+    }
+
+    /// `Privileged` unless `privileged` is absent or `false`.
+    fn elevation(&self) -> Elevation {
+        let privileged = self
+            .privileged
+            .as_ref()
+            .filter(|value| value.as_bool() != Some(false));
+        privileged.map_or(Elevation::Plain, |_| Elevation::Privileged)
     }
 }
 
@@ -354,8 +376,8 @@ fn read_document(text: &str) -> Result<Option<RawCompose>, ParseError> {
         &allowlist::unsupported_keys(&document),
     )?;
     refuse(
-        "devices other than `/dev/net/tun:/dev/net/tun` are not supported: remove",
-        &allowlist::other_devices(&document),
+        "a device must be written as a `source:target` string: rewrite",
+        &allowlist::unreadable_devices(&document),
     )?;
     serde_norway::from_value(document).map_err(|error| yaml(&error))
 }
@@ -436,8 +458,11 @@ fn service(name: &str, raw: RawService, values: &HostValues) -> Result<Service, 
         build.map_err(|error| scoped(&error))?,
     );
     let name = ServiceName::new(name).map_err(|error| scoped(&error))?;
+    let requested = raw.privileges.requested().map_err(|error| scoped(&error))?;
     Ok(Service::new(name, source)
         .with_networking(networking)
+        .with_requested(requested)
+        .with_elevation(raw.privileges.elevation())
         .with_privileges(raw.privileges.privileges())
         .with_env_files(env_files(raw.files.env_file).map_err(|error| scoped(&error))?)
         .with_environment(environment(raw.files.environment).map_err(|error| scoped(&error))?)

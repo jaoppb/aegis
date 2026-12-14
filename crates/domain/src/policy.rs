@@ -1,6 +1,7 @@
 //! The per-stack policy declared in an optional `aegis.toml`.
 
 use crate::backup::BackupPolicy;
+use crate::grant::ServiceGrants;
 use crate::pins::ImagePins;
 use crate::updates::UpdatePolicy;
 use crate::value::{
@@ -115,7 +116,27 @@ struct Serves {
     routes: Routes,
     join: ServiceNames,
     advertising: Advertising,
+    attachment: Attachment,
+}
+
+/// How a node's sidecar runs tailscale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TunnelMode {
+    /// Kernel networking: the sidecar has the TUN device and `NET_ADMIN`, and the namespace has a
+    /// `tailscale0` interface.
+    #[default]
+    Kernel,
+    /// Userspace networking: no TUN device and no capability, and `tailscale serve` carries the
+    /// tailnet traffic to the node's services.
+    Userspace,
+}
+
+/// Where a node's sidecar runs and how: the VPN service whose namespace it joins, if any, and its
+/// tunnel mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Attachment {
     via: Option<ServiceName>,
+    mode: TunnelMode,
 }
 
 collection!(
@@ -153,7 +174,10 @@ impl TailnetNode {
                     exit: ExitNode::Declined,
                     networks: Cidrs::default(),
                 },
-                via: None,
+                attachment: Attachment {
+                    via: None,
+                    mode: TunnelMode::Kernel,
+                },
             },
             tags: None,
             place: Place::new(None),
@@ -205,11 +229,35 @@ impl TailnetNode {
     /// traffic leaves through that VPN service.
     #[must_use]
     pub fn with_via(self, via: ServiceName) -> Self {
-        let serves = Serves {
+        let attachment = Attachment {
             via: Some(via),
+            ..self.serves.attachment
+        };
+        let serves = Serves {
+            attachment,
             ..self.serves
         };
         Self { serves, ..self }
+    }
+
+    /// The same node whose sidecar runs tailscale in `mode`.
+    #[must_use]
+    pub fn with_tunnel_mode(self, mode: TunnelMode) -> Self {
+        let attachment = Attachment {
+            mode,
+            ..self.serves.attachment
+        };
+        let serves = Serves {
+            attachment,
+            ..self.serves
+        };
+        Self { serves, ..self }
+    }
+
+    /// How the node's sidecar runs tailscale.
+    #[must_use]
+    pub const fn tunnel_mode(&self) -> TunnelMode {
+        self.serves.attachment.mode
     }
 
     /// The same node that offers itself as an exit node when `exit` is `Offered`.
@@ -281,7 +329,7 @@ impl TailnetNode {
     /// leaves through a VPN service.
     #[must_use]
     pub const fn via(&self) -> Option<&ServiceName> {
-        self.serves.via.as_ref()
+        self.serves.attachment.via.as_ref()
     }
 
     /// The tags the node sets itself, `None` when it inherits the stack's.
@@ -307,7 +355,7 @@ impl TailnetNode {
     pub const fn is_empty(&self) -> bool {
         self.serves.routes.is_empty()
             && self.serves.join.is_empty()
-            && self.serves.via.is_none()
+            && self.serves.attachment.via.is_none()
             && !self.advertises()
     }
 }
@@ -346,8 +394,15 @@ pub struct StackPolicy {
 /// What keeps a running stack in shape: its image updates and its backups.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Upkeep {
+    privileges: ServiceGrants,
     update: UpdatePolicy,
     backup: Option<BackupPolicy>,
+    pins: Pins,
+}
+
+/// The sidecar images a stack runs and the ones its own `aegis.toml` pins.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Pins {
     images: ImagePins,
     pinned: ImagePins,
 }
@@ -362,6 +417,23 @@ impl StackPolicy {
             tags,
             state,
         }
+    }
+
+    /// The same policy that declares `privileges`, the devices and capabilities its services may
+    /// have (`[privileges.<service>]`).
+    #[must_use]
+    pub fn with_privileges(self, privileges: ServiceGrants) -> Self {
+        let upkeep = Upkeep {
+            privileges,
+            ..self.upkeep
+        };
+        Self { upkeep, ..self }
+    }
+
+    /// The devices and capabilities the stack declares for its services.
+    #[must_use]
+    pub const fn privileges(&self) -> &ServiceGrants {
+        &self.upkeep.privileges
     }
 
     /// The same policy with `update` as its update policy.
@@ -388,8 +460,10 @@ impl StackPolicy {
     #[must_use]
     pub fn with_images(self, images: ImagePins) -> Self {
         let upkeep = Upkeep {
-            pinned: images.clone(),
-            images,
+            pins: Pins {
+                pinned: images.clone(),
+                images,
+            },
             ..self.upkeep
         };
         Self { upkeep, ..self }
@@ -400,8 +474,12 @@ impl StackPolicy {
     /// ([`StackPolicy::pinned`]).
     #[must_use]
     pub fn with_fleet_images(self, fleet: &ImagePins) -> Self {
+        let pins = Pins {
+            images: self.upkeep.pins.images.or_fallback(fleet),
+            ..self.upkeep.pins
+        };
         let upkeep = Upkeep {
-            images: self.upkeep.images.or_fallback(fleet),
+            pins,
             ..self.upkeep
         };
         Self { upkeep, ..self }
@@ -410,14 +488,14 @@ impl StackPolicy {
     /// The sidecar images the stack runs: its own pins, else the fleet's.
     #[must_use]
     pub const fn images(&self) -> &ImagePins {
-        &self.upkeep.images
+        &self.upkeep.pins.images
     }
 
     /// The sidecar images the stack's own `aegis.toml` pins, with the rule that keeps them
     /// current.
     #[must_use]
     pub const fn pinned(&self) -> &ImagePins {
-        &self.upkeep.pinned
+        &self.upkeep.pins.pinned
     }
 
     /// The scheduled backups of the stack's named volumes, when it declares any.

@@ -4,7 +4,7 @@ use aegis_adapters::{compose, policy};
 use aegis_application::ParseError;
 use aegis_domain::{
     Access, Line, Mount, Networking, PathHandling, ServiceName, StackState, TailnetNode,
-    UpdatePolicy, ValueError,
+    TunnelMode, UpdatePolicy, ValueError,
 };
 
 fn first_mount(mount: &str) -> Result<Mount, ParseError> {
@@ -899,25 +899,6 @@ fn volumes_from_is_refused() {
 }
 
 #[test]
-fn only_the_tun_device_is_accepted_as_a_device() {
-    let tun = "services:\n  app:\n    devices:\n      - /dev/net/tun:/dev/net/tun\n";
-    assert!(compose::parse(tun).is_ok());
-    for device in [
-        "/dev/sda:/dev/sda",
-        "/dev/net/tun",
-        "/dev/net/tun:/dev/net/tun:rwm",
-    ] {
-        let text = format!("services:\n  app:\n    devices: ['{device}']\n");
-        assert!(
-            rejection(&text).contains("`services.app.devices[0]`"),
-            "{device}"
-        );
-    }
-    let long = "services:\n  app:\n    devices:\n      - {source: /dev/sda, target: /dev/sda}\n";
-    assert!(rejection(long).contains("`services.app.devices[0]`"));
-}
-
-#[test]
 fn a_chained_merge_names_the_left_over_key() {
     let text = "x-b: &b\n  volumes: ['./data:/data']\nx-a: &a\n  <<: *b\n  image: alpine\nservices:\n  app:\n    <<: *a\n";
     assert!(rejection(text).contains("`services.app.<<`"));
@@ -979,4 +960,15 @@ fn additional_contexts_with_other_schemes_are_refused() {
             "{value}"
         );
     }
+}
+
+#[test]
+fn a_node_runs_kernel_networking_unless_it_opts_into_userspace() {
+    let mode = |text| node_of(text).tunnel_mode();
+    assert_eq!(mode("[nodes.a]\njoin = [\"x\"]\n"), TunnelMode::Kernel);
+    assert_eq!(
+        mode("[nodes.a]\nexit_node = true\nuserspace = true\n"),
+        TunnelMode::Userspace
+    );
+    assert!(policy::parse("[nodes.a]\nexit_node = true\nuserspace = \"yes\"\n").is_err());
 }

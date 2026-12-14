@@ -4,11 +4,13 @@ use aegis_domain::{
     Access, AegisRole, Build, Cidr, DeclaredPath, DesiredState, EnvFile, FileReference, FileRole,
     Host, Hosts, KeyPath, Line, Location, Mount, Networking, Place, Presence, Privileges, Problem,
     ReferenceKind, Rejection, Rejections, RepoPath, Route, Service, ServiceName, Stack, Stacks,
-    TailnetNode, TailnetNodes, TailnetTag, ValueError, Violation, Violations, VolumeName,
+    TailnetNode, TailnetNodes, TailnetTag, TunnelMode, ValueError, Violation, Violations,
+    VolumeName,
 };
 
 use crate::loader::{POLICY_FILE, unreadable};
 use crate::outcome::Outcome;
+use crate::privilege;
 use crate::reserved::fleet_violations;
 use crate::sidecar::{is_sidecar_service, is_sidecar_volume};
 use crate::source::RepoSource;
@@ -145,7 +147,19 @@ fn stack_violations(context: &Context<'_>) -> Vec<Violation> {
     found.extend(file_violations(context));
     found.extend(exposure_violations(context));
     found.extend(backup_violations(context));
+    found.extend(privilege_violations(context));
     found
+}
+
+/// A `privileged` service, and devices and capabilities a service asks for without declaring
+/// them under `[privileges.<service>]` in `aegis.toml`.
+fn privilege_violations(context: &Context<'_>) -> Vec<Violation> {
+    let flagged = privilege::undeclared(context.stack);
+    let violation = |each: privilege::Flagged| {
+        let needle = each.service().as_str().to_owned();
+        context.violation(&needle, each.into_problem())
+    };
+    flagged.into_iter().map(violation).collect()
 }
 
 /// What `[backup]` gets wrong: a volume the compose file lacks or Aegis injects for a node, and a
@@ -222,7 +236,21 @@ fn node_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
     found.extend(unknown_services(context, node));
     found.extend(joined_networks(context, node));
     found.extend(via_violations(context, node));
+    found.extend(userspace_violations(context, node));
     found
+}
+
+/// A userspace node cannot have joined services: they would need `tailscale0`.
+fn userspace_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
+    let userspace = node.tunnel_mode() == TunnelMode::Userspace;
+    if !userspace || node.join().is_empty() {
+        return Vec::new();
+    }
+    let problem = Problem::UserspaceWithJoin {
+        node: node.hostname().clone(),
+        key: node_key(node).key("userspace"),
+    };
+    vec![context.policy_violation_at(problem, node.place())]
 }
 
 /// What is wrong with a node's `via`: services it cannot be combined with, and a VPN service that

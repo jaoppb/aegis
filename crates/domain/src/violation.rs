@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::grant::Grant;
 use crate::value::{
     Cidr, DeclaredPath, HostName, HostPath, KeyPath, Line, NodeLabel, RepoPath, RoutePath,
     ServiceName, StackName, TailnetTag, ValueError, VariableName, VariableValue, VolumeName,
@@ -177,6 +178,14 @@ pub enum Problem {
         /// Where the node writes `via`.
         key: KeyPath,
     },
+    /// A node runs tailscale in userspace and also sets `join`: userspace networking has no
+    /// `tailscale0` for joined services to bind on and cannot forward UDP.
+    UserspaceWithJoin {
+        /// The node.
+        node: NodeLabel,
+        /// Where the node writes `userspace`.
+        key: KeyPath,
+    },
     /// The service a node's `via` names sets `network_mode`, which would chain namespaces.
     ViaServiceJoinsNamespace {
         /// The service.
@@ -187,6 +196,25 @@ pub enum Problem {
     ViaServiceWide {
         /// The service.
         service: ServiceName,
+    },
+    /// A service is `privileged`, which no declaration allows.
+    PrivilegedService {
+        /// The service.
+        service: ServiceName,
+    },
+    /// A service asks for devices or capabilities its stack does not declare.
+    UndeclaredGrant {
+        /// The service.
+        service: ServiceName,
+        /// What it asks for and the stack does not declare.
+        missing: Grant,
+    },
+    /// A stack declares devices or capabilities the host does not allow.
+    GrantOverCeiling {
+        /// The service the declaration is for.
+        service: ServiceName,
+        /// What the host does not allow.
+        excess: Grant,
     },
     /// A service is the `via` of more than one node, or is also joined or routed to.
     ViaServiceShared {
@@ -382,6 +410,9 @@ fn describe_backup(problem: &Problem) -> String {
 
 fn describe_via(problem: &Problem) -> String {
     match problem {
+        Problem::UserspaceWithJoin { key, .. } => format!(
+            "{key}: a userspace node has no `tailscale0` for joined services to bind on and cannot carry UDP: remove `join` or `userspace`"
+        ),
         Problem::ViaWithServices { key, .. } => format!(
             "{key}: a node whose traffic leaves through a VPN service cannot also set `routes` or `join`: remove one"
         ),
@@ -393,6 +424,23 @@ fn describe_via(problem: &Problem) -> String {
         ),
         Problem::ViaServiceShared { service } => format!(
             "service `{service}` is the `via` of a node and is also the `via` of another node, joined to a node or a route's upstream: it has one network namespace"
+        ),
+        other => describe_privilege(other),
+    }
+}
+
+fn describe_privilege(problem: &Problem) -> String {
+    match problem {
+        Problem::PrivilegedService { service } => format!(
+            "service `{service}` is `privileged`, which Aegis never allows: remove it and declare the devices and capabilities it needs under `[privileges.{service}]` in aegis.toml"
+        ),
+        Problem::UndeclaredGrant { service, missing } => format!(
+            "service `{service}` asks for {missing}, which aegis.toml does not declare: add `{}` to aegis.toml, or remove them from compose.yaml",
+            missing.declaration(service)
+        ),
+        Problem::GrantOverCeiling { service, excess } => format!(
+            "`[privileges.{service}]` declares {excess}, which this host does not allow: its operator must list them in {} on the agent, or remove them from aegis.toml",
+            excess.variables()
         ),
         other => describe_tags(other),
     }
