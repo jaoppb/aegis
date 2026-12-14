@@ -7,6 +7,7 @@
 mod checkout;
 mod decrypting;
 mod diff;
+mod history;
 mod identity;
 mod page;
 mod restore;

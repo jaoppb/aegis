@@ -15,6 +15,7 @@ pub mod execute;
 pub mod fleet;
 pub mod forge;
 pub mod handoff;
+pub mod history;
 pub mod link;
 pub mod loader;
 pub mod mint_limit;
@@ -83,6 +84,7 @@ pub use handoff::{
     Containers, HEALTHY_STREAK, Health, Hosting, ImageReference, Images, PROBE_ATTEMPTS,
     PROBE_INTERVAL, ServiceImage, Upgrade, Upgraded, await_healthy,
 };
+pub use history::{Chronicle, Ending, Entries, Entry, Happening, HistoryError, Timing, Took};
 pub use link::{LinkWatch, Presence, TailnetLink};
 pub use loader::load_desired_state;
 pub use mint_limit::{Allowance, Exceeded, MintLimiter, MintLimits, Minting, Scope};

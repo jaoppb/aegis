@@ -216,7 +216,9 @@ where
         .map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error))?;
     let focus = focus_of(&request)?;
     let whole = focus.is_none();
-    let report = status_report(&converge(&agent, commit, focus).await?);
+    let started = std::time::Instant::now();
+    let done = converge(&agent, commit, focus).await?;
+    let report = status_report(&done).lasting(took_ms(started));
     let report = match &agent.upkeep {
         Some(upkeep) => upkeep.annotate(report).await,
         None => report,
@@ -227,6 +229,11 @@ where
         agent.controller.report_status(&report).await.ok();
     }
     Ok(Json(report))
+}
+
+/// The milliseconds since `started`, saturating.
+fn took_ms(started: std::time::Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The agent's settings, read from its environment.

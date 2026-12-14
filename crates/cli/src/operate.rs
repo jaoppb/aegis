@@ -16,7 +16,7 @@ use aegis_api::version_1::SyncRequest;
 use aegis_application::ControllerUrl;
 use aegis_domain::HostName;
 
-use crate::args::{Flags, HOST_VALUE, UsageError};
+use crate::args::{EVENTS, Flags, HOST_VALUE, UsageError};
 
 /// The environment variable that says where the controller is, when `--controller` does not.
 pub const CONTROLLER_VAR: &str = "AEGIS_CONTROLLER";
@@ -135,6 +135,9 @@ pub fn validate(flags: &Flags) -> Result<Rendered, Failure> {
     Ok(aegis_adapters::operator::validate(&outcome))
 }
 
+/// How many recent events `aegis status` shows per host without `--events`.
+const DEFAULT_EVENTS: usize = 5;
+
 /// `aegis status`: the commit, the hosts and their stacks, as the controller reports them.
 ///
 /// # Errors
@@ -142,8 +145,20 @@ pub fn validate(flags: &Flags) -> Result<Rendered, Failure> {
 /// Returns a [`Failure`] for a missing or invalid controller URL or a call that fails.
 pub fn status(flags: &Flags) -> Result<Rendered, Failure> {
     let controller = client(flags)?;
-    let status = block_on(controller.controller_status())?.map_err(Failure::Controller)?;
+    let events = events_shown(flags)?;
+    let status = block_on(controller.controller_status_with(events))?;
+    let status = status.map_err(Failure::Controller)?;
     Ok(aegis_adapters::operator::status(&status))
+}
+
+/// How many recent events `status` shows per host: `--events`, or [`DEFAULT_EVENTS`].
+fn events_shown(flags: &Flags) -> Result<usize, UsageError> {
+    let Some(value) = flags.value(EVENTS) else {
+        return Ok(DEFAULT_EVENTS);
+    };
+    value
+        .parse()
+        .map_err(|_| UsageError::Refused(format!("{EVENTS}: {value:?} is not a whole number")))
 }
 
 /// `aegis diff [path]`: the desired state of a checkout against what the hosts reported.
@@ -300,6 +315,24 @@ pub fn restore(flags: &Flags) -> Result<Rendered, Failure> {
 mod tests {
     use super::*;
     use crate::args::{Invocation, parse};
+
+    #[test]
+    fn status_shows_five_events_per_host_unless_events_says_otherwise() {
+        assert_eq!(events_shown(&flags("status")), Ok(5));
+        assert_eq!(events_shown(&flags("status --events 12")), Ok(12));
+        assert_eq!(events_shown(&flags("status --events 0")), Ok(0));
+    }
+
+    #[test]
+    fn an_events_count_that_is_not_a_whole_number_is_refused() {
+        let refused = events_shown(&flags("status --events many"));
+        assert_eq!(
+            refused,
+            Err(UsageError::Refused(
+                "--events: \"many\" is not a whole number".to_owned()
+            ))
+        );
+    }
 
     fn flags(line: &str) -> Flags {
         let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();

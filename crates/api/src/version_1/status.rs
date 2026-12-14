@@ -10,6 +10,10 @@ use super::reconcile::{StackStatus, StatusReport};
 /// own host for an agent.
 pub const FLEET_PATH: &str = "/v1/fleet";
 
+/// The query parameter of `GET /v1/fleet` that sets how many recent events each host shows:
+/// `?events=5` is the default, and `0` shows none.
+pub const EVENTS_QUERY: &str = "events";
+
 /// A commit whose tree could not be read at all, so the last good commit stays in force.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvalidCommit {
@@ -250,6 +254,185 @@ impl Refused {
     }
 }
 
+/// What a recorded event says happened. On the wire it is the lower-case word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EventResult {
+    /// The stack was brought up.
+    Running,
+    /// Compose failed to bring the stack up.
+    Failed,
+    /// The stack broke a rule and was not deployed.
+    Invalid,
+    /// The stack left the repository and was taken down, its volumes kept.
+    Orphaned,
+    /// The stack's tombstone was carried out.
+    Purged,
+    /// The call to the agent gave no report.
+    Unanswered,
+}
+
+/// One recorded event: what happened to a stack (or to the call to a host) and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventStatus {
+    host: String,
+    #[serde(flatten)]
+    subject: EventSubject,
+    result: EventResult,
+    #[serde(flatten)]
+    timing: EventTiming,
+}
+
+/// The commit and stack an event is about, when it is about one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct EventSubject {
+    commit: Option<String>,
+    stack: Option<String>,
+}
+
+/// When an event happened, and how long its reconcile took.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct EventTiming {
+    seconds_ago: u64,
+    took_ms: Option<u64>,
+}
+
+impl EventStatus {
+    /// `result` happened on `host`, `seconds_ago` seconds ago.
+    #[must_use]
+    pub fn new<Host: Into<String>>(host: Host, result: EventResult, seconds_ago: u64) -> Self {
+        Self {
+            host: host.into(),
+            subject: EventSubject {
+                commit: None,
+                stack: None,
+            },
+            result,
+            timing: EventTiming {
+                seconds_ago,
+                took_ms: None,
+            },
+        }
+    }
+
+    /// The same event about `stack` at `commit`.
+    #[must_use]
+    pub fn of_stack<Commit: Into<String>, Stack: Into<String>>(
+        self,
+        commit: Commit,
+        stack: Stack,
+    ) -> Self {
+        let subject = EventSubject {
+            commit: Some(commit.into()),
+            stack: Some(stack.into()),
+        };
+        Self { subject, ..self }
+    }
+
+    /// The same event, whose reconcile took `took_ms` milliseconds.
+    #[must_use]
+    pub fn lasting(self, took_ms: Option<u64>) -> Self {
+        let timing = EventTiming {
+            took_ms,
+            ..self.timing
+        };
+        Self { timing, ..self }
+    }
+
+    /// The host.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The commit the report was for, when there was a report.
+    #[must_use]
+    pub fn commit(&self) -> Option<&str> {
+        self.subject.commit.as_deref()
+    }
+
+    /// The stack directory, when the event is about one.
+    #[must_use]
+    pub fn stack(&self) -> Option<&str> {
+        self.subject.stack.as_deref()
+    }
+
+    /// What happened.
+    #[must_use]
+    pub const fn result(&self) -> EventResult {
+        self.result
+    }
+
+    /// Seconds since it happened.
+    #[must_use]
+    pub const fn seconds_ago(&self) -> u64 {
+        self.timing.seconds_ago
+    }
+
+    /// How long the reconcile took, in milliseconds, when the agent said.
+    #[must_use]
+    pub const fn took_ms(&self) -> Option<u64> {
+        self.timing.took_ms
+    }
+}
+
+/// Why a host or stack runs something other than the target commit says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DriftReason {
+    /// The host's last report is for another commit than the target, and it has not caught up.
+    Behind,
+    /// The stack is `failed` or `invalid` in the host's last report.
+    NotRunning,
+}
+
+/// A host or a stack of it whose last report differs from what git says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Drifted {
+    host: String,
+    stack: Option<String>,
+    reason: DriftReason,
+}
+
+impl Drifted {
+    /// The whole `host` differs, for `reason`.
+    #[must_use]
+    pub fn new<Host: Into<String>>(host: Host, reason: DriftReason) -> Self {
+        Self {
+            host: host.into(),
+            stack: None,
+            reason,
+        }
+    }
+
+    /// The same drift, of `stack` alone.
+    #[must_use]
+    pub fn of_stack<Stack: Into<String>>(self, stack: Stack) -> Self {
+        Self {
+            stack: Some(stack.into()),
+            ..self
+        }
+    }
+
+    /// The host.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The stack directory, when only one stack drifted.
+    #[must_use]
+    pub fn stack(&self) -> Option<&str> {
+        self.stack.as_deref()
+    }
+
+    /// Why.
+    #[must_use]
+    pub const fn reason(&self) -> &DriftReason {
+        &self.reason
+    }
+}
+
 /// What is wrong, beside what each host reported: shown flat in [`ControllerStatus`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Trouble {
@@ -257,6 +440,18 @@ struct Trouble {
     fetch_error: Option<String>,
     #[serde(default)]
     refusals: Vec<Refused>,
+    #[serde(flatten)]
+    history: History,
+}
+
+/// What the controller derived or recorded about the hosts over time: shown flat in
+/// [`ControllerStatus`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct History {
+    #[serde(default)]
+    drift: Vec<Drifted>,
+    #[serde(default)]
+    events: Vec<EventStatus>,
 }
 
 /// The body of `GET /v1/fleet`.
@@ -319,6 +514,34 @@ impl ControllerStatus {
         Self { trouble, ..self }
     }
 
+    /// The same status with the hosts and stacks that `drift` from the target.
+    #[must_use]
+    pub fn with_drift(self, drift: Vec<Drifted>) -> Self {
+        let history = History {
+            drift,
+            ..self.trouble.history
+        };
+        let trouble = Trouble {
+            history,
+            ..self.trouble
+        };
+        Self { trouble, ..self }
+    }
+
+    /// The same status with the recent `events`, newest first within each host.
+    #[must_use]
+    pub fn with_events(self, events: Vec<EventStatus>) -> Self {
+        let history = History {
+            events,
+            ..self.trouble.history
+        };
+        let trouble = Trouble {
+            history,
+            ..self.trouble
+        };
+        Self { trouble, ..self }
+    }
+
     /// The commit the hosts should be at, once one has loaded.
     #[must_use]
     pub const fn target(&self) -> Option<&TargetStatus> {
@@ -343,6 +566,18 @@ impl ControllerStatus {
         &self.trouble.refusals
     }
 
+    /// The hosts and stacks whose last report differs from the target.
+    #[must_use]
+    pub fn drift(&self) -> &[Drifted] {
+        &self.trouble.history.drift
+    }
+
+    /// The recent events, newest first within each host.
+    #[must_use]
+    pub fn events(&self) -> &[EventStatus] {
+        &self.trouble.history.events
+    }
+
     /// Every host of the repository and every host with an agent.
     #[must_use]
     pub fn hosts(&self) -> &[HostStatus] {
@@ -360,7 +595,7 @@ mod tests {
         let status = ControllerStatus::new(None, vec![host]).with_fetch_error("offline");
         let json = serde_json::to_string(&status).unwrap();
         let expected = concat!(
-            r#"{"target":null,"invalid":null,"fetch_error":"offline","refusals":[],"#,
+            r#"{"target":null,"invalid":null,"fetch_error":"offline","refusals":[],"drift":[],"events":[],"#,
             r#""hosts":[{"host":"jao-server","agent":"mapped","confirmation":"pending","report":null}]}"#
         );
         assert_eq!(json, expected);
@@ -383,6 +618,35 @@ mod tests {
         let json = r#"{"target":null,"invalid":null,"fetch_error":null,"hosts":[]}"#;
         let status: ControllerStatus = serde_json::from_str(json).unwrap();
         assert_eq!(status.refusals(), []);
+    }
+
+    #[test]
+    fn an_event_has_a_stable_wire_shape_and_a_status_without_events_reads_as_having_none() {
+        let event = EventStatus::new("jao-server", EventResult::Failed, 5)
+            .of_stack("abc1234", "hosts/jao-server/web")
+            .lasting(Some(1200));
+        let json = serde_json::to_string(&event).unwrap();
+        let expected = concat!(
+            r#"{"host":"jao-server","commit":"abc1234","stack":"hosts/jao-server/web","#,
+            r#""result":"failed","seconds_ago":5,"took_ms":1200}"#
+        );
+        assert_eq!(json, expected);
+        let old = r#"{"target":null,"invalid":null,"fetch_error":null,"hosts":[]}"#;
+        let status: ControllerStatus = serde_json::from_str(old).unwrap();
+        assert_eq!(
+            (status.events(), status.drift()),
+            ([].as_slice(), [].as_slice())
+        );
+    }
+
+    #[test]
+    fn a_drift_has_a_stable_wire_shape() {
+        let drift =
+            Drifted::new("jao-server", DriftReason::NotRunning).of_stack("hosts/jao-server/web");
+        let json = serde_json::to_string(&drift).unwrap();
+        let expected =
+            r#"{"host":"jao-server","stack":"hosts/jao-server/web","reason":"not_running"}"#;
+        assert_eq!(json, expected);
     }
 
     #[test]
