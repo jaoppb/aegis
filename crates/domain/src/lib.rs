@@ -6,6 +6,7 @@
 pub mod backup;
 pub mod compose;
 pub mod deployment;
+pub mod grant;
 pub mod image;
 pub mod peer;
 pub mod pins;
@@ -29,6 +30,10 @@ pub use compose::{
 pub use deployment::{
     CommitSha, Deployment, Detail, HostNames, Origin, ProjectName, Report, ReservedStacks,
     StackReport, StackReports,
+};
+pub use grant::{
+    Capabilities, Capability, Ceiling, Device, Devices, Elevation, Grant, ServiceGrant,
+    ServiceGrants,
 };
 pub use image::{
     Digest, Image, ImageAddress, RegistryHost, Repository, TagName, TagNames, Unchecked, retarget,

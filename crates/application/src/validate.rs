@@ -9,6 +9,7 @@ use aegis_domain::{
 
 use crate::loader::{POLICY_FILE, unreadable};
 use crate::outcome::Outcome;
+use crate::privilege;
 use crate::reserved::fleet_violations;
 use crate::sidecar::{is_sidecar_service, is_sidecar_volume};
 use crate::source::RepoSource;
@@ -145,7 +146,19 @@ fn stack_violations(context: &Context<'_>) -> Vec<Violation> {
     found.extend(file_violations(context));
     found.extend(exposure_violations(context));
     found.extend(backup_violations(context));
+    found.extend(privilege_violations(context));
     found
+}
+
+/// A `privileged` service, and devices and capabilities a service asks for without declaring
+/// them under `[privileges.<service>]` in `aegis.toml`.
+fn privilege_violations(context: &Context<'_>) -> Vec<Violation> {
+    let flagged = privilege::undeclared(context.stack);
+    let violation = |each: privilege::Flagged| {
+        let needle = each.service().as_str().to_owned();
+        context.violation(&needle, each.into_problem())
+    };
+    flagged.into_iter().map(violation).collect()
 }
 
 /// What `[backup]` gets wrong: a volume the compose file lacks or Aegis injects for a node, and a

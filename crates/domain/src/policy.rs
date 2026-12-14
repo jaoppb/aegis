@@ -1,6 +1,7 @@
 //! The per-stack policy declared in an optional `aegis.toml`.
 
 use crate::backup::BackupPolicy;
+use crate::grant::ServiceGrants;
 use crate::pins::ImagePins;
 use crate::updates::UpdatePolicy;
 use crate::value::{
@@ -346,8 +347,15 @@ pub struct StackPolicy {
 /// What keeps a running stack in shape: its image updates and its backups.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Upkeep {
+    privileges: ServiceGrants,
     update: UpdatePolicy,
     backup: Option<BackupPolicy>,
+    pins: Pins,
+}
+
+/// The sidecar images a stack runs and the ones its own `aegis.toml` pins.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Pins {
     images: ImagePins,
     pinned: ImagePins,
 }
@@ -362,6 +370,23 @@ impl StackPolicy {
             tags,
             state,
         }
+    }
+
+    /// The same policy that declares `privileges`, the devices and capabilities its services may
+    /// have (`[privileges.<service>]`).
+    #[must_use]
+    pub fn with_privileges(self, privileges: ServiceGrants) -> Self {
+        let upkeep = Upkeep {
+            privileges,
+            ..self.upkeep
+        };
+        Self { upkeep, ..self }
+    }
+
+    /// The devices and capabilities the stack declares for its services.
+    #[must_use]
+    pub const fn privileges(&self) -> &ServiceGrants {
+        &self.upkeep.privileges
     }
 
     /// The same policy with `update` as its update policy.
@@ -388,8 +413,10 @@ impl StackPolicy {
     #[must_use]
     pub fn with_images(self, images: ImagePins) -> Self {
         let upkeep = Upkeep {
-            pinned: images.clone(),
-            images,
+            pins: Pins {
+                pinned: images.clone(),
+                images,
+            },
             ..self.upkeep
         };
         Self { upkeep, ..self }
@@ -400,8 +427,12 @@ impl StackPolicy {
     /// ([`StackPolicy::pinned`]).
     #[must_use]
     pub fn with_fleet_images(self, fleet: &ImagePins) -> Self {
+        let pins = Pins {
+            images: self.upkeep.pins.images.or_fallback(fleet),
+            ..self.upkeep.pins
+        };
         let upkeep = Upkeep {
-            images: self.upkeep.images.or_fallback(fleet),
+            pins,
             ..self.upkeep
         };
         Self { upkeep, ..self }
@@ -410,14 +441,14 @@ impl StackPolicy {
     /// The sidecar images the stack runs: its own pins, else the fleet's.
     #[must_use]
     pub const fn images(&self) -> &ImagePins {
-        &self.upkeep.images
+        &self.upkeep.pins.images
     }
 
     /// The sidecar images the stack's own `aegis.toml` pins, with the rule that keeps them
     /// current.
     #[must_use]
     pub const fn pinned(&self) -> &ImagePins {
-        &self.upkeep.pinned
+        &self.upkeep.pins.pinned
     }
 
     /// The scheduled backups of the stack's named volumes, when it declares any.
