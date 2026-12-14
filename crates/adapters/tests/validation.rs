@@ -210,7 +210,7 @@ const GOLDEN: [(&str, &str); 8] = [
     ),
     (
         "unknown-field",
-        "5: invalid aegis.toml: nodes.web: unknown field `servics`, expected one of `tags`, `routes`, `join`",
+        "5: invalid aegis.toml: nodes.web: unknown field `servics`, expected one of `tags`, `routes`, `join`, `via`",
     ),
     (
         "wrong-type",

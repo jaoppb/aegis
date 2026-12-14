@@ -884,3 +884,110 @@ fn a_pre_command_in_a_service_the_compose_file_lacks_is_a_violation() {
         }]
     );
 }
+
+#[cfg(test)]
+fn via(hostname: &str, service: &str) -> TailnetNode {
+    TailnetNode::new(label(hostname))
+        .with_via(name(service))
+        .with_exit_node(ExitNode::Offered)
+}
+
+#[cfg(test)]
+fn vpn(name: &str, privileges: aegis_domain::Privileges) -> Service {
+    service_with(name, aegis_domain::Networking::Default).with_privileges(privileges)
+}
+
+#[test]
+fn a_node_via_a_service_with_the_vpn_grant_passes() {
+    let policy = with_nodes(vec![via("proxy", "gluetun")]);
+    let services = vec![
+        vpn("gluetun", aegis_domain::Privileges::Narrow),
+        service_with("web", aegis_domain::Networking::Default),
+    ];
+    assert_eq!(problems_of(policy, services, &[]), []);
+}
+
+#[test]
+fn a_via_service_may_publish_ports_and_set_networks() {
+    let policy = with_nodes(vec![via("proxy", "gluetun")]);
+    let services = vec![service_with("gluetun", aegis_domain::Networking::Own)];
+    assert_eq!(problems_of(policy, services, &[]), []);
+}
+
+#[test]
+fn a_node_whose_via_the_compose_file_lacks_is_a_violation() {
+    let policy = with_nodes(vec![via("proxy", "gluetun")]);
+    let found = problems_of(policy, plain(&["web"]), &[]);
+    assert!(matches!(
+        found.as_slice(),
+        [Problem::UnknownNodeService { key, .. }] if key.to_string() == "nodes.proxy.via"
+    ));
+}
+
+#[test]
+fn a_node_with_via_and_routes_or_join_is_a_violation() {
+    let routes = routed("proxy", &[("/", "web")]);
+    for node in [routes, joined("proxy", &["web"])] {
+        let found = problems_of(
+            with_nodes(vec![node.with_via(name("gluetun"))]),
+            plain(&["web", "gluetun"]),
+            &[],
+        );
+        assert!(
+            matches!(
+                found.as_slice(),
+                [Problem::ViaWithServices { key, .. }] if key.to_string() == "nodes.proxy.via"
+            ),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_via_service_that_sets_network_mode_is_a_violation() {
+    let policy = with_nodes(vec![via("proxy", "gluetun")]);
+    let services = vec![service_with("gluetun", aegis_domain::Networking::Mode)];
+    let found = problems_of(policy, services, &[]);
+    assert!(matches!(
+        found.as_slice(),
+        [Problem::ViaServiceJoinsNamespace { service }] if service.as_str() == "gluetun"
+    ));
+}
+
+#[test]
+fn a_via_service_with_wider_privileges_than_the_vpn_grant_is_a_violation() {
+    let policy = with_nodes(vec![via("proxy", "gluetun")]);
+    let services = vec![vpn("gluetun", aegis_domain::Privileges::Wide)];
+    let found = problems_of(policy, services, &[]);
+    assert!(matches!(
+        found.as_slice(),
+        [Problem::ViaServiceWide { service }] if service.as_str() == "gluetun"
+    ));
+}
+
+#[test]
+fn a_service_that_is_the_via_of_two_nodes_is_a_violation() {
+    let nodes = vec![via("one", "gluetun"), via("two", "gluetun")];
+    let found = problems_of(with_nodes(nodes), plain(&["gluetun"]), &[]);
+    assert!(matches!(
+        found.as_slice(),
+        [Problem::ViaServiceShared { service }] if service.as_str() == "gluetun"
+    ));
+}
+
+#[test]
+fn a_via_service_that_another_node_joins_or_routes_to_is_a_violation() {
+    for other in [
+        joined("two", &["gluetun"]),
+        routed("two", &[("/", "gluetun")]),
+    ] {
+        let nodes = vec![via("one", "gluetun"), other];
+        let found = problems_of(with_nodes(nodes), plain(&["gluetun"]), &[]);
+        assert!(
+            found
+                .iter()
+                .any(|problem| matches!(problem, Problem::ViaServiceShared { .. })),
+            "{found:?}"
+        );
+    }
+}

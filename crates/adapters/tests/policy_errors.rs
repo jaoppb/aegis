@@ -30,7 +30,7 @@ fn a_syntax_error_has_a_line_and_no_key_path() {
 fn an_unknown_field_names_its_table_and_its_line() {
     assert_eq!(
         message("[nodes.a]\nservics = []\n"),
-        "2: nodes.a: unknown field `servics`, expected one of `tags`, `routes`, `join`"
+        "2: nodes.a: unknown field `servics`, expected one of `tags`, `routes`, `join`, `via`"
     );
 }
 

@@ -123,6 +123,7 @@ struct RawNode {
     tags: Option<Vec<Spanned<String>>>,
     routes: Option<Vec<Spanned<RawRoute>>>,
     join: Option<Vec<Spanned<String>>>,
+    via: Option<Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -769,6 +770,10 @@ impl Reader<'_> {
             .with_join(join)
             .in_place(place);
         let node = self.advertised(hostname, node)?;
+        let node = match raw.via {
+            Some(via) => node.with_via(self.service(path.key("via"), via)?),
+            None => node,
+        };
         match raw.tags {
             Some(names) => Ok(node.with_tags(self.tags(&path.key("tags"), names)?)),
             None => Ok(node),

@@ -299,6 +299,15 @@ fn a_node_may_have_both_routes_and_services() {
 }
 
 #[test]
+fn a_node_may_leave_through_a_vpn_service_with_via() {
+    let text = "[nodes.proxy]\nvia = \"gluetun\"\nexit_node = true\n";
+    let policy = policy::parse(text).unwrap();
+    let node = &policy.nodes().as_slice()[0];
+    assert_eq!(node.via().map(ServiceName::as_str), Some("gluetun"));
+    assert!(node.routes().is_empty() && node.join().is_empty());
+}
+
+#[test]
 fn a_node_may_offer_an_exit_node_and_advertise_routes() {
     let text =
         "[nodes.a]\nexit_node = true\nadvertise_routes = [\"192.168.1.0/24\", \"fd00::/8\"]\n";
@@ -471,12 +480,7 @@ fn a_route_needs_a_service_a_port_and_a_literal_path() {
 
 #[test]
 fn a_service_that_sets_its_own_network_is_noticed() {
-    for key in [
-        "network_mode: host",
-        "networks: [back]",
-        "ports: ['1:1']",
-        "hostname: nfs",
-    ] {
+    for key in ["networks: [back]", "ports: ['1:1']", "hostname: nfs"] {
         let text = format!("services:\n  nfs:\n    image: x\n    {key}\n");
         let parsed = compose::parse(&text).unwrap();
         assert_eq!(

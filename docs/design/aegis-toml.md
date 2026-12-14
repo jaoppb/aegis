@@ -59,7 +59,7 @@ Every parse and validation error names the stack's file and, when one is known, 
 hosts/jao-server/sharefile/aegis.toml:4: nodes.sharefile.join[0]: service `nfs` is not defined in compose.yaml
 hosts/jao-server/monitoring/aegis.toml:1: invalid aegis.toml: `tailnet_tags` is renamed to `tags`
 hosts/jao-server/monitoring/aegis.toml:3: invalid aegis.toml: unclosed array, expected `]`
-hosts/jao-server/monitoring/aegis.toml:5: invalid aegis.toml: nodes.monitoring: unknown field `servics`, expected one of `tags`, `routes`, `join`
+hosts/jao-server/monitoring/aegis.toml:5: invalid aegis.toml: nodes.monitoring: unknown field `servics`, expected one of `tags`, `routes`, `join`, `via`
 hosts/jao-server/monitoring/aegis.toml:5: invalid aegis.toml: nodes.Monitoring: name must be lower-case DNS labels
 ```
 

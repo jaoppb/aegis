@@ -11,7 +11,7 @@ use std::time::Duration;
 use aegis_application::{
     Execute, ProcessRequest, Program, Reason, Rejoin, Surroundings, tailscale_service_of,
 };
-use aegis_domain::{NodeLabel, ProjectName};
+use aegis_domain::{ProjectName, TailnetNode};
 
 use crate::cli;
 use crate::tokio_runtime::TokioRunner;
@@ -90,9 +90,9 @@ impl<Run: Execute> DockerRejoin<Run> {
 }
 
 impl<Run: Execute> Rejoin for DockerRejoin<Run> {
-    async fn rejoin(&self, project: &ProjectName, node: &NodeLabel) -> Result<(), Reason> {
+    async fn rejoin(&self, project: &ProjectName, node: &TailnetNode) -> Result<(), Reason> {
         let members = self.members(project).await?;
-        let stale = stale_identifiers(&members, &tailscale_service_of(node));
+        let stale = stale_identifiers(&members, &owner_of(node));
         match stale.as_slice() {
             [] => Ok(()),
             _ => self.restart(&stale).await,
@@ -128,6 +128,15 @@ fn sortable(started: &str) -> String {
     let trimmed = started.trim_end_matches('Z');
     let (seconds, fraction) = trimmed.split_once('.').unwrap_or((trimmed, ""));
     format!("{seconds}.{fraction:0<9}")
+}
+
+/// The compose service whose namespace the node's containers join: the VPN service of a node with
+/// a `via`, whose sidecar joins it, else the node's own sidecar.
+fn owner_of(node: &TailnetNode) -> String {
+    node.via().map_or_else(
+        || tailscale_service_of(node.hostname()),
+        |via| via.as_str().to_owned(),
+    )
 }
 
 /// The identifiers of the containers that joined the sidecar `service` before it last started.

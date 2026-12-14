@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use aegis_adapters::DockerRejoin;
 use aegis_application::Rejoin;
-use aegis_domain::{NodeLabel, ProjectName, StackName};
+use aegis_domain::{NodeLabel, ProjectName, ServiceName, StackName, TailnetNode};
 
 const SIDECAR: &str = "aaaa";
 const OLD: &str = "2026-11-29T21:00:00.5Z";
@@ -53,8 +53,13 @@ fn project() -> ProjectName {
 }
 
 #[cfg(test)]
-fn node() -> NodeLabel {
-    NodeLabel::new("sharefile").unwrap()
+fn node() -> TailnetNode {
+    TailnetNode::new(NodeLabel::new("sharefile").unwrap())
+}
+
+#[cfg(test)]
+fn node_via_vpn() -> TailnetNode {
+    node().with_via(ServiceName::new("gluetun").unwrap())
 }
 
 #[cfg(test)]
@@ -151,6 +156,19 @@ fn a_container_that_joins_something_else_is_never_restarted() {
         let bridged = line(["dddd", "db", "bridge", OLD]);
         let ran = rejoin("other", &[sidecar(NEW), other, bridged]).await;
         assert!(!ran.contains("restart"), "{ran}");
+    });
+}
+
+#[test]
+fn a_sidecar_started_before_its_vpn_service_restarted_is_restarted() {
+    runtime().block_on(async {
+        let vpn = line(["aaaa", "gluetun", "bridge", NEW]);
+        let joined = line(["bbbb", "tailscale-sharefile", "container:aaaa", OLD]);
+        let (program, log) = fake("vpn", &[vpn, joined]).await;
+        let docker = DockerRejoin::with_program(program.display().to_string());
+        docker.rejoin(&project(), &node_via_vpn()).await.unwrap();
+        let ran = tokio::fs::read_to_string(log).await.unwrap();
+        assert!(ran.contains("restart bbbb"), "{ran}");
     });
 }
 

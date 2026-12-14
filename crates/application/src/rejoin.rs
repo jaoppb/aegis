@@ -1,8 +1,9 @@
-//! The port that puts the services of a tailnet node back on the network namespace of its sidecar.
+//! The port that puts the services of a tailnet node back on the network namespace of its sidecar
+//! (or its sidecar back on the one of its VPN service).
 
 use std::future::Future;
 
-use aegis_domain::{NodeLabel, ProjectName};
+use aegis_domain::{ProjectName, TailnetNode};
 
 use crate::source::Reason;
 
@@ -13,7 +14,9 @@ use crate::source::Reason;
 /// sidecar of the project are in scope: nothing else is ever touched.
 pub trait Rejoin {
     /// Restart the containers of `project` that joined the sidecar of `node` before that sidecar
-    /// last started, so they join its current namespace. It does nothing when none did.
+    /// last started, so they join its current namespace. For a node with a `via` the sidecar is
+    /// the one that joined, and the VPN service is the namespace owner. It does nothing when none
+    /// did.
     ///
     /// # Errors
     ///
@@ -21,6 +24,6 @@ pub trait Rejoin {
     fn rejoin(
         &self,
         project: &ProjectName,
-        node: &NodeLabel,
+        node: &TailnetNode,
     ) -> impl Future<Output = Result<(), Reason>> + Send;
 }

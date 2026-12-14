@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
 
-use aegis_application::ParseError;
+use aegis_application::{ParseError, SIDECAR_CAPABILITY};
 use aegis_domain::{
     Access, AdditionalContexts, Build, ComposeSummary, ContainerPath, DeclaredPath, EnvFile,
     EnvFiles, Environment, FileReference, HostPath, ImageRef, Line, Mount, Mounts, Networking,
-    Presence, ReferenceKind, ReferencedFiles, RepoPath, SecretFile, SecretFiles, SecretName,
-    Service, ServiceName, ServiceSource, Services, Setting, ValueError, VariableName,
+    Presence, Privileges, ReferenceKind, ReferencedFiles, RepoPath, SecretFile, SecretFiles,
+    SecretName, Service, ServiceName, ServiceSource, Services, Setting, ValueError, VariableName,
     VariableValue, VolumeName, Volumes,
 };
 use serde::Deserialize;
@@ -68,9 +68,36 @@ struct RawService {
     source: RawSource,
     #[serde(flatten)]
     files: RawServiceFiles,
-    extends: Option<RawExtends>,
     #[serde(flatten)]
     network: RawNetwork,
+    #[serde(flatten)]
+    privileges: RawPrivileges,
+}
+
+/// The keys that widen a service beyond the TUN device and `NET_ADMIN`.
+#[derive(Deserialize)]
+struct RawPrivileges {
+    privileged: Option<serde_norway::Value>,
+    cap_add: Option<Vec<String>>,
+}
+
+impl RawPrivileges {
+    /// `Wide` when the service is `privileged` (or says so in a way that cannot be read as
+    /// `false`) or adds a capability other than `NET_ADMIN`.
+    fn privileges(&self) -> Privileges {
+        let privileged = self
+            .privileged
+            .as_ref()
+            .filter(|value| value.as_bool() != Some(false));
+        let capabilities = self.cap_add.iter().flatten();
+        let other = capabilities
+            .into_iter()
+            .find(|name| *name != SIDECAR_CAPABILITY);
+        match (privileged, other) {
+            (None, None) => Privileges::Narrow,
+            _ => Privileges::Wide,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -97,7 +124,11 @@ impl RawNetwork {
             &self.hostname,
         ];
         let own = settings.into_iter().find_map(|setting| setting.as_ref());
-        own.map_or_default(|_| Networking::Own)
+        match (self.network_mode.is_some(), own) {
+            (true, _) => Networking::Mode,
+            (false, Some(_)) => Networking::Own,
+            (false, None) => Networking::Default,
+        }
     }
 }
 
@@ -105,6 +136,7 @@ impl RawNetwork {
 struct RawSource {
     image: Option<String>,
     build: Option<RawBuild>,
+    extends: Option<RawExtends>,
 }
 
 #[derive(Deserialize)]
@@ -277,7 +309,7 @@ fn referenced_files(raw: &RawCompose) -> Result<ReferencedFiles, ParseError> {
     let configs = configs.filter_map(|source| source.file.clone());
     let includes = raw.files.include.iter().flatten().flat_map(include_paths);
     let services = raw.services.iter().flat_map(BTreeMap::values);
-    let extends = services.filter_map(|service| match &service.extends {
+    let extends = services.filter_map(|service| match &service.source.extends {
         Some(RawExtends::Detailed { file }) => file.clone(),
         _ => None,
     });
@@ -406,6 +438,7 @@ fn service(name: &str, raw: RawService, values: &HostValues) -> Result<Service, 
     let name = ServiceName::new(name).map_err(|error| scoped(&error))?;
     Ok(Service::new(name, source)
         .with_networking(networking)
+        .with_privileges(raw.privileges.privileges())
         .with_env_files(env_files(raw.files.env_file).map_err(|error| scoped(&error))?)
         .with_environment(environment(raw.files.environment).map_err(|error| scoped(&error))?)
         .with_mounts(

@@ -13,7 +13,7 @@ serves `https://vaultwarden.<tailnet>.ts.net`, proxied to the `vaultwarden` serv
 
 ## The `nodes` table
 
-Each key of `[nodes]` is a node's hostname, a DNS label (lower-case letters, digits and inner `-`), served at `<hostname>.<tailnet>.ts.net`. The hostname does not have to be a service name. A node has these optional keys, and at least one must be set:
+Each key of `[nodes]` is a node's hostname, a DNS label (lower-case letters, digits and inner `-`), served at `<hostname>.<tailnet>.ts.net`. The hostname does not have to be a service name. A node has these optional keys, and at least one must be set (`via` alone counts):
 
 | Key | Meaning |
 |-----|---------|
@@ -21,6 +21,7 @@ Each key of `[nodes]` is a node's hostname, a DNS label (lower-case letters, dig
 | `join` | Services that join the node's network namespace, to serve raw TCP and UDP (NFS, SMB, DNS). |
 | `exit_node` | `true` offers the node as a Tailscale exit node (default `false`); see [Exit nodes and subnet routes](#exit-nodes-and-subnet-routes). |
 | `advertise_routes` | Networks the node advertises as subnet routes, such as `["192.168.1.0/24"]`. |
+| `via` | A service of the stack, a VPN container, whose network namespace the node's sidecar joins, so the node's traffic leaves through the VPN; see [A node behind a VPN service](#a-node-behind-a-vpn-service). |
 
 A route has these keys:
 
@@ -128,6 +129,39 @@ advertise_routes = ["192.168.1.0/24", "fd00:1::/64"]
 
 Advertising is not enough: Tailscale uses a route or exit node only after the tailnet approves it. Add `autoApprovers` for the node's tags to the policy, or approve the node's routes by hand in the admin console ([tailscale-acl.md](tailscale-acl.md)). Aegis does not read the policy and does not report a pending approval. Changing `exit_node` or `advertise_routes` redeploys the stack and the sidecar re-advertises on start.
 
+### A node behind a VPN service
+
+```toml
+tags = ["tag:container", "tag:proxy"]
+
+[nodes.proxy]
+via = "gluetun"
+exit_node = true
+```
+
+```yaml
+services:
+  gluetun:
+    image: qmcgaw/gluetun:v3.40.0
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      VPN_SERVICE_PROVIDER: mullvad
+```
+
+`via` names a service of the stack that runs a VPN client. The node's sidecar joins that service's network namespace (`network_mode: service:gluetun`, `depends_on` it with `restart: true`) instead of having one of its own, so the sidecar's `tailscale0` and everything the node forwards share the namespace the VPN routes through: an exit node whose traffic leaves through the VPN. The sidecar has no `hostname` of its own there (Compose refuses one beside `network_mode`), while `TS_HOSTNAME` is still the node's hostname. The rest of the node behaves as any other: the key is minted only for an empty state volume, the hostname is kept and a purge deletes the node. `exit_node` and `advertise_routes` combine with `via` as usual; the VPN service's own firewall decides what may leave, so check that it lets the tailnet's traffic through (gluetun: `FIREWALL_OUTBOUND_SUBNETS`).
+
+A hand-written VPN service needs the TUN device and `NET_ADMIN`, both already accepted by the compose allowlist. The service a node's `via` names gets a grant of exactly that and nothing wider:
+
+- `devices` may only be `/dev/net/tun:/dev/net/tun`, as for every service, and the service may add the `NET_ADMIN` capability and no other: `privileged` and any other `cap_add` entry are rejected for a service that is a node's `via`. Other services are not restricted beyond the compose allowlist above.
+- It owns the namespace, so it sets no `network_mode`. It may set `ports`, `networks` and `hostname`.
+- It is the `via` of one node, is not in any node's `join` and is not a route's upstream. A node with `via` cannot have `routes` or `join`.
+- The service must exist in `compose.yaml`.
+
+A VPN container that restarts outside Compose leaves the sidecar on a dead namespace, so after each deploy the agent restarts the sidecar when it started before the VPN service's latest start, as it does for the services of a node ([A sidecar that restarts outside Compose](#a-sidecar-that-restarts-outside-compose)). The sidecar keeps its own TUN device and `NET_ADMIN` ([why](#why-the-sidecar-has-the-tun-device-and-net_admin)), because `tailscaled` opens the device in its own container. Declaring devices and capabilities for other services, and userspace networking, are separate designs (#178, #172).
+
 ### Moving from `expose` and `node`
 
 The `expose` and `node` keys are gone; `aegis validate` rejects them with a hint that points back to this section.
@@ -203,10 +237,11 @@ A container that shares a sidecar's network namespace keeps the namespace the si
 Every node needs at least one effective tag, its own `tags` or else the stack's, because Tailscale OAuth clients mint only tagged keys, and none of them may be `tag:aegis-controller` or `tag:aegis-agent`, which are reserved for Aegis itself. The rules apply to each node's effective tags (a reserved tag in a stack default that every node replaces is not reported), and a node that sets `tags = []` is rejected. A stack that breaks this is rejected as invalid, by `aegis validate` and by the controller's load, instead of failing at enrollment, and every message names the node. A stack with no node needs no tags, and `tags` without a node is rejected too: configuration that does nothing is a typo waiting to happen (this holds for a tombstone as well). Validation also rejects:
 
 - a service named in `routes` or `join` that `compose.yaml` does not define;
-- a node with neither `routes` nor `join`, and two routes of a node with the same path;
+- a node with none of `routes`, `join`, `via`, `exit_node` and `advertise_routes`, and two routes of a node with the same path;
 - a service in `join` of more than one node (it has one network namespace), and a service that is both a route's upstream and in some node's `join` (Caddy reaches an upstream by its compose name, which a joined service does not have);
 - a service in `join` that sets `network_mode`, `networks`, `ports` or `hostname`, because it shares the sidecar's namespace and Compose refuses those options there. Other services keep their own networks;
 - a service named `tailscale-<hostname>` or `caddy-<hostname>`, or a volume named `tailscale-state-<hostname>` or `tailscale-socket-<hostname>`, for a declared node (`tailscale` and `caddy` alone are free);
+- a node's `via` that breaks the rules of [A node behind a VPN service](#a-node-behind-a-vpn-service);
 - a hand-written `devices:` entry other than `/dev/net/tun:/dev/net/tun`: a raw host device such as `/dev/sda` is host access the mount rules cannot see (see below).
 
 ## Why the sidecar has the TUN device and `NET_ADMIN`

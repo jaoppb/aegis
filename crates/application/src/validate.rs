@@ -2,9 +2,9 @@
 
 use aegis_domain::{
     Access, AegisRole, Build, Cidr, DeclaredPath, DesiredState, EnvFile, FileReference, FileRole,
-    Host, Hosts, KeyPath, Line, Location, Mount, Networking, Place, Presence, Problem,
+    Host, Hosts, KeyPath, Line, Location, Mount, Networking, Place, Presence, Privileges, Problem,
     ReferenceKind, Rejection, Rejections, RepoPath, Route, Service, ServiceName, Stack, Stacks,
-    TailnetNode, TailnetTag, ValueError, Violation, Violations, VolumeName,
+    TailnetNode, TailnetNodes, TailnetTag, ValueError, Violation, Violations, VolumeName,
 };
 
 use crate::loader::{POLICY_FILE, unreadable};
@@ -221,7 +221,49 @@ fn node_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
     found.extend(duplicate_networks(context, node));
     found.extend(unknown_services(context, node));
     found.extend(joined_networks(context, node));
+    found.extend(via_violations(context, node));
     found
+}
+
+/// What is wrong with a node's `via`: services it cannot be combined with, and a VPN service that
+/// chains its namespace or asks for more than the TUN device and `NET_ADMIN`.
+fn via_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
+    let Some(via) = node.via() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    if !node.routes().is_empty() || !node.join().is_empty() {
+        let problem = Problem::ViaWithServices {
+            node: node.hostname().clone(),
+            key: node_key(node).key("via"),
+        };
+        found.push(context.policy_violation_at(problem, node.place()));
+    }
+    let services = context.stack.compose().services().iter();
+    let declared = services.filter(|service| service.name() == via);
+    for service in declared {
+        found.extend(vpn_service_violations(context, service));
+    }
+    found
+}
+
+/// A VPN service owns its namespace, so it sets no `network_mode`, and its grant is the TUN device
+/// and `NET_ADMIN`, nothing wider.
+fn vpn_service_violations(context: &Context<'_>, service: &Service) -> Vec<Violation> {
+    let name = service.name();
+    let chained = service.networking() == Networking::Mode;
+    let chain = Problem::ViaServiceJoinsNamespace {
+        service: name.clone(),
+    };
+    let wide = service.privileges() == Privileges::Wide;
+    let widen = Problem::ViaServiceWide {
+        service: name.clone(),
+    };
+    let problems = [(chained, chain), (wide, widen)];
+    let found = problems.into_iter().filter(|(present, _)| *present);
+    found
+        .map(|(_, problem)| context.violation(name.as_str(), problem))
+        .collect()
 }
 
 /// Two routes of a node that serve the same path.
@@ -300,7 +342,12 @@ fn named_services(node: &TailnetNode) -> Vec<Named<'_>> {
             key: base.key("join").index(position),
             place: node.place(),
         });
-    routed.chain(joined).collect()
+    let via = node.via().map(|service| Named {
+        service,
+        key: base.key("via"),
+        place: node.place(),
+    });
+    routed.chain(joined).chain(via).collect()
 }
 
 /// Every service a node routes to or joins must be in the compose file.
@@ -324,7 +371,7 @@ fn joined_networks(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
     let services = context.stack.compose().services().iter();
     let joined =
         services.filter(|service| node.join().iter().any(|joined| joined == service.name()));
-    let own = joined.filter(|service| service.networking() == Networking::Own);
+    let own = joined.filter(|service| service.networking().is_own());
     own.map(|service| {
         let problem = Problem::OwnNetworkOnNodeService {
             service: service.name().clone(),
@@ -355,10 +402,35 @@ fn namespace_violations(context: &Context<'_>) -> Vec<Violation> {
     let mixed = both.map(|service| Problem::RoutedServiceJoinsNode {
         service: service.clone(),
     });
-    let problems = two.chain(mixed);
+    let problems = two.chain(mixed).chain(shared_vpn_services(nodes));
     problems
         .map(|problem| context.policy_violation(problem))
         .collect()
+}
+
+/// A VPN service that is the `via` of two nodes, or that a node also joins or routes to.
+fn shared_vpn_services(nodes: &TailnetNodes) -> Vec<Problem> {
+    let vias: Vec<&ServiceName> = nodes.iter().filter_map(TailnetNode::via).collect();
+    let routed = nodes
+        .iter()
+        .flat_map(TailnetNode::routes)
+        .map(Route::service);
+    let others: Vec<&ServiceName> = nodes
+        .iter()
+        .flat_map(TailnetNode::join)
+        .chain(routed)
+        .collect();
+    let earlier = |(position, service): &(usize, &&ServiceName)| {
+        vias.iter().take(*position).any(|before| before == *service)
+    };
+    let doubled = vias.iter().enumerate().filter(earlier);
+    let doubled = doubled.map(|(_, service)| *service);
+    let reused = vias.iter().copied().filter(|via| others.contains(via));
+    let shared = doubled.chain(reused);
+    let problem = |service: &ServiceName| Problem::ViaServiceShared {
+        service: service.clone(),
+    };
+    shared.map(problem).collect()
 }
 
 /// Stack tags with no node to apply to are configuration that does nothing, so a typo hides.
