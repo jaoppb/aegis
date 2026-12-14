@@ -91,6 +91,9 @@ async fn upgrade(arguments: Arguments) -> Result<(), HandoffError> {
         .map_err(HandoffError::Failed)?;
     let Upgraded::RolledBack(reason) = upgraded else {
         markers.clear(project, Kind::Handoff).await;
+        markers
+            .record_applied(project, arguments.request.commit())
+            .await;
         return Ok(());
     };
     let commit = arguments.request.commit().clone();

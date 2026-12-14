@@ -42,6 +42,11 @@ fn project() -> ProjectName {
 }
 
 #[cfg(test)]
+fn commit() -> CommitSha {
+    CommitSha::new("abcdef1").unwrap()
+}
+
+#[cfg(test)]
 async fn health_of(name: &str, lines: &[&str]) -> Health {
     let (root, program) = fake(name, lines).await;
     let boxes = DockerContainers::with_runner(
@@ -147,7 +152,7 @@ async fn applied_of(name: &str, lines: &[&str]) -> Applied {
         &root,
         aegis_adapters::TokioRunner::default(),
     );
-    boxes.applied(&project()).await.unwrap()
+    boxes.applied(&project(), &commit()).await.unwrap()
 }
 
 #[test]
@@ -190,5 +195,69 @@ fn running_containers_mean_the_apply_reached_its_end() {
 fn a_project_without_containers_has_nothing_to_recover() {
     block_on(async {
         assert_eq!(applied_of("empty", &[]).await, Applied::Complete);
+    });
+}
+
+#[cfg(test)]
+async fn applied_with_record(name: &str, recorded: Option<&str>, desired: &str) -> Applied {
+    let (root, program) = fake(name, &["agent|agent:2|running|none"]).await;
+    let markers = aegis_adapters::Markers::new(root.join("state"), root.join("stack"));
+    if let Some(sha) = recorded {
+        markers
+            .record_applied(&project(), &CommitSha::new(sha).unwrap())
+            .await;
+    }
+    let boxes = DockerContainers::with_runner(
+        program.to_string_lossy(),
+        &root,
+        aegis_adapters::TokioRunner::default(),
+    )
+    .with_markers(markers);
+    let desired = CommitSha::new(desired).unwrap();
+    boxes.applied(&project(), &desired).await.unwrap()
+}
+
+#[test]
+fn running_containers_applied_from_another_commit_are_behind() {
+    block_on(async {
+        let applied = applied_with_record("behind", Some("1111111"), "2222222").await;
+        assert_eq!(applied, Applied::Behind);
+    });
+}
+
+#[test]
+fn running_containers_applied_from_the_desired_commit_are_complete() {
+    block_on(async {
+        let applied = applied_with_record("same", Some("2222222"), "2222222").await;
+        assert_eq!(applied, Applied::Complete);
+    });
+}
+
+#[test]
+fn a_lost_record_does_not_make_running_containers_behind() {
+    block_on(async {
+        let applied = applied_with_record("lost", None, "2222222").await;
+        assert_eq!(applied, Applied::Complete);
+    });
+}
+
+#[test]
+fn a_commit_that_was_rolled_back_is_not_applied_again_by_recovery() {
+    block_on(async {
+        let (root, program) = fake("rolled", &["agent|agent:2|running|none"]).await;
+        let markers = aegis_adapters::Markers::new(root.join("state"), root.join("stack"));
+        let old = CommitSha::new("1111111").unwrap();
+        let new = CommitSha::new("2222222").unwrap();
+        markers.record_applied(&project(), &old).await;
+        let held =
+            aegis_adapters::Marker::new(project(), new.clone(), aegis_adapters::Kind::Rollback);
+        markers.write(&held).await;
+        let runner = aegis_adapters::TokioRunner::default();
+        let boxes = DockerContainers::with_runner(program.to_string_lossy(), &root, runner)
+            .with_markers(markers);
+        assert_eq!(
+            boxes.applied(&project(), &new).await.unwrap(),
+            Applied::Complete
+        );
     });
 }

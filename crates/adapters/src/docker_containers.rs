@@ -8,10 +8,11 @@ use aegis_application::{
     Applied, Containers, DeployRequest, Execute, Health, ImageReference, Images, Interruptions,
     ProcessRequest, Program, Reason, ServiceImage, Surroundings,
 };
-use aegis_domain::{ProjectName, ServiceName};
+use aegis_domain::{CommitSha, ProjectName, ServiceName};
 
 use crate::COMPOSE_FILE;
 use crate::cli;
+use crate::markers::{Kind, Markers};
 use crate::tokio_runtime::TokioRunner;
 
 /// How long one `docker` call may take.
@@ -27,6 +28,7 @@ pub struct DockerContainers<Run = TokioRunner> {
     program: String,
     checkout: PathBuf,
     runner: Run,
+    markers: Option<Markers>,
 }
 
 impl DockerContainers {
@@ -50,7 +52,16 @@ impl<Run> DockerContainers<Run> {
             program: program.into(),
             checkout: checkout.into(),
             runner,
+            markers: None,
         }
+    }
+
+    /// The same containers whose stacks are also behind when the commit `markers` record as
+    /// applied is not the desired one.
+    #[must_use]
+    pub fn with_markers(mut self, markers: Markers) -> Self {
+        self.markers = Some(markers);
+        self
     }
 
     fn process(&self) -> ProcessRequest {
@@ -110,9 +121,28 @@ impl<Run: Execute> Containers for DockerContainers<Run> {
 }
 
 impl<Run: Execute> Interruptions for DockerContainers<Run> {
-    async fn applied(&self, project: &ProjectName) -> Result<Applied, Reason> {
+    async fn applied(&self, project: &ProjectName, commit: &CommitSha) -> Result<Applied, Reason> {
         let members = self.inspected(project).await?;
-        Ok(applied_of(&members))
+        let cut = applied_of(&members);
+        if cut == Applied::Complete && !members.is_empty() && self.behind(project, commit).await {
+            return Ok(Applied::Behind);
+        }
+        Ok(cut)
+    }
+}
+
+impl<Run> DockerContainers<Run> {
+    /// Whether the commit recorded as applied for `project` is not `commit`, and `commit` was not
+    /// rolled back already. An unknown record is not behind.
+    async fn behind(&self, project: &ProjectName, commit: &CommitSha) -> bool {
+        let Some(markers) = &self.markers else {
+            return false;
+        };
+        let Some(recorded) = markers.applied(project).await else {
+            return false;
+        };
+        let held = markers.read(project, Kind::Rollback).await;
+        recorded != *commit && held.is_none_or(|marker| marker.commit() != commit)
     }
 }
 

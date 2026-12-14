@@ -2,7 +2,7 @@
 //!
 //! A crash, an out-of-memory kill or a reboot in the middle of `docker compose up` leaves a
 //! service container in `Created` under compose's temporary name, or the old container stopped,
-//! and nothing started the stack again. [`Recovery`] looks at the reserved stacks a host opted in
+//! and nothing started the stack again, or a stack that runs at a commit older than the desired one. [`Recovery`] looks at the reserved stacks a host opted in
 //! to and applies the interrupted ones again, at the agent's start and before every reconcile.
 
 use std::future::Future;
@@ -26,11 +26,13 @@ pub enum Applied {
     Complete,
     /// A container is left in `Created` or stopped: the apply was cut off.
     Interrupted,
+    /// The containers run, but the commit recorded as applied is not the desired one.
+    Behind,
 }
 
 /// How Docker tells whether the apply of a project was cut off.
 pub trait Interruptions {
-    /// Whether the last apply of `project` reached its end.
+    /// Whether the last apply of `project` reached its end, and the stack is at `commit`.
     ///
     /// # Errors
     ///
@@ -38,6 +40,7 @@ pub trait Interruptions {
     fn applied(
         &self,
         project: &ProjectName,
+        commit: &CommitSha,
     ) -> impl Future<Output = Result<Applied, Reason>> + Send;
 }
 
@@ -134,9 +137,9 @@ where
     let Ok(project) = ProjectName::for_stack(name) else {
         return Attempt::Failed;
     };
-    match recovery.docker.applied(&project).await {
+    match recovery.docker.applied(&project, commit).await {
         Ok(Applied::Complete) => Attempt::Untouched,
-        Ok(Applied::Interrupted) => apply(&recovery.inner, name, commit).await,
+        Ok(Applied::Interrupted | Applied::Behind) => apply(&recovery.inner, name, commit).await,
         Err(_) => Attempt::Failed,
     }
 }
