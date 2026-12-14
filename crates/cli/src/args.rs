@@ -254,6 +254,11 @@ const INSTALL: Spec = Spec {
         Opt::valued("--host", "NAME", "the name of this host"),
         CONTROLLER,
         Opt::valued("--checkout", "DIR", "where the repository is checked out"),
+        Opt::valued(
+            "--state",
+            "DIR",
+            "where the agent keeps its rollback markers (default: /var/lib/aegis/state)",
+        ),
         Opt::valued("--stacks", "DIR", "where the stacks are installed"),
         Opt::valued("--image-tag", "TAG", "the release of the images to install"),
         Opt::valued(
@@ -290,6 +295,11 @@ const RENDER: Spec = Spec {
         Opt::valued("--host", "NAME", "the name of this host"),
         CONTROLLER,
         Opt::valued("--checkout", "DIR", "where the repository is checked out"),
+        Opt::valued(
+            "--state",
+            "DIR",
+            "where the agent keeps its rollback markers (default: /var/lib/aegis/state)",
+        ),
         Opt::valued("--stacks", "DIR", "where the stacks are installed"),
         Opt::valued("--image-tag", "TAG", "the release of the images to render"),
         Opt::valued(
@@ -467,7 +477,7 @@ struct Command {
     listing: Listing,
 }
 
-const COMMANDS: [Command; 11] = [
+const COMMANDS: [Command; 12] = [
     Command {
         name: "install",
         spec: INSTALL,

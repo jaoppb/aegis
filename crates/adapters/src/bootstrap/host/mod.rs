@@ -38,6 +38,7 @@ pub struct Layout {
 /// The places beyond the three every bootstrap writes.
 #[derive(Debug, Clone)]
 struct Extra {
+    agent_state: PathBuf,
     ssh: Option<PathBuf>,
     legacy_key: Option<PathBuf>,
     system: System,
@@ -68,6 +69,7 @@ impl Layout {
     #[must_use]
     pub fn new(checkout: PathBuf, stacks: PathBuf, key: PathBuf) -> Self {
         let extra = Extra {
+            agent_state: PathBuf::from(STATE_ROOT).join("state"),
             ssh: None,
             legacy_key: None,
             system: System::host(),
@@ -78,6 +80,14 @@ impl Layout {
             key,
             extra,
         }
+    }
+
+    /// The same layout whose agent keeps its rollback markers in `directory`, which is created and
+    /// handed to the `aegis` user.
+    #[must_use]
+    pub fn with_agent_state(mut self, directory: PathBuf) -> Self {
+        self.extra.agent_state = directory;
+        self
     }
 
     /// The same layout whose ssh key directory, mounted in the containers, is `directory`.
@@ -98,6 +108,7 @@ impl Layout {
     /// The same layout whose state directory (`/var/lib/aegis`) is `state`, which tests use.
     #[must_use]
     pub fn with_state(mut self, state: PathBuf) -> Self {
+        self.extra.agent_state = state.join("state");
         self.extra.system.state = state;
         self
     }

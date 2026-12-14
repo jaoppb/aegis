@@ -101,6 +101,32 @@ mod cases {
     }
 
     #[test]
+    fn the_state_directory_of_the_agent_is_kept_in_the_record() {
+        let stacks = scratch("record-state");
+        let sources = plan(ControllerChoice::Skip).sources().clone();
+        let sources = sources.with_state(HostPath::new("/srv/aegis-state").unwrap());
+        let moved = plan(ControllerChoice::Skip);
+        let moved = BootstrapPlan::new(moved.host().clone(), sources, moved.image().clone());
+        let records = FileRecords::in_stacks(&stacks);
+        saved(&records, &InstallRecord::from_plan(&moved));
+        let text = block_on(tokio::fs::read_to_string(stacks.join(RECORD_FILE))).unwrap();
+        assert!(text.contains("state = \"/srv/aegis-state\""), "{text}");
+        let read = loaded(&records).unwrap().unwrap();
+        assert_eq!(read.plan().sources().state().as_str(), "/srv/aegis-state");
+    }
+
+    #[test]
+    fn a_record_from_before_the_state_directory_reads_as_the_default() {
+        let stacks = scratch("record-before-state");
+        block_on(tokio::fs::write(stacks.join(RECORD_FILE), VALID)).unwrap();
+        let read = loaded(&FileRecords::in_stacks(&stacks)).unwrap().unwrap();
+        assert_eq!(
+            read.plan().sources().state().as_str(),
+            "/var/lib/aegis/state"
+        );
+    }
+
+    #[test]
     fn no_record_is_none() {
         let records = FileRecords::in_stacks(&scratch("record-missing"));
         assert_eq!(loaded(&records).unwrap(), None);

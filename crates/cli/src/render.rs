@@ -36,7 +36,8 @@ pub fn record_flags(record: &InstallRecord) -> Flags {
         .with("--host", plan.host().as_str())
         .with("--repo", sources.repo().as_str())
         .with("--controller", sources.controller().as_str())
-        .with("--checkout", sources.checkout().as_str());
+        .with("--checkout", sources.checkout().as_str())
+        .with("--state", sources.state().as_str());
     let flags = match sources.ssh_key_dir() {
         Some(directory) => flags.with("--ssh-key-dir", directory.as_str()),
         None => flags,
@@ -87,7 +88,7 @@ pub async fn run(flags: &Flags) -> Result<RenderReport, RenderFailure> {
 /// The ssh key directory of `plan` as the flag `layout` reads, since a render may take it from
 /// the record.
 fn flags_for(plan: &BootstrapPlan) -> Flags {
-    let flags = Flags::default();
+    let flags = Flags::default().with("--state", plan.sources().state().as_str());
     match plan.sources().ssh_key_dir() {
         Some(directory) => flags.with("--ssh-key-dir", directory.as_str()),
         None => flags,

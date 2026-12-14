@@ -141,13 +141,15 @@ impl Layout {
     /// The directories of Aegis's own, which a hand-over gives to the user.
     fn handed_places(&self) -> Vec<PathBuf> {
         let state = self.extra.system.state.clone();
-        vec![state, self.checkout.clone(), self.stacks.clone()]
+        let places = vec![state, self.checkout.clone(), self.stacks.clone()];
+        [places, vec![self.extra.agent_state.clone()]].concat()
     }
 
     /// Whether `--chown` may change `path`: it is Aegis's own, inside the state directory or the
     /// checkout.
     fn is_own(&self, path: &Path) -> bool {
         path.starts_with(&self.extra.system.state)
+            || self.extra.agent_state == path
             || self.checkout == path
             || self.extra.system.runtime == path
     }
@@ -416,6 +418,8 @@ async fn own<Run: Execute>(
 async fn give<Run: Execute>(host: &LocalHost<Run>, account: &AgentAccount) -> Result<(), Reason> {
     let state = &host.layout.extra.system.state;
     let made = tokio::fs::create_dir_all(state).await;
+    made.map_err(|failure| Reason::new(&failure.kind()))?;
+    let made = tokio::fs::create_dir_all(&host.layout.extra.agent_state).await;
     made.map_err(|failure| Reason::new(&failure.kind()))?;
     for place in host.layout.handed_places() {
         own(&host.runner, &place, account).await?;

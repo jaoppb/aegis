@@ -74,6 +74,7 @@ const AGENT: &str = r#"  agent:
       AEGIS_HOST: "@@HOST@@"
       AEGIS_LISTEN: "@@LISTEN@@"
       AEGIS_CHECKOUT: "@@CHECKOUT@@"
+      AEGIS_STATE: "@@STATE@@"
       AEGIS_CONTROLLER: "@@CONTROLLER@@"
       AEGIS_RESERVED: "@@RESERVED@@"
       SOPS_AGE_KEY_FILE: "@@KEY_IN_CONTAINER@@"
@@ -86,6 +87,7 @@ const AGENT: &str = r#"  agent:
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock"
       - "@@CHECKOUT@@:@@CHECKOUT@@"
+      - "@@STATE@@:@@STATE@@"
       - "@@KEY@@:@@KEY_IN_CONTAINER@@:ro"
       - "@@RUNTIME@@:@@RUNTIME@@"
       - "socket:/var/run/tailscale"@@SSH_MOUNT@@
@@ -363,6 +365,7 @@ fn agent_text(plan: &BootstrapPlan, host: &HostIdentity) -> Result<String, Value
         .with("HOST", plan.host().as_str())
         .with("LISTEN", LISTEN)
         .with("CHECKOUT", mountable(sources.checkout())?)
+        .with("STATE", mountable(sources.state())?)
         .with("CONTROLLER", sources.controller().as_str())
         .with("RESERVED", reserved)
         .with("KEY", mountable(key.path())?)

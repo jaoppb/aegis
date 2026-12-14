@@ -314,19 +314,42 @@ impl HostKey {
 pub struct Sources {
     repo: RepoUrl,
     controller: ControllerUrl,
-    checkout: HostPath,
+    places: Places,
     ssh_key_dir: Option<HostPath>,
 }
 
+/// The two directories of the agent on the host: the checkout it deploys from and the state it
+/// keeps outside it, which holds its rollback markers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Places {
+    checkout: HostPath,
+    state: HostPath,
+}
+
+/// The agent's state directory when `--state` does not say.
+const DEFAULT_STATE: &str = "/var/lib/aegis/state";
+
 impl Sources {
     /// The `repo` cloned into `checkout`, and the `controller` the agent reports to.
+    /// The state directory is `/var/lib/aegis/state` until [`Sources::with_state`] says otherwise.
     #[must_use]
-    pub const fn new(repo: RepoUrl, controller: ControllerUrl, checkout: HostPath) -> Self {
+    pub fn new(repo: RepoUrl, controller: ControllerUrl, checkout: HostPath) -> Self {
+        let state = HostPath::new(DEFAULT_STATE).unwrap_or_else(|_| checkout.clone());
         Self {
             repo,
             controller,
-            checkout,
+            places: Places { checkout, state },
             ssh_key_dir: None,
+        }
+    }
+
+    /// The same sources whose agent keeps its state, such as its rollback markers, in `state`.
+    #[must_use]
+    pub fn with_state(self, state: HostPath) -> Self {
+        let checkout = self.places.checkout.clone();
+        Self {
+            places: Places { checkout, state },
+            ..self
         }
     }
 
@@ -362,7 +385,13 @@ impl Sources {
     /// The absolute path of the checkout.
     #[must_use]
     pub const fn checkout(&self) -> &HostPath {
-        &self.checkout
+        &self.places.checkout
+    }
+
+    /// The absolute path of the agent's state directory.
+    #[must_use]
+    pub const fn state(&self) -> &HostPath {
+        &self.places.state
     }
 }
 
