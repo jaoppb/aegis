@@ -41,8 +41,8 @@ pub use image::{
 pub use peer::{AegisRole, Login, Logins, PeerIdentity};
 pub use pins::{ImagePins, Sidecar, pinned_image};
 pub use policy::{
-    Cidrs, ExitNode, PathHandling, Route, Routes, ServiceNames, StackPolicy, StackState,
-    TailnetNode, TailnetNodes, TailnetTags, TunnelMode,
+    CertExport, CertOwner, Cidrs, ExitNode, PathHandling, Route, Routes, ServiceNames, StackPolicy,
+    StackState, TailnetNode, TailnetNodes, TailnetTags, TunnelMode,
 };
 pub use removal::{
     HostPaths, Leftover, Leftovers, NodeLabels, ProjectNames, Remains, Tombstone, TombstoneError,

@@ -237,7 +237,21 @@ fn node_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
     found.extend(joined_networks(context, node));
     found.extend(via_violations(context, node));
     found.extend(userspace_violations(context, node));
+    found.extend(cert_violations(context, node));
     found
+}
+
+/// A `cert_owner` of a node that exports no certificate: nothing for it to own.
+fn cert_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
+    let certs = node.certs();
+    if certs.owner().is_none() || !certs.is_empty() {
+        return Vec::new();
+    }
+    let problem = Problem::CertOwnerWithoutCerts {
+        node: node.hostname().clone(),
+        key: node_key(node).key("cert_owner"),
+    };
+    vec![context.policy_violation_at(problem, node.place())]
 }
 
 /// A userspace node cannot have joined services: they would need `tailscale0`.
@@ -351,31 +365,53 @@ struct Named<'node> {
 
 /// The services a node routes to, then the ones that join it.
 fn named_services(node: &TailnetNode) -> Vec<Named<'_>> {
-    let base = node_key(node);
-    let routed = node
-        .routes()
-        .iter()
-        .enumerate()
-        .map(|(position, route)| Named {
-            service: route.service(),
-            key: base.key("routes").index(position).key("service"),
-            place: route.place(),
-        });
-    let joined = node
-        .join()
-        .iter()
-        .enumerate()
-        .map(|(position, service)| Named {
-            service,
-            key: base.key("join").index(position),
-            place: node.place(),
-        });
     let via = node.via().map(|service| Named {
         service,
-        key: base.key("via"),
+        key: node_key(node).key("via"),
         place: node.place(),
     });
-    routed.chain(joined).chain(via).collect()
+    let routed = routed_services(node);
+    let joined = joined_services(node);
+    let exported = exported_services(node);
+    let named = routed.into_iter().chain(joined).chain(via);
+    named.chain(exported).collect()
+}
+
+fn routed_services(node: &TailnetNode) -> Vec<Named<'_>> {
+    let base = node_key(node).key("routes");
+    let routes = node.routes().iter().enumerate();
+    routes
+        .map(|(position, route)| Named {
+            service: route.service(),
+            key: base.index(position).key("service"),
+            place: route.place(),
+        })
+        .collect()
+}
+
+fn joined_services(node: &TailnetNode) -> Vec<Named<'_>> {
+    let base = node_key(node).key("join");
+    let services = node.join().iter().enumerate();
+    services
+        .map(|(position, service)| Named {
+            service,
+            key: base.index(position),
+            place: node.place(),
+        })
+        .collect()
+}
+
+/// The services a node exports its certificate files to.
+fn exported_services(node: &TailnetNode) -> Vec<Named<'_>> {
+    let base = node_key(node).key("certs");
+    let services = node.certs().services().iter().enumerate();
+    services
+        .map(|(position, service)| Named {
+            service,
+            key: base.index(position),
+            place: node.place(),
+        })
+        .collect()
 }
 
 /// Every service a node routes to or joins must be in the compose file.

@@ -972,3 +972,27 @@ fn a_node_runs_kernel_networking_unless_it_opts_into_userspace() {
     );
     assert!(policy::parse("[nodes.a]\nexit_node = true\nuserspace = \"yes\"\n").is_err());
 }
+
+#[test]
+fn a_node_lists_the_services_that_read_its_certificate_and_who_owns_the_files() {
+    let node =
+        node_of("[nodes.a]\njoin = [\"x\"]\ncerts = [\"x\", \"y\"]\ncert_owner = \"1000:1000\"\n");
+    let names: Vec<&str> = node
+        .certs()
+        .services()
+        .iter()
+        .map(aegis_domain::ServiceName::as_str)
+        .collect();
+    assert_eq!(names, ["x", "y"]);
+    assert_eq!(node.certs().owner().unwrap().as_str(), "1000:1000");
+    assert!(node_of("[nodes.a]\njoin = [\"x\"]\n").certs().is_empty());
+}
+
+#[test]
+fn a_cert_owner_that_is_not_a_uid_and_gid_is_rejected() {
+    for owner in ["1000", "root:root", "1000:", ":1000", "1:2:3"] {
+        let text =
+            format!("[nodes.a]\njoin = [\"x\"]\ncerts = [\"x\"]\ncert_owner = \"{owner}\"\n");
+        assert!(policy::parse(&text).is_err(), "{owner}");
+    }
+}

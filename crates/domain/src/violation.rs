@@ -186,6 +186,13 @@ pub enum Problem {
         /// Where the node writes `userspace`.
         key: KeyPath,
     },
+    /// A node sets `cert_owner` without any service in `certs`: nothing to own.
+    CertOwnerWithoutCerts {
+        /// The node.
+        node: NodeLabel,
+        /// Where the node writes `cert_owner`.
+        key: KeyPath,
+    },
     /// The service a node's `via` names sets `network_mode`, which would chain namespaces.
     ViaServiceJoinsNamespace {
         /// The service.
@@ -412,6 +419,9 @@ fn describe_via(problem: &Problem) -> String {
     match problem {
         Problem::UserspaceWithJoin { key, .. } => format!(
             "{key}: a userspace node has no `tailscale0` for joined services to bind on and cannot carry UDP: remove `join` or `userspace`"
+        ),
+        Problem::CertOwnerWithoutCerts { key, .. } => format!(
+            "{key}: `cert_owner` owns the exported certificate files, and no service is listed in `certs`: list one or remove it"
         ),
         Problem::ViaWithServices { key, .. } => format!(
             "{key}: a node whose traffic leaves through a VPN service cannot also set `routes` or `join`: remove one"

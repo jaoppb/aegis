@@ -5,9 +5,9 @@ use aegis_application::{
     is_sidecar_volume, key_variable_of, sidecar_privileges, state_volume_of,
 };
 use aegis_domain::{
-    Cidr, Cidrs, ExitNode, ImagePins, ImageRef, NodeLabel, PathHandling, Port, Route, RoutePath,
-    Routes, ServiceName, ServiceNames, StackPolicy, StackState, TailnetName, TailnetNode,
-    TailnetNodes, TailnetTag, TailnetTags, TunnelMode,
+    CertExport, CertOwner, Cidr, Cidrs, ExitNode, ImagePins, ImageRef, NodeLabel, PathHandling,
+    Port, Route, RoutePath, Routes, ServiceName, ServiceNames, StackPolicy, StackState,
+    TailnetName, TailnetNode, TailnetNodes, TailnetTag, TailnetTags, TunnelMode,
 };
 
 #[cfg(test)]
@@ -568,4 +568,101 @@ fn a_userspace_node_behind_a_vpn_service_joins_its_namespace_with_no_privilege()
     let yaml = yaml.compose().as_str();
     assert!(yaml.contains("network_mode: service:gluetun"), "{yaml}");
     assert!(!yaml.contains("NET_ADMIN"), "{yaml}");
+}
+
+#[cfg(test)]
+fn exporting(node: TailnetNode, readers: &[&str]) -> TailnetNode {
+    let services = readers.iter().map(|text| service(text)).collect();
+    node.with_certs(CertExport::to_services(services))
+}
+
+#[test]
+fn a_node_that_exports_certs_gets_a_renewing_service_and_a_volume() {
+    let node = exporting(raw("clip", &["clip-cascade"]), &["clip-cascade"]);
+    let rendered = spec(&node).render(KeyUse::Fresh);
+    let yaml = rendered.compose().as_str();
+    assert!(yaml.contains("  certs-clip:\n"), "{yaml}");
+    assert!(yaml.contains("cert --cert-file=/certs/fullchain.pem --key-file=/certs/privkey.pem clip.taildfab0.ts.net"), "{yaml}");
+    assert!(yaml.contains("sleep 43200"), "{yaml}");
+    assert!(yaml.contains("chmod 0600 /certs/privkey.pem"), "{yaml}");
+    assert!(!yaml.contains("chown"), "{yaml}");
+    assert!(yaml.contains("  tailscale-certs-clip:\n"), "{yaml}");
+    assert!(
+        yaml.contains("TS_SOCKET: /var/run/tailscale/tailscaled.sock"),
+        "{yaml}"
+    );
+}
+
+#[test]
+fn a_joined_reader_mounts_the_certs_read_only_and_waits_for_them() {
+    let node = exporting(raw("clip", &["clip-cascade"]), &["clip-cascade"]);
+    let rendered = spec(&node).render(KeyUse::Fresh);
+    let yaml = rendered.compose().as_str();
+    let expected = "  clip-cascade:
+    network_mode: service:tailscale-clip
+    depends_on:
+      tailscale-clip:
+        condition: service_started
+        restart: true
+      certs-clip:
+        condition: service_healthy
+    volumes:
+      - tailscale-certs-clip:/certs:ro
+";
+    assert!(yaml.contains(expected), "{yaml}");
+}
+
+#[test]
+fn a_reader_outside_the_node_gets_only_the_mount_and_the_dependency() {
+    let node = exporting(web("app"), &["worker"]);
+    let rendered = spec(&node).render(KeyUse::Fresh);
+    let yaml = rendered.compose().as_str();
+    let expected = "  worker:
+    volumes:
+      - tailscale-certs-app:/certs:ro
+    depends_on:
+      certs-app:
+        condition: service_healthy
+";
+    assert!(yaml.contains(expected), "{yaml}");
+}
+
+#[test]
+fn a_cert_owner_owns_both_files() {
+    let owner = CertOwner::new("1000:1001").unwrap();
+    let export = CertExport::to_services(std::iter::once(service("clip-cascade")).collect());
+    let node = raw("clip", &["clip-cascade"]).with_certs(export.owned_by(owner));
+    let yaml = spec(&node).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(
+        yaml.contains("chown 1000:1001 /certs/fullchain.pem /certs/privkey.pem"),
+        "{yaml}"
+    );
+}
+
+#[test]
+fn a_userspace_node_exports_certs_through_a_shared_socket_with_no_privilege() {
+    let node = exporting(userspace(web("app")), &["app"]);
+    let rendered = spec(&node).render(KeyUse::Fresh);
+    let yaml = rendered.compose().as_str();
+    assert!(yaml.contains("  certs-app:\n"), "{yaml}");
+    assert!(
+        yaml.contains("TS_SOCKET: /var/run/tailscale/tailscaled.sock"),
+        "{yaml}"
+    );
+    assert!(!yaml.contains("NET_ADMIN"), "{yaml}");
+}
+
+#[test]
+fn a_node_that_exports_nothing_renders_no_certs_service() {
+    let rendered = spec(&web("app")).render(KeyUse::Fresh);
+    let yaml = rendered.compose().as_str();
+    assert!(!yaml.contains("certs"), "{yaml}");
+}
+
+#[test]
+fn the_certs_service_and_volume_are_reserved_names_of_a_node() {
+    let nodes = TailnetNodes::new(vec![raw("alpha", &["x"])]);
+    assert!(is_sidecar_service("certs-alpha", &nodes));
+    assert!(is_sidecar_volume("tailscale-certs-alpha", &nodes));
 }

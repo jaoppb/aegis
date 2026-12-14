@@ -76,6 +76,9 @@ pub enum ValueError {
     /// `192.168.1.0/24`.
     #[error("network must look like `<address>/<prefix>` with no host bits, such as 10.0.0.0/24")]
     BadCidr,
+    /// A certificate owner is not `<uid>:<gid>` of two numbers.
+    #[error("owner must look like `<uid>:<gid>`, such as 1000:1000")]
+    BadOwner,
     /// A network has a prefix length of zero: it is a default route, which a node advertises as
     /// an exit node.
     #[error("a default route is advertised with `exit_node = true`, not as a route")]

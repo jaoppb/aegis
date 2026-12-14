@@ -156,29 +156,64 @@ impl Marker {
     }
 }
 
-/// The wire form of a marker file, which Aegis owns.
-#[derive(Debug, Serialize, Deserialize)]
+/// The wire form of a marker file, which Aegis owns. A file holds the marker keys, the commit the
+/// project was applied at, or both.
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Wire {
-    rolled_back: String,
-    kind: String,
-    reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rolled_back: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied: Option<String>,
 }
 
 impl Wire {
     fn describing(marker: &Marker) -> Self {
         Self {
-            rolled_back: marker.commit.to_string(),
-            kind: marker.kind.key().to_owned(),
-            reason: marker.cause.key().to_owned(),
+            rolled_back: Some(marker.commit.to_string()),
+            kind: Some(marker.kind.key().to_owned()),
+            reason: Some(marker.cause.key().to_owned()),
+            applied: None,
+        }
+    }
+
+    const fn is_empty(&self) -> bool {
+        self.rolled_back.is_none() && self.applied.is_none()
+    }
+
+    /// The same record without its marker keys.
+    fn without_marker(self) -> Self {
+        Self {
+            applied: self.applied,
+            ..Self::default()
+        }
+    }
+
+    /// The same record whose marker keys are those of `marker`.
+    fn with_marker(self, marker: &Marker) -> Self {
+        Self {
+            applied: self.applied,
+            ..Self::describing(marker)
+        }
+    }
+
+    /// The same record applied at `commit`.
+    fn applied_at(self, commit: &CommitSha) -> Self {
+        Self {
+            applied: Some(commit.to_string()),
+            ..self
         }
     }
 
     fn into_marker(self, project: &ProjectName) -> Option<Marker> {
-        let commit = CommitSha::new(self.rolled_back).ok()?;
-        let kind = Kind::parse(&self.kind)?;
+        let commit = CommitSha::new(self.rolled_back?).ok()?;
+        let kind = Kind::parse(&self.kind?)?;
         let marker = Marker::new(project.clone(), commit, kind);
-        Some(marker.because(Cause::parse(&self.reason)))
+        Some(marker.because(Cause::parse(&self.reason.unwrap_or_default())))
     }
 }
 
@@ -245,10 +280,32 @@ impl Markers {
 
     /// The marker of `project`, or the one an older agent wrote as `legacy` when there is none.
     pub async fn read(&self, project: &ProjectName, legacy: Kind) -> Option<Marker> {
-        match tokio::fs::read_to_string(self.path(project)).await {
-            Ok(text) => parse(&text, project),
-            Err(_) => self.read_legacy(project, legacy).await,
+        let found = self.record(project).await.into_marker(project);
+        match found {
+            Some(marker) => Some(marker),
+            None => self.read_legacy(project, legacy).await,
         }
+    }
+
+    /// The record of `project`: empty when the file is absent or unreadable, a lost record.
+    async fn record(&self, project: &ProjectName) -> Wire {
+        let text = tokio::fs::read_to_string(self.path(project)).await;
+        text.ok()
+            .and_then(|text| toml::from_str::<Wire>(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// The commit `project` was last applied at, or `None` when no record says so.
+    pub async fn applied(&self, project: &ProjectName) -> Option<CommitSha> {
+        let text = self.record(project).await.applied?;
+        CommitSha::new(text).ok()
+    }
+
+    /// Remember that `project` was applied at `commit`, keeping its marker. A failure to write is
+    /// ignored: the record is then unknown, which never makes the agent apply a stack again.
+    pub async fn record_applied(&self, project: &ProjectName, commit: &CommitSha) {
+        let record = self.record(project).await.applied_at(commit);
+        self.store(project, &record).await.unwrap_or_default();
     }
 
     async fn read_legacy(&self, project: &ProjectName, kind: Kind) -> Option<Marker> {
@@ -262,21 +319,22 @@ impl Markers {
     /// Remember `marker`, and forget the loose file of an older agent it replaces. A failure to
     /// write is ignored: the worst it costs is one more try of the commit.
     pub async fn write(&self, marker: &Marker) {
-        self.store(marker).await.unwrap_or_default();
+        let record = self.record(marker.project()).await.with_marker(marker);
+        self.store(marker.project(), &record)
+            .await
+            .unwrap_or_default();
         self.forget_legacy(marker.project(), marker.kind()).await;
     }
 
-    async fn store(&self, marker: &Marker) -> Option<()> {
-        let text = toml::to_string(&Wire::describing(marker)).ok()?;
-        tokio::fs::create_dir_all(&self.state).await.ok()?;
-        tokio::fs::write(self.path(marker.project()), text)
-            .await
-            .ok()
+    async fn store(&self, project: &ProjectName, record: &Wire) -> Option<()> {
+        persist(&self.state, self.path(project), record).await
     }
 
     /// Forget the marker of `project`, including the loose file of an older agent for `legacy`.
+    /// The commit the project was applied at stays.
     pub async fn clear(&self, project: &ProjectName, legacy: Kind) {
-        tokio::fs::remove_file(self.path(project)).await.ok();
+        let record = self.record(project).await.without_marker();
+        self.store(project, &record).await.unwrap_or_default();
         self.forget_legacy(project, legacy).await;
     }
 
@@ -294,6 +352,16 @@ impl Markers {
         found.sort_by_key(|marker| marker.project.to_string());
         found
     }
+}
+
+/// Write `record` to `path`, or delete the file when the record is empty.
+async fn persist(state: &Path, path: PathBuf, record: &Wire) -> Option<()> {
+    if record.is_empty() {
+        return tokio::fs::remove_file(path).await.ok();
+    }
+    let text = toml::to_string(record).ok()?;
+    tokio::fs::create_dir_all(state).await.ok()?;
+    tokio::fs::write(path, text).await.ok()
 }
 
 fn parse(text: &str, project: &ProjectName) -> Option<Marker> {

@@ -11,6 +11,7 @@ use aegis_domain::{
     ValueError, VolumeName,
 };
 
+use crate::certs;
 use crate::userspace::{self, Front};
 
 /// The name of the environment variable that carries a minted auth key to Compose. The key of a
@@ -56,6 +57,13 @@ impl SidecarImages {
 /// The compose service that runs tailscale.
 pub const TAILSCALE_SERVICE: &str = "tailscale";
 
+/// The compose service that keeps the exported certificate files renewed.
+pub const CERTS_SERVICE: &str = "certs";
+
+/// The compose name of the volume that holds the exported certificate files. Compose prefixes it
+/// with the project name.
+pub const CERTS_VOLUME: &str = "tailscale-certs";
+
 /// The compose service that runs the reverse proxy.
 pub const CADDY_SERVICE: &str = "caddy";
 
@@ -89,6 +97,18 @@ pub fn caddy_service_of(node: &NodeLabel) -> String {
     format!("{CADDY_SERVICE}-{node}")
 }
 
+/// The compose service that renews the certificate files `node` exports.
+#[must_use]
+pub fn certs_service_of(node: &NodeLabel) -> String {
+    format!("{CERTS_SERVICE}-{node}")
+}
+
+/// The compose name of the volume that holds the certificate files `node` exports.
+#[must_use]
+pub fn certs_volume_name(node: &NodeLabel) -> String {
+    format!("{CERTS_VOLUME}-{node}")
+}
+
 /// The compose name of the volume that keeps the identity of `node`.
 #[must_use]
 pub fn state_volume_name(node: &NodeLabel) -> String {
@@ -105,14 +125,22 @@ pub fn socket_volume_name(node: &NodeLabel) -> String {
 #[must_use]
 pub fn is_sidecar_service(name: &str, nodes: &TailnetNodes) -> bool {
     let mut hostnames = nodes.iter().map(TailnetNode::hostname);
-    hostnames.any(|node| name == tailscale_service_of(node) || name == caddy_service_of(node))
+    hostnames.any(|node| {
+        name == tailscale_service_of(node)
+            || name == caddy_service_of(node)
+            || name == certs_service_of(node)
+    })
 }
 
 /// Whether `name` is a compose volume Aegis injects for one of `nodes`.
 #[must_use]
 pub fn is_sidecar_volume(name: &str, nodes: &TailnetNodes) -> bool {
     let mut hostnames = nodes.iter().map(TailnetNode::hostname);
-    hostnames.any(|node| name == state_volume_name(node) || name == socket_volume_name(node))
+    hostnames.any(|node| {
+        name == state_volume_name(node)
+            || name == socket_volume_name(node)
+            || name == certs_volume_name(node)
+    })
 }
 
 /// The compose volume that keeps the identity of the tailnet node `node`.
@@ -350,12 +378,26 @@ impl SidecarSpec {
 
     /// Whether the node's Caddy reads the tailscale socket: a kernel node's does, to fetch the
     /// certificate, while a userspace node's sits behind `tailscale serve`.
-    fn socket(&self, caddyfile: Option<&Caddyfile>) -> Socket {
+    fn caddy_socket(&self, caddyfile: Option<&Caddyfile>) -> Socket {
         let kernel = self.node.tunnel_mode() == TunnelMode::Kernel;
         match caddyfile {
             Some(_) if kernel => Socket::Shared,
             _ => Socket::Absent,
         }
+    }
+
+    /// Whether the sidecar shares its socket: with Caddy, and with the certs service of a node
+    /// that exports its certificate.
+    fn socket(&self, caddyfile: Option<&Caddyfile>) -> Socket {
+        match self.caddy_socket(caddyfile) {
+            Socket::Shared => Socket::Shared,
+            Socket::Absent if self.exports_certs() => Socket::Shared,
+            Socket::Absent => Socket::Absent,
+        }
+    }
+
+    const fn exports_certs(&self) -> bool {
+        !self.node.certs().is_empty()
     }
 
     /// The override and Caddyfile for a node that `key` says whether to enrol. A deployment that
@@ -365,9 +407,10 @@ impl SidecarSpec {
         let caddyfile = self.caddyfile();
         let socket = self.socket(caddyfile.as_ref());
         let text = format!(
-            "services:\n{}{}{}{}",
+            "services:\n{}{}{}{}{}",
             self.tailscale_service(key, socket),
             self.caddy_service(caddyfile.as_ref()),
+            self.certs_service(),
             self.joined_services(),
             self.tail(caddyfile.as_ref()),
         );
@@ -379,18 +422,40 @@ impl SidecarSpec {
 
     fn caddy_service(&self, caddyfile: Option<&Caddyfile>) -> String {
         let node = self.node.hostname();
-        let socket = self.socket(caddyfile);
+        let socket = self.caddy_socket(caddyfile);
         let caddy = caddy_service(node, self.images.caddy(), socket);
         caddyfile.map_or_default(|_| caddy)
     }
 
-    /// The services that join the node's network namespace.
+    /// The certs service of a node that exports its certificate.
+    fn certs_service(&self) -> String {
+        let renewal = certs::Renewal::new(self.node.hostname(), &self.images, self.node.certs());
+        let wanted = || renewal.service(&self.address());
+        self.exports_certs().then(wanted).unwrap_or_default()
+    }
+
+    /// The services that join the node's network namespace, and the ones that only read the
+    /// certificate files.
     fn joined_services(&self) -> String {
-        let sidecar = tailscale_service_of(self.node.hostname());
-        let services = self.node.join().iter();
-        services
-            .map(|service| joined_service(service, &sidecar))
-            .collect()
+        let node = self.node.hostname();
+        let sidecar = tailscale_service_of(node);
+        let joined = self.node.join().iter();
+        let readers = self.node.certs().services().iter();
+        let joined: String = joined
+            .map(|service| joined_service(service, &sidecar, self.reads(service)))
+            .collect();
+        let others =
+            readers.filter(|service| !self.node.join().iter().any(|each| each == *service));
+        let others: String = others.map(|service| certs::reader(node, service)).collect();
+        joined + &others
+    }
+
+    /// Whether `service` reads the certificate files.
+    fn reads(&self, service: &ServiceName) -> Option<&NodeLabel> {
+        let mut readers = self.node.certs().services().iter();
+        readers
+            .any(|each| each == service)
+            .then(|| self.node.hostname())
     }
 
     /// The top-level `volumes` and, for a node with routes, `configs`.
@@ -401,7 +466,9 @@ impl SidecarSpec {
         let socket = shared.then(|| socket_volume_name(node));
         let socket = socket.map_or_else(String::new, |name| format!("  {name}:\n"));
         let configs = configs(node, caddyfile, self.serve_config().as_deref());
-        format!("volumes:\n  {state}:\n{socket}{configs}")
+        let certs = self.exports_certs().then(|| certs_volume_name(node));
+        let certs = certs.map_or_else(String::new, |name| format!("  {name}:\n"));
+        format!("volumes:\n  {state}:\n{socket}{certs}{configs}")
     }
 
     /// The lines that place the sidecar: its own hostname, or the namespace of the VPN service
@@ -509,7 +576,9 @@ fn vpn_dependency(via: &ServiceName) -> String {
 /// A service that joins the network namespace of the sidecar `sidecar`. `restart: true` makes
 /// Compose restart it when Compose restarts the sidecar; a sidecar restarted outside Compose is
 /// the [`Rejoin`](crate::Rejoin) port's business.
-fn joined_service(service: &ServiceName, sidecar: &str) -> String {
+fn joined_service(service: &ServiceName, sidecar: &str, certs: Option<&NodeLabel>) -> String {
+    let mount = certs.map_or_else(String::new, certs::mount);
+    let ready = certs.map_or_else(String::new, certs::dependency);
     format!(
         "  {service}:
     network_mode: service:{sidecar}
@@ -517,7 +586,7 @@ fn joined_service(service: &ServiceName, sidecar: &str) -> String {
       {sidecar}:
         condition: service_started
         restart: true
-"
+{ready}{mount}"
     )
 }
 

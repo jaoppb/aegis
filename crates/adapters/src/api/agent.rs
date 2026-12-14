@@ -32,11 +32,11 @@ use super::{ApiClient, ControllerDesk};
 use crate::http::BaseUrl;
 use crate::logging::Tracing;
 use crate::{
-    DecryptingCompose, DockerBackup, DockerCompose, DockerContainers, DockerHosting,
-    DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe, FsRepo, FsVault, GitCheckout,
-    Guarded, HandingOffCompose, HostValues, Markers, RejoiningCompose, RollingBackCompose,
-    SecretPorts, SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck, SopsDecrypt,
-    SystemCalendar, TailscaleWhois, TmpfsStore,
+    ApplyingCompose, DecryptingCompose, DockerBackup, DockerCompose, DockerContainers,
+    DockerHosting, DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe, FsRepo, FsVault,
+    GitCheckout, Guarded, HandingOffCompose, HostValues, Markers, RejoiningCompose,
+    RollingBackCompose, SecretPorts, SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck,
+    SopsDecrypt, SystemCalendar, TailscaleWhois, TmpfsStore,
 };
 
 /// The reserved stack whose deploys are rolled back when they leave it unhealthy.
@@ -46,19 +46,22 @@ const CONTROLLER_STACK: &str = "controller";
 /// tailscale sidecar added to the stacks that expose a service, and the services that share a
 /// sidecar's namespace restarted when the sidecar restarted outside Compose. The agent's own stack
 /// is handed to a detached helper instead of being recreated in the middle of a reconcile, and the
-/// controller's stack is rolled back to its previous images when a deploy leaves it unhealthy.
+/// controller's stack is rolled back to its previous images when a deploy leaves it unhealthy. The
+/// commit of each reserved stack that deploys is recorded.
 type Compose = HandingOffCompose<
-    RollingBackCompose<
-        RejoiningCompose<
-            SidecarCompose<
-                DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
-                DockerStateProbe,
-                ControllerDesk,
-                TmpfsStore,
+    ApplyingCompose<
+        RollingBackCompose<
+            RejoiningCompose<
+                SidecarCompose<
+                    DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
+                    DockerStateProbe,
+                    ControllerDesk,
+                    TmpfsStore,
+                >,
+                DockerRejoin,
             >,
-            DockerRejoin,
+            DockerContainers,
         >,
-        DockerContainers,
     >,
     DockerHosting,
 >;
@@ -363,8 +366,9 @@ impl Settings {
         let guarded = Guarded::new(controller, markers.clone());
         let rolling =
             RollingBackCompose::new(rejoining, DockerContainers::new(self.checkout()), guarded);
+        let applying = ApplyingCompose::new(rolling, markers.clone(), self.reserved_projects());
         let host = DockerHosting::new(self.checkout()).with_state(markers.state());
-        Ok(HandingOffCompose::new(rolling, host, markers))
+        Ok(HandingOffCompose::new(applying, host, markers))
     }
 
     fn removal(&self) -> Result<Removal, ServeError> {
@@ -414,6 +418,14 @@ impl Settings {
         restoring::Restore::new(host, restorer, turn)
     }
 
+    /// The projects of the reserved stacks the agent opted in to.
+    fn reserved_projects(&self) -> Vec<ProjectName> {
+        let names = self.hosting.reserved.iter();
+        names
+            .filter_map(|name| ProjectName::for_stack(name).ok())
+            .collect()
+    }
+
     fn reconciler(&self) -> Result<Recovering, ServeError> {
         let repository = self.repository();
         let git = GitCheckout::new(self.checkout());
@@ -421,7 +433,7 @@ impl Settings {
         let reconciler = Reconciler::new(self.hosting.host.clone(), ports);
         let reserved = reconciler.with_reserved(self.hosting.reserved.clone());
         let inner = reserved.with_removal(self.removal()?);
-        let docker = DockerContainers::new(self.checkout());
+        let docker = DockerContainers::new(self.checkout()).with_markers(self.markers.clone());
         let recovery = Recovery::new(inner, docker, self.hosting.reserved.clone());
         Ok(recovery.with_events(Tracing))
     }
