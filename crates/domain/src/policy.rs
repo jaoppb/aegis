@@ -115,6 +115,7 @@ struct Serves {
     routes: Routes,
     join: ServiceNames,
     advertising: Advertising,
+    via: Option<ServiceName>,
 }
 
 collection!(
@@ -152,6 +153,7 @@ impl TailnetNode {
                     exit: ExitNode::Declined,
                     networks: Cidrs::default(),
                 },
+                via: None,
             },
             tags: None,
             place: Place::new(None),
@@ -194,6 +196,17 @@ impl TailnetNode {
     pub fn with_join(self, join: ServiceNames) -> Self {
         let serves = Serves {
             join,
+            ..self.serves
+        };
+        Self { serves, ..self }
+    }
+
+    /// The same node whose sidecar joins the network namespace of the service `via`, so its
+    /// traffic leaves through that VPN service.
+    #[must_use]
+    pub fn with_via(self, via: ServiceName) -> Self {
+        let serves = Serves {
+            via: Some(via),
             ..self.serves
         };
         Self { serves, ..self }
@@ -264,6 +277,13 @@ impl TailnetNode {
         &self.serves.join
     }
 
+    /// The service whose network namespace the node's sidecar joins, when the node's traffic
+    /// leaves through a VPN service.
+    #[must_use]
+    pub const fn via(&self) -> Option<&ServiceName> {
+        self.serves.via.as_ref()
+    }
+
     /// The tags the node sets itself, `None` when it inherits the stack's.
     #[must_use]
     pub const fn own_tags(&self) -> Option<&TailnetTags> {
@@ -282,10 +302,13 @@ impl TailnetNode {
         }
     }
 
-    /// Whether the node has no route, no service and advertises nothing.
+    /// Whether the node has no route, no service, no VPN service and advertises nothing.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.serves.routes.is_empty() && self.serves.join.is_empty() && !self.advertises()
+        self.serves.routes.is_empty()
+            && self.serves.join.is_empty()
+            && self.serves.via.is_none()
+            && !self.advertises()
     }
 }
 

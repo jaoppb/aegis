@@ -169,6 +169,30 @@ pub enum Problem {
         /// The service a node's `services` names.
         service: ServiceName,
     },
+    /// A node sets `via` together with `routes` or `join`: its sidecar lives in the VPN service's
+    /// namespace, which Caddy and joined services cannot share.
+    ViaWithServices {
+        /// The node.
+        node: NodeLabel,
+        /// Where the node writes `via`.
+        key: KeyPath,
+    },
+    /// The service a node's `via` names sets `network_mode`, which would chain namespaces.
+    ViaServiceJoinsNamespace {
+        /// The service.
+        service: ServiceName,
+    },
+    /// The service a node's `via` names is `privileged` or adds a capability other than
+    /// `NET_ADMIN`; the VPN grant is the TUN device and `NET_ADMIN` only.
+    ViaServiceWide {
+        /// The service.
+        service: ServiceName,
+    },
+    /// A service is the `via` of more than one node, or is also joined or routed to.
+    ViaServiceShared {
+        /// The service.
+        service: ServiceName,
+    },
     /// A tailnet node has no `routes`, no `join` and advertises nothing, so it does nothing.
     EmptyNode {
         /// The node.
@@ -356,10 +380,28 @@ fn describe_backup(problem: &Problem) -> String {
     }
 }
 
+fn describe_via(problem: &Problem) -> String {
+    match problem {
+        Problem::ViaWithServices { key, .. } => format!(
+            "{key}: a node whose traffic leaves through a VPN service cannot also set `routes` or `join`: remove one"
+        ),
+        Problem::ViaServiceJoinsNamespace { service } => format!(
+            "service `{service}` is the `via` of a node, so it owns the namespace and may not set `network_mode`: remove it"
+        ),
+        Problem::ViaServiceWide { service } => format!(
+            "service `{service}` is the `via` of a node and may only add the `NET_ADMIN` capability and the TUN device: remove `privileged` and any other `cap_add`"
+        ),
+        Problem::ViaServiceShared { service } => format!(
+            "service `{service}` is the `via` of a node and is also the `via` of another node, joined to a node or a route's upstream: it has one network namespace"
+        ),
+        other => describe_tags(other),
+    }
+}
+
 fn describe_node(problem: &Problem) -> String {
     match problem {
         Problem::EmptyNode { node } => format!(
-            "node `{node}` of aegis.toml has no `routes`, no `join`, no `exit_node` and no `advertise_routes`: give it something to do or remove it"
+            "node `{node}` of aegis.toml has no `routes`, no `join`, no `via`, no `exit_node` and no `advertise_routes`: give it something to do or remove it"
         ),
         Problem::DuplicateAdvertisedRoute { network, key, .. } => {
             format!("{key}: the node already advertises the network `{network}`")
@@ -376,7 +418,7 @@ fn describe_node(problem: &Problem) -> String {
         Problem::ReservedSidecarVolume { volume } => format!(
             "volume `{volume}` is injected by Aegis for a tailnet node: rename it or remove the node"
         ),
-        other => describe_tags(other),
+        other => describe_via(other),
     }
 }
 

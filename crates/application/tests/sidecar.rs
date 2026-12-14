@@ -454,3 +454,29 @@ fn a_node_that_advertises_nothing_gets_no_advertising_and_no_sysctls() {
         assert!(!yaml.contains(absent), "{absent} in {yaml}");
     }
 }
+
+#[test]
+fn a_node_via_a_vpn_service_joins_its_namespace_instead_of_having_a_hostname() {
+    let node = raw("proxy", &[])
+        .with_via(ServiceName::new("gluetun").unwrap())
+        .with_exit_node(ExitNode::Offered);
+    let yaml = spec(&node).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(
+        yaml.contains(
+            "    network_mode: service:gluetun\n    depends_on:\n      gluetun:\n        condition: service_started\n        restart: true\n"
+        ),
+        "{yaml}"
+    );
+    assert!(!yaml.contains("hostname: tailscale-proxy"), "{yaml}");
+    assert!(yaml.contains("      TS_HOSTNAME: proxy\n"), "{yaml}");
+    assert!(yaml.contains("      - /dev/net/tun:/dev/net/tun"), "{yaml}");
+}
+
+#[test]
+fn a_node_without_via_keeps_its_own_hostname() {
+    let yaml = spec(&raw("app", &[])).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(yaml.contains("    hostname: tailscale-app\n"), "{yaml}");
+    assert!(!yaml.contains("network_mode: service:"), "{yaml}");
+}

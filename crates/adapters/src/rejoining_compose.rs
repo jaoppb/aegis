@@ -42,9 +42,8 @@ async fn rejoin_nodes<Repair: Rejoin + Sync>(
         return Ok(());
     };
     for node in exposure.nodes() {
-        let hostname = node.hostname();
-        let repaired = repair.rejoin(request.target().project(), hostname).await;
-        repaired.map_err(|cause| failure(hostname.as_str(), &cause))?;
+        let repaired = repair.rejoin(request.target().project(), node).await;
+        repaired.map_err(|cause| failure(node.hostname().as_str(), &cause))?;
     }
     Ok(())
 }

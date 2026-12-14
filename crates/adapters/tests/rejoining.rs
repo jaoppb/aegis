@@ -37,9 +37,12 @@ impl Rejoin for Repair {
     fn rejoin(
         &self,
         project: &ProjectName,
-        node: &NodeLabel,
+        node: &TailnetNode,
     ) -> impl Future<Output = Result<(), Reason>> + Send {
-        self.seen.lock().unwrap().push(format!("{project}/{node}"));
+        self.seen
+            .lock()
+            .unwrap()
+            .push(format!("{project}/{}", node.hostname()));
         let failed = |text: &&str| Err(Reason::new(text));
         ready(self.failure.as_ref().map_or(Ok(()), failed))
     }

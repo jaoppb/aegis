@@ -23,8 +23,8 @@ pub use backup::{
 };
 pub use compose::{
     Access, AdditionalContexts, Build, ComposeSummary, EnvFile, EnvFiles, Environment,
-    FileReference, Mount, Mounts, Networking, Presence, ReferenceKind, ReferencedFiles, SecretFile,
-    SecretFiles, Service, ServiceSource, Services, Setting, Volumes,
+    FileReference, Mount, Mounts, Networking, Presence, Privileges, ReferenceKind, ReferencedFiles,
+    SecretFile, SecretFiles, Service, ServiceSource, Services, Setting, Volumes,
 };
 pub use deployment::{
     CommitSha, Deployment, Detail, HostNames, Origin, ProjectName, Report, ReservedStacks,

@@ -135,3 +135,12 @@ fn sysctls_on_a_service_other_than_the_sidecar_are_rejected() {
     );
     assert!(rejects(&yaml).contains("`sysctls`"), "{yaml}");
 }
+
+#[test]
+fn the_override_of_a_node_via_a_vpn_service_passes() {
+    let tailnet = TailnetName::new("taildfab0.ts.net").unwrap();
+    let vpn = aegis_domain::ServiceName::new("gluetun").unwrap();
+    let vpn_node = TailnetNode::new(node()).with_via(vpn);
+    let rendered = SidecarSpec::new(&vpn_node, tailnet).render(KeyUse::Fresh);
+    assert_eq!(check(rendered.compose().as_str(), &node()), Ok(()));
+}

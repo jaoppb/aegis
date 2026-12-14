@@ -373,6 +373,7 @@ struct Settings {
 struct Shape {
     source: ServiceSource,
     networking: Networking,
+    privileges: Privileges,
 }
 
 impl Service {
@@ -384,6 +385,7 @@ impl Service {
             shape: Shape {
                 source,
                 networking: Networking::default(),
+                privileges: Privileges::default(),
             },
             settings: Settings {
                 env_files: EnvFiles::default(),
@@ -398,6 +400,16 @@ impl Service {
     pub fn with_networking(self, networking: Networking) -> Self {
         let shape = Shape {
             networking,
+            ..self.shape
+        };
+        Self { shape, ..self }
+    }
+
+    /// The same service with `privileges`.
+    #[must_use]
+    pub fn with_privileges(self, privileges: Privileges) -> Self {
+        let shape = Shape {
+            privileges,
             ..self.shape
         };
         Self { shape, ..self }
@@ -464,6 +476,23 @@ impl Service {
     pub const fn networking(&self) -> Networking {
         self.shape.networking
     }
+
+    /// Whether the service asks for more than the VPN grant.
+    #[must_use]
+    pub const fn privileges(&self) -> Privileges {
+        self.shape.privileges
+    }
+}
+
+/// Whether a service asks for more than `NET_ADMIN` on top of the TUN device, the grant of a
+/// service that a node's `via` names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Privileges {
+    /// The service is not `privileged` and adds no capability but `NET_ADMIN`.
+    #[default]
+    Narrow,
+    /// The service is `privileged` or adds a capability other than `NET_ADMIN`.
+    Wide,
 }
 
 /// Whether a service sets its own network, which a service that joins the tailnet node's network
@@ -473,8 +502,18 @@ pub enum Networking {
     /// The service sets none of `network_mode`, `networks`, `ports` and `hostname`.
     #[default]
     Default,
-    /// The service sets at least one of them.
+    /// The service sets `ports`, `networks` or `hostname`, but not `network_mode`.
     Own,
+    /// The service sets `network_mode`, so it joins another namespace.
+    Mode,
+}
+
+impl Networking {
+    /// Whether the service sets any of `network_mode`, `networks`, `ports` and `hostname`.
+    #[must_use]
+    pub const fn is_own(self) -> bool {
+        !matches!(self, Self::Default)
+    }
 }
 
 /// The services, volumes and file references of a compose file.

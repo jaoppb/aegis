@@ -373,6 +373,15 @@ impl SidecarSpec {
         format!("volumes:\n  {state}:\n{socket}{configs}")
     }
 
+    /// The lines that place the sidecar: its own hostname, or the namespace of the VPN service
+    /// its node's traffic leaves through (Compose refuses a `hostname` behind `network_mode`).
+    fn namespace(&self, service: &str) -> String {
+        let joined =
+            |via: &ServiceName| format!("    network_mode: service:{via}\n{}", vpn_dependency(via));
+        let own = || format!("    hostname: {service}\n");
+        self.node.via().map_or_else(own, joined)
+    }
+
     fn tailscale_service(&self, key: KeyUse, socket: Socket) -> String {
         let node = self.node.hostname();
         let service = tailscale_service_of(node);
@@ -383,8 +392,7 @@ impl SidecarSpec {
         format!(
             "  {service}:
     image: {tailscale_image}
-    hostname: {service}
-    restart: unless-stopped
+{}    restart: unless-stopped
     environment:
       TS_HOSTNAME: {node}
       TS_STATE_DIR: {STATE_DIRECTORY}
@@ -393,6 +401,7 @@ impl SidecarSpec {
       - {state}:{STATE_DIRECTORY}
 {}{}{}
 ",
+            self.namespace(&service),
             socket.volume(node),
             sidecar_privileges(),
             forwarding_sysctls(&self.node),
@@ -413,6 +422,17 @@ fn caddyfile_of(address: &str, routes: &Routes) -> Option<Caddyfile> {
         .collect();
     let fallback = fallback_block(&ordered);
     Some(Caddyfile(format!("{address} {{\n{blocks}{fallback}}}\n")))
+}
+
+/// The `depends_on` of a sidecar on the VPN service whose namespace it joins, restarting with it.
+fn vpn_dependency(via: &ServiceName) -> String {
+    format!(
+        "    depends_on:
+      {via}:
+        condition: service_started
+        restart: true
+"
+    )
 }
 
 /// A service that joins the network namespace of the sidecar `sidecar`. `restart: true` makes
