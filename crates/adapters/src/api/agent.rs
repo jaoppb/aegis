@@ -10,7 +10,8 @@ use aegis_application::{
     Recovery, Remover, Repository, SecretStore, WhoIs,
 };
 use aegis_domain::{
-    CommitSha, HostName, HostPath, HostPaths, ProjectName, Report, ReservedStacks, StackName,
+    Capabilities, Capability, Ceiling, CommitSha, Device, Devices, Grant, HostName, HostPath,
+    HostPaths, ProjectName, Report, ReservedStacks, StackName,
 };
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -77,6 +78,10 @@ const CHECKOUT_VAR: &str = "AEGIS_CHECKOUT";
 const STATE_VAR: &str = "AEGIS_STATE";
 const CONTROLLER_VAR: &str = "AEGIS_CONTROLLER";
 const RESERVED_VAR: &str = "AEGIS_RESERVED";
+/// The devices a stack of this host may declare under `[privileges.<service>]` (#178).
+const ALLOW_DEVICES_VAR: &str = "AEGIS_ALLOW_DEVICES";
+/// The capabilities a stack of this host may declare under `[privileges.<service>]` (#178).
+const ALLOW_CAPS_VAR: &str = "AEGIS_ALLOW_CAPS";
 /// The container id Docker gives the agent as its hostname, so the agent never takes itself down.
 const CONTAINER_VAR: &str = "HOSTNAME";
 /// The image the volumes are copied in, which needs `sh`, `tar` and `age`.
@@ -234,7 +239,7 @@ where
 struct Settings {
     listen: ListenAddress,
     hosting: Hosting,
-    checkout: PathBuf,
+    markers: Markers,
     controller: BaseUrl,
 }
 
@@ -243,7 +248,7 @@ struct Hosting {
     host: HostName,
     reserved: ReservedStacks,
     values: HostValues,
-    markers: Markers,
+    ceiling: Ceiling,
 }
 
 pub(super) fn required(name: &'static str) -> Result<String, ServeError> {
@@ -267,6 +272,24 @@ fn reserved_from(variable: Option<&str>) -> Result<ReservedStacks, ServeError> {
         .map(ReservedStacks::new)
 }
 
+/// The comma-separated entries of a list variable; unset or empty means none.
+fn entries_of(variable: Option<&str>) -> impl Iterator<Item = &str> {
+    let each = variable.unwrap_or_default().split(',').map(str::trim);
+    each.filter(|entry| !entry.is_empty())
+}
+
+/// The host's ceiling from `AEGIS_ALLOW_DEVICES` and `AEGIS_ALLOW_CAPS`; both unset means a stack
+/// may declare nothing.
+fn ceiling_from(devices: Option<&str>, capabilities: Option<&str>) -> Result<Ceiling, ServeError> {
+    let devices = entries_of(devices)
+        .map(|entry| Device::new(entry).map_err(|error| invalid(ALLOW_DEVICES_VAR, &error)))
+        .collect::<Result<Devices, _>>()?;
+    let capabilities = entries_of(capabilities)
+        .map(|entry| Capability::new(entry).map_err(|error| invalid(ALLOW_CAPS_VAR, &error)))
+        .collect::<Result<Capabilities, _>>()?;
+    Ok(Ceiling::new(Grant::new(devices, capabilities)))
+}
+
 /// `AEGIS_CHECKOUT`, which the secret paths and Docker bind mounts are built from, so it must be
 /// absolute.
 fn absolute_checkout(value: &str) -> Result<PathBuf, ServeError> {
@@ -286,6 +309,11 @@ fn absolute(variable: &'static str, value: &str) -> Result<PathBuf, ServeError> 
 }
 
 impl Settings {
+    /// The checkout the agent deploys from, which its markers know.
+    fn checkout(&self) -> &std::path::Path {
+        self.markers.checkout()
+    }
+
     fn from_env() -> Result<Self, ServeError> {
         let listen = listen_from(std::env::var(LISTEN_VAR))?;
         let host = HostName::new(required(HOST_VAR)?).map_err(|error| invalid(HOST_VAR, &error))?;
@@ -298,9 +326,12 @@ impl Settings {
                 reserved: reserved_from(std::env::var(RESERVED_VAR).ok().as_deref())?,
                 values: HostValues::from_environment()
                     .map_err(|error| invalid("AEGIS_HOST_*", &error))?,
-                markers: Markers::new(state, &checkout),
+                ceiling: ceiling_from(
+                    std::env::var(ALLOW_DEVICES_VAR).ok().as_deref(),
+                    std::env::var(ALLOW_CAPS_VAR).ok().as_deref(),
+                )?,
             },
-            checkout,
+            markers: Markers::new(state, checkout),
             controller: BaseUrl::new(required(CONTROLLER_VAR)?),
         })
     }
@@ -308,8 +339,8 @@ impl Settings {
     fn compose(&self) -> Result<Compose, ServeError> {
         let secrets = SecretPorts::new(SopsDecrypt::default(), TmpfsStore::from_environment());
         let docker =
-            DockerCompose::new(&self.checkout).with_host_values(self.hosting.values.clone());
-        let decrypting = DecryptingCompose::new(docker, secrets, &self.checkout);
+            DockerCompose::new(self.checkout()).with_host_values(self.hosting.values.clone());
+        let decrypting = DecryptingCompose::new(docker, secrets, self.checkout());
         let desk = ControllerDesk::new(ApiClient::new(self.controller.clone())?);
         let ports = SidecarPorts::new(
             DockerStateProbe::default(),
@@ -321,24 +352,24 @@ impl Settings {
         let controller = StackName::new(CONTROLLER_STACK)
             .and_then(|name| ProjectName::for_stack(&name))
             .map_err(|error| invalid("controller stack", &error))?;
-        let markers = self.hosting.markers.clone();
+        let markers = self.markers.clone();
         let guarded = Guarded::new(controller, markers.clone());
         let rolling =
-            RollingBackCompose::new(rejoining, DockerContainers::new(&self.checkout), guarded);
-        let host = DockerHosting::new(&self.checkout).with_state(markers.state());
+            RollingBackCompose::new(rejoining, DockerContainers::new(self.checkout()), guarded);
+        let host = DockerHosting::new(self.checkout()).with_state(markers.state());
         Ok(HandingOffCompose::new(rolling, host, markers))
     }
 
     fn removal(&self) -> Result<Removal, ServeError> {
         let host = self.hosting.host.clone();
-        let directory = self.checkout.join("hosts").join(host.as_str());
+        let directory = self.checkout().join("hosts").join(host.as_str());
         let own = std::env::var(CONTAINER_VAR).unwrap_or_default();
         let projects = DockerProjects::new(directory).excluding(&own);
         let desk = ControllerDesk::new(ApiClient::new(self.controller.clone())?);
         let docker =
-            DockerCompose::new(&self.checkout).with_host_values(self.hosting.values.clone());
+            DockerCompose::new(self.checkout()).with_host_values(self.hosting.values.clone());
         let sweep = OrphanSweep::new(host, projects, docker.clone());
-        let checkout = HostPath::new(self.checkout.to_string_lossy())
+        let checkout = HostPath::new(self.checkout().to_string_lossy())
             .map_err(|error| invalid(CHECKOUT_VAR, &error))?;
         let protected = HostPaths::new(vec![checkout]);
         let purge = Purge::new(docker, desk, DockerPurger::default()).protecting(protected);
@@ -347,10 +378,11 @@ impl Settings {
 
     fn repository(&self) -> Repository {
         Repository::new(
-            FsRepo::new(&self.checkout),
+            FsRepo::new(self.checkout()),
             SerdeStackParser::new(self.hosting.values.clone()),
             SopsCheck,
         )
+        .with_ceiling(self.hosting.ceiling.clone())
     }
 
     /// The backup duty: it reads the checkout like the reconciler and keeps archives out of it.
@@ -359,7 +391,7 @@ impl Settings {
         let named = image.filter(|name| !name.trim().is_empty());
         let docker = DockerBackup::default().with_image_from(named);
         let backups = Backups::new(docker, FsVault, SystemCalendar);
-        let checkout = HostPath::new(self.checkout.to_string_lossy())
+        let checkout = HostPath::new(self.checkout().to_string_lossy())
             .map_err(|error| invalid(CHECKOUT_VAR, &error))?;
         let duty = Duty::new(self.hosting.host.clone(), backups, self.repository());
         Ok(Upkeep::new(duty.keeping_out_of(checkout)))
@@ -377,12 +409,12 @@ impl Settings {
 
     fn reconciler(&self) -> Result<Recovering, ServeError> {
         let repository = self.repository();
-        let git = GitCheckout::new(&self.checkout);
+        let git = GitCheckout::new(self.checkout());
         let ports = ReconcilePorts::new(git, self.compose()?, repository).with_events(Tracing);
         let reconciler = Reconciler::new(self.hosting.host.clone(), ports);
         let reserved = reconciler.with_reserved(self.hosting.reserved.clone());
         let inner = reserved.with_removal(self.removal()?);
-        let docker = DockerContainers::new(&self.checkout);
+        let docker = DockerContainers::new(self.checkout());
         let recovery = Recovery::new(inner, docker, self.hosting.reserved.clone());
         Ok(recovery.with_events(Tracing))
     }
@@ -456,7 +488,7 @@ async fn recover_at_start(agent: Arc<Agent<Recovering>>, checkout: PathBuf) {
 fn start_duties(agent: &Arc<Agent<Recovering>>, settings: &Settings) {
     tokio::spawn(recover_at_start(
         Arc::clone(agent),
-        settings.checkout.clone(),
+        settings.checkout().to_path_buf(),
     ));
     tokio::spawn(keep_tending(Arc::clone(agent)));
 }
@@ -514,6 +546,38 @@ mod tests {
         let reserved = reserved_from(Some("controller, agent,")).unwrap();
         let names: Vec<&str> = reserved.iter().map(StackName::as_str).collect();
         assert_eq!(names, ["controller", "agent"]);
+    }
+
+    #[test]
+    fn the_ceiling_lists_devices_and_capabilities_and_defaults_to_nothing() {
+        let ceiling = ceiling_from(Some("/dev/dri:/dev/dri, /dev/kvm,"), Some("sys_nice")).unwrap();
+        let wanted = Grant::new(
+            Devices::new(vec![Device::new("/dev/dri:/dev/dri").unwrap()]),
+            Capabilities::new(vec![Capability::new("SYS_NICE").unwrap()]),
+        );
+        assert!(ceiling.exceeded_by(&wanted).is_empty());
+        let none = ceiling_from(None, Some("")).unwrap();
+        assert_eq!(none.exceeded_by(&wanted), wanted);
+    }
+
+    #[test]
+    fn a_bad_ceiling_entry_names_its_variable() {
+        let devices = ceiling_from(Some("dri"), None);
+        assert!(matches!(
+            devices,
+            Err(ServeError::Invalid {
+                variable: "AEGIS_ALLOW_DEVICES",
+                ..
+            })
+        ));
+        let capabilities = ceiling_from(None, Some("A B"));
+        assert!(matches!(
+            capabilities,
+            Err(ServeError::Invalid {
+                variable: "AEGIS_ALLOW_CAPS",
+                ..
+            })
+        ));
     }
 
     #[test]

@@ -899,25 +899,6 @@ fn volumes_from_is_refused() {
 }
 
 #[test]
-fn only_the_tun_device_is_accepted_as_a_device() {
-    let tun = "services:\n  app:\n    devices:\n      - /dev/net/tun:/dev/net/tun\n";
-    assert!(compose::parse(tun).is_ok());
-    for device in [
-        "/dev/sda:/dev/sda",
-        "/dev/net/tun",
-        "/dev/net/tun:/dev/net/tun:rwm",
-    ] {
-        let text = format!("services:\n  app:\n    devices: ['{device}']\n");
-        assert!(
-            rejection(&text).contains("`services.app.devices[0]`"),
-            "{device}"
-        );
-    }
-    let long = "services:\n  app:\n    devices:\n      - {source: /dev/sda, target: /dev/sda}\n";
-    assert!(rejection(long).contains("`services.app.devices[0]`"));
-}
-
-#[test]
 fn a_chained_merge_names_the_left_over_key() {
     let text = "x-b: &b\n  volumes: ['./data:/data']\nx-a: &a\n  <<: *b\n  image: alpine\nservices:\n  app:\n    <<: *a\n";
     assert!(rejection(text).contains("`services.app.<<`"));

@@ -5,9 +5,9 @@ use std::fmt;
 use std::future::Future;
 
 use aegis_domain::{
-    CommitSha, Deployment, Detail, Host, HostName, HostPaths, NodeLabel, Origin, ProjectName,
-    ProjectNames, Rejection, RepoPath, Report, ReservedStacks, Stack, StackName, StackReport,
-    StackReports, StackState, Tombstone, TombstoneError, ValueError, mounted_paths,
+    Ceiling, CommitSha, Deployment, Detail, Host, HostName, HostPaths, NodeLabel, Origin,
+    ProjectName, ProjectNames, Rejection, RepoPath, Report, ReservedStacks, Stack, StackName,
+    StackReport, StackReports, StackState, Tombstone, TombstoneError, ValueError, mounted_paths,
 };
 
 use crate::deploy::{
@@ -18,6 +18,7 @@ use crate::loader::load_desired_state;
 use crate::outcome::Outcome;
 use crate::parse::StackParser;
 use crate::placement::node_is_held;
+use crate::privilege::enforce_ceiling;
 use crate::purge::{Removal, Retain};
 use crate::sidecar::Exposure;
 use crate::source::RepoSource;
@@ -37,6 +38,7 @@ pub struct Repository {
     source: Box<dyn RepoSource + Send + Sync>,
     parser: Box<dyn StackParser + Send + Sync>,
     check: Box<dyn EncryptionCheck + Send + Sync>,
+    ceiling: Option<Ceiling>,
 }
 
 impl fmt::Debug for Repository {
@@ -58,6 +60,17 @@ impl Repository {
             source: Box::new(source),
             parser: Box::new(parser),
             check: Box::new(check),
+            ceiling: None,
+        }
+    }
+
+    /// The same repository that rejects a stack declaring more devices or capabilities than
+    /// `ceiling` allows. Without one the declarations are not capped (#178).
+    #[must_use]
+    pub fn with_ceiling(self, ceiling: Ceiling) -> Self {
+        Self {
+            ceiling: Some(ceiling),
+            ..self
         }
     }
 
@@ -66,7 +79,11 @@ impl Repository {
     #[must_use]
     pub fn load(&self) -> Outcome {
         let loaded = load_desired_state(&*self.source, &*self.parser);
-        validate_desired_state(&loaded, &*self.source, &*self.check)
+        let validated = validate_desired_state(&loaded, &*self.source, &*self.check);
+        match &self.ceiling {
+            Some(ceiling) => enforce_ceiling(&validated, ceiling),
+            None => validated,
+        }
     }
 }
 

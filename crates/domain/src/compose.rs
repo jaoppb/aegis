@@ -1,5 +1,6 @@
 //! The part of a compose file the validation rules reason about.
 
+use crate::grant::{Elevation, Grant};
 use crate::value::{
     ContainerPath, DeclaredPath, HostPath, ImageRef, RepoPath, SecretName, ServiceName,
     VariableName, VariableValue, VolumeName, collection,
@@ -365,6 +366,14 @@ pub struct Service {
 struct Settings {
     env_files: EnvFiles,
     environment: Environment,
+    asks: Asks,
+}
+
+/// What a service asks for beyond the plain allowlist: devices, capabilities and `privileged`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Asks {
+    grant: Grant,
+    elevation: Elevation,
 }
 
 /// What a service is made from and how it is networked, kept together because both decide how the
@@ -390,6 +399,7 @@ impl Service {
             settings: Settings {
                 env_files: EnvFiles::default(),
                 environment: Environment::default(),
+                asks: Asks::default(),
             },
             mounts: Mounts::default(),
         }
@@ -413,6 +423,34 @@ impl Service {
             ..self.shape
         };
         Self { shape, ..self }
+    }
+
+    /// The same service that asks for `grant`, the `devices` and `cap_add` it writes.
+    #[must_use]
+    pub fn with_requested(self, grant: Grant) -> Self {
+        let asks = Asks {
+            grant,
+            ..self.settings.asks
+        };
+        let settings = Settings {
+            asks,
+            ..self.settings
+        };
+        Self { settings, ..self }
+    }
+
+    /// The same service with `elevation`.
+    #[must_use]
+    pub fn with_elevation(self, elevation: Elevation) -> Self {
+        let asks = Asks {
+            elevation,
+            ..self.settings.asks
+        };
+        let settings = Settings {
+            asks,
+            ..self.settings
+        };
+        Self { settings, ..self }
     }
 
     /// The same service with `env_files`.
@@ -475,6 +513,18 @@ impl Service {
     #[must_use]
     pub const fn networking(&self) -> Networking {
         self.shape.networking
+    }
+
+    /// The devices and capabilities the service asks for.
+    #[must_use]
+    pub const fn requested(&self) -> &Grant {
+        &self.settings.asks.grant
+    }
+
+    /// Whether the service is `privileged`.
+    #[must_use]
+    pub const fn elevation(&self) -> Elevation {
+        self.settings.asks.elevation
     }
 
     /// Whether the service asks for more than the VPN grant.
