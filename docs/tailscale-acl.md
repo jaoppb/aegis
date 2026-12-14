@@ -40,7 +40,7 @@ Add this to the tailnet policy file (Access controls in the admin console). The 
 }
 ```
 
-Nodes get their tag from the auth key they join with. `aegis install` ([docs/bootstrap.md](bootstrap.md)) mints those keys, so create its OAuth client with the `auth_keys` (write) scope and select both `tag:aegis-controller` and `tag:aegis-agent` as its tags (with `--with-controller`, also the `devices:core` scope). For a node you join by hand, use `tailscale up --advertise-tags=tag:aegis-agent`. In the containers bootstrap installs, each daemon shares its Tailscale sidecar's network and listens on `0.0.0.0:7480`. With kernel networking that port is also reachable on the Docker network of the stack, so what refuses a caller that is not a tagged tailnet node is the whois check above, not the listen address.
+Nodes get their tag from the auth key they join with. `aegis install` ([docs/install.md](install.md)) mints those keys, so create its OAuth client with the `auth_keys` (write) scope and select both `tag:aegis-controller` and `tag:aegis-agent` as its tags (with `--with-controller`, also the `devices:core` scope). For a node you join by hand, use `tailscale up --advertise-tags=tag:aegis-agent`. In the containers bootstrap installs, each daemon shares its Tailscale sidecar's network and listens on `0.0.0.0:7480`. With kernel networking that port is also reachable on the Docker network of the stack, so what refuses a caller that is not a tagged tailnet node is the whois check above, not the listen address.
 
 ## Who owns the tags
 

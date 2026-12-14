@@ -44,7 +44,7 @@ The controller calls the agent's `POST /v1/reconciliations` ([agent.md](agent.md
 | `AEGIS_AGENTS` | no | The agents, as comma-separated `host=url` pairs such as `jao-server=http://100.64.0.7:7480`. A URL with credentials is refused. A host of the repository without an entry is never told to reconcile. The name of a host is also the name its agent's node has on the tailnet, or `<host>-aegis-agent`, the name `aegis install` gives it (the first label of its MagicDNS name): the controller serves the routes of an agent only to a tagged node whose name is a host listed here in one of those forms ([Which host a caller is](#which-host-a-caller-is)). |
 | `AEGIS_LOG`, `AEGIS_LOG_FORMAT` | no | The log level (default `info`) and format (`human` or `json`), see [logging.md](logging.md). |
 
-Git authenticates with what it inherits from the controller's environment: a deploy key through the SSH agent or `~/.ssh/config` (`aegis install --ssh-key-dir` mounts a key directory as the `.ssh` of `HOME`, see [bootstrap.md](bootstrap.md)), or a git credential helper. Aegis never reads, stores or logs a token for this read path. Only the `https`, `ssh` and `file` transports are allowed. Write access is not needed to follow the repository; it is only needed to put newer images into pull requests ([below](#committing-image-bumps)).
+Git authenticates with what it inherits from the controller's environment: a deploy key through the SSH agent or `~/.ssh/config` (`aegis install --ssh-key-dir` mounts a key directory as the `.ssh` of `HOME`, see [install.md](install.md)), or a git credential helper. Aegis never reads, stores or logs a token for this read path. Only the `https`, `ssh` and `file` transports are allowed. Write access is not needed to follow the repository; it is only needed to put newer images into pull requests ([below](#committing-image-bumps)).
 
 ## Committing image bumps
 
@@ -66,7 +66,7 @@ Every poll also asks each agent that has confirmed the target for `GET /v1/healt
 
 The hosts of a fleet are the directories under `hosts/` and the agents of `AEGIS_AGENTS`; a change to `AEGIS_AGENTS` needs a restart of the controller.
 
-- **Add a host.** Create `hosts/<host>/` with its stacks, run `aegis install` on the host (see [bootstrap.md](bootstrap.md)) and add `<host>=<url>` to `AEGIS_AGENTS`. Until the entry exists the host is listed `unmapped` and never told to reconcile; the other hosts are not affected.
+- **Add a host.** Create `hosts/<host>/` with its stacks, run `aegis install` on the host (see [install.md](install.md)) and add `<host>=<url>` to `AEGIS_AGENTS`. Until the entry exists the host is listed `unmapped` and never told to reconcile; the other hosts are not affected.
 - **Remove a host.** Delete `hosts/<host>/` from the repository first: its agent, still listed in `AEGIS_AGENTS`, takes every stack down (`orphaned`, data kept, nothing purged, see [agent.md](agent.md)). Then remove its entry from `AEGIS_AGENTS` and uninstall the agent.
 
 ## Which host a caller is
@@ -194,4 +194,4 @@ A host that could not be synced has `"report": null` and a `failure` (the agent 
 
 ## Sidecar restarts
 
-The controller shares the network namespace of its tailscale sidecar. It looks every 5 seconds for the `tailscale0` interface (once it has seen it) and exits when it is gone, so its restart policy starts it again on the sidecar's new namespace; see [bootstrap.md](bootstrap.md#limits).
+The controller shares the network namespace of its tailscale sidecar. It looks every 5 seconds for the `tailscale0` interface (once it has seen it) and exits when it is gone, so its restart policy starts it again on the sidecar's new namespace; see [install.md](install.md#limits).

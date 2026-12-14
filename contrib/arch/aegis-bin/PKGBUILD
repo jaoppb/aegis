@@ -18,7 +18,7 @@ sha256sums_x86_64=('b63f10a515e4e3d0792835d8a92d6c9f415a3b44618b9ff58ff4de5bc73c
 sha256sums_aarch64=('373f6522bed21b9e7290b6fd25c05af1f6113c1ca846e80ce2f17f9e61571451')
 
 package_aegis-bin() {
-  pkgdesc='Command line to validate, diff, sync and bootstrap GitOps stacks'
+  pkgdesc='Command line to validate, diff, sync and install GitOps stacks'
   provides=(aegis)
   conflicts=(aegis)
   optdepends=('docker: aegis install installs the agent and controller as containers')

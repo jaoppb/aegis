@@ -33,7 +33,7 @@ The decrypted `.env` may not set `COMPOSE_*` or `DOCKER_*` variables, nor `PATH`
 
 ## The agent's key
 
-`aegis install` generates the key for you and prints its recipient ([docs/bootstrap.md](bootstrap.md)). On a host you set up by hand, create it with:
+`aegis install` generates the key for you and prints its recipient ([docs/install.md](install.md)). On a host you set up by hand, create it with:
 
 ```sh
 age-keygen -o /var/lib/aegis/age/keys.txt

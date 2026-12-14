@@ -1,8 +1,8 @@
-# Bootstrap
+# Install
 
 `aegis install` installs Aegis on a host once. It generates the host's age key, joins the host to the
 tailnet, and starts the agent (and, with `--with-controller`, the controller) as compose stacks from the
-GHCR images. After that, upgrades are git commits.
+GHCR images. After that, upgrades are git commits. To render the base stacks again for a new release, without root or a host change, run `aegis render` instead ([render.md](render.md) says which to run when).
 
 ## Before you run it
 
@@ -10,9 +10,9 @@ The host needs `docker` with the compose plugin, `git`, `age` (for `age-keygen`)
 the `PATH`, and `systemd-tmpfiles` (systemd) for the agent's runtime directory. Run it as root (`sudo` is enough): it
 creates files and changes owners. Everything Aegis owns on the host belongs to a dedicated `aegis` system user, see
 [The `aegis` user](#the-aegis-user). The age key lands in that user's home, `/var/lib/aegis/home/.config/sops/age/keys.txt`
-(mode `0600`), whoever runs bootstrap and whatever `HOME` is under `sudo`.
+(mode `0600`), whoever runs `aegis install` and whatever `HOME` is under `sudo`.
 
-Bootstrap needs the user to exist. When it does not, it exits `2` before it touches anything and prints the command that
+`aegis install` needs the user to exist. When it does not, it exits `2` before it touches anything and prints the command that
 creates it; `--create-user` runs that command for you:
 
 ```sh
@@ -21,19 +21,19 @@ useradd --system --user-group --home-dir /var/lib/aegis --shell /usr/sbin/nologi
 
 The agent and the controller run in their containers as that user's uid and gid (`user: <uid>:<gid>`, read from the host
 after the user exists). git refuses a repository owned by another uid as "dubious ownership", and Aegis never sets
-`safe.directory` for the agent, so the checkout must belong to the `aegis` user. Bootstrap checks `/var/lib/aegis`, the
+`safe.directory` for the agent, so the checkout must belong to the `aegis` user. `aegis install` checks `/var/lib/aegis`, the
 `--checkout` and `--stacks` directories, the checkout's `.git`, the directory of the age key and `--ssh-key-dir` first
 and, when one belongs to another user, exits `2` before it creates the age key, clones, writes or starts anything. It
 names each path and the command that fixes it (`chown -R aegis:aegis '<path>'`); see
 [Upgrading a root-owned install](#upgrading-a-root-owned-install). It checks each directory, and `.git` of the checkout,
-not every file inside. The user running bootstrap clones as itself, with `safe.directory` set for that one `git` call
-only, and bootstrap then hands the checkout, the stacks and `/var/lib/aegis` over to `aegis`.
+not every file inside. The user running `aegis install` clones as itself, with `safe.directory` set for that one `git` call
+only, and `aegis install` then hands the checkout, the stacks and `/var/lib/aegis` over to `aegis`.
 
 The agent container fetches the repository itself on every reconcile, and so does the controller with
 `--with-controller`. `--repo` is either a remote the containers can read without credentials, such as a public
 HTTPS URL, or an SSH remote together with `--ssh-key-dir`. For a private repository, create a directory on the
 host that holds a read-only deploy key, a `known_hosts` with the remote's host key and an ssh `config` that names
-the key (`IdentityFile /var/lib/aegis/home/.ssh/<key>`), and pass it as `--ssh-key-dir`: bootstrap mounts it
+the key (`IdentityFile /var/lib/aegis/home/.ssh/<key>`), and pass it as `--ssh-key-dir`: `aegis install` mounts it
 read-only as `/var/lib/aegis/home/.ssh` (the `.ssh` of `HOME` in the images) in the agent and, with
 `--with-controller`, the controller, so no file needs a hand edit. The containers run as the `aegis` user, and ssh refuses a `config` or key that another user owns or that others can write: `chown -R aegis:aegis` the directory (under `/var/lib/aegis`, `--chown` does it for you), `chmod 600` the key and `chmod 644` or stricter the `config`. The user database has no usable shell, so `ProxyCommand` and `LocalCommand` in that `config` do not work. The mount is read-only, so ssh cannot add a
 host to `known_hosts` itself: the file must already list the remote. Other mounts (an SSH agent socket, a
@@ -47,9 +47,9 @@ fails with `requested tags [...] are invalid or not permitted`. `docs/tailscale-
 the reason. With `--with-controller` the same client becomes the controller's:
 it also needs the `devices:core` scope (the controller reads the tailnet's name, the routes its devices advertise and deletes nodes) and
 every tag you pass to `--enroll-tags` declared in `tagOwners` and either selected on it or owned by
-`tag:aegis-controller`, or the controller's first enrolment fails (`docs/exposure.md` has the controller settings). An agent-only bootstrap needs only
-`auth_keys` and the two role tags. Every bootstrap needs it in the environment, including an
-agent-only one, so it spreads that client's credentials across the hosts you bootstrap.
+`tag:aegis-controller`, or the controller's first enrolment fails (`docs/exposure.md` has the controller settings). An agent-only install needs only
+`auth_keys` and the two role tags. Every install needs it in the environment, including an
+agent-only one, so it spreads that client's credentials across the hosts you install.
 
 The OAuth client id and secret are read from the environment, never from arguments, so they stay out of
 the process list:
@@ -73,16 +73,16 @@ aegis install --repo https://github.com/me/infra.git --host jao-server \
 | `--operators` | With `--with-controller`: the Tailscale logins, comma-separated, of the people who may use `aegis status`, `diff` and `sync` (`AEGIS_OPERATORS` of the controller, see [controller.md](controller.md)), such as `ada@example.com`. Needs `--with-controller`; the same login rules as `AEGIS_OPERATORS`; written in plaintext to the rendered compose file (a login is not a secret). | nobody |
 | `--ssh-key-dir` | A host directory holding the deploy key, `known_hosts` and ssh `config`, mounted read-only as `/var/lib/aegis/home/.ssh` in the agent and, with `--with-controller`, the controller. Absolute path. | no mount |
 | `--checkout` | Where the repository is cloned (`AEGIS_CHECKOUT` of the agent). | `/var/lib/aegis/repo` |
-| `--state` | The agent's state directory (`AEGIS_STATE`), which holds its [rollback markers](agent.md#rollback-markers). Only this directory is mounted into the agent, never all of `/var/lib/aegis`, which holds the age key. Bootstrap creates it and hands it to `aegis`. | `/var/lib/aegis/state` |
+| `--state` | The agent's state directory (`AEGIS_STATE`), which holds its [rollback markers](agent.md#rollback-markers). Only this directory is mounted into the agent, never all of `/var/lib/aegis`, which holds the age key. `aegis install` creates it and hands it to `aegis`. | `/var/lib/aegis/state` |
 | `--stacks` | Where the `aegis/` stack files are rendered. | `/var/lib/aegis/stacks` |
 | `--image-tag` | The tag of the `ghcr.io/jaoppb/aegis-agent` and `aegis-controller` images. Another tag than the version of `aegis` is refused, see below. | the version of `aegis` |
 | `--create-user` | Create the `aegis` user and group (`useradd --system`) when the user is missing; without it a missing user is refused. | refuse |
-| `--chown` | Run `chown -R aegis:aegis` on the paths of an earlier install that are under `/var/lib/aegis`, `--checkout` or `--stacks`, copy an age key found in the old place, and hand over `/run/aegis-agent` when a root agent left anything in it. A directory outside them, such as an `--ssh-key-dir` elsewhere, is never changed: bootstrap prints its command. | refuse |
+| `--chown` | Run `chown -R aegis:aegis` on the paths of an earlier install that are under `/var/lib/aegis`, `--checkout` or `--stacks`, copy an age key found in the old place, and hand over `/run/aegis-agent` when a root agent left anything in it. A directory outside them, such as an `--ssh-key-dir` elsewhere, is never changed: `aegis install` prints its command. | refuse |
 | `--allow-image-tag-mismatch` | Needs `--image-tag`: go on with a tag that is not the version of `aegis`, with a warning on standard error. | refuse |
 
 ### Image tag and the version of `aegis`
 
-`aegis version` prints the release of the binary. The files `aegis install` renders (the compose file, its mounts and environment) are the layout of that release, so images of another release may expect a different one: an older binary renders no `--ssh-key-dir` mount or `AEGIS_OPERATORS` for newer images. When `--image-tag` is not the version of `aegis`, `bootstrap` exits `2` before it touches the host and names both versions. Install the `aegis` of the release you want, or pass `--allow-image-tag-mismatch` to go on with a warning. Without `--image-tag` the images are the binary's own release and nothing is checked. A flag this binary does not know is refused the same way (`unknown argument`), so an old binary never ignores a newer flag.
+`aegis version` prints the release of the binary. The files `aegis install` renders (the compose file, its mounts and environment) are the layout of that release, so images of another release may expect a different one: an older binary renders no `--ssh-key-dir` mount or `AEGIS_OPERATORS` for newer images. When `--image-tag` is not the version of `aegis`, ``aegis install`` exits `2` before it touches the host and names both versions. Install the `aegis` of the release you want, or pass `--allow-image-tag-mismatch` to go on with a warning. Without `--image-tag` the images are the binary's own release and nothing is checked. A flag this binary does not know is refused the same way (`unknown argument`), so an old binary never ignores a newer flag.
 
 ## What it does
 
@@ -94,13 +94,13 @@ First it finds the `aegis` user (creating it with `--create-user`), reads its ui
    recipient. Put that recipient in `.sops.yaml` for `hosts/<host>/**`. `aegis/controller/controller.env`
    is encrypted to this host's key alone: add a `creation_rules` entry for `aegis/**` (with a backup
    recipient, as `docs/sops.md` recommends) if you want it re-encrypted for more keys.
-2. Clones the repository read-only into `--checkout`, or fetches it when it is already there. Bootstrap
+2. Clones the repository read-only into `--checkout`, or fetches it when it is already there. `aegis install`
    never pushes.
 3. Renders `aegis/agent/compose.yaml` (and `aegis/controller/` with `--with-controller`) below
-   `--stacks`: a Tailscale sidecar with the `tailscale-state` volume bootstrap probes (the stacks of `hosts/` use `tailscale-state-<hostname>` per node), and the Aegis container sharing its network.
+   `--stacks`: a Tailscale sidecar with the `tailscale-state` volume `aegis install` probes (the stacks of `hosts/` use `tailscale-state-<hostname>` per node), and the Aegis container sharing its network.
 4. Mints a single-use, pre-authorized, tagged key for each sidecar whose state volume is empty, and runs
    `docker compose up -d` for each stack. The controller starts first so the agent can report to it.
-   The rendered agent takes `AEGIS_HOST_UID`, `AEGIS_HOST_GID`, `AEGIS_HOST_HOME`, `AEGIS_HOST_DOCKER_SOCKET` and `AEGIS_HOST_RUNTIME_DIR` from the environment of Compose (`${AEGIS_HOST_HOME:-}` and the like), which is how stacks name host-specific paths ([agent.md](agent.md#host-specific-paths-and-ids)). Bootstrap sets them for its `docker compose up` from its own environment, defaulting the uid and gid to those of the user running `aegis install` and `AEGIS_HOST_HOME` to its `HOME`. Set `AEGIS_HOST_DOCKER_SOCKET` (and `AEGIS_HOST_RUNTIME_DIR`) when you run a rootless daemon. The agent then keeps passing them to every stack it deploys, so a later `aegis/agent` redeploy sees the same values.
+   The rendered agent takes `AEGIS_HOST_UID`, `AEGIS_HOST_GID`, `AEGIS_HOST_HOME`, `AEGIS_HOST_DOCKER_SOCKET` and `AEGIS_HOST_RUNTIME_DIR` from the environment of Compose (`${AEGIS_HOST_HOME:-}` and the like), which is how stacks name host-specific paths ([agent.md](agent.md#host-specific-paths-and-ids)). `aegis install` sets them for its `docker compose up` from its own environment, defaulting the uid and gid to those of the user running `aegis install` and `AEGIS_HOST_HOME` to its `HOME`. Set `AEGIS_HOST_DOCKER_SOCKET` (and `AEGIS_HOST_RUNTIME_DIR`) when you run a rootless daemon. The agent then keeps passing them to every stack it deploys, so a later `aegis/agent` redeploy sees the same values.
 5. Sets `AEGIS_RESERVED` on the agent to the stacks it installed, so the agent keeps deploying them from
    the repository.
 
@@ -111,19 +111,19 @@ every boot instead of being created by Docker as root. A host without `systemd-t
 
 ### Sidecar images
 
-The sidecars of the agent and the controller run the images the fleet file `aegis/aegis.toml` pins ([exposure.md](exposure.md#the-sidecar-images)), so a rerun never puts the built-in images back over a pin you committed. Bootstrap reads the file from the checkout as it stands when it starts, which keeps the fetch of the checkout overlapping the rest: a host with no checkout yet renders the built-in images, so after the agent has cloned the repository, rerun `aegis install` to render the pinned ones (or edit the two compose files). A fleet file that cannot be read or has an invalid `[images]` stops bootstrap before it touches a stack. The compose files bootstrap renders are literal, so after you bump a pin, rerun bootstrap and commit the rendered `aegis/` again to keep `aegis/agent` and `aegis/controller` in git on the same image.
+The sidecars of the agent and the controller run the images the fleet file `aegis/aegis.toml` pins ([exposure.md](exposure.md#the-sidecar-images)), so a rerun never puts the built-in images back over a pin you committed. `aegis install` reads the file from the checkout as it stands when it starts, which keeps the fetch of the checkout overlapping the rest: a host with no checkout yet renders the built-in images, so after the agent has cloned the repository, rerun `aegis install` to render the pinned ones (or edit the two compose files). A fleet file that cannot be read or has an invalid `[images]` stops `aegis install` before it touches a stack. The compose files `aegis install` renders are literal, so after you bump a pin, rerun `aegis install` and commit the rendered `aegis/` again to keep `aegis/agent` and `aegis/controller` in git on the same image.
 
 Copy the rendered `aegis/` directory into your repository and commit it. Aegis never commits for you.
-Until then the agent reconciles no `aegis/` stack, and the `up` that bootstrap ran is all that keeps them
+Until then the agent reconciles no `aegis/` stack, and the `up` that `aegis install` ran is all that keeps them
 running. A `--repo` repository that does not hold `aegis/` yet is fine. To move to a new release later, see
 [Upgrading](#upgrading).
 
-While it runs, bootstrap prints a line to stderr when each step begins and another with its duration when it ends: the age key, the checkout, then for each stack its files, its sidecar state and `docker compose up`. A slow step is visible while it runs, and stdout keeps only the report.
+While it runs, `aegis install` prints a line to stderr when each step begins and another with its duration when it ends: the age key, the checkout, then for each stack its files, its sidecar state and `docker compose up`. A slow step is visible while it runs, and stdout keeps only the report.
 
 Rerunning it creates nothing twice: the age key and the encrypted credentials are reused, no key is
 minted while a sidecar's state volume holds a node, and the files are left alone when they have not
 changed. The report says "nothing to do" in that case. Success means Compose started the containers: the
-sidecar has a healthcheck and the agent and controller wait for it, but bootstrap does not wait for the
+sidecar has a healthcheck and the agent and controller wait for it, but `aegis install` does not wait for the
 node to appear on the tailnet, so check `tailscale status` or `docker compose ps` afterwards.
 
 The first keyless `up` after a minted one (a rerun, or the agent's first reconcile of the committed
@@ -143,21 +143,21 @@ affected: the agent restarts those itself (`docs/exposure.md`).
 Everything Aegis owns on a host belongs to one system user and group, `aegis`, instead of root: `/var/lib/aegis` (the
 checkout, the stacks, the age key and the home of the user), the agent and the controller containers
 (`user: <uid>:<gid>`), and the files they write. Its uid and gid are whatever the host assigns. The images only know
-root, so bootstrap renders a `passwd` and a `group` that name `aegis` (home `/var/lib/aegis/home`, no usable shell) into
+root, so `aegis install` renders a `passwd` and a `group` that name `aegis` (home `/var/lib/aegis/home`, no usable shell) into
 the compose file as inline `configs` and mounts them read-only at `/etc/passwd` and `/etc/group` in the agent and the
 controller, which OpenSSH needs to start under that uid. `HOME` and `/var/lib/aegis/work` of the images are writable by any uid
 (sticky, owned by root), so the controller clones into the subdirectory `/var/lib/aegis/work/repo` that it creates and owns: git
 refuses a repository whose top belongs to another user. The Tailscale sidecar keeps its own user: it runs kernel networking.
 
 **What it can reach.** The agent joins the group that owns the host's Docker socket (`group_add`, the numeric gid read from
-`/var/run/docker.sock` when bootstrap runs; a socket owned by root's group is refused), so it can run `docker`. **Access to
+`/var/run/docker.sock` when `aegis install` runs; a socket owned by root's group is refused), so it can run `docker`. **Access to
 the Docker socket is root-equivalent on the host**: the agent can start a privileged container that mounts `/`. The user
-does not change that, and neither does anything bootstrap renders. It buys least privilege for everything else:
+does not change that, and neither does anything `aegis install` renders. It buys least privilege for everything else:
 the key, the checkout and the stack files are not root-owned, the agent's own process, `git`, `sops` and `tailscale`
 do not run as root, and a bug that writes outside Docker does not write as root. A Docker socket proxy would filter API
 calls, but Compose needs the calls that make a container privileged or mount a host path, so it would not remove the
 root-equivalence and is not provided; rootless Docker would (the daemon runs as `aegis`), and is supported as described in
-[agent.md](agent.md#docker): set `AEGIS_HOST_DOCKER_SOCKET` and the other `AEGIS_HOST_*` variables for bootstrap.
+[agent.md](agent.md#docker): set `AEGIS_HOST_DOCKER_SOCKET` and the other `AEGIS_HOST_*` variables for `aegis install`.
 The controller has no Docker socket. The helper container of
 [Upgrading through git](#upgrading-through-git) runs the agent image as the image's user (root), as before.
 
@@ -170,7 +170,7 @@ init step). A purge still removes such a path, because the delete runs in a thro
 ## Upgrading a root-owned install
 
 An install made before the `aegis` user has `/var/lib/aegis` (checkout, `.git`, stacks, ssh key directory) owned by root and
-the age key under the home of the user who ran bootstrap (`/root/.config/sops/age/keys.txt` under `sudo -H`). Bootstrap
+the age key under the home of the user who ran `aegis install` (`/root/.config/sops/age/keys.txt` under `sudo -H`). `aegis install`
 refuses it and prints one command per path; `--chown` runs the ones under Aegis's own directories:
 
 ```sh
@@ -178,16 +178,16 @@ sudo aegis install --create-user --chown <the flags of the first install>
 ```
 
 The age key is copied, never regenerated: its recipient is in `.sops.yaml` and the encrypted files, so a new key would
-lock them. Bootstrap copies the old key to the new place (`install -D -m 0600 -o aegis -g aegis <old> <new>`) and leaves
+lock them. `aegis install` copies the old key to the new place (`install -D -m 0600 -o aegis -g aegis <old> <new>`) and leaves
 the old file; remove it once the agent works. An `--ssh-key-dir` outside `/var/lib/aegis` is printed as
 `chown -R aegis:aegis '<dir>'` for you to run, because Aegis never changes a directory it does not own. A running agent
-older than the release that has this user keeps running as root until bootstrap recreates it, so upgrade as under
-[Upgrading](#upgrading): stop the agent, merge the pull request that moves the reserved stacks, then run bootstrap with
+older than the release that has this user keeps running as root until `aegis install` recreates it, so upgrade as under
+[Upgrading](#upgrading): stop the agent, merge the pull request that moves the reserved stacks, then run `aegis install` with
 `--chown`. Keep the old agent stopped until then: it still writes root-owned files into the checkout.
-A root agent also leaves root-owned directories in `/run/aegis-agent` (such as `aegis`, mode `0700`) that the `aegis` agent cannot read or remove: bootstrap lists `/run/aegis-agent` among the paths it refuses, and `--chown` runs `chown -R aegis:aegis '/run/aegis-agent'`. An agent that still finds a directory it cannot remove at start logs a warning naming the path and starts anyway; a deploy that needs that directory fails until it is fixed.
+A root agent also leaves root-owned directories in `/run/aegis-agent` (such as `aegis`, mode `0700`) that the `aegis` agent cannot read or remove: `aegis install` lists `/run/aegis-agent` among the paths it refuses, and `--chown` runs `chown -R aegis:aegis '/run/aegis-agent'`. An agent that still finds a directory it cannot remove at start logs a warning naming the path and starts anyway; a deploy that needs that directory fails until it is fixed.
 
 Verifying it on a live host (jao-server) is a manual step for a release that includes #26, which keeps the agent from
-breaking itself when the rendered stack differs from the committed one: after bootstrap, `docker inspect` each container
+breaking itself when the rendered stack differs from the committed one: after `aegis install`, `docker inspect` each container
 (`.Config.User` is `<uid>:<gid>`), `ls -ln /var/lib/aegis` shows the `aegis` uid, `stat /run/aegis-agent` shows it too, and
 `aegis sync` prints `running` on every stack.
 
@@ -207,7 +207,7 @@ it from there. It is consumed when the node first joins and is useless afterward
 the sidecar container still shows it until the container is recreated. Nothing writes it to a file, a log
 or an error.
 
-The `--repo` URL must not carry credentials (bootstrap refuses `https://token@host` and
+The `--repo` URL must not carry credentials (`aegis install` refuses `https://token@host` and
 `https://user:password@host`): they would show in the process list and be written to the checkout's git config.
 Use a public remote, an SSH remote with `--ssh-key-dir`, or a credential helper together with the agent (and
 controller) mounts described in "Before you run it". The
@@ -218,7 +218,7 @@ a re-pushed tag runs on the host.
 
 **The sidecar's privileges.** The `tailscale` sidecar of the agent and of the controller runs kernel networking, so it has the TUN device (`devices: [/dev/net/tun:/dev/net/tun]`) and `cap_add: [NET_ADMIN]`, the same two values the `expose` sidecar has and nothing else of the privileged kind; see [exposure.md](exposure.md#why-the-sidecar-has-the-tun-device-and-net_admin) for why userspace networking is not used and how they are checked.
 
-**Orphaned children.** The rendered `agent` and `controller` services set `init: true`, so Docker's init is PID 1 and reaps the processes `git`, `docker` or `sops` leave behind (a remote helper or `ssh` that outlives a timed-out `git`). Without it they piled up as defunct processes until `git` could not start and the controller reported `remote unreachable` (#252). An install bootstrapped by an earlier version gets the init when you re-run `aegis install`, which re-renders the compose files.
+**Orphaned children.** The rendered `agent` and `controller` services set `init: true`, so Docker's init is PID 1 and reaps the processes `git`, `docker` or `sops` leave behind (a remote helper or `ssh` that outlives a timed-out `git`). Without it they piled up as defunct processes until `git` could not start and the controller reported `remote unreachable` (#252). An install made by an earlier version gets the init when you re-run `aegis install`, which re-renders the compose files.
 
 **The sidecar restarting.** The agent and the controller share the namespace of their own tailscale sidecar
 (`network_mode: service:tailscale`). When that sidecar restarts outside Compose (a crash, `docker restart`),
@@ -252,9 +252,9 @@ branch (`main`) and the poll interval (60 seconds) keep the controller's default
 
 ## Customising the reserved stacks
 
-Git is the source of truth for `aegis/agent` and `aegis/controller`. Bootstrap only starts a host (first install, recovery, a new
+Git is the source of truth for `aegis/agent` and `aegis/controller`. `aegis install` only starts a host (first install, recovery, a new
 host): its plain render runs until the first reconcile puts the committed version of `main` back. So the committed stacks may
-carry hand edits beyond the render, and the settings below are set by editing them, not by bootstrap flags. A bootstrap rerun
+carry hand edits beyond the render, and the settings below are set by editing them, not by `aegis install` flags. An `aegis install` rerun
 briefly runs the plain render (no backups, no pushes, the read-only key on the controller) until the first reconcile.
 
 `aegis validate` checks the reserved stacks against the fleet, offline, and rejects `aegis/agent` or `aegis/controller` (the
@@ -291,18 +291,11 @@ that commit again, not even after an agent restart (it is written to `aegis-cont
 [agent.md](agent.md#rollback-markers)), until `main` has another commit. A reconcile that changes the controller therefore lasts up to two minutes
 longer. A controller that did not run before is deployed without a wait, and a service the new compose file removed is
 not restored. If the rollback itself fails, run `docker compose up -d` for the controller stack from the checkout
-(`<checkout>/aegis/controller`) after merging the fix, or rerun bootstrap.
+(`<checkout>/aegis/controller`) after merging the fix, or rerun `aegis install`.
 
 ## Rendering again
 
-`aegis render` writes `aegis/agent/compose.yaml` (and `aegis/controller/compose.yaml` when the controller is installed) below `--stacks` again for the release of this `aegis`, without root, the Tailscale OAuth credentials or any change to the host: it creates no user, age key or checkout, mints no key, runs no `docker compose up`, changes no owner and never rewrites `controller.env`. Use it after an upgrade of `aegis` or a pin bump, then commit the rendered `aegis/` and let the agent apply it.
-
-`aegis install` keeps what it was given in `install.toml` directly in the `--stacks` directory (beside `aegis/`, so copying `aegis/` into the repository never carries it) once it succeeded. The file is TOML, `version = 1`, with an `[install]` table (`host`, `image_tag`, `state`; a record from before `state` existed reads as the default), a `[source]` table (`repo`, `controller`, `checkout`, `ssh_key_dir`) and a `[controller]` table (present only with the controller: `agents`, `enroll_tags`, `operators`); it rejects unknown fields and never holds the OAuth credentials. `aegis render` reads it:
-
-- A flag you pass (the flags of `aegis install` that shape the files) replaces that setting, and the record is rewritten with the result; the report names what changed. `--with-controller` can be added but not removed.
-- With no record, `render` needs the same required flags as `install` (`--host`, `--repo`, `--controller`, and `--enroll-tags` with `--with-controller`) and creates the record, so an existing install needs no rerun of `install`.
-- The image tag is the version of `aegis`, never the recorded one; another `--image-tag` needs `--allow-image-tag-mismatch`, as for `install`.
-- A missing `aegis` user, age key or `controller.env` exits `2` and says to run `aegis install` first. When nothing changed the report says "nothing to do".
+`aegis render` writes the base stacks again for the release of this `aegis`, without root or OAuth credentials, and `aegis install` keeps what it was given in `install.toml`. [render.md](render.md) says when to run which and describes the record.
 
 ## Upgrading through git
 
@@ -355,23 +348,23 @@ render-only run. The repository therefore has to lead, with the agent stopped wh
 4. Run `aegis install --image-tag <tag>` with the flags of the first install, including `--with-controller` and `--operators` when you used them (the OAuth
    credentials must be in the environment, as in every run). Keep the `--agents` entries of other hosts, but do not
    repeat this host: the agent installed here is always listed, so repeating it duplicates `AEGIS_AGENTS`.
-   Bootstrap rewrites the files in `--stacks`, runs `up -d`, and starts the new agent, whose first reconcile
+   `aegis install` rewrites the files in `--stacks`, runs `up -d`, and starts the new agent, whose first reconcile
    sees a `main` that already names the new release.
 5. Verify: `docker ps` shows the new image tags, and `aegis sync` prints `running` on every stack line (it
    answers 409 until the controller has loaded a commit, so retry after a moment). After that first reconcile,
    `diff -r <stacks>/aegis <checkout>/aegis` shows only your hand edits ([Customising the reserved
-   stacks](#customising-the-reserved-stacks)); any other difference means step 3 missed a change in the render (bootstrap only
+   stacks](#customising-the-reserved-stacks)); any other difference means step 3 missed a change in the render (`aegis install` only
    fetches the checkout, so run the diff after the reconcile, not before): commit it, and the running agent
    reconciles it.
 
 At each step the reconciles are: none while the agent is stopped (2 and 3), one at step 4 against the merged
 files, and then the ordinary ones.
 
-**Recovering from the race.** With an agent older than v0.2.0 (no handoff), running bootstrap first, and merging afterwards, starts the new agent against a
+**Recovering from the race.** With an agent older than v0.2.0 (no handoff), running `aegis install` first, and merging afterwards, starts the new agent against a
 `main` that still names the old files. It reconciles them, recreates itself and is killed (exit 137),
 leaving an old-tag container in `Created` state (seen on jao-server during rc.3). Recover with the same
 steps: `docker stop` the agent (and `docker rm` that leftover `Created` container, which a daemon restart could
-start later), merge the pull request of step 3, rerun bootstrap as in step 4 and verify as in
+start later), merge the pull request of step 3, rerun `aegis install` as in step 4 and verify as in
 step 5.
 
 To move existing hand-written Compose stacks into the repository, see [migrating-from-compose.md](migrating-from-compose.md).
