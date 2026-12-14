@@ -1,15 +1,13 @@
 //! The helper the agent starts to upgrade its own stack: `aegis-agent handoff --project <p>
-//! --directory <d> --commit <c> --checkout <path> [--built <service>]...`. It runs [`Upgrade`]
+//! --directory <d> --commit <c> --checkout <path> --state <path> [--built <service>]...`. It runs [`Upgrade`]
 //! and writes down a rolled-back commit, so the agent does not try it again.
-
-use std::path::PathBuf;
 
 use aegis_application::{BuiltServices, DeployRequest, Reason, Target, Upgrade, Upgraded};
 use aegis_domain::{CommitSha, ProjectName, RepoPath, ServiceName, ValueError};
 
 use crate::docker_containers::DockerContainers;
-use crate::handing_off_compose::marker_path;
 use crate::host_values::{HostValueError, HostValues};
+use crate::markers::{Kind, Marker, Markers};
 use crate::{DockerCompose, TokioClock};
 
 /// The helper could not upgrade the stack.
@@ -35,7 +33,7 @@ pub enum HandoffError {
 /// The arguments of the helper, parsed.
 struct Arguments {
     request: DeployRequest,
-    checkout: PathBuf,
+    markers: Markers,
 }
 
 fn invalid(cause: &impl std::fmt::Display) -> HandoffError {
@@ -71,29 +69,33 @@ impl Arguments {
         let target = Target::new(project, directory);
         Ok(Self {
             request: DeployRequest::new(target, commit, built),
-            checkout: PathBuf::from(value_of(arguments, "--checkout")?),
+            markers: Markers::new(
+                value_of(arguments, "--state")?,
+                value_of(arguments, "--checkout")?,
+            ),
         })
     }
 }
 
 async fn upgrade(arguments: Arguments) -> Result<(), HandoffError> {
-    let checkout = arguments.checkout;
+    let markers = arguments.markers;
+    let checkout = markers.checkout().to_path_buf();
     let values = HostValues::from_environment().map_err(HandoffError::HostValues)?;
     let compose = DockerCompose::new(&checkout).with_host_values(values);
     let containers = DockerContainers::new(&checkout);
     let upgrade = Upgrade::new(compose, containers, TokioClock);
-    let marker = marker_path(&checkout);
+    let project = arguments.request.target().project();
     let upgraded = upgrade
         .run(&arguments.request)
         .await
         .map_err(HandoffError::Failed)?;
     let Upgraded::RolledBack(reason) = upgraded else {
-        tokio::fs::remove_file(&marker).await.ok();
+        markers.clear(project, Kind::Handoff).await;
         return Ok(());
     };
-    let commit = arguments.request.commit();
-    let text = format!("{commit}\n{reason}\n");
-    tokio::fs::write(&marker, text).await.ok();
+    let commit = arguments.request.commit().clone();
+    let marker = Marker::new(project.clone(), commit, Kind::Handoff);
+    markers.write(&marker).await;
     Err(HandoffError::RolledBack(reason))
 }
 

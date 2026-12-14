@@ -356,4 +356,23 @@ mod rendering {
         assert!(!controller.contains("group_add"), "{controller}");
         assert!(controller.contains("target: /etc/passwd"), "{controller}");
     }
+
+    #[test]
+    fn the_agent_stack_mounts_only_its_state_directory_and_tells_the_agent_where_it_is() {
+        let host = Host::default();
+        run(&host, &Runner::default(), AccountPolicy::refusing()).unwrap();
+        let compose = host.text_of("aegis/agent/compose.yaml");
+        assert!(
+            compose.contains("AEGIS_STATE: \"/var/lib/aegis/state\""),
+            "{compose}"
+        );
+        assert!(
+            compose.contains("\"/var/lib/aegis/state:/var/lib/aegis/state\""),
+            "{compose}"
+        );
+        assert!(
+            !compose.contains("\"/var/lib/aegis:/var/lib/aegis\""),
+            "{compose}"
+        );
+    }
 }

@@ -32,6 +32,9 @@ struct RecordFile {
 struct InstallTable {
     host: String,
     image_tag: String,
+    /// Absent in a record an earlier `aegis install` wrote: the default state directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -59,6 +62,7 @@ fn install_of(plan: &BootstrapPlan) -> InstallTable {
     InstallTable {
         host: plan.host().to_string(),
         image_tag: plan.image().to_string(),
+        state: Some(plan.sources().state().as_str().to_owned()),
     }
 }
 
@@ -95,10 +99,14 @@ fn file_of(record: &InstallRecord) -> RecordFile {
     }
 }
 
-fn sources_of(table: &SourceTable) -> Result<Sources, ValueError> {
+fn sources_of(table: &SourceTable, install: &InstallTable) -> Result<Sources, ValueError> {
     let repo = RepoUrl::new(&table.repo)?;
     let controller = ControllerUrl::new(&table.controller)?;
     let sources = Sources::new(repo, controller, HostPath::new(&table.checkout)?);
+    let sources = match &install.state {
+        Some(state) => sources.with_state(HostPath::new(state)?),
+        None => sources,
+    };
     match &table.ssh_key_dir {
         Some(directory) => Ok(sources.with_ssh_key_dir(HostPath::new(directory)?)),
         None => Ok(sources),
@@ -118,7 +126,7 @@ fn plan_of(file: &RecordFile) -> Result<BootstrapPlan, ValueError> {
     let host = HostName::new(&install.host)?;
     let plan = BootstrapPlan::new(
         host,
-        sources_of(&file.source)?,
+        sources_of(&file.source, install)?,
         ImageTag::new(&install.image_tag)?,
     );
     let controller = file.controller.as_ref().map(setup_of).transpose()?;

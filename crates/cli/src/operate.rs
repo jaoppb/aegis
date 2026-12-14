@@ -11,7 +11,7 @@ use aegis_adapters::operator::{
     self, Answer, Asker, CheckoutError, Consent, Identity, IdentityError, Plan, Rendered,
     RestoreError, Terms, Wanted, load_checkout_with,
 };
-use aegis_adapters::{BaseUrl, HostValueError, HostValues};
+use aegis_adapters::{BaseUrl, HostValueError, HostValues, Kind, Markers};
 use aegis_api::version_1::SyncRequest;
 use aegis_application::ControllerUrl;
 use aegis_domain::HostName;
@@ -220,6 +220,38 @@ pub fn sync(flags: &Flags) -> Result<Rendered, Failure> {
     Ok(aegis_adapters::operator::sync(&response))
 }
 
+/// Where `aegis install` puts the agent's state directory, when `--state` does not say.
+const DEFAULT_STATE: &str = "/var/lib/aegis/state";
+
+/// Where `aegis install` clones the repository, when `--checkout` does not say.
+const DEFAULT_CHECKOUT: &str = "/var/lib/aegis/repo";
+
+/// `aegis markers [--state DIR] [--checkout DIR] [--clear STACK]`: list the commits the agent
+/// rolled back, or forget the one of a stack.
+///
+/// # Errors
+///
+/// Returns a [`Failure`] for an invalid `--clear` or when the async runtime cannot start.
+pub fn markers(flags: &Flags) -> Result<Rendered, Failure> {
+    let state = flags.value("--state").unwrap_or(DEFAULT_STATE);
+    let checkout = flags.value("--checkout").unwrap_or(DEFAULT_CHECKOUT);
+    let held = Markers::new(state, checkout);
+    let Some(stack) = flags.value("--clear") else {
+        return Ok(operator::markers(&block_on(held.list())?));
+    };
+    let project = aegis_domain::StackName::new(stack)
+        .and_then(|name| aegis_domain::ProjectName::for_stack(&name))
+        .map_err(|cause| UsageError::Invalid {
+            flag: "--clear",
+            cause,
+        })?;
+    block_on(async {
+        held.clear(&project, Kind::Rollback).await;
+        held.clear(&project, Kind::Handoff).await;
+    })?;
+    Ok(operator::cleared(&project))
+}
+
 /// The environment variable that names the age identity file, when `--identity` does not.
 pub const IDENTITY_VAR: &str = "AEGIS_AGE_IDENTITY";
 
@@ -342,11 +374,53 @@ mod tests {
                 | Invocation::Sync(flags)
                 | Invocation::Updates(flags)
                 | Invocation::Restore(flags)
+                | Invocation::Markers(flags)
                 | Invocation::Diff(flags)
                 | Invocation::Validate(flags),
             ) => flags,
             other => panic!("not an operator command: {other:?}"),
         }
+    }
+
+    fn state_with_a_marker(name: &str) -> std::path::PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("aegis-cli-markers-{}-{name}", std::process::id()));
+        block_on(tokio::fs::remove_dir_all(&root)).unwrap().ok();
+        block_on(tokio::fs::create_dir_all(&root)).unwrap().unwrap();
+        let text = "rolled_back = \"abcdef1\"\nkind = \"rollback\"\nreason = \"unhealthy\"\n";
+        block_on(tokio::fs::write(root.join("aegis-web.toml"), text))
+            .unwrap()
+            .unwrap();
+        root
+    }
+
+    #[test]
+    fn markers_lists_what_the_agent_holds_back() {
+        let root = state_with_a_marker("list");
+        let line = format!(
+            "markers --state {} --checkout {}",
+            root.display(),
+            root.display()
+        );
+        let shown = markers(&flags(&line)).unwrap();
+        assert!(shown.text().contains("aegis-web  rollback  abcdef1"));
+    }
+
+    #[test]
+    fn markers_clear_forgets_the_marker_of_the_stack() {
+        let root = state_with_a_marker("clear");
+        let line = format!(
+            "markers --state {} --checkout {} --clear web",
+            root.display(),
+            root.display()
+        );
+        markers(&flags(&line)).unwrap();
+        assert!(!root.join("aegis-web.toml").exists());
+    }
+
+    #[test]
+    fn markers_clear_refuses_a_name_that_is_not_a_stack() {
+        assert!(markers(&flags("markers --clear ../x")).is_err());
     }
 
     #[test]

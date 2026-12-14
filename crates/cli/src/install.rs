@@ -20,6 +20,9 @@ use aegis_domain::{AegisRole, HostName, HostPath, Logins, Secret, TailnetTags, V
 use crate::VERSION;
 use crate::args::{Flags, UsageError};
 
+/// Where the agent keeps its rollback markers, unless `--state` says otherwise.
+const DEFAULT_STATE: &str = "/var/lib/aegis/state";
+
 /// Where the repository is cloned, unless `--checkout` says otherwise.
 const DEFAULT_CHECKOUT: &str = "/var/lib/aegis/repo";
 
@@ -67,7 +70,8 @@ fn sources(flags: &Flags) -> Result<Sources, UsageError> {
     let controller = flags.required("--controller")?;
     let controller = parsed("--controller", ControllerUrl::new(controller))?;
     let checkout = path_of(flags, "--checkout", DEFAULT_CHECKOUT)?;
-    let sources = Sources::new(repo, controller, checkout);
+    let state = path_of(flags, "--state", DEFAULT_STATE)?;
+    let sources = Sources::new(repo, controller, checkout).with_state(state);
     match flags.value("--ssh-key-dir") {
         Some(directory) => {
             Ok(sources.with_ssh_key_dir(parsed("--ssh-key-dir", HostPath::new(directory))?))
@@ -196,6 +200,10 @@ fn policy(flags: &Flags) -> AccountPolicy {
 /// user who ran an earlier bootstrap, and the ssh key directory when there is one.
 pub(crate) fn layout(flags: &Flags, checkout: PathBuf, stacks: PathBuf) -> Layout {
     let layout = Layout::new(checkout, stacks, Layout::default_key());
+    let layout = match flags.value("--state") {
+        Some(directory) => layout.with_agent_state(PathBuf::from(directory)),
+        None => layout,
+    };
     let layout = match Layout::invoker_key() {
         Some(key) => layout.with_legacy_key(key),
         None => layout,
@@ -258,6 +266,14 @@ mod tests {
 
     const REQUIRED: &str =
         "install --repo git@host:r.git --host jao-server --controller http://c:7480";
+
+    #[test]
+    fn the_agent_state_directory_has_a_default_and_can_be_set() {
+        let plain = plan(&flags(REQUIRED), &oauth()).unwrap();
+        assert_eq!(plain.sources().state().as_str(), DEFAULT_STATE);
+        let moved = plan(&flags(&format!("{REQUIRED} --state /srv/state")), &oauth()).unwrap();
+        assert_eq!(moved.sources().state().as_str(), "/srv/state");
+    }
 
     #[test]
     fn the_user_is_created_only_when_the_flag_says_so() {

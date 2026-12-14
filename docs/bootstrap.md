@@ -73,6 +73,7 @@ aegis install --repo https://github.com/me/infra.git --host jao-server \
 | `--operators` | With `--with-controller`: the Tailscale logins, comma-separated, of the people who may use `aegis status`, `diff` and `sync` (`AEGIS_OPERATORS` of the controller, see [controller.md](controller.md)), such as `ada@example.com`. Needs `--with-controller`; the same login rules as `AEGIS_OPERATORS`; written in plaintext to the rendered compose file (a login is not a secret). | nobody |
 | `--ssh-key-dir` | A host directory holding the deploy key, `known_hosts` and ssh `config`, mounted read-only as `/var/lib/aegis/home/.ssh` in the agent and, with `--with-controller`, the controller. Absolute path. | no mount |
 | `--checkout` | Where the repository is cloned (`AEGIS_CHECKOUT` of the agent). | `/var/lib/aegis/repo` |
+| `--state` | The agent's state directory (`AEGIS_STATE`), which holds its [rollback markers](agent.md#rollback-markers). Only this directory is mounted into the agent, never all of `/var/lib/aegis`, which holds the age key. Bootstrap creates it and hands it to `aegis`. | `/var/lib/aegis/state` |
 | `--stacks` | Where the `aegis/` stack files are rendered. | `/var/lib/aegis/stacks` |
 | `--image-tag` | The tag of the `ghcr.io/jaoppb/aegis-agent` and `aegis-controller` images. Another tag than the version of `aegis` is refused, see below. | the version of `aegis` |
 | `--create-user` | Create the `aegis` user and group (`useradd --system`) when the user is missing; without it a missing user is refused. | refuse |
@@ -285,9 +286,9 @@ reconciles (the agent waits for the controller's push), so the agent guards `aeg
 records the image of every container of the project, applies the commit and then probes the containers as the
 [handoff](#upgrading-through-git) does (every 5 seconds, up to 24 times, 3 probes in a row healthy). When they are not
 healthy, it runs the stack again, through the same SOPS decryption, with every service on its previous image, and
-reports the stack as failed for that commit (`the upgrade to commit <sha> was rolled back: <reason>`). It does not try
-that commit again, not even after an agent restart (it is written to `.git/aegis-rollback-failed-aegis-controller` in
-the checkout), until `main` has another commit. A reconcile that changes the controller therefore lasts up to two minutes
+reports the stack as failed for that commit (`the upgrade to commit <sha> was rolled back: <cause>`). It does not try
+that commit again, not even after an agent restart (it is written to `aegis-controller.toml` in the agent's state directory, see
+[agent.md](agent.md#rollback-markers)), until `main` has another commit. A reconcile that changes the controller therefore lasts up to two minutes
 longer. A controller that did not run before is deployed without a wait, and a service the new compose file removed is
 not restored. If the rollback itself fails, run `docker compose up -d` for the controller stack from the checkout
 (`<checkout>/aegis/controller`) after merging the fix, or rerun bootstrap.
@@ -296,7 +297,7 @@ not restored. If the rollback itself fails, run `docker compose up -d` for the c
 
 `aegis render` writes `aegis/agent/compose.yaml` (and `aegis/controller/compose.yaml` when the controller is installed) below `--stacks` again for the release of this `aegis`, without root, the Tailscale OAuth credentials or any change to the host: it creates no user, age key or checkout, mints no key, runs no `docker compose up`, changes no owner and never rewrites `controller.env`. Use it after an upgrade of `aegis` or a pin bump, then commit the rendered `aegis/` and let the agent apply it.
 
-`aegis install` keeps what it was given in `install.toml` directly in the `--stacks` directory (beside `aegis/`, so copying `aegis/` into the repository never carries it) once it succeeded. The file is TOML, `version = 1`, with an `[install]` table (`host`, `image_tag`), a `[source]` table (`repo`, `controller`, `checkout`, `ssh_key_dir`) and a `[controller]` table (present only with the controller: `agents`, `enroll_tags`, `operators`); it rejects unknown fields and never holds the OAuth credentials. `aegis render` reads it:
+`aegis install` keeps what it was given in `install.toml` directly in the `--stacks` directory (beside `aegis/`, so copying `aegis/` into the repository never carries it) once it succeeded. The file is TOML, `version = 1`, with an `[install]` table (`host`, `image_tag`, `state`; a record from before `state` existed reads as the default), a `[source]` table (`repo`, `controller`, `checkout`, `ssh_key_dir`) and a `[controller]` table (present only with the controller: `agents`, `enroll_tags`, `operators`); it rejects unknown fields and never holds the OAuth credentials. `aegis render` reads it:
 
 - A flag you pass (the flags of `aegis install` that shape the files) replaces that setting, and the record is rewritten with the result; the report names what changed. `--with-controller` can be added but not removed.
 - With no record, `render` needs the same required flags as `install` (`--host`, `--repo`, `--controller`, and `--enroll-tags` with `--with-controller`) and creates the record, so an existing install needs no rerun of `install`.
@@ -309,7 +310,7 @@ From v0.2.0 an upgrade is a commit: change the image tag of `aegis/agent` (and `
 The agent, which reconciles its own stack, does not recreate itself. When a reconcile reaches the stack of the
 container it runs in (the agent compares the Compose project label of its own container with the stack), it
 starts a detached helper container named `aegis-handoff-<project>` and goes on. The helper is the agent's
-current image run as `aegis-agent handoff`, with the agent's volumes (the checkout and the Docker socket):
+current image run as `aegis-agent handoff`, with the agent's volumes (the checkout, the state directory and the Docker socket):
 
 1. It records the image of every container of the project.
 2. It runs `docker compose up -d` for the stack at the commit, which recreates the agent.
@@ -317,9 +318,9 @@ current image run as `aegis-agent handoff`, with the agent's volumes (the checko
    health check, such as the sidecar's, must pass too), and 3 probes in a row must find it so. A container that
    exits, restarts or reports `unhealthy` fails the upgrade at once.
 4. When the upgrade fails, it brings the stack up again with every service on the image it had before. It exits
-   non-zero (`docker logs aegis-handoff-<project>` while it exists) and writes the commit into
-   `.git/aegis-handoff-failed` in the checkout. The agent then reports that stack as failed for that commit
-   (`the upgrade to commit <sha> was rolled back: <reason>`) and does not hand it off again until `main` has
+   non-zero (`docker logs aegis-handoff-<project>` while it exists) and writes the commit into a marker of the agent's
+   state directory ([agent.md](agent.md#rollback-markers)). The agent then reports that stack as failed for that commit
+   (`the upgrade to commit <sha> was rolled back: <cause>`) and does not hand it off again until `main` has
    another commit.
 
 The helper starts from the agent's own image, so it needs that image on the host, which it is. Limits: the

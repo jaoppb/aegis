@@ -351,4 +351,16 @@ mod handover {
         let text = block_on(tokio::fs::read_to_string(&tmpfiles)).unwrap();
         assert_eq!(text, "d /run/aegis-agent 0700 aegis aegis -\n");
     }
+
+    #[test]
+    fn handing_over_creates_the_state_directory_of_the_agent_for_the_user() {
+        let root = scratch("hand-markers");
+        let local = host(&root, Recorder::default());
+        block_on(local.hand_over(&mine(&root))).unwrap();
+        let uid = block_on(tokio::fs::metadata(&root)).unwrap().uid();
+        let markers = root.join("state/state");
+        assert!(block_on(tokio::fs::try_exists(&markers)).unwrap());
+        let chown = format!("chown -R -h {uid}:964 {}", markers.display());
+        assert!(local_runs(&local).contains(&chown));
+    }
 }

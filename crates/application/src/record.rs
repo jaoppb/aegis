@@ -46,6 +46,7 @@ fn same_sources(old: &BootstrapPlan, new: &BootstrapPlan) -> Vec<&'static str> {
         ("repo", before.repo() == after.repo()),
         ("controller", before.controller() == after.controller()),
         ("checkout", before.checkout() == after.checkout()),
+        ("state", before.state() == after.state()),
         ("ssh_key_dir", before.ssh_key_dir() == after.ssh_key_dir()),
         ("image_tag", old.image() == new.image()),
     ];

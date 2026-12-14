@@ -34,9 +34,9 @@ use crate::logging::Tracing;
 use crate::{
     DecryptingCompose, DockerBackup, DockerCompose, DockerContainers, DockerHosting,
     DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe, FsRepo, FsVault, GitCheckout,
-    Guarded, HandingOffCompose, HostValues, RejoiningCompose, RollingBackCompose, SecretPorts,
-    SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck, SopsDecrypt, SystemCalendar,
-    TailscaleWhois, TmpfsStore,
+    Guarded, HandingOffCompose, HostValues, Markers, RejoiningCompose, RollingBackCompose,
+    SecretPorts, SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck, SopsDecrypt,
+    SystemCalendar, TailscaleWhois, TmpfsStore,
 };
 
 /// The reserved stack whose deploys are rolled back when they leave it unhealthy.
@@ -75,6 +75,7 @@ type Removal = Remover<
 
 const HOST_VAR: &str = "AEGIS_HOST";
 const CHECKOUT_VAR: &str = "AEGIS_CHECKOUT";
+const STATE_VAR: &str = "AEGIS_STATE";
 const CONTROLLER_VAR: &str = "AEGIS_CONTROLLER";
 const RESERVED_VAR: &str = "AEGIS_RESERVED";
 /// The devices a stack of this host may declare under `[privileges.<service>]` (#178).
@@ -245,7 +246,7 @@ fn took_ms(started: std::time::Instant) -> u64 {
 struct Settings {
     listen: ListenAddress,
     hosting: Hosting,
-    checkout: PathBuf,
+    markers: Markers,
     controller: BaseUrl,
 }
 
@@ -299,16 +300,32 @@ fn ceiling_from(devices: Option<&str>, capabilities: Option<&str>) -> Result<Cei
 /// `AEGIS_CHECKOUT`, which the secret paths and Docker bind mounts are built from, so it must be
 /// absolute.
 fn absolute_checkout(value: &str) -> Result<PathBuf, ServeError> {
+    absolute(CHECKOUT_VAR, value)
+}
+
+/// `AEGIS_STATE`, the directory that keeps the markers of rolled-back commits.
+fn absolute_state(value: &str) -> Result<PathBuf, ServeError> {
+    absolute(STATE_VAR, value)
+}
+
+fn absolute(variable: &'static str, value: &str) -> Result<PathBuf, ServeError> {
     let path = PathBuf::from(value);
     path.is_absolute()
         .then_some(path)
-        .ok_or_else(|| invalid(CHECKOUT_VAR, &"must be an absolute path"))
+        .ok_or_else(|| invalid(variable, &"must be an absolute path"))
 }
 
 impl Settings {
+    /// The checkout the agent deploys from, which its markers know.
+    fn checkout(&self) -> &std::path::Path {
+        self.markers.checkout()
+    }
+
     fn from_env() -> Result<Self, ServeError> {
         let listen = listen_from(std::env::var(LISTEN_VAR))?;
         let host = HostName::new(required(HOST_VAR)?).map_err(|error| invalid(HOST_VAR, &error))?;
+        let checkout = absolute_checkout(&required(CHECKOUT_VAR)?)?;
+        let state = absolute_state(&required(STATE_VAR)?)?;
         Ok(Self {
             listen,
             hosting: Hosting {
@@ -321,7 +338,7 @@ impl Settings {
                     std::env::var(ALLOW_CAPS_VAR).ok().as_deref(),
                 )?,
             },
-            checkout: absolute_checkout(&required(CHECKOUT_VAR)?)?,
+            markers: Markers::new(state, checkout),
             controller: BaseUrl::new(required(CONTROLLER_VAR)?),
         })
     }
@@ -329,8 +346,8 @@ impl Settings {
     fn compose(&self) -> Result<Compose, ServeError> {
         let secrets = SecretPorts::new(SopsDecrypt::default(), TmpfsStore::from_environment());
         let docker =
-            DockerCompose::new(&self.checkout).with_host_values(self.hosting.values.clone());
-        let decrypting = DecryptingCompose::new(docker, secrets, &self.checkout);
+            DockerCompose::new(self.checkout()).with_host_values(self.hosting.values.clone());
+        let decrypting = DecryptingCompose::new(docker, secrets, self.checkout());
         let desk = ControllerDesk::new(ApiClient::new(self.controller.clone())?);
         let ports = SidecarPorts::new(
             DockerStateProbe::default(),
@@ -342,23 +359,24 @@ impl Settings {
         let controller = StackName::new(CONTROLLER_STACK)
             .and_then(|name| ProjectName::for_stack(&name))
             .map_err(|error| invalid("controller stack", &error))?;
-        let guarded = Guarded::new(controller, &self.checkout);
+        let markers = self.markers.clone();
+        let guarded = Guarded::new(controller, markers.clone());
         let rolling =
-            RollingBackCompose::new(rejoining, DockerContainers::new(&self.checkout), guarded);
-        let host = DockerHosting::new(&self.checkout);
-        Ok(HandingOffCompose::new(rolling, host, &self.checkout))
+            RollingBackCompose::new(rejoining, DockerContainers::new(self.checkout()), guarded);
+        let host = DockerHosting::new(self.checkout()).with_state(markers.state());
+        Ok(HandingOffCompose::new(rolling, host, markers))
     }
 
     fn removal(&self) -> Result<Removal, ServeError> {
         let host = self.hosting.host.clone();
-        let directory = self.checkout.join("hosts").join(host.as_str());
+        let directory = self.checkout().join("hosts").join(host.as_str());
         let own = std::env::var(CONTAINER_VAR).unwrap_or_default();
         let projects = DockerProjects::new(directory).excluding(&own);
         let desk = ControllerDesk::new(ApiClient::new(self.controller.clone())?);
         let docker =
-            DockerCompose::new(&self.checkout).with_host_values(self.hosting.values.clone());
+            DockerCompose::new(self.checkout()).with_host_values(self.hosting.values.clone());
         let sweep = OrphanSweep::new(host, projects, docker.clone());
-        let checkout = HostPath::new(self.checkout.to_string_lossy())
+        let checkout = HostPath::new(self.checkout().to_string_lossy())
             .map_err(|error| invalid(CHECKOUT_VAR, &error))?;
         let protected = HostPaths::new(vec![checkout]);
         let purge = Purge::new(docker, desk, DockerPurger::default()).protecting(protected);
@@ -367,7 +385,7 @@ impl Settings {
 
     fn repository(&self) -> Repository {
         Repository::new(
-            FsRepo::new(&self.checkout),
+            FsRepo::new(self.checkout()),
             SerdeStackParser::new(self.hosting.values.clone()),
             SopsCheck,
         )
@@ -380,7 +398,7 @@ impl Settings {
         let named = image.filter(|name| !name.trim().is_empty());
         let docker = DockerBackup::default().with_image_from(named);
         let backups = Backups::new(docker, FsVault, SystemCalendar);
-        let checkout = HostPath::new(self.checkout.to_string_lossy())
+        let checkout = HostPath::new(self.checkout().to_string_lossy())
             .map_err(|error| invalid(CHECKOUT_VAR, &error))?;
         let duty = Duty::new(self.hosting.host.clone(), backups, self.repository());
         Ok(Upkeep::new(duty.keeping_out_of(checkout)))
@@ -398,12 +416,12 @@ impl Settings {
 
     fn reconciler(&self) -> Result<Recovering, ServeError> {
         let repository = self.repository();
-        let git = GitCheckout::new(&self.checkout);
+        let git = GitCheckout::new(self.checkout());
         let ports = ReconcilePorts::new(git, self.compose()?, repository).with_events(Tracing);
         let reconciler = Reconciler::new(self.hosting.host.clone(), ports);
         let reserved = reconciler.with_reserved(self.hosting.reserved.clone());
         let inner = reserved.with_removal(self.removal()?);
-        let docker = DockerContainers::new(&self.checkout);
+        let docker = DockerContainers::new(self.checkout());
         let recovery = Recovery::new(inner, docker, self.hosting.reserved.clone());
         Ok(recovery.with_events(Tracing))
     }
@@ -477,7 +495,7 @@ async fn recover_at_start(agent: Arc<Agent<Recovering>>, checkout: PathBuf) {
 fn start_duties(agent: &Arc<Agent<Recovering>>, settings: &Settings) {
     tokio::spawn(recover_at_start(
         Arc::clone(agent),
-        settings.checkout.clone(),
+        settings.checkout().to_path_buf(),
     ));
     tokio::spawn(keep_tending(Arc::clone(agent)));
 }
