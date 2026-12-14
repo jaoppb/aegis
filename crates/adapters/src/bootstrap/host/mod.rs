@@ -334,10 +334,10 @@ impl<Run: Execute> RenderHost for LocalHost<Run> {
     async fn age_key(&self) -> Result<HostKey, BootstrapError> {
         let path = &self.layout.key;
         let present = exists(path).await.map_err(BootstrapError::AgeKey)?;
-        if !present {
-            let missing = Reason::new(&format!("no age key at {}", path.display()));
-            return Err(BootstrapError::AgeKey(missing));
-        }
+        let missing = Reason::new(&format!("no age key at {}", path.display()));
+        present
+            .then_some(())
+            .ok_or(BootstrapError::AgeKey(missing))?;
         let recipient = recipient_of(&self.runner, path)
             .await
             .map_err(BootstrapError::AgeKey)?;

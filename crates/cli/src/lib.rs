@@ -48,8 +48,11 @@ fn render(flags: &args::Flags) -> Output {
         Ok(notice) => notice,
         Err(failure) => return Output::failed(format!("aegis: {failure}\n")),
     };
-    let rendered = rendered(flags);
-    notice.map_or(rendered.clone(), |text| rendered.with_notice(&text))
+    let output = rendered(flags);
+    match notice {
+        Some(text) => output.with_notice(&text),
+        None => output,
+    }
 }
 
 fn rendered(flags: &args::Flags) -> Output {

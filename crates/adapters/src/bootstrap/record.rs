@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use aegis_application::{
-    AgentEndpoints, BootstrapPlan, ControllerChoice, ControllerSetup, ControllerUrl, ImageTag,
-    InstallRecord, InstallRecords, Reason, RecordError, RepoUrl, Sources, no_credentials,
+    AgentEndpoint, AgentEndpoints, BootstrapPlan, ControllerChoice, ControllerSetup, ControllerUrl,
+    ImageTag, InstallRecord, InstallRecords, Reason, RecordError, RepoUrl, Sources, no_credentials,
 };
 use aegis_domain::{HostName, HostPath, Login, Logins, TailnetTags, ValueError};
 use serde::{Deserialize, Serialize};
@@ -22,27 +22,31 @@ const VERSION: u32 = 1;
 struct RecordFile {
     version: u32,
     install: InstallTable,
-    #[serde(default)]
-    controller: ControllerTable,
+    source: SourceTable,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    controller: Option<ControllerTable>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InstallTable {
     host: String,
+    image_tag: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceTable {
     repo: String,
     controller: String,
     checkout: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ssh_key_dir: Option<String>,
-    image_tag: String,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ControllerTable {
-    #[serde(default)]
-    with_controller: bool,
     #[serde(default)]
     agents: Vec<String>,
     #[serde(default)]
@@ -51,23 +55,27 @@ struct ControllerTable {
     operators: Vec<String>,
 }
 
-fn table_of(plan: &BootstrapPlan) -> InstallTable {
-    let sources = plan.sources();
+fn install_of(plan: &BootstrapPlan) -> InstallTable {
     InstallTable {
         host: plan.host().to_string(),
+        image_tag: plan.image().to_string(),
+    }
+}
+
+fn source_of(plan: &BootstrapPlan) -> SourceTable {
+    let sources = plan.sources();
+    SourceTable {
         repo: sources.repo().as_str().to_owned(),
         controller: sources.controller().as_str().to_owned(),
         checkout: sources.checkout().as_str().to_owned(),
         ssh_key_dir: sources.ssh_key_dir().map(|path| path.as_str().to_owned()),
-        image_tag: plan.image().to_string(),
     }
 }
 
 fn controller_table(setup: &ControllerSetup) -> ControllerTable {
     let tags = setup.enroll_tags();
     ControllerTable {
-        with_controller: true,
-        agents: setup.agents().iter().map(|agent| agent.entry()).collect(),
+        agents: setup.agents().iter().map(AgentEndpoint::entry).collect(),
         enroll_tags: tags.split(',').map(str::to_owned).collect(),
         operators: setup.operators().iter().map(Login::to_string).collect(),
     }
@@ -76,17 +84,18 @@ fn controller_table(setup: &ControllerSetup) -> ControllerTable {
 fn file_of(record: &InstallRecord) -> RecordFile {
     let plan = record.plan();
     let controller = match plan.controller() {
-        ControllerChoice::Skip => ControllerTable::default(),
-        ControllerChoice::Install(setup) => controller_table(setup),
+        ControllerChoice::Skip => None,
+        ControllerChoice::Install(setup) => Some(controller_table(setup)),
     };
     RecordFile {
         version: VERSION,
-        install: table_of(plan),
+        install: install_of(plan),
+        source: source_of(plan),
         controller,
     }
 }
 
-fn sources_of(table: &InstallTable) -> Result<Sources, ValueError> {
+fn sources_of(table: &SourceTable) -> Result<Sources, ValueError> {
     let repo = RepoUrl::new(&table.repo)?;
     let controller = ControllerUrl::new(&table.controller)?;
     let sources = Sources::new(repo, controller, HostPath::new(&table.checkout)?);
@@ -109,15 +118,12 @@ fn plan_of(file: &RecordFile) -> Result<BootstrapPlan, ValueError> {
     let host = HostName::new(&install.host)?;
     let plan = BootstrapPlan::new(
         host,
-        sources_of(install)?,
+        sources_of(&file.source)?,
         ImageTag::new(&install.image_tag)?,
     );
-    let controller = if file.controller.with_controller {
-        ControllerChoice::Install(setup_of(&file.controller)?)
-    } else {
-        ControllerChoice::Skip
-    };
-    Ok(plan.with_controller(controller))
+    let controller = file.controller.as_ref().map(setup_of).transpose()?;
+    let choice = controller.map_or(ControllerChoice::Skip, ControllerChoice::Install);
+    Ok(plan.with_controller(choice))
 }
 
 fn invalid(cause: &impl std::fmt::Display) -> RecordError {
@@ -135,11 +141,11 @@ fn parse(text: &str) -> Result<InstallRecord, RecordError> {
         return Err(invalid(&reason));
     }
     let plan = plan_of(&file).map_err(|failure| invalid(&failure))?;
-    Ok(InstallRecord::of(&plan))
+    Ok(InstallRecord::from_plan(&plan))
 }
 
-fn io(failure: &std::io::Error) -> RecordError {
-    RecordError::Io(Reason::new(&failure.kind()))
+fn storage(failure: &std::io::Error) -> RecordError {
+    RecordError::Storage(Reason::new(&failure.kind()))
 }
 
 /// The record file of a stacks directory.
@@ -159,10 +165,9 @@ impl FileRecords {
 }
 
 async fn replace(path: &Path, text: &str) -> Result<(), RecordError> {
+    let failed = |failure: std::io::Error| storage(&failure);
     if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| io(&e))?;
+        tokio::fs::create_dir_all(parent).await.map_err(failed)?;
     }
     let temporary = path.with_extension("partial");
     let mut file = tokio::fs::OpenOptions::new()
@@ -172,12 +177,10 @@ async fn replace(path: &Path, text: &str) -> Result<(), RecordError> {
         .mode(0o644)
         .open(&temporary)
         .await
-        .map_err(|e| io(&e))?;
-    file.write_all(text.as_bytes()).await.map_err(|e| io(&e))?;
-    file.flush().await.map_err(|e| io(&e))?;
-    tokio::fs::rename(&temporary, path)
-        .await
-        .map_err(|e| io(&e))
+        .map_err(failed)?;
+    file.write_all(text.as_bytes()).await.map_err(failed)?;
+    file.flush().await.map_err(failed)?;
+    tokio::fs::rename(&temporary, path).await.map_err(failed)
 }
 
 impl InstallRecords for FileRecords {
@@ -185,7 +188,7 @@ impl InstallRecords for FileRecords {
         match tokio::fs::read_to_string(&self.path).await {
             Ok(text) => parse(&text).map(Some),
             Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(failure) => Err(io(&failure)),
+            Err(failure) => Err(storage(&failure)),
         }
     }
 

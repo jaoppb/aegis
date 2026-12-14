@@ -225,7 +225,7 @@ pub async fn run(flags: &Flags) -> Result<BootstrapReport, BootstrapFailure> {
         .with_events(Tracing);
     let report = Box::pin(bootstrapping(plan.host(), bootstrap.run(&plan))).await?;
     FileRecords::in_stacks(&stacks)
-        .save(&InstallRecord::of(&plan))
+        .save(&InstallRecord::from_plan(&plan))
         .await?;
     Ok(report)
 }

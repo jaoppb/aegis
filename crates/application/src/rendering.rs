@@ -1,6 +1,8 @@
 //! `aegis render`: write the compose files of the agent and the controller again for this
-//! release, on a host `aegis install` already set up. It needs no root, no OAuth credentials and
-//! changes nothing on the host but those files and the install record.
+//! release.
+//!
+//! The host must already be set up by `aegis install`. A render needs no root and no OAuth
+//! credentials, and changes nothing on the host but those files and the install record.
 
 use std::fmt;
 use std::future::Future;
@@ -12,7 +14,7 @@ use crate::bootstrap::{
     HostKey, RenderedFile, Written,
 };
 use crate::record::{Changes, InstallRecord, InstallRecords, RecordError};
-use crate::render::{self, Content, PlannedFile};
+use crate::render::{self, Content, PlannedFile, RenderedStack, Stacks};
 use crate::sidecar::SidecarImages;
 use crate::source::Reason;
 
@@ -59,12 +61,14 @@ impl From<ValueError> for RenderError {
     }
 }
 
+fn no_account() -> Reason {
+    Reason::new(&"the user `aegis` does not exist")
+}
+
 impl From<BootstrapError> for RenderError {
     fn from(error: BootstrapError) -> Self {
         match error {
-            BootstrapError::NoAccount => {
-                Self::NotInstalled(Reason::new(&"the user `aegis` does not exist"))
-            }
+            BootstrapError::NoAccount => Self::NotInstalled(no_account()),
             BootstrapError::AgeKey(reason) => Self::NotInstalled(reason),
             other => Self::Host(other),
         }
@@ -103,17 +107,38 @@ impl Rendered {
     }
 }
 
+/// The stacks a render wrote, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedStacks(Vec<Rendered>);
+
+impl RenderedStacks {
+    /// The stacks.
+    pub fn iter(&self) -> std::slice::Iter<'_, Rendered> {
+        self.0.iter()
+    }
+}
+
+impl<'stacks> IntoIterator for &'stacks RenderedStacks {
+    type Item = &'stacks Rendered;
+    type IntoIter = std::slice::Iter<'stacks, Rendered>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 /// What a render did: each stack it wrote and the state of the record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderReport {
-    stacks: Vec<Rendered>,
+    stacks: RenderedStacks,
     record: RecordState,
 }
 
 impl RenderReport {
     /// The stacks, in the order they were rendered.
-    pub fn stacks(&self) -> std::slice::Iter<'_, Rendered> {
-        self.stacks.iter()
+    #[must_use]
+    pub const fn stacks(&self) -> &RenderedStacks {
+        &self.stacks
     }
 
     /// What happened to the record.
@@ -133,25 +158,31 @@ impl RenderReport {
     }
 }
 
+fn state_of(each: &Rendered) -> String {
+    let state = match each.files {
+        Written::Changed => "rendered",
+        Written::Unchanged => "unchanged",
+    };
+    format!("{}: {state}\n", each.stack)
+}
+
+fn record_line(record: &RecordState) -> String {
+    match record {
+        RecordState::Created => "install record: created\n".to_owned(),
+        RecordState::Updated(changes) => format!("install record: updated ({changes})\n"),
+        RecordState::Unchanged => String::new(),
+    }
+}
+
 impl fmt::Display for RenderReport {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.is_noop() {
-            return writeln!(formatter, "nothing to do");
-        }
-        for each in &self.stacks {
-            let state = match each.files {
-                Written::Changed => "rendered",
-                Written::Unchanged => "unchanged",
-            };
-            writeln!(formatter, "{}: {state}", each.stack)?;
-        }
-        match &self.record {
-            RecordState::Created => writeln!(formatter, "install record: created"),
-            RecordState::Updated(changes) => {
-                writeln!(formatter, "install record: updated ({changes})")
-            }
-            RecordState::Unchanged => Ok(()),
-        }
+        let stacks: String = self.stacks.iter().map(state_of).collect();
+        let lines = format!("{stacks}{}", record_line(&self.record));
+        let text = self.is_noop().then_some(
+            "nothing to do
+",
+        );
+        formatter.write_str(text.unwrap_or(&lines))
     }
 }
 
@@ -190,67 +221,97 @@ where
         plan: &BootstrapPlan,
         previous: Option<&InstallRecord>,
     ) -> Result<RenderReport, RenderError> {
-        let account = self.files.account(CreateUser::Refuse).await?;
-        let key = self.files.age_key().await?;
-        let images = SidecarImages::from_pins(self.files.fleet_images().await?);
-        let identity = HostIdentity::new(key, account);
-        let stacks = render::stacks(plan, &images, &identity)?;
-        let mut rendered = Vec::new();
-        for stack in stacks {
-            let files = self.write_stack(&stack).await?;
-            rendered.push(Rendered {
-                stack: stack.name().clone(),
-                files,
-            });
-        }
-        let record = self.keep(plan, previous).await?;
+        let stacks = stacks_of(&self.files, plan).await?;
+        let rendered = write_all(&self.files, stacks).await?;
+        let record = keep(&self.records, plan, previous).await?;
         Ok(RenderReport {
-            stacks: rendered,
+            stacks: RenderedStacks(rendered),
             record,
         })
     }
+}
 
-    async fn write_stack(&self, stack: &render::RenderedStack) -> Result<Written, RenderError> {
-        let mut result = Written::Unchanged;
-        for file in stack.files() {
-            let written = self.write_file(file).await?;
-            result = result.merge(written);
-        }
-        Ok(result)
+/// The stacks `plan` asks for, rendered for the host as it is now.
+async fn stacks_of<Files>(files: &Files, plan: &BootstrapPlan) -> Result<Stacks, RenderError>
+where
+    Files: HostFiles + HostAccount + RenderHost + Sync,
+{
+    let account = files.account(CreateUser::Refuse).await?;
+    let key = files.age_key().await?;
+    let images = SidecarImages::from_pins(files.fleet_images().await?);
+    let identity = HostIdentity::new(key, account);
+    Ok(render::stacks(plan, &images, &identity)?)
+}
+
+async fn write_all<Files>(files: &Files, stacks: Stacks) -> Result<Vec<Rendered>, RenderError>
+where
+    Files: HostFiles + RenderHost + Sync,
+{
+    let mut rendered = Vec::new();
+    for stack in stacks {
+        let written = write_stack(files, &stack).await?;
+        let name = stack.name().clone();
+        rendered.push(Rendered {
+            stack: name,
+            files: written,
+        });
     }
+    Ok(rendered)
+}
 
-    /// Write a plain file, and check that an encrypted one is already there.
-    async fn write_file(&self, file: &PlannedFile) -> Result<Written, RenderError> {
-        let Content::Plain(text) = file.content() else {
-            return self.require(file.path()).await;
-        };
-        let rendered = RenderedFile::new(file.path().clone(), text.clone());
-        Ok(self.files.write(&rendered, Existing::Replace).await?)
+async fn write_stack<Files>(files: &Files, stack: &RenderedStack) -> Result<Written, RenderError>
+where
+    Files: HostFiles + RenderHost + Sync,
+{
+    let mut result = Written::Unchanged;
+    for file in stack.files() {
+        result = result.merge(write_file(files, file).await?);
     }
+    Ok(result)
+}
 
-    async fn require(&self, path: &RepoPath) -> Result<Written, RenderError> {
-        if self.files.has_file(path).await? {
-            return Ok(Written::Unchanged);
-        }
-        let missing = Reason::new(&format!("{path} does not exist"));
-        Err(RenderError::NotInstalled(missing))
+/// Write a plain file, and check that an encrypted one is already there.
+async fn write_file<Files>(files: &Files, file: &PlannedFile) -> Result<Written, RenderError>
+where
+    Files: HostFiles + RenderHost + Sync,
+{
+    let Content::Plain(text) = file.content() else {
+        return require(files, file.path()).await;
+    };
+    let rendered = RenderedFile::new(file.path().clone(), text.clone());
+    Ok(files.write(&rendered, Existing::Replace).await?)
+}
+
+async fn require<Files: RenderHost + Sync>(
+    files: &Files,
+    path: &RepoPath,
+) -> Result<Written, RenderError> {
+    let found = files.has_file(path).await?;
+    let missing = Reason::new(&format!("{path} does not exist"));
+    found
+        .then_some(Written::Unchanged)
+        .ok_or(RenderError::NotInstalled(missing))
+}
+
+async fn keep<Records: InstallRecords + Sync>(
+    records: &Records,
+    plan: &BootstrapPlan,
+    previous: Option<&InstallRecord>,
+) -> Result<RecordState, RenderError> {
+    let record = InstallRecord::from_plan(plan);
+    let state = previous.map_or(RecordState::Created, |old| {
+        RecordState::updated(old.changes(&record))
+    });
+    if state != RecordState::Unchanged {
+        records.save(&record).await?;
     }
+    Ok(state)
+}
 
-    async fn keep(
-        &self,
-        plan: &BootstrapPlan,
-        previous: Option<&InstallRecord>,
-    ) -> Result<RecordState, RenderError> {
-        let record = InstallRecord::of(plan);
-        let Some(old) = previous else {
-            self.records.save(&record).await?;
-            return Ok(RecordState::Created);
-        };
-        let changes = old.changes(&record);
-        if changes.is_empty() {
-            return Ok(RecordState::Unchanged);
-        }
-        self.records.save(&record).await?;
-        Ok(RecordState::Updated(changes))
+impl RecordState {
+    /// `Unchanged` for no changes, else `Updated`.
+    fn updated(changes: Changes) -> Self {
+        let unchanged = changes.is_empty().then_some(Self::Unchanged);
+        unchanged.unwrap_or(Self::Updated(changes))
     }
 }

@@ -16,14 +16,8 @@ pub struct InstallRecord(BootstrapPlan);
 impl InstallRecord {
     /// The record of `plan`: the credentials of its controller are dropped, not kept.
     #[must_use]
-    pub fn of(plan: &BootstrapPlan) -> Self {
-        let controller = match plan.controller() {
-            ControllerChoice::Skip => ControllerChoice::Skip,
-            ControllerChoice::Install(setup) => {
-                let bare = setup.clone().with_credentials(no_credentials());
-                ControllerChoice::Install(bare)
-            }
-        };
+    pub fn from_plan(plan: &BootstrapPlan) -> Self {
+        let controller = bare(plan.controller());
         Self(plan.clone().with_controller(controller))
     }
 
@@ -62,7 +56,17 @@ fn same_sources(old: &BootstrapPlan, new: &BootstrapPlan) -> Vec<&'static str> {
         .collect()
 }
 
-fn setup_of(plan: &BootstrapPlan) -> Option<&ControllerSetup> {
+/// `choice` without the credentials of its controller.
+fn bare(choice: &ControllerChoice) -> ControllerChoice {
+    match choice {
+        ControllerChoice::Skip => ControllerChoice::Skip,
+        ControllerChoice::Install(setup) => {
+            ControllerChoice::Install(setup.clone().with_credentials(no_credentials()))
+        }
+    }
+}
+
+const fn setup_of(plan: &BootstrapPlan) -> Option<&ControllerSetup> {
     match plan.controller() {
         ControllerChoice::Skip => None,
         ControllerChoice::Install(setup) => Some(setup),
@@ -95,13 +99,8 @@ pub struct Changes(Vec<&'static str>);
 impl Changes {
     /// Whether nothing changed.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
-    }
-
-    /// The names of the changed settings.
-    pub fn iter(&self) -> std::slice::Iter<'_, &'static str> {
-        self.0.iter()
     }
 }
 
@@ -122,7 +121,7 @@ pub fn no_credentials() -> Secret {
 pub enum RecordError {
     /// The file could not be read or written.
     #[error("install record: {0}")]
-    Io(Reason),
+    Storage(Reason),
     /// The file is not a record this binary understands.
     #[error("install record: {0}")]
     Invalid(Reason),
@@ -134,7 +133,7 @@ pub trait InstallRecords {
     ///
     /// # Errors
     ///
-    /// Returns [`RecordError::Io`] when the file cannot be read and [`RecordError::Invalid`] when
+    /// Returns [`RecordError::Storage`] when the file cannot be read and [`RecordError::Invalid`] when
     /// it is not a record this binary understands.
     fn load(&self) -> impl Future<Output = Result<Option<InstallRecord>, RecordError>> + Send;
 
@@ -142,6 +141,6 @@ pub trait InstallRecords {
     ///
     /// # Errors
     ///
-    /// Returns [`RecordError::Io`] when the file cannot be written.
+    /// Returns [`RecordError::Storage`] when the file cannot be written.
     fn save(&self, record: &InstallRecord) -> impl Future<Output = Result<(), RecordError>> + Send;
 }

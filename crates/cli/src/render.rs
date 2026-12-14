@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use aegis_adapters::bootstrap::{FileRecords, LocalHost};
 use aegis_application::{
-    BootstrapPlan, ControllerChoice, InstallRecord, InstallRecords, RecordError, Render,
-    RenderError, RenderReport, no_credentials,
+    AgentEndpoint, BootstrapPlan, ControllerChoice, InstallRecord, InstallRecords, RecordError,
+    Render, RenderError, RenderReport, no_credentials,
 };
 use aegis_domain::Login;
 
@@ -48,7 +48,7 @@ fn controller_flags(flags: Flags, plan: &BootstrapPlan) -> Flags {
     let ControllerChoice::Install(setup) = plan.controller() else {
         return flags;
     };
-    let agents: Vec<String> = setup.agents().iter().map(|each| each.entry()).collect();
+    let agents: Vec<String> = setup.agents().iter().map(AgentEndpoint::entry).collect();
     let operators: Vec<&str> = setup.operators().iter().map(Login::as_str).collect();
     flags
         .with("--with-controller", "")
@@ -64,7 +64,7 @@ fn controller_flags(flags: Flags, plan: &BootstrapPlan) -> Flags {
 /// Returns a [`UsageError`] for a missing or invalid setting. Without a record the flags must be
 /// the required ones of `aegis install`.
 pub fn plan(flags: &Flags, record: Option<&InstallRecord>) -> Result<BootstrapPlan, UsageError> {
-    let recorded = record.map(record_flags).unwrap_or_default();
+    let recorded = record.map_or_else(Flags::default, record_flags);
     planned(&recorded.overlaid(flags), &no_credentials())
 }
 
@@ -112,7 +112,7 @@ mod tests {
 
     fn recorded() -> InstallRecord {
         let line = format!("{REQUIRED} --with-controller --enroll-tags tag:app --operators a@b.co");
-        InstallRecord::of(&plan(&flags(&line), None).unwrap())
+        InstallRecord::from_plan(&plan(&flags(&line), None).unwrap())
     }
 
     #[test]
@@ -147,9 +147,10 @@ mod tests {
     #[test]
     fn a_record_carries_no_credentials() {
         let record = recorded();
-        let ControllerChoice::Install(setup) = record.plan().controller() else {
-            panic!("the controller is recorded");
+        let credentials = match record.plan().controller() {
+            ControllerChoice::Install(setup) => setup.credentials().expose().to_owned(),
+            ControllerChoice::Skip => "the controller is recorded".to_owned(),
         };
-        assert_eq!(setup.credentials().expose(), "");
+        assert_eq!(credentials, "");
     }
 }

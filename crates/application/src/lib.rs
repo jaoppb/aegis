@@ -105,7 +105,9 @@ pub use recovery::{Applied, Interruptions, Recovery};
 pub use rejoin::Rejoin;
 pub use removal::{NodeDeleter, Projects, Purger, Refusal, SafePath, Teardown};
 pub use render::RUNTIME_DIRECTORY;
-pub use rendering::{RecordState, Render, RenderError, RenderHost, RenderReport, Rendered};
+pub use rendering::{
+    RecordState, Render, RenderError, RenderHost, RenderReport, Rendered, RenderedStacks,
+};
 pub use restore::{
     Content, Listing, Patience, RestoreDocker, RestoreError, RestorePorts, RestoreTarget,
     RestoreTicket, RestoreVerdict, Restorer,
