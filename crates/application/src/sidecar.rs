@@ -7,9 +7,11 @@ use std::fmt;
 
 use aegis_domain::{
     Cidr, ExitNode, ImagePins, ImageRef, NodeLabel, PathHandling, Route, RoutePath, Routes,
-    ServiceName, StackPolicy, TailnetName, TailnetNode, TailnetNodes, TailnetTags, ValueError,
-    VolumeName,
+    ServiceName, StackPolicy, TailnetName, TailnetNode, TailnetNodes, TailnetTags, TunnelMode,
+    ValueError, VolumeName,
 };
+
+use crate::userspace::{self, Front};
 
 /// The name of the environment variable that carries a minted auth key to Compose. The key of a
 /// stack's node travels in [`key_variable_of`] that node.
@@ -325,7 +327,35 @@ impl SidecarSpec {
     /// route has none.
     #[must_use]
     pub fn caddyfile(&self) -> Option<Caddyfile> {
-        caddyfile_of(&self.address(), self.node.routes())
+        match self.node.tunnel_mode() {
+            TunnelMode::Kernel => caddyfile_of(&self.address(), "", self.node.routes()),
+            TunnelMode::Userspace => self.userspace_caddyfile(),
+        }
+    }
+
+    fn userspace_caddyfile(&self) -> Option<Caddyfile> {
+        let front = Front::fronting(self.node.routes());
+        let site = userspace::caddy_site();
+        let wanted = front.runs_caddy();
+        let written = caddyfile_of(&site, userspace::CADDY_OPTIONS, self.node.routes());
+        written.filter(|_| wanted)
+    }
+
+    /// The serve configuration of a userspace node with routes.
+    fn serve_config(&self) -> Option<String> {
+        let userspace = self.node.tunnel_mode() == TunnelMode::Userspace;
+        let front = Front::fronting(self.node.routes());
+        front.serve_config().filter(|_| userspace)
+    }
+
+    /// Whether the node's Caddy reads the tailscale socket: a kernel node's does, to fetch the
+    /// certificate, while a userspace node's sits behind `tailscale serve`.
+    fn socket(&self, caddyfile: Option<&Caddyfile>) -> Socket {
+        let kernel = self.node.tunnel_mode() == TunnelMode::Kernel;
+        match caddyfile {
+            Some(_) if kernel => Socket::Shared,
+            _ => Socket::Absent,
+        }
     }
 
     /// The override and Caddyfile for a node that `key` says whether to enrol. A deployment that
@@ -333,9 +363,7 @@ impl SidecarSpec {
     #[must_use]
     pub fn render(&self, key: KeyUse) -> RenderedSidecar {
         let caddyfile = self.caddyfile();
-        let socket = caddyfile
-            .as_ref()
-            .map_or(Socket::Absent, |_| Socket::Shared);
+        let socket = self.socket(caddyfile.as_ref());
         let text = format!(
             "services:\n{}{}{}{}",
             self.tailscale_service(key, socket),
@@ -351,7 +379,9 @@ impl SidecarSpec {
 
     fn caddy_service(&self, caddyfile: Option<&Caddyfile>) -> String {
         let node = self.node.hostname();
-        caddyfile.map_or_else(String::new, |_| caddy_service(node, self.images.caddy()))
+        let socket = self.socket(caddyfile);
+        let caddy = caddy_service(node, self.images.caddy(), socket);
+        caddyfile.map_or_default(|_| caddy)
     }
 
     /// The services that join the node's network namespace.
@@ -367,9 +397,10 @@ impl SidecarSpec {
     fn tail(&self, caddyfile: Option<&Caddyfile>) -> String {
         let node = self.node.hostname();
         let state = state_volume_name(node);
-        let socket = caddyfile.map(|_| socket_volume_name(node));
+        let shared = matches!(self.socket(caddyfile), Socket::Shared);
+        let socket = shared.then(|| socket_volume_name(node));
         let socket = socket.map_or_else(String::new, |name| format!("  {name}:\n"));
-        let configs = caddyfile.map_or_else(String::new, |found| config(node, found));
+        let configs = configs(node, caddyfile, self.serve_config().as_deref());
         format!("volumes:\n  {state}:\n{socket}{configs}")
     }
 
@@ -382,12 +413,41 @@ impl SidecarSpec {
         self.node.via().map_or_else(own, joined)
     }
 
+    /// The privileges of the sidecar, indented for a service, with no trailing newline: the TUN
+    /// device, `NET_ADMIN` and the forwarding `sysctls` of a kernel node; the mounted serve
+    /// configuration of a userspace node, which has no privilege at all.
+    fn privileges(&self) -> String {
+        match self.node.tunnel_mode() {
+            TunnelMode::Kernel => sidecar_privileges() + &forwarding_sysctls(&self.node),
+            TunnelMode::Userspace => self.serve_mount(),
+        }
+    }
+
+    fn extra_environment(&self, socket: Socket) -> String {
+        let advertising = advertising_environment(&self.node);
+        advertising + &socket.environment() + &self.serve_environment()
+    }
+
+    fn serve_environment(&self) -> String {
+        let target = userspace::SERVE_TARGET;
+        let line = format!("      TS_SERVE_CONFIG: {target}\n");
+        self.serve_config().map_or_else(String::new, |_| line)
+    }
+
+    fn serve_mount(&self) -> String {
+        let name = userspace::serve_config_name(self.node.hostname());
+        let target = userspace::SERVE_TARGET;
+        let lines = format!("    configs:\n      - source: {name}\n        target: {target}");
+        self.serve_config().map_or_default(|_| lines)
+    }
+
     fn tailscale_service(&self, key: KeyUse, socket: Socket) -> String {
         let node = self.node.hostname();
         let service = tailscale_service_of(node);
         let state = state_volume_name(node);
         let tailscale_image = self.images.tailscale();
-        let extra = advertising_environment(&self.node) + &socket.environment();
+        let userspace = self.node.tunnel_mode() == TunnelMode::Userspace;
+        let extra = self.extra_environment(socket);
         let key_line = key_environment(node, key);
         format!(
             "  {service}:
@@ -396,20 +456,19 @@ impl SidecarSpec {
     environment:
       TS_HOSTNAME: {node}
       TS_STATE_DIR: {STATE_DIRECTORY}
-      TS_USERSPACE: \"false\"
+      TS_USERSPACE: \"{userspace}\"
 {extra}{key_line}    volumes:
       - {state}:{STATE_DIRECTORY}
-{}{}{}
+{}{}
 ",
             self.namespace(&service),
             socket.volume(node),
-            sidecar_privileges(),
-            forwarding_sysctls(&self.node),
+            self.privileges(),
         )
     }
 }
 
-fn caddyfile_of(address: &str, routes: &Routes) -> Option<Caddyfile> {
+fn caddyfile_of(address: &str, options: &str, routes: &Routes) -> Option<Caddyfile> {
     if routes.is_empty() {
         return None;
     }
@@ -421,7 +480,19 @@ fn caddyfile_of(address: &str, routes: &Routes) -> Option<Caddyfile> {
         .map(|(position, route)| route_block(position, route))
         .collect();
     let fallback = fallback_block(&ordered);
-    Some(Caddyfile(format!("{address} {{\n{blocks}{fallback}}}\n")))
+    let bind = bind_line(address);
+    Some(Caddyfile(format!(
+        "{options}{address} {{\n{bind}{blocks}{fallback}}}\n"
+    )))
+}
+
+/// The `bind` of a site on the loopback, which a userspace node's Caddy needs so that only
+/// `tailscale serve` reaches it; a kernel node's site has none.
+fn bind_line(address: &str) -> &'static str {
+    if address.starts_with("http://") {
+        return "  bind 127.0.0.1\n";
+    }
+    ""
 }
 
 /// The `depends_on` of a sidecar on the VPN service whose namespace it joins, restarting with it.
@@ -576,9 +647,16 @@ pub fn sidecar_privileges() -> String {
     format!("    devices:\n      - {TUN_DEVICE}\n    cap_add:\n      - {SIDECAR_CAPABILITY}")
 }
 
-fn caddy_service(node: &NodeLabel, image: &str) -> String {
+fn caddy_service(node: &NodeLabel, image: &str, socket: Socket) -> String {
     let service = caddy_service_of(node);
     let sidecar = tailscale_service_of(node);
+    let volumes = match socket {
+        Socket::Shared => format!(
+            "    volumes:\n      - {}:{SOCKET_DIRECTORY}:ro\n",
+            socket_volume_name(node)
+        ),
+        Socket::Absent => String::new(),
+    };
     format!(
         "  {service}:
     image: {image}
@@ -588,24 +666,35 @@ fn caddy_service(node: &NodeLabel, image: &str) -> String {
       {sidecar}:
         condition: service_started
         restart: true
-    volumes:
-      - {}:{SOCKET_DIRECTORY}:ro
-    configs:
+{volumes}    configs:
       - source: aegis-caddyfile-{node}
         target: /etc/caddy/Caddyfile
-",
-        socket_volume_name(node)
+"
     )
 }
 
-/// The Caddyfile as an inline compose config, so it needs no file of its own.
-fn config(node: &NodeLabel, caddyfile: &Caddyfile) -> String {
-    let lines = caddyfile.as_str().lines();
-    let content = lines.fold(String::new(), |mut text, line| {
-        text.push_str("      ");
-        text.push_str(line);
-        text.push('\n');
-        text
+/// The top-level `configs`: the Caddyfile and the serve configuration, each an inline compose
+/// config so it needs no file of its own. Empty when the node has neither.
+fn configs(node: &NodeLabel, caddyfile: Option<&Caddyfile>, serve: Option<&str>) -> String {
+    let caddy = caddyfile.map(|found| (format!("aegis-caddyfile-{node}"), found.as_str()));
+    let serving = serve.map(|text| (userspace::serve_config_name(node), text));
+    let entries: String = [caddy, serving]
+        .into_iter()
+        .flatten()
+        .map(|(name, text)| inline(&name, text))
+        .collect();
+    if entries.is_empty() {
+        return entries;
+    }
+    format!("configs:\n{entries}")
+}
+
+fn inline(name: &str, text: &str) -> String {
+    let content = text.lines().fold(String::new(), |mut body, line| {
+        body.push_str("      ");
+        body.push_str(line);
+        body.push('\n');
+        body
     });
-    format!("configs:\n  aegis-caddyfile-{node}:\n    content: |\n{content}")
+    format!("  {name}:\n    content: |\n{content}")
 }

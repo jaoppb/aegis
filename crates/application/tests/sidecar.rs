@@ -7,7 +7,7 @@ use aegis_application::{
 use aegis_domain::{
     Cidr, Cidrs, ExitNode, ImagePins, ImageRef, NodeLabel, PathHandling, Port, Route, RoutePath,
     Routes, ServiceName, ServiceNames, StackPolicy, StackState, TailnetName, TailnetNode,
-    TailnetNodes, TailnetTag, TailnetTags,
+    TailnetNodes, TailnetTag, TailnetTags, TunnelMode,
 };
 
 #[cfg(test)]
@@ -479,4 +479,93 @@ fn a_node_without_via_keeps_its_own_hostname() {
     let yaml = yaml.compose().as_str();
     assert!(yaml.contains("    hostname: tailscale-app\n"), "{yaml}");
     assert!(!yaml.contains("network_mode: service:"), "{yaml}");
+}
+
+#[cfg(test)]
+fn userspace(node: TailnetNode) -> TailnetNode {
+    node.with_tunnel_mode(TunnelMode::Userspace)
+}
+
+#[test]
+fn a_node_runs_kernel_networking_unless_it_opts_into_userspace() {
+    let yaml = spec(&web("app")).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(yaml.contains("TS_USERSPACE: \"false\""), "{yaml}");
+    assert!(yaml.contains(&sidecar_privileges()), "{yaml}");
+}
+
+#[test]
+fn a_userspace_sidecar_has_no_tun_device_no_capability_and_no_sysctls() {
+    let node = userspace(web("app").with_exit_node(ExitNode::Offered));
+    let yaml = spec(&node).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(yaml.contains("TS_USERSPACE: \"true\""), "{yaml}");
+    for absent in [
+        "devices:",
+        "cap_add:",
+        "NET_ADMIN",
+        "/dev/net/tun",
+        "sysctls:",
+    ] {
+        assert!(!yaml.contains(absent), "{absent} in {yaml}");
+    }
+    assert!(yaml.contains("--advertise-exit-node"), "{yaml}");
+}
+
+#[test]
+fn a_userspace_node_with_one_root_route_is_served_straight_to_its_service() {
+    let rendered = spec(&userspace(web("vault"))).render(KeyUse::Fresh);
+    let yaml = rendered.compose().as_str();
+    assert_eq!(rendered.caddyfile(), None);
+    assert!(!yaml.contains("caddy-vault"), "{yaml}");
+    assert!(
+        yaml.contains("TS_SERVE_CONFIG: /config/serve.json"),
+        "{yaml}"
+    );
+    assert!(yaml.contains("\"${TS_CERT_DOMAIN}:443\""), "{yaml}");
+    assert!(yaml.contains("\"Proxy\": \"http://vault:80\""), "{yaml}");
+    assert!(yaml.contains("source: aegis-serve-vault\n"), "{yaml}");
+}
+
+#[test]
+fn a_userspace_node_with_several_routes_puts_caddy_on_the_loopback_behind_serve() {
+    let rendered = spec(&userspace(monitoring())).render(KeyUse::Fresh);
+    let yaml = rendered.compose().as_str();
+    let caddyfile = rendered.caddyfile().unwrap().as_str().to_owned();
+    assert!(caddyfile.contains("auto_https off"), "{caddyfile}");
+    assert!(caddyfile.contains("http://127.0.0.1:8080 {"), "{caddyfile}");
+    assert!(caddyfile.contains("bind 127.0.0.1"), "{caddyfile}");
+    assert!(
+        yaml.contains("\"Proxy\": \"http://127.0.0.1:8080\""),
+        "{yaml}"
+    );
+    assert!(yaml.contains("caddy-monitoring:"), "{yaml}");
+    assert!(!yaml.contains("tailscale-socket"), "{yaml}");
+    assert!(!yaml.contains("TS_SOCKET"), "{yaml}");
+}
+
+#[test]
+fn a_userspace_route_with_a_stripped_prefix_goes_through_caddy() {
+    let stripped = route("/", "app", 80).with_handling(PathHandling::Strip);
+    let node = userspace(TailnetNode::new(label("app")).with_routes(Routes::new(vec![stripped])));
+    let rendered = spec(&node).render(KeyUse::Fresh);
+    assert!(rendered.caddyfile().is_some());
+}
+
+#[test]
+fn a_userspace_node_that_serves_no_route_has_no_serve_configuration() {
+    let node = userspace(TailnetNode::new(label("exit")).with_exit_node(ExitNode::Offered));
+    let yaml = spec(&node).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(!yaml.contains("TS_SERVE_CONFIG"), "{yaml}");
+    assert!(!yaml.contains("configs:"), "{yaml}");
+}
+
+#[test]
+fn a_userspace_node_behind_a_vpn_service_joins_its_namespace_with_no_privilege() {
+    let node = userspace(TailnetNode::new(label("exit")).with_via(service("gluetun")));
+    let yaml = spec(&node).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(yaml.contains("network_mode: service:gluetun"), "{yaml}");
+    assert!(!yaml.contains("NET_ADMIN"), "{yaml}");
 }
