@@ -5,6 +5,7 @@ use aegis_adapters::sidecar_guard::check;
 use aegis_application::{KeyUse, SidecarSpec};
 use aegis_domain::{
     ExitNode, NodeLabel, Port, Route, RoutePath, Routes, ServiceName, TailnetName, TailnetNode,
+    TunnelMode,
 };
 
 #[cfg(test)]
@@ -30,13 +31,21 @@ fn rendered(key: KeyUse) -> String {
 
 #[cfg(test)]
 fn rejects(widened: &str) -> String {
-    check(widened, &node()).unwrap_err().to_string()
+    check(widened, &node(), TunnelMode::Kernel)
+        .unwrap_err()
+        .to_string()
 }
 
 #[test]
 fn the_override_aegis_renders_passes_with_a_key_and_without() {
-    assert_eq!(check(&rendered(KeyUse::Fresh), &node()), Ok(()));
-    assert_eq!(check(&rendered(KeyUse::Reused), &node()), Ok(()));
+    assert_eq!(
+        check(&rendered(KeyUse::Fresh), &node(), TunnelMode::Kernel),
+        Ok(())
+    );
+    assert_eq!(
+        check(&rendered(KeyUse::Reused), &node(), TunnelMode::Kernel),
+        Ok(())
+    );
 }
 
 #[test]
@@ -115,7 +124,7 @@ fn exit_node() -> String {
 
 #[test]
 fn the_override_of_an_exit_node_passes_with_its_forwarding_sysctls() {
-    assert_eq!(check(&exit_node(), &node()), Ok(()));
+    assert_eq!(check(&exit_node(), &node(), TunnelMode::Kernel), Ok(()));
 }
 
 #[test]
@@ -142,5 +151,55 @@ fn the_override_of_a_node_via_a_vpn_service_passes() {
     let vpn = aegis_domain::ServiceName::new("gluetun").unwrap();
     let vpn_node = TailnetNode::new(node()).with_via(vpn);
     let rendered = SidecarSpec::new(&vpn_node, tailnet).render(KeyUse::Fresh);
-    assert_eq!(check(rendered.compose().as_str(), &node()), Ok(()));
+    assert_eq!(
+        check(rendered.compose().as_str(), &node(), TunnelMode::Kernel),
+        Ok(())
+    );
+}
+
+#[cfg(test)]
+fn userspace_override() -> String {
+    let tailnet = TailnetName::new("taildfab0.ts.net").unwrap();
+    let route = Route::new(
+        RoutePath::new("/").unwrap(),
+        ServiceName::new("web").unwrap(),
+        Port::new(80).unwrap(),
+    );
+    let node = TailnetNode::new(node())
+        .with_routes(Routes::new(vec![route]))
+        .with_exit_node(ExitNode::Offered)
+        .with_tunnel_mode(TunnelMode::Userspace);
+    let rendered = SidecarSpec::new(&node, tailnet).render(KeyUse::Fresh);
+    rendered.compose().as_str().to_owned()
+}
+
+#[test]
+fn the_override_of_a_userspace_node_passes_with_no_privilege() {
+    let yaml = userspace_override();
+    assert_eq!(check(&yaml, &node(), TunnelMode::Userspace), Ok(()));
+}
+
+#[test]
+fn a_userspace_sidecar_that_carries_the_tun_device_is_rejected() {
+    let yaml = userspace_override().replace(
+        "    restart: unless-stopped\n",
+        "    restart: unless-stopped\n    devices:\n      - /dev/net/tun:/dev/net/tun\n",
+    );
+    let error = check(&yaml, &node(), TunnelMode::Userspace).unwrap_err();
+    assert!(error.to_string().contains("`devices`"), "{error}");
+}
+
+#[test]
+fn a_userspace_sidecar_that_adds_net_admin_is_rejected() {
+    let yaml = userspace_override().replace(
+        "    restart: unless-stopped\n",
+        "    restart: unless-stopped\n    cap_add:\n      - NET_ADMIN\n",
+    );
+    assert!(check(&yaml, &node(), TunnelMode::Userspace).is_err());
+}
+
+#[test]
+fn a_kernel_override_is_rejected_when_the_node_is_userspace() {
+    let yaml = rendered(KeyUse::Fresh);
+    assert!(check(&yaml, &node(), TunnelMode::Userspace).is_err());
 }

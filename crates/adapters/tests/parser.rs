@@ -4,7 +4,7 @@ use aegis_adapters::{compose, policy};
 use aegis_application::ParseError;
 use aegis_domain::{
     Access, Line, Mount, Networking, PathHandling, ServiceName, StackState, TailnetNode,
-    UpdatePolicy, ValueError,
+    TunnelMode, UpdatePolicy, ValueError,
 };
 
 fn first_mount(mount: &str) -> Result<Mount, ParseError> {
@@ -960,4 +960,15 @@ fn additional_contexts_with_other_schemes_are_refused() {
             "{value}"
         );
     }
+}
+
+#[test]
+fn a_node_runs_kernel_networking_unless_it_opts_into_userspace() {
+    let mode = |text| node_of(text).tunnel_mode();
+    assert_eq!(mode("[nodes.a]\njoin = [\"x\"]\n"), TunnelMode::Kernel);
+    assert_eq!(
+        mode("[nodes.a]\nexit_node = true\nuserspace = true\n"),
+        TunnelMode::Userspace
+    );
+    assert!(policy::parse("[nodes.a]\nexit_node = true\nuserspace = \"yes\"\n").is_err());
 }

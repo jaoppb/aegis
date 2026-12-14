@@ -178,6 +178,14 @@ pub enum Problem {
         /// Where the node writes `via`.
         key: KeyPath,
     },
+    /// A node runs tailscale in userspace and also sets `join`: userspace networking has no
+    /// `tailscale0` for joined services to bind on and cannot forward UDP.
+    UserspaceWithJoin {
+        /// The node.
+        node: NodeLabel,
+        /// Where the node writes `userspace`.
+        key: KeyPath,
+    },
     /// The service a node's `via` names sets `network_mode`, which would chain namespaces.
     ViaServiceJoinsNamespace {
         /// The service.
@@ -402,6 +410,9 @@ fn describe_backup(problem: &Problem) -> String {
 
 fn describe_via(problem: &Problem) -> String {
     match problem {
+        Problem::UserspaceWithJoin { key, .. } => format!(
+            "{key}: a userspace node has no `tailscale0` for joined services to bind on and cannot carry UDP: remove `join` or `userspace`"
+        ),
         Problem::ViaWithServices { key, .. } => format!(
             "{key}: a node whose traffic leaves through a VPN service cannot also set `routes` or `join`: remove one"
         ),

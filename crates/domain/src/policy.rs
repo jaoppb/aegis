@@ -116,7 +116,27 @@ struct Serves {
     routes: Routes,
     join: ServiceNames,
     advertising: Advertising,
+    attachment: Attachment,
+}
+
+/// How a node's sidecar runs tailscale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TunnelMode {
+    /// Kernel networking: the sidecar has the TUN device and `NET_ADMIN`, and the namespace has a
+    /// `tailscale0` interface.
+    #[default]
+    Kernel,
+    /// Userspace networking: no TUN device and no capability, and `tailscale serve` carries the
+    /// tailnet traffic to the node's services.
+    Userspace,
+}
+
+/// Where a node's sidecar runs and how: the VPN service whose namespace it joins, if any, and its
+/// tunnel mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Attachment {
     via: Option<ServiceName>,
+    mode: TunnelMode,
 }
 
 collection!(
@@ -154,7 +174,10 @@ impl TailnetNode {
                     exit: ExitNode::Declined,
                     networks: Cidrs::default(),
                 },
-                via: None,
+                attachment: Attachment {
+                    via: None,
+                    mode: TunnelMode::Kernel,
+                },
             },
             tags: None,
             place: Place::new(None),
@@ -206,11 +229,35 @@ impl TailnetNode {
     /// traffic leaves through that VPN service.
     #[must_use]
     pub fn with_via(self, via: ServiceName) -> Self {
-        let serves = Serves {
+        let attachment = Attachment {
             via: Some(via),
+            ..self.serves.attachment
+        };
+        let serves = Serves {
+            attachment,
             ..self.serves
         };
         Self { serves, ..self }
+    }
+
+    /// The same node whose sidecar runs tailscale in `mode`.
+    #[must_use]
+    pub fn with_tunnel_mode(self, mode: TunnelMode) -> Self {
+        let attachment = Attachment {
+            mode,
+            ..self.serves.attachment
+        };
+        let serves = Serves {
+            attachment,
+            ..self.serves
+        };
+        Self { serves, ..self }
+    }
+
+    /// How the node's sidecar runs tailscale.
+    #[must_use]
+    pub const fn tunnel_mode(&self) -> TunnelMode {
+        self.serves.attachment.mode
     }
 
     /// The same node that offers itself as an exit node when `exit` is `Offered`.
@@ -282,7 +329,7 @@ impl TailnetNode {
     /// leaves through a VPN service.
     #[must_use]
     pub const fn via(&self) -> Option<&ServiceName> {
-        self.serves.via.as_ref()
+        self.serves.attachment.via.as_ref()
     }
 
     /// The tags the node sets itself, `None` when it inherits the stack's.
@@ -308,7 +355,7 @@ impl TailnetNode {
     pub const fn is_empty(&self) -> bool {
         self.serves.routes.is_empty()
             && self.serves.join.is_empty()
-            && self.serves.via.is_none()
+            && self.serves.attachment.via.is_none()
             && !self.advertises()
     }
 }

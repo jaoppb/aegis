@@ -4,7 +4,8 @@ use aegis_domain::{
     Access, AegisRole, Build, Cidr, DeclaredPath, DesiredState, EnvFile, FileReference, FileRole,
     Host, Hosts, KeyPath, Line, Location, Mount, Networking, Place, Presence, Privileges, Problem,
     ReferenceKind, Rejection, Rejections, RepoPath, Route, Service, ServiceName, Stack, Stacks,
-    TailnetNode, TailnetNodes, TailnetTag, ValueError, Violation, Violations, VolumeName,
+    TailnetNode, TailnetNodes, TailnetTag, TunnelMode, ValueError, Violation, Violations,
+    VolumeName,
 };
 
 use crate::loader::{POLICY_FILE, unreadable};
@@ -235,7 +236,21 @@ fn node_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
     found.extend(unknown_services(context, node));
     found.extend(joined_networks(context, node));
     found.extend(via_violations(context, node));
+    found.extend(userspace_violations(context, node));
     found
+}
+
+/// A userspace node cannot have joined services: they would need `tailscale0`.
+fn userspace_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
+    let userspace = node.tunnel_mode() == TunnelMode::Userspace;
+    if !userspace || node.join().is_empty() {
+        return Vec::new();
+    }
+    let problem = Problem::UserspaceWithJoin {
+        node: node.hostname().clone(),
+        key: node_key(node).key("userspace"),
+    };
+    vec![context.policy_violation_at(problem, node.place())]
 }
 
 /// What is wrong with a node's `via`: services it cannot be combined with, and a VPN service that

@@ -8,8 +8,8 @@ use aegis_domain::{
     ImagePins, ImageRef, Interval, Keep, KeyPath, Line, NodeLabel, PathHandling, Place, Port,
     PreCommand, Recipient, Recipients, Route, RoutePath, Routes, Schedule, Selection, ServiceName,
     ServiceNames, ServiceRule, ServiceRules, StackPolicy, StackState, Stopping, TagPattern,
-    TailnetNode, TailnetNodes, TailnetTag, TailnetTags, UpdateLevel, UpdatePolicy, UpdateRule,
-    ValueError, VersionRange, VolumeName, VolumeNames, pinned_image,
+    TailnetNode, TailnetNodes, TailnetTag, TailnetTags, TunnelMode, UpdateLevel, UpdatePolicy,
+    UpdateRule, ValueError, VersionRange, VolumeName, VolumeNames, pinned_image,
 };
 mod privileges;
 
@@ -342,11 +342,12 @@ fn key_steps(path: &serde_path_to_error::Path, base: KeyPath) -> Vec<KeyPath> {
     steps
 }
 
-/// What a node writes under `exit_node` and `advertise_routes`.
+/// What a node writes under `exit_node`, `advertise_routes` and `userspace`.
 #[derive(Default, Clone)]
 struct RawAdvertising {
     exit: Option<bool>,
     networks: Vec<Spanned<String>>,
+    userspace: Option<bool>,
 }
 
 /// Take `exit_node` and `advertise_routes` out of every node table, so the strict node struct
@@ -382,9 +383,11 @@ fn take_advertised(
     let table = Taking { text, base };
     let exit = table.take(node, "exit_node")?;
     let networks = table.take(node, "advertise_routes")?;
+    let userspace = table.take(node, "userspace")?;
     Ok(RawAdvertising {
         exit,
         networks: networks.unwrap_or_default(),
+        userspace,
     })
 }
 
@@ -790,6 +793,7 @@ impl Reader<'_> {
         let networks = self.networks(&path.key("advertise_routes"), written.networks)?;
         Ok(node
             .with_exit_node(exit_of(written.exit))
+            .with_tunnel_mode(tunnel_mode_of(written.userspace))
             .with_advertised_routes(networks))
     }
 
@@ -830,6 +834,14 @@ impl Reader<'_> {
             start: 0,
         };
         self.check(&site, RoutePath::new("/".to_owned()))
+    }
+}
+
+/// How the sidecar of a node runs tailscale: userspace only when `userspace = true`.
+const fn tunnel_mode_of(written: Option<bool>) -> TunnelMode {
+    match written {
+        Some(true) => TunnelMode::Userspace,
+        Some(false) | None => TunnelMode::Kernel,
     }
 }
 
