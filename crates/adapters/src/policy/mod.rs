@@ -11,6 +11,8 @@ use aegis_domain::{
     TailnetNode, TailnetNodes, TailnetTag, TailnetTags, TunnelMode, UpdateLevel, UpdatePolicy,
     UpdateRule, ValueError, VersionRange, VolumeName, VolumeNames, pinned_image,
 };
+mod privileges;
+
 use serde::Deserialize;
 use serde_path_to_error::Segment;
 use toml::Spanned;
@@ -213,10 +215,11 @@ pub fn parse(text: &str) -> Result<StackPolicy, ParseError> {
     let commit = take_commit(document.get_mut());
     let backup = take_backup(text, document.get_mut())?;
     let images = take_images(text, document.get_mut())?;
+    let declared = privileges::take(text, document.get_mut())?;
     let reader = reader_of(text, document.get_mut())?;
     let raw: RawPolicy = serde_path_to_error::deserialize(Deserializer::from(document))
         .map_err(|error| shaped(text, &error, KeyPath::root()))?;
-    let policy = reader.policy(raw, commit)?;
+    let policy = reader.policy(raw, commit)?.with_privileges(declared);
     let policy = match images {
         Some(declared) => policy.with_images(reader.images(declared)?),
         None => policy,

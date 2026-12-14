@@ -14,6 +14,7 @@ The agent reads its configuration from the environment and exits at start-up whe
 | `AEGIS_CONTROLLER` | yes | Base URL of the controller API, such as `http://100.64.0.2:7480`. |
 | `AEGIS_BACKUP_IMAGE` | no | The image the scheduled backups of volumes are copied in; it needs `sh`, `tar` and `age` ([backups.md](backups.md)). Without it a stack that declares `[backup]` reports a failed backup. |
 | `AEGIS_LOG`, `AEGIS_LOG_FORMAT` | no | The log level (default `info`) and format (`human` or `json`), see [logging.md](logging.md). |
+| `AEGIS_ALLOW_DEVICES`, `AEGIS_ALLOW_CAPS` | no | Comma-separated devices (`/dev/dri:/dev/dri`, exactly as compose writes them) and capabilities (`SYS_NICE`) the stacks of this host may declare under `[privileges.<service>]` in `aegis.toml`. Empty by default, so a stack that declares one is rejected until the operator lists it; the agent exits at start-up on an entry that is not valid. See [migrating-from-compose.md](migrating-from-compose.md#devices-and-capabilities). |
 | `AEGIS_RESERVED` | no | Comma-separated names of the reserved `aegis/` stacks this host deploys. Empty by default, so nothing under `aegis/` runs unless a host opts in. |
 
 ```sh
