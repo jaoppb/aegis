@@ -400,6 +400,15 @@ impl ControllerSetup {
         }
     }
 
+    /// The same controller with other OAuth `credentials`.
+    #[must_use]
+    pub fn with_credentials(self, credentials: Secret) -> Self {
+        Self {
+            credentials,
+            ..self
+        }
+    }
+
     /// The same controller that also reaches the agents of other hosts, besides the one bootstrap
     /// installs on this host.
     #[must_use]

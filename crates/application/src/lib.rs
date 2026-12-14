@@ -31,10 +31,12 @@ pub mod process;
 pub mod progress;
 pub mod purge;
 pub mod reconcile;
+pub mod record;
 pub mod recovery;
 pub mod rejoin;
 pub mod removal;
 pub mod render;
+pub mod rendering;
 pub mod reserved;
 pub mod restore;
 pub mod secrets;
@@ -100,10 +102,14 @@ pub use process::{Exit, Printed, Process, ProcessOutput, ProcessRequest, Program
 pub use progress::{Progress, Silent, Step};
 pub use purge::{OrphanSweep, Purge, Removal, Remover, Retain};
 pub use reconcile::{Reconcile, ReconcileError, ReconcilePorts, Reconciler, Repository};
+pub use record::{Changes, InstallRecord, InstallRecords, RecordError, no_credentials};
 pub use recovery::{Applied, Interruptions, Recovery};
 pub use rejoin::Rejoin;
 pub use removal::{NodeDeleter, Projects, Purger, Refusal, SafePath, Teardown};
 pub use render::RUNTIME_DIRECTORY;
+pub use rendering::{
+    RecordState, Render, RenderError, RenderHost, RenderReport, Rendered, RenderedStacks,
+};
 pub use restore::{
     Content, Listing, Patience, RestoreDocker, RestoreError, RestorePorts, RestoreTarget,
     RestoreTicket, RestoreVerdict, Restorer,

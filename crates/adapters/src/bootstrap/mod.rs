@@ -9,9 +9,11 @@ mod encrypt;
 mod fleet;
 mod host;
 mod progress;
+mod record;
 
 pub use credentials::{CredentialsError, OAuthEnvironment};
 pub use docker::ComposeStacks;
 pub use encrypt::SopsEncrypt;
 pub use host::{Layout, LocalHost};
 pub use progress::LineProgress;
+pub use record::{FileRecords, RECORD_FILE};

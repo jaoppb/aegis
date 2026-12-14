@@ -5,6 +5,7 @@
 | Command | What it does |
 |---------|--------------|
 | `aegis version` (also `aegis --version`, `aegis -V`) | Prints `aegis <release>`, such as `aegis 0.1.0-rc.5`, the release this binary was built as. `aegis install` installs images of this same release unless told otherwise ([bootstrap.md](bootstrap.md#image-tag-and-the-version-of-aegis)). |
+| `aegis render [flags]` | Renders `aegis/agent` and `aegis/controller` again for this release from the install record `install.toml` and the flags, with no root, OAuth credentials or host change ([bootstrap.md](bootstrap.md#rendering-again)). |
 | `aegis validate [path] [--host-value NAME=VALUE]...` | Loads and validates the checkout at `path` (default: the current directory), offline. |
 | `aegis status [--events <count>]` | Shows the commit the controller wants, what is wrong with it, what each host reported, what drifts from git and the recent reconcile events. |
 | `aegis diff [path] [--host-value NAME=VALUE]...` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
