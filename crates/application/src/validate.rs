@@ -2,10 +2,10 @@
 
 use aegis_domain::{
     Access, AegisRole, Build, Cidr, DeclaredPath, DesiredState, EnvFile, FileReference, FileRole,
-    Host, Hosts, KeyPath, Line, Location, Mount, Networking, Place, Presence, Privileges, Problem,
-    ReferenceKind, Rejection, Rejections, RepoPath, Route, Service, ServiceName, Stack, Stacks,
-    TailnetNode, TailnetNodes, TailnetTag, TunnelMode, ValueError, Violation, Violations,
-    VolumeName,
+    FirewallMode, Host, Hosts, KeyPath, Line, Location, Mount, Networking, Place, Presence,
+    Privileges, Problem, ReferenceKind, Rejection, Rejections, RepoPath, Route, Service,
+    ServiceName, Stack, Stacks, TailnetNode, TailnetNodes, TailnetTag, TunnelMode, ValueError,
+    Violation, Violations, VolumeName,
 };
 
 use crate::loader::{POLICY_FILE, unreadable};
@@ -237,6 +237,7 @@ fn node_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> 
     found.extend(joined_networks(context, node));
     found.extend(via_violations(context, node));
     found.extend(userspace_violations(context, node));
+    found.extend(firewall_violations(context, node));
     found.extend(cert_violations(context, node));
     found
 }
@@ -263,6 +264,19 @@ fn userspace_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violat
     let problem = Problem::UserspaceWithJoin {
         node: node.hostname().clone(),
         key: node_key(node).key("userspace"),
+    };
+    vec![context.policy_violation_at(problem, node.place())]
+}
+
+/// A userspace node has no firewall to drive, so it cannot pick one.
+fn firewall_violations(context: &Context<'_>, node: &TailnetNode) -> Vec<Violation> {
+    let userspace = node.tunnel_mode() == TunnelMode::Userspace;
+    if !userspace || node.firewall() == FirewallMode::Auto {
+        return Vec::new();
+    }
+    let problem = Problem::FirewallWithUserspace {
+        node: node.hostname().clone(),
+        key: node_key(node).key("firewall"),
     };
     vec![context.policy_violation_at(problem, node.place())]
 }

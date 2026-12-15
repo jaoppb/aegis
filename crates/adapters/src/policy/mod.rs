@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use aegis_application::ParseError;
 use aegis_domain::{
     ArgWord, Argv, BackupPolicy, CertExport, CertOwner, Cidr, Cidrs, CommitMode, Consistency,
-    ExitNode, HostPath, ImagePins, ImageRef, Interval, Keep, KeyPath, Line, NodeLabel,
-    PathHandling, Place, Port, PreCommand, Recipient, Recipients, Route, RoutePath, Routes,
-    Schedule, Selection, ServiceName, ServiceNames, ServiceRule, ServiceRules, StackPolicy,
+    ExitNode, FirewallMode, HostPath, ImagePins, ImageRef, Interval, Keep, KeyPath, Line,
+    NodeLabel, PathHandling, Place, Port, PreCommand, Recipient, Recipients, Route, RoutePath,
+    Routes, Schedule, Selection, ServiceName, ServiceNames, ServiceRule, ServiceRules, StackPolicy,
     StackState, Stopping, TagPattern, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
     TunnelMode, UpdateLevel, UpdatePolicy, UpdateRule, ValueError, VersionRange, VolumeName,
     VolumeNames, pinned_image,
@@ -350,12 +350,29 @@ struct RawCerts {
     owner: Option<Spanned<String>>,
 }
 
-/// What a node writes under `exit_node`, `advertise_routes`, `userspace` and `certs`.
+/// What a node writes under `userspace` and `firewall`.
+#[derive(Default, Clone, Copy)]
+struct RawTunnel {
+    userspace: Option<bool>,
+    firewall: Option<RawFirewall>,
+}
+
+/// What a node writes under `firewall`.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum RawFirewall {
+    Auto,
+    Nftables,
+    Iptables,
+}
+
+/// What a node writes under `exit_node`, `advertise_routes`, `userspace`, `firewall` and
+/// `certs`.
 #[derive(Default, Clone)]
 struct RawAdvertising {
     exit: Option<bool>,
     networks: Vec<Spanned<String>>,
-    userspace: Option<bool>,
+    tunnel: RawTunnel,
     certs: RawCerts,
 }
 
@@ -393,12 +410,16 @@ fn take_advertised(
     let exit = table.take(node, "exit_node")?;
     let networks = table.take(node, "advertise_routes")?;
     let userspace = table.take(node, "userspace")?;
+    let firewall = table.take(node, "firewall")?;
     let services = table.take(node, "certs")?;
     let owner = table.take(node, "cert_owner")?;
     Ok(RawAdvertising {
         exit,
         networks: networks.unwrap_or_default(),
-        userspace,
+        tunnel: RawTunnel {
+            userspace,
+            firewall,
+        },
         certs: RawCerts {
             services: services.unwrap_or_default(),
             owner,
@@ -809,7 +830,8 @@ impl Reader<'_> {
         let certs = self.certs(&path, written.certs)?;
         Ok(node
             .with_exit_node(exit_of(written.exit))
-            .with_tunnel_mode(tunnel_mode_of(written.userspace))
+            .with_tunnel_mode(tunnel_mode_of(written.tunnel.userspace))
+            .with_firewall(firewall_of(written.tunnel.firewall))
             .with_advertised_routes(networks)
             .with_certs(certs))
     }
@@ -925,5 +947,14 @@ const fn state(raw: RawState) -> StackState {
     match raw {
         RawState::Active => StackState::Active,
         RawState::Purged => StackState::Purged,
+    }
+}
+
+/// The firewall backend a node's `firewall` picks: `auto` when it writes none.
+const fn firewall_of(written: Option<RawFirewall>) -> FirewallMode {
+    match written {
+        Some(RawFirewall::Nftables) => FirewallMode::Nftables,
+        Some(RawFirewall::Iptables) => FirewallMode::Iptables,
+        Some(RawFirewall::Auto) | None => FirewallMode::Auto,
     }
 }

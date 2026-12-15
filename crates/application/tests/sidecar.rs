@@ -5,9 +5,9 @@ use aegis_application::{
     is_sidecar_volume, key_variable_of, sidecar_privileges, state_volume_of,
 };
 use aegis_domain::{
-    CertExport, CertOwner, Cidr, Cidrs, ExitNode, ImagePins, ImageRef, NodeLabel, PathHandling,
-    Port, Route, RoutePath, Routes, ServiceName, ServiceNames, StackPolicy, StackState,
-    TailnetName, TailnetNode, TailnetNodes, TailnetTag, TailnetTags, TunnelMode,
+    CertExport, CertOwner, Cidr, Cidrs, ExitNode, FirewallMode, ImagePins, ImageRef, NodeLabel,
+    PathHandling, Port, Route, RoutePath, Routes, ServiceName, ServiceNames, StackPolicy,
+    StackState, TailnetName, TailnetNode, TailnetNodes, TailnetTag, TailnetTags, TunnelMode,
 };
 
 #[cfg(test)]
@@ -665,4 +665,45 @@ fn the_certs_service_and_volume_are_reserved_names_of_a_node() {
     let nodes = TailnetNodes::new(vec![raw("alpha", &["x"])]);
     assert!(is_sidecar_service("certs-alpha", &nodes));
     assert!(is_sidecar_volume("tailscale-certs-alpha", &nodes));
+}
+
+#[test]
+fn a_node_that_asks_for_nftables_renders_the_firewall_mode_of_tailscale() {
+    let node = web("proxy")
+        .with_exit_node(ExitNode::Offered)
+        .with_firewall(FirewallMode::Nftables);
+    let yaml = spec(&node).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(
+        yaml.contains("      TS_DEBUG_FIREWALL_MODE: \"nftables\"\n"),
+        "{yaml}"
+    );
+}
+
+#[test]
+fn a_node_that_asks_for_iptables_renders_the_firewall_mode_of_tailscale() {
+    let node = web("proxy").with_firewall(FirewallMode::Iptables);
+    let yaml = spec(&node).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(
+        yaml.contains("      TS_DEBUG_FIREWALL_MODE: \"iptables\"\n"),
+        "{yaml}"
+    );
+}
+
+#[test]
+fn a_node_left_on_auto_renders_no_firewall_mode() {
+    let node = web("proxy").with_exit_node(ExitNode::Offered);
+    let yaml = spec(&node).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(!yaml.contains("TS_DEBUG_FIREWALL_MODE"), "{yaml}");
+}
+
+#[test]
+fn a_nftables_sidecar_keeps_the_tun_device_and_net_admin_only() {
+    let node = web("proxy").with_firewall(FirewallMode::Nftables);
+    let yaml = spec(&node).render(KeyUse::Fresh);
+    let yaml = yaml.compose().as_str();
+    assert!(yaml.contains(&sidecar_privileges()), "{yaml}");
+    assert!(!yaml.contains("NET_RAW"), "{yaml}");
 }

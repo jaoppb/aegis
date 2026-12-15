@@ -8,6 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
+- A `[nodes.<host>]` table can set `firewall = "nftables"` (or `"iptables"`, default `"auto"`), which renders `TS_DEBUG_FIREWALL_MODE` in the kernel sidecar, so an exit node or subnet router, `via` a VPN service or not, forwards on a host whose kernel lacks the `iptables` modules and traffic from a client that picks the exit node leaves through the VPN; the sidecar's privileges stay the TUN device and `NET_ADMIN`; see `docs/exposure.md` (#313, #314)
 - The agent reconciles the commit its checkout is at once when it starts, so after a handoff a stack the old agent rejected (such as one using a feature only the new version knows) is applied without a new commit or `aegis sync` (#310, #311).
 
 ## [0.3.0-rc.1] - 2026-12-14
