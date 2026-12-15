@@ -6,6 +6,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+## [0.3.0-rc.2] - 2026-12-15
+
 ### Fixed
 
 - A `[nodes.<host>]` table can set `firewall = "nftables"` (or `"iptables"`, default `"auto"`), which renders `TS_DEBUG_FIREWALL_MODE` in the kernel sidecar, so an exit node or subnet router, `via` a VPN service or not, forwards on a host whose kernel lacks the `iptables` modules and traffic from a client that picks the exit node leaves through the VPN; the sidecar's privileges stay the TUN device and `NET_ADMIN`; see `docs/exposure.md` (#313, #314)
@@ -165,7 +167,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
 - `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.3.0-rc.1...HEAD
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.3.0-rc.2...HEAD
+[0.3.0-rc.2]: https://github.com/jaoppb/aegis/compare/v0.3.0-rc.1...v0.3.0-rc.2
 [0.3.0-rc.1]: https://github.com/jaoppb/aegis/compare/v0.2.4...v0.3.0-rc.1
 [0.2.4]: https://github.com/jaoppb/aegis/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/jaoppb/aegis/compare/v0.2.2...v0.2.3
