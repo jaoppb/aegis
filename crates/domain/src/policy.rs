@@ -131,12 +131,26 @@ pub enum TunnelMode {
     Userspace,
 }
 
+/// The firewall backend `tailscaled` uses in a kernel sidecar to forward what a node advertises.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FirewallMode {
+    /// `tailscaled` detects the backend itself; nothing is rendered.
+    #[default]
+    Auto,
+    /// `tailscaled` drives nftables over netlink, which needs no `nft` binary and no `iptables`
+    /// kernel modules.
+    Nftables,
+    /// `tailscaled` drives `iptables`.
+    Iptables,
+}
+
 /// Where a node's sidecar runs and how: the VPN service whose namespace it joins, if any, its
-/// tunnel mode and the certificate files it exports to services.
+/// tunnel mode, its firewall backend and the certificate files it exports to services.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Attachment {
     via: Option<ServiceName>,
     mode: TunnelMode,
+    firewall: FirewallMode,
     certs: CertExport,
 }
 
@@ -251,6 +265,7 @@ impl TailnetNode {
                 attachment: Attachment {
                     via: None,
                     mode: TunnelMode::Kernel,
+                    firewall: FirewallMode::Auto,
                     certs: CertExport::default(),
                 },
             },
@@ -327,6 +342,26 @@ impl TailnetNode {
             ..self.serves
         };
         Self { serves, ..self }
+    }
+
+    /// The same node whose kernel sidecar forwards with the firewall backend `firewall`.
+    #[must_use]
+    pub fn with_firewall(self, firewall: FirewallMode) -> Self {
+        let attachment = Attachment {
+            firewall,
+            ..self.serves.attachment
+        };
+        let serves = Serves {
+            attachment,
+            ..self.serves
+        };
+        Self { serves, ..self }
+    }
+
+    /// The firewall backend the node's kernel sidecar uses.
+    #[must_use]
+    pub const fn firewall(&self) -> FirewallMode {
+        self.serves.attachment.firewall
     }
 
     /// The same node that exports its certificate files as `certs` says.

@@ -186,6 +186,14 @@ pub enum Problem {
         /// Where the node writes `userspace`.
         key: KeyPath,
     },
+    /// A node runs tailscale in userspace and also picks a `firewall`: userspace networking has
+    /// no firewall to drive.
+    FirewallWithUserspace {
+        /// The node.
+        node: NodeLabel,
+        /// Where the node writes `firewall`.
+        key: KeyPath,
+    },
     /// A node sets `cert_owner` without any service in `certs`: nothing to own.
     CertOwnerWithoutCerts {
         /// The node.
@@ -419,6 +427,9 @@ fn describe_via(problem: &Problem) -> String {
     match problem {
         Problem::UserspaceWithJoin { key, .. } => format!(
             "{key}: a userspace node has no `tailscale0` for joined services to bind on and cannot carry UDP: remove `join` or `userspace`"
+        ),
+        Problem::FirewallWithUserspace { key, .. } => format!(
+            "{key}: a userspace node has no firewall to drive: remove `firewall` or `userspace`"
         ),
         Problem::CertOwnerWithoutCerts { key, .. } => format!(
             "{key}: `cert_owner` owns the exported certificate files, and no service is listed in `certs`: list one or remove it"

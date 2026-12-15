@@ -6,9 +6,9 @@
 use std::fmt;
 
 use aegis_domain::{
-    Cidr, ExitNode, ImagePins, ImageRef, NodeLabel, PathHandling, Route, RoutePath, Routes,
-    ServiceName, StackPolicy, TailnetName, TailnetNode, TailnetNodes, TailnetTags, TunnelMode,
-    ValueError, VolumeName,
+    Cidr, ExitNode, FirewallMode, ImagePins, ImageRef, NodeLabel, PathHandling, Route, RoutePath,
+    Routes, ServiceName, StackPolicy, TailnetName, TailnetNode, TailnetNodes, TailnetTags,
+    TunnelMode, ValueError, VolumeName,
 };
 
 use crate::certs;
@@ -492,7 +492,8 @@ impl SidecarSpec {
 
     fn extra_environment(&self, socket: Socket) -> String {
         let advertising = advertising_environment(&self.node);
-        advertising + &socket.environment() + &self.serve_environment()
+        let firewall = firewall_environment(&self.node);
+        advertising + &firewall + &socket.environment() + &self.serve_environment()
     }
 
     fn serve_environment(&self) -> String {
@@ -687,6 +688,18 @@ fn advertising_environment(node: &TailnetNode) -> String {
         return exit;
     }
     format!("{exit}      TS_ROUTES: \"{}\"\n", networks.join(","))
+}
+
+/// The `TS_DEBUG_FIREWALL_MODE` line of a kernel node that picks a firewall backend, which
+/// `tailscaled` reads instead of detecting one; empty on `auto` and for a userspace node, which
+/// has no firewall to drive.
+fn firewall_environment(node: &TailnetNode) -> String {
+    let mode = match (node.tunnel_mode(), node.firewall()) {
+        (TunnelMode::Userspace, _) | (_, FirewallMode::Auto) => return String::new(),
+        (TunnelMode::Kernel, FirewallMode::Nftables) => "nftables",
+        (TunnelMode::Kernel, FirewallMode::Iptables) => "iptables",
+    };
+    format!("      TS_DEBUG_FIREWALL_MODE: \"{mode}\"\n")
 }
 
 /// The `sysctls` of the sidecar of a node that advertises, which forward packets between
