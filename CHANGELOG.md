@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- A kernel-mode `via` exit node behind gluetun forwards a client's traffic through the VPN again with one policy rule that routes replies to the tailnet into tailscale's table, documented with a companion-service recipe and a debug recipe in `docs/exposure.md` (Aegis renders nothing and adds no privilege), and proven by the ignored `vpn_forwarding_live` test on a real kernel (#317, #318).
+
 ## [0.3.0-rc.2] - 2026-12-15
 
 ### Fixed
