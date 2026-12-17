@@ -6,19 +6,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
-### Fixed
-
-- A kernel-mode `via` exit node behind gluetun forwards a client's traffic through the VPN again with one policy rule that routes replies to the tailnet into tailscale's table, documented with a companion-service recipe and a debug recipe in `docs/exposure.md` (Aegis renders nothing and adds no privilege), and proven by the ignored `vpn_forwarding_live` test on a real kernel (#317, #318).
-- The `vpn-routes` companion recipe in `docs/exposure.md` deletes each rule before adding it, for IPv4 and IPv6, so a rerun in a namespace that already holds the rules no longer crash-loops with `RTNETLINK answers: File exists`; the docs also say a VPN service restarted outside Compose leaves the sidecar in the old namespace until the next deploy or a manual restart, and `vpn_forwarding_live` covers the rerun (#319, #320).
-
-## [0.3.0-rc.2] - 2026-12-15
-
-### Fixed
-
-- A `[nodes.<host>]` table can set `firewall = "nftables"` (or `"iptables"`, default `"auto"`), which renders `TS_DEBUG_FIREWALL_MODE` in the kernel sidecar, so an exit node or subnet router, `via` a VPN service or not, forwards on a host whose kernel lacks the `iptables` modules and traffic from a client that picks the exit node leaves through the VPN; the sidecar's privileges stay the TUN device and `NET_ADMIN`; see `docs/exposure.md` (#313, #314)
-- The agent reconciles the commit its checkout is at once when it starts, so after a handoff a stack the old agent rejected (such as one using a feature only the new version knows) is applied without a new commit or `aegis sync` (#310, #311).
-
-## [0.3.0-rc.1] - 2026-12-14
+## [0.3.0] - 2026-12-17
 
 ### Added
 
@@ -40,6 +28,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The workspace passes the Clippy 1.100 lints (two-character names renamed, `map_or_default`, `assert_eq!` on empty values) and still passes on 1.98.1 (#275, #286)
 - The tests of an unreachable peer use a local port that stays reserved and refuses connections, so a test no longer reaches another test's server through a released port (#264, #274).
 - The agent applies a reserved stack again when its last `compose up` was cut off by a crash, an out-of-memory kill or a reboot (a container left in `Created` or stopped), at its start and before every reconcile, and reports it as `interrupted stack applied again` (#269, #278)
+- A `[nodes.<host>]` table can set `firewall = "nftables"` (or `"iptables"`, default `"auto"`), which renders `TS_DEBUG_FIREWALL_MODE` in the kernel sidecar, so an exit node or subnet router, `via` a VPN service or not, forwards on a host whose kernel lacks the `iptables` modules and traffic from a client that picks the exit node leaves through the VPN; the sidecar's privileges stay the TUN device and `NET_ADMIN`; see `docs/exposure.md` (#313, #314)
+- The agent reconciles the commit its checkout is at once when it starts, so after a handoff a stack the old agent rejected (such as one using a feature only the new version knows) is applied without a new commit or `aegis sync` (#310, #311).
+- A kernel-mode `via` exit node behind gluetun forwards a client's traffic through the VPN again with one policy rule that routes replies to the tailnet into tailscale's table, documented with a companion-service recipe and a debug recipe in `docs/exposure.md` (Aegis renders nothing and adds no privilege), and proven by the ignored `vpn_forwarding_live` test on a real kernel (#317, #318).
+- The `vpn-routes` companion recipe in `docs/exposure.md` deletes each rule before adding it, for IPv4 and IPv6, so a rerun in a namespace that already holds the rules no longer crash-loops with `RTNETLINK answers: File exists`; the docs also say a VPN service restarted outside Compose leaves the sidecar in the old namespace until the next deploy or a manual restart, and `vpn_forwarding_live` covers the rerun (#319, #320).
 
 ### Changed
 
@@ -172,9 +164,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
 - `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.3.0-rc.2...HEAD
-[0.3.0-rc.2]: https://github.com/jaoppb/aegis/compare/v0.3.0-rc.1...v0.3.0-rc.2
-[0.3.0-rc.1]: https://github.com/jaoppb/aegis/compare/v0.2.4...v0.3.0-rc.1
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jaoppb/aegis/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/jaoppb/aegis/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/jaoppb/aegis/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/jaoppb/aegis/compare/v0.2.1...v0.2.2
