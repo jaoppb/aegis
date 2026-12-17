@@ -153,7 +153,49 @@ services:
       VPN_SERVICE_PROVIDER: mullvad
 ```
 
-`via` names a service of the stack that runs a VPN client. The node's sidecar joins that service's network namespace (`network_mode: service:gluetun`, `depends_on` it with `restart: true`) instead of having one of its own, so the sidecar's `tailscale0` and everything the node forwards share the namespace the VPN routes through: an exit node whose traffic leaves through the VPN. The sidecar has no `hostname` of its own there (Compose refuses one beside `network_mode`), while `TS_HOSTNAME` is still the node's hostname. The rest of the node behaves as any other: the key is minted only for an empty state volume, the hostname is kept and a purge deletes the node. `exit_node` and `advertise_routes` combine with `via` as usual; the VPN service's own firewall decides what may leave, so check that it lets the tailnet's traffic through (gluetun: `FIREWALL_OUTBOUND_SUBNETS`; Aegis does not edit a service it does not own). A host whose kernel has nftables but not the `iptables` modules (the sidecar then reports `running iptables -t filter -N ts-input: Table does not exist` as a health error, and a client that picks the exit node does not leave through the VPN) needs `firewall = "nftables"` on the node ([The firewall backend](#the-firewall-backend)).
+`via` names a service of the stack that runs a VPN client. The node's sidecar joins that service's network namespace (`network_mode: service:gluetun`, `depends_on` it with `restart: true`) instead of having one of its own, so the sidecar's `tailscale0` and everything the node forwards share the namespace the VPN routes through: an exit node whose traffic leaves through the VPN. The sidecar has no `hostname` of its own there (Compose refuses one beside `network_mode`), while `TS_HOSTNAME` is still the node's hostname. The rest of the node behaves as any other: the key is minted only for an empty state volume, the hostname is kept and a purge deletes the node. `exit_node` and `advertise_routes` combine with `via` as usual; the VPN service's own firewall decides what may leave (Aegis does not edit a service it does not own), and a VPN that routes everything into its tunnel needs the one extra rule of [Replies to the tailnet behind gluetun](#replies-to-the-tailnet-behind-gluetun), or a client that picks the exit node gets no traffic. A host whose kernel has nftables but not the `iptables` modules (the sidecar then reports `running iptables -t filter -N ts-input: Table does not exist` as a health error, and a client that picks the exit node does not leave through the VPN) needs `firewall = "nftables"` on the node ([The firewall backend](#the-firewall-backend)).
+
+### Replies to the tailnet behind gluetun
+
+A kernel-mode exit node behind gluetun forwards with no VPN-side firewall rule: `tailscaled` sets the `FORWARD` accept (`ts-forward`, through gluetun's `DROP` policy) and the masquerade onto `tun0` itself, and gluetun routes the forwarded packets into the tunnel. What fails is the way back. gluetun adds `not from all fwmark 0xca6c lookup 51820` (a default route through `tun0`) at priority 101, ahead of tailscale's table 52 at 5270, so a reply from the internet to a tailnet address is routed back out `tun0` and dropped: the client times out and `FORWARD` counts packets that match neither `tailscale0` direction. The fix is one policy rule in the shared namespace that sends traffic to the tailnet's addresses to table 52, before gluetun's:
+
+```sh
+ip rule add to 100.64.0.0/10 lookup 52 pref 90
+ip -6 rule add to fd7a:115c:a1e0::/48 lookup 52 pref 90
+```
+
+The rules live as long as the namespace, so a small service of the stack sets them each time gluetun starts. It joins gluetun's namespace, needs `NET_ADMIN` (declared for it, [migrating-from-compose.md](migrating-from-compose.md#devices-and-capabilities)) and nothing else:
+
+```yaml
+services:
+  vpn-routes:
+    image: alpine:3.22
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_started
+        restart: true
+    cap_add:
+      - NET_ADMIN
+    command:
+      - sh
+      - -c
+      - ip rule add to 100.64.0.0/10 lookup 52 pref 90 && ip -6 rule add to fd7a:115c:a1e0::/48 lookup 52 pref 90 && exec sleep infinity
+```
+
+```toml
+[privileges.vpn-routes]
+cap_add = ["NET_ADMIN"]
+```
+
+The other way is `userspace = true` ([Userspace networking](#userspace-networking)), where exit-node traffic leaves as ordinary sockets through `tun0` and no rule is needed, at the cost of speed. This recipe is for gluetun (`qmcgaw/gluetun`, checked with v3.40.0); another VPN image needs the same three things: a `FORWARD` accept from `tailscale0`, a masquerade onto its tunnel (both set by `tailscaled`), and no earlier route that sends tailnet addresses into the tunnel. `crates/adapters/tests/vpn_forwarding_live.rs` is an ignored test that builds such a namespace on a real kernel and checks a client reaches a VPN-side address only with the rule.
+
+To look at the rules, neither image has `nft`, and gluetun's `iptables` cannot read what `tailscaled` wrote in nftables mode (`meta sreg is not an immediate`). Join the namespace from a throwaway container instead, which changes nothing:
+
+```sh
+docker run --rm --net=container:<gluetun container> --cap-add NET_ADMIN alpine \
+  sh -c 'apk add -q nftables iproute2 && ip rule && nft list ruleset'
+```
 
 ### The firewall backend
 
