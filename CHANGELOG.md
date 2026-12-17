@@ -8,6 +8,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [0.3.0] - 2026-12-17
 
+### Upgrading
+
+- From 0.2.x to 0.3.0: rerun `aegis render` (or `aegis install`) before the agent upgrade lands, because the agent now requires `AEGIS_STATE` and the rendered files mount its state directory; declare every `cap_add` capability and device under `[privileges.<service>]` in `aegis.toml` and allow them on the host with `AEGIS_ALLOW_CAPS` and `AEGIS_ALLOW_DEVICES`, because undeclared ones are now rejected; use `aegis install`, because `aegis bootstrap` is a deprecated alias removed in v0.5.0; and move log filters on the `bootstrap` span to `install` (#321)
+
 ### Added
 
 - `aegis status` lists a node that advertises subnet routes or an exit node the tailnet has not approved (`approval <node> (<stack> on <host>): ...`, a finding that makes it exit `1`), from the new `pending_approvals` of `GET /v1/fleet`; the controller reads the advertised and approved routes of the tailnet's devices from the Tailscale API with its OAuth client (at most once a minute) and logs a warning event when a node starts to wait; `approvals_unread` says why the tailnet could not be read; see `docs/tailscale-acl.md` (#288, #305)
