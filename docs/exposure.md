@@ -180,8 +180,17 @@ services:
     command:
       - sh
       - -c
-      - ip rule add to 100.64.0.0/10 lookup 52 pref 90 && ip -6 rule add to fd7a:115c:a1e0::/48 lookup 52 pref 90 && exec sleep infinity
+      - |
+        ip rule del to 100.64.0.0/10 lookup 52 pref 90 2>/dev/null
+        ip rule add to 100.64.0.0/10 lookup 52 pref 90 || exit 1
+        ip -6 rule del to fd7a:115c:a1e0::/48 lookup 52 pref 90 2>/dev/null
+        ip -6 rule add to fd7a:115c:a1e0::/48 lookup 52 pref 90 || exit 1
+        exec sleep infinity
 ```
+
+Each rule is deleted before it is added, so the service is idempotent: a restart of it (or of anything that reruns it) in a namespace that still holds the rules does not fail with `RTNETLINK answers: File exists` and crash-loop. A missing rule on the first run is ignored; a failing `add` still fails the container.
+
+A VPN service that restarts outside Compose (`docker restart <gluetun container>`) gets a new namespace: the rules are set again by `vpn-routes` (through `restart: true`), but the tailscale sidecar stays in the old, dead namespace until the next deploy restarts it or you restart it by hand (`docker restart <sidecar container>`).
 
 ```toml
 [privileges.vpn-routes]

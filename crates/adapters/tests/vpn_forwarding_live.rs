@@ -56,3 +56,9 @@ fn a_client_reaches_the_vpn_only_when_replies_to_the_tailnet_use_tailscales_tabl
     assert_eq!(outcome("RETURN_RULE=0"), "unreachable");
     assert_eq!(outcome("RETURN_RULE=1"), "reachable");
 }
+
+#[test]
+#[ignore = "needs Docker and a kernel with nftables and network namespaces"]
+fn a_rerun_of_the_return_route_recipe_keeps_the_client_reaching_the_vpn() {
+    assert_eq!(outcome("RETURN_RULE=2"), "reachable");
+}

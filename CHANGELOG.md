@@ -9,6 +9,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 ### Fixed
 
 - A kernel-mode `via` exit node behind gluetun forwards a client's traffic through the VPN again with one policy rule that routes replies to the tailnet into tailscale's table, documented with a companion-service recipe and a debug recipe in `docs/exposure.md` (Aegis renders nothing and adds no privilege), and proven by the ignored `vpn_forwarding_live` test on a real kernel (#317, #318).
+- The `vpn-routes` companion recipe in `docs/exposure.md` deletes each rule before adding it, for IPv4 and IPv6, so a rerun in a namespace that already holds the rules no longer crash-loops with `RTNETLINK answers: File exists`; the docs also say a VPN service restarted outside Compose leaves the sidecar in the old namespace until the next deploy or a manual restart, and `vpn_forwarding_live` covers the rerun (#319, #320).
 
 ## [0.3.0-rc.2] - 2026-12-15
 
