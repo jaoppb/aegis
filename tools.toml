@@ -52,7 +52,7 @@ items = [
     { title = "v0.2.2", description = "Cutover fixes: the aegis user and self-upgrade on a real bootstrap install (controller workdir, handoff behind the sidecar, runtime leftovers)", state = "closed" },
     { title = "v0.2.3", description = "Upkeep after v0.2.2: reap git zombies in the controller, the yanked serde pin, and closing a release's milestone with its tag", state = "closed" },
     { title = "v0.2.4", description = "Upkeep after v0.2.3: the self-upgrade handoff cutting off the controller stack's compose up", state = "closed" },
-    { title = "v0.3.0", description = "Fleet: verified multi-host operation, host enrollment, raw cert export, event history", state = "open" },
+    { title = "v0.3.0", description = "Fleet: verified multi-host operation, host enrollment, raw cert export, event history", state = "closed" },
     { title = "v0.4.0", description = "Web dashboard: stable controller API contract and the TypeScript UI", state = "open" },
     { title = "v0.5.0", description = "Reach and native adapters: public ACME domains, CLI adapters replaced by native/FFI ones", state = "open" },
 ]
