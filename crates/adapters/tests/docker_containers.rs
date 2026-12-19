@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use aegis_adapters::DockerContainers;
 use aegis_application::{
     Applied, BuiltServices, Containers, DeployRequest, Health, ImageReference, Images,
-    Interruptions, ServiceImage, Target,
+    Interruptions, Reason, ServiceImage, ServiceStates, Target,
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, ServiceName, StackName};
 
@@ -61,8 +61,8 @@ async fn health_of(name: &str, lines: &[&str]) -> Health {
 fn running_containers_with_passing_checks_are_healthy() {
     block_on(async {
         let lines = [
-            "tailscale|ts:1|running|healthy",
-            "agent|agent:2|running|none",
+            "tailscale|ts:1|running|healthy|0",
+            "agent|agent:2|running|none|0",
         ];
         assert_eq!(health_of("healthy", &lines).await, Health::Healthy);
     });
@@ -72,17 +72,27 @@ fn running_containers_with_passing_checks_are_healthy() {
 fn a_container_still_starting_is_pending() {
     block_on(async {
         let lines = [
-            "tailscale|ts:1|running|starting",
-            "agent|agent:2|created|none",
+            "tailscale|ts:1|running|starting|0",
+            "agent|agent:2|running|none|0",
         ];
         assert_eq!(health_of("pending", &lines).await, Health::Pending);
     });
 }
 
 #[test]
+fn a_container_left_created_fails_the_upgrade_naming_the_service() {
+    block_on(async {
+        let lines = ["agent|agent:2|created|none|0"];
+        let health = health_of("created", &lines).await;
+        let named = Health::Failed(Reason::new(&"agent is created"));
+        assert_eq!(health, named);
+    });
+}
+
+#[test]
 fn a_restarting_container_fails_the_upgrade() {
     block_on(async {
-        let lines = ["agent|agent:2|restarting|none"];
+        let lines = ["agent|agent:2|restarting|none|0"];
         assert!(matches!(
             health_of("restarting", &lines).await,
             Health::Failed(_)
@@ -93,7 +103,7 @@ fn a_restarting_container_fails_the_upgrade() {
 #[test]
 fn an_unhealthy_check_fails_the_upgrade() {
     block_on(async {
-        let lines = ["tailscale|ts:1|running|unhealthy"];
+        let lines = ["tailscale|ts:1|running|unhealthy|0"];
         assert!(matches!(
             health_of("unhealthy", &lines).await,
             Health::Failed(_)
@@ -104,7 +114,7 @@ fn an_unhealthy_check_fails_the_upgrade() {
 #[test]
 fn images_are_read_per_service() {
     block_on(async {
-        let (root, program) = fake("images", &["agent|agent:2|running|none"]).await;
+        let (root, program) = fake("images", &["agent|agent:2|running|none|0"]).await;
         let runner = aegis_adapters::TokioRunner::default();
         let boxes = DockerContainers::with_runner(program.to_string_lossy(), &root, runner);
         let images = boxes.images(&project()).await.unwrap();
@@ -159,8 +169,8 @@ async fn applied_of(name: &str, lines: &[&str]) -> Applied {
 fn a_container_left_created_means_the_apply_was_cut_off() {
     block_on(async {
         let lines = [
-            "tailscale|ts:1|running|healthy",
-            "agent|agent:2|created|none",
+            "tailscale|ts:1|running|healthy|0",
+            "agent|agent:2|created|none|0",
         ];
         assert_eq!(
             applied_of("cut-created", &lines).await,
@@ -173,8 +183,8 @@ fn a_container_left_created_means_the_apply_was_cut_off() {
 fn a_stopped_container_means_the_apply_was_cut_off() {
     block_on(async {
         let lines = [
-            "agent|agent:1|exited|none",
-            "tailscale|ts:1|running|healthy",
+            "agent|agent:1|exited|none|0",
+            "tailscale|ts:1|running|healthy|0",
         ];
         assert_eq!(applied_of("cut-exited", &lines).await, Applied::Interrupted);
     });
@@ -184,8 +194,8 @@ fn a_stopped_container_means_the_apply_was_cut_off() {
 fn running_containers_mean_the_apply_reached_its_end() {
     block_on(async {
         let lines = [
-            "agent|agent:2|running|none",
-            "tailscale|ts:1|running|starting",
+            "agent|agent:2|running|none|0",
+            "tailscale|ts:1|running|starting|0",
         ];
         assert_eq!(applied_of("whole", &lines).await, Applied::Complete);
     });
@@ -200,7 +210,7 @@ fn a_project_without_containers_has_nothing_to_recover() {
 
 #[cfg(test)]
 async fn applied_with_record(name: &str, recorded: Option<&str>, desired: &str) -> Applied {
-    let (root, program) = fake(name, &["agent|agent:2|running|none"]).await;
+    let (root, program) = fake(name, &["agent|agent:2|running|none|0"]).await;
     let markers = aegis_adapters::Markers::new(root.join("state"));
     if let Some(sha) = recorded {
         markers
@@ -244,7 +254,7 @@ fn a_lost_record_does_not_make_running_containers_behind() {
 #[test]
 fn a_commit_that_was_rolled_back_is_not_applied_again_by_recovery() {
     block_on(async {
-        let (root, program) = fake("rolled", &["agent|agent:2|running|none"]).await;
+        let (root, program) = fake("rolled", &["agent|agent:2|running|none|0"]).await;
         let markers = aegis_adapters::Markers::new(root.join("state"));
         let old = CommitSha::new("1111111").unwrap();
         let new = CommitSha::new("2222222").unwrap();
@@ -259,5 +269,28 @@ fn a_commit_that_was_rolled_back_is_not_applied_again_by_recovery() {
             boxes.applied(&project(), &new).await.unwrap(),
             Applied::Complete
         );
+    });
+}
+
+#[test]
+fn the_service_states_name_each_container_and_its_exit_code() {
+    block_on(async {
+        let lines = [
+            "gluetun|g:1|running|none|0",
+            "vpn-routes|r:1|created|none|0",
+            "job|j:1|exited|none|3",
+        ];
+        let (root, program) = fake("states", &lines).await;
+        let runner = aegis_adapters::TokioRunner::default();
+        let boxes = DockerContainers::with_runner(program.to_string_lossy(), &root, runner);
+        let statuses = boxes.states(&project()).await.unwrap();
+        let failed: Vec<String> = statuses
+            .as_slice()
+            .iter()
+            .filter(|status| status.state().is_failed())
+            .map(|status| status.service().to_string())
+            .collect();
+        assert_eq!(failed, ["vpn-routes", "job"]);
+        assert_eq!(statuses.as_slice().len(), 3);
     });
 }

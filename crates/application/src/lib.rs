@@ -43,6 +43,7 @@ pub mod rendering;
 pub mod reserved;
 pub mod restore;
 pub mod secrets;
+pub mod service_state;
 pub mod sidecar;
 pub mod source;
 pub mod syncer;
@@ -123,6 +124,9 @@ pub use restore::{
     RestoreTicket, RestoreVerdict, Restorer,
 };
 pub use secrets::{DecryptError, Leftovers, SecretDecryptor, SecretStore, Slot, StoreError};
+pub use service_state::{
+    ExitCode, ServiceChecked, ServiceState, ServiceStates, ServiceStatus, ServiceStatuses,
+};
 pub use sidecar::{
     Caddyfile, Exposure, FORWARD_IPV4, FORWARD_IPV6, KEY_VARIABLE, KeyUse, OverrideYaml,
     PINNED_IMAGES, RenderedSidecar, SIDECAR_CAPABILITY, STATE_DIRECTORY, STATE_FILE, STATE_VOLUME,
