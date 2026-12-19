@@ -7,7 +7,7 @@ use std::sync::Arc;
 use aegis_api::version_1::{RECONCILIATIONS_PATH, ReconcileRequest, Role, StatusReport};
 use aegis_application::{
     Backups, Duty, OrphanSweep, Purge, Reconcile, ReconcileError, ReconcilePorts, Reconciler,
-    Recovery, Remover, Repository, SecretStore, WhoIs,
+    Recovery, Remover, Repository, SecretStore, ServiceChecked, WhoIs,
 };
 use aegis_domain::{
     Capabilities, Capability, Ceiling, CommitSha, Device, Devices, Grant, HostName, HostPath,
@@ -48,21 +48,25 @@ const CONTROLLER_STACK: &str = "controller";
 
 /// The compose runner of the agent: `docker compose` behind the per-host SOPS decryption, with the
 /// tailscale sidecar added to the stacks that expose a service, and the services that share a
-/// sidecar's namespace restarted when the sidecar restarted outside Compose. The agent's own stack
+/// sidecar's namespace restarted when the sidecar restarted outside Compose; a deploy that leaves a service created, dead, restarting or
+/// exited with an error fails, naming the service. The agent's own stack
 /// is handed to a detached helper instead of being recreated in the middle of a reconcile, and the
 /// controller's stack is rolled back to its previous images when a deploy leaves it unhealthy. The
 /// commit of each reserved stack that deploys is recorded.
 type Compose = HandingOffCompose<
     ApplyingCompose<
         RollingBackCompose<
-            RejoiningCompose<
-                SidecarCompose<
-                    DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
-                    DockerStateProbe,
-                    ControllerDesk,
-                    TmpfsStore,
+            ServiceChecked<
+                RejoiningCompose<
+                    SidecarCompose<
+                        DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
+                        DockerStateProbe,
+                        ControllerDesk,
+                        TmpfsStore,
+                    >,
+                    DockerRejoin,
                 >,
-                DockerRejoin,
+                DockerContainers,
             >,
             DockerContainers,
         >,
@@ -384,10 +388,11 @@ impl Settings {
         let controller = StackName::new(CONTROLLER_STACK)
             .and_then(|name| ProjectName::for_stack(&name))
             .map_err(|error| invalid("controller stack", &error))?;
+        let checked = ServiceChecked::new(rejoining, DockerContainers::new(self.checkout()));
         let markers = self.disk.markers.clone();
         let guarded = Guarded::new(controller, markers.clone());
         let rolling =
-            RollingBackCompose::new(rejoining, DockerContainers::new(self.checkout()), guarded);
+            RollingBackCompose::new(checked, DockerContainers::new(self.checkout()), guarded);
         let applying = ApplyingCompose::new(rolling, markers.clone(), self.reserved_projects());
         let host = DockerHosting::new(self.checkout()).with_state(markers.state());
         Ok(HandingOffCompose::new(applying, host, markers))

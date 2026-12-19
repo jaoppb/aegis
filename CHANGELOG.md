@@ -14,6 +14,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 - The agent's rollback-marker fallback to the `.git` directory is gone, and `aegis markers` loses its `--checkout` flag, which only located those files (#294, #326)
 
+### Fixed
+
+- A deploy that leaves a service of the stack `created` (never started), dead, restarting or exited with an error is now reported as failed, naming the service, in the reconcile result, the event history and the status; before, the agent reported the stack as deployed. The upgrade helper's health watch treats a `created` service as a failure too (#324, #327)
+
 ## [0.3.0] - 2026-12-17
 
 ### Upgrading

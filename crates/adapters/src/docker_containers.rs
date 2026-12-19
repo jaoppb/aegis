@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use aegis_application::{
-    Applied, Containers, DeployRequest, Execute, Health, ImageReference, Images, Interruptions,
-    ProcessRequest, Program, Reason, ServiceImage, Surroundings,
+    Applied, Containers, DeployRequest, Execute, ExitCode, Health, ImageReference, Images,
+    Interruptions, ProcessRequest, Program, Reason, ServiceImage, ServiceState, ServiceStates,
+    ServiceStatus, ServiceStatuses, Surroundings,
 };
 use aegis_domain::{CommitSha, ProjectName, ServiceName};
 
@@ -19,7 +20,7 @@ use crate::tokio_runtime::TokioRunner;
 const DOCKER_TIMEOUT: Duration = Duration::from_mins(5);
 
 /// What `docker inspect` prints for each container, one line each.
-const FORMAT: &str = "{{index .Config.Labels \"com.docker.compose.service\"}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}";
+const FORMAT: &str = "{{index .Config.Labels \"com.docker.compose.service\"}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.State.ExitCode}}";
 
 /// Inspects and repairs the containers of a project with the local Docker daemon, rootless or
 /// rootful: the socket comes from the inherited `DOCKER_HOST`.
@@ -120,6 +121,13 @@ impl<Run: Execute> Containers for DockerContainers<Run> {
     }
 }
 
+impl<Run: Execute> ServiceStates for DockerContainers<Run> {
+    async fn states(&self, project: &ProjectName) -> Result<ServiceStatuses, Reason> {
+        let members = self.inspected(project).await?;
+        Ok(members.iter().filter_map(Member::status).collect())
+    }
+}
+
 impl<Run: Execute> Interruptions for DockerContainers<Run> {
     async fn applied(&self, project: &ProjectName, commit: &CommitSha) -> Result<Applied, Reason> {
         let members = self.inspected(project).await?;
@@ -150,7 +158,7 @@ fn applied_of(members: &[Member]) -> Applied {
     let cut = ["created", "exited", "dead"];
     if members
         .iter()
-        .any(|member| cut.contains(&member.status.as_str()))
+        .any(|member| cut.contains(&member.condition.status.as_str()))
     {
         return Applied::Interrupted;
     }
@@ -172,21 +180,45 @@ pub fn pinned(images: &Images) -> String {
 struct Member {
     service: String,
     image: String,
-    status: String,
+    condition: Condition,
     health: String,
+}
+
+/// The `State` of a container: its status word and the exit code of its last run.
+struct Condition {
+    status: String,
+    exit: i32,
 }
 
 impl Member {
     /// The container a line describes, or `None` when the line is malformed.
     fn parse(line: &str) -> Option<Self> {
         let fields: Vec<&str> = line.split('|').collect();
-        let [service, image, status, health] = <[&str; 4]>::try_from(fields).ok()?;
+        let [service, image, status, health, exit] = <[&str; 5]>::try_from(fields).ok()?;
         Some(Self {
             service: service.to_owned(),
             image: image.to_owned(),
-            status: status.to_owned(),
+            condition: Condition {
+                status: status.to_owned(),
+                exit: exit.parse().ok()?,
+            },
             health: health.to_owned(),
         })
+    }
+
+    /// The service and the state of its container.
+    fn status(&self) -> Option<ServiceStatus> {
+        let service = ServiceName::new(&self.service).ok()?;
+        let state = match self.condition.status.as_str() {
+            "running" => ServiceState::Running,
+            "created" => ServiceState::Created,
+            "exited" => ServiceState::Exited(ExitCode::new(self.condition.exit)),
+            "dead" => ServiceState::Dead,
+            "restarting" => ServiceState::Restarting,
+            "paused" => ServiceState::Paused,
+            _ => ServiceState::Other,
+        };
+        Some(ServiceStatus::new(service, state))
     }
 
     fn image(&self) -> Option<ServiceImage> {
@@ -197,13 +229,23 @@ impl Member {
 
 /// How healthy one container is.
 fn member_health(member: &Member) -> Health {
-    let broken = ["restarting", "exited", "dead", "removing", "paused"];
+    let broken = [
+        "created",
+        "restarting",
+        "exited",
+        "dead",
+        "removing",
+        "paused",
+    ];
     let name = member.service.as_str();
-    if broken.contains(&member.status.as_str()) || member.health == "unhealthy" {
-        return Health::Failed(Reason::new(&format!("{name} is {}", member.status)));
+    if broken.contains(&member.condition.status.as_str()) || member.health == "unhealthy" {
+        return Health::Failed(Reason::new(&format!(
+            "{name} is {}",
+            member.condition.status
+        )));
     }
-    let settled =
-        member.status == "running" && matches!(member.health.as_str(), "none" | "healthy");
+    let settled = member.condition.status == "running"
+        && matches!(member.health.as_str(), "none" | "healthy");
     if settled {
         Health::Healthy
     } else {
