@@ -52,7 +52,7 @@ fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
 fn setup(name: &str, answer: Result<(), &'static str>) -> (ApplyingCompose<Runner>, Markers) {
     let root = std::env::temp_dir().join(format!("aegis-applying-{}-{name}", std::process::id()));
     block_on(tokio::fs::remove_dir_all(&root)).ok();
-    let markers = Markers::new(root.join("state"), root.join("repo"));
+    let markers = Markers::new(root.join("state"));
     let reserved = vec![project("controller")];
     let compose = ApplyingCompose::new(Runner { answer }, markers.clone(), reserved);
     (compose, markers)

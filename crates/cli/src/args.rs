@@ -219,11 +219,6 @@ const MARKERS: Spec = Spec {
             "the agent's state directory (default: /var/lib/aegis/state)",
         ),
         Opt::valued(
-            "--checkout",
-            "DIR",
-            "the agent's checkout, for markers of an older agent (default: /var/lib/aegis/repo)",
-        ),
-        Opt::valued(
             "--clear",
             "STACK",
             "forget the marker of this stack, so the agent tries its commit again",

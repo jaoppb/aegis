@@ -28,6 +28,13 @@ const IDENTIFIER_LENGTH: usize = 64;
 /// What `docker inspect` prints for the agent's container: its project and its image.
 const FORMAT: &str = "{{index .Config.Labels \"com.docker.compose.project\"}}|{{.Config.Image}}";
 
+/// The checkout the helper upgrades and the markers it writes.
+#[derive(Debug, Clone)]
+struct Files {
+    checkout: PathBuf,
+    markers: Markers,
+}
+
 /// Starts the helper in the local Docker daemon.
 ///
 /// The daemon is rootless or rootful: the socket comes from the inherited `DOCKER_HOST`. The helper runs the agent's own image with the agent's volumes, so it
@@ -35,7 +42,7 @@ const FORMAT: &str = "{{index .Config.Labels \"com.docker.compose.project\"}}|{{
 #[derive(Debug, Clone)]
 pub struct DockerHosting<Run = TokioRunner> {
     program: String,
-    markers: Markers,
+    files: Files,
     runner: Run,
     mountinfo: PathBuf,
 }
@@ -57,9 +64,13 @@ impl<Run> DockerHosting<Run> {
         checkout: Directory,
         runner: Run,
     ) -> Self {
+        let checkout = checkout.into();
         Self {
             program: program.into(),
-            markers: Markers::beside(checkout),
+            files: Files {
+                markers: Markers::beside(&checkout),
+                checkout,
+            },
             runner,
             mountinfo: PathBuf::from(MOUNTINFO),
         }
@@ -68,7 +79,7 @@ impl<Run> DockerHosting<Run> {
     /// The same hosting whose helper keeps its markers in `state`.
     #[must_use]
     pub fn with_state<Directory: Into<PathBuf>>(mut self, state: Directory) -> Self {
-        self.markers = self.markers.with_state(state);
+        self.files.markers = self.files.markers.with_state(state);
         self
     }
 
@@ -157,7 +168,7 @@ impl<Run: Execute> DockerHosting<Run> {
             .arguments(["run", "-d", "--rm", "--name", &name]);
         let start = start.arguments(forwarded());
         let start = start.arguments(["--volumes-from", &own.identifier, &own.image]);
-        let start = start.arguments(handoff_arguments(request, &self.markers));
+        let start = start.arguments(handoff_arguments(request, &self.files));
         self.docker(&start).await.map(drop)
     }
 
@@ -211,18 +222,18 @@ fn forwarded() -> Vec<String> {
 
 /// The arguments of the helper: `handoff --project <p> --directory <d> --commit <c> --checkout
 /// <path> --state <path> [--built <service>]...`.
-fn handoff_arguments(request: &DeployRequest, markers: &Markers) -> Vec<String> {
+fn handoff_arguments(request: &DeployRequest, files: &Files) -> Vec<String> {
     let target = request.target();
     let mut arguments = vec!["handoff".to_owned()];
     let named = [
         ("--project", target.project().to_string()),
         ("--directory", target.directory().to_string()),
         ("--commit", request.commit().to_string()),
+        ("--checkout", files.checkout.to_string_lossy().into_owned()),
         (
-            "--checkout",
-            markers.checkout().to_string_lossy().into_owned(),
+            "--state",
+            files.markers.state().to_string_lossy().into_owned(),
         ),
-        ("--state", markers.state().to_string_lossy().into_owned()),
     ];
     for (flag, value) in named {
         arguments.extend([flag.to_owned(), value]);

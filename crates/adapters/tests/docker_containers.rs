@@ -201,7 +201,7 @@ fn a_project_without_containers_has_nothing_to_recover() {
 #[cfg(test)]
 async fn applied_with_record(name: &str, recorded: Option<&str>, desired: &str) -> Applied {
     let (root, program) = fake(name, &["agent|agent:2|running|none"]).await;
-    let markers = aegis_adapters::Markers::new(root.join("state"), root.join("stack"));
+    let markers = aegis_adapters::Markers::new(root.join("state"));
     if let Some(sha) = recorded {
         markers
             .record_applied(&project(), &CommitSha::new(sha).unwrap())
@@ -245,7 +245,7 @@ fn a_lost_record_does_not_make_running_containers_behind() {
 fn a_commit_that_was_rolled_back_is_not_applied_again_by_recovery() {
     block_on(async {
         let (root, program) = fake("rolled", &["agent|agent:2|running|none"]).await;
-        let markers = aegis_adapters::Markers::new(root.join("state"), root.join("stack"));
+        let markers = aegis_adapters::Markers::new(root.join("state"));
         let old = CommitSha::new("1111111").unwrap();
         let new = CommitSha::new("2222222").unwrap();
         markers.record_applied(&project(), &old).await;

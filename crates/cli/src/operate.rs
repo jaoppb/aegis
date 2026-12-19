@@ -11,7 +11,7 @@ use aegis_adapters::operator::{
     self, Answer, Asker, CheckoutError, Consent, Identity, IdentityError, Plan, Rendered,
     RestoreError, Terms, Wanted, load_checkout_with,
 };
-use aegis_adapters::{BaseUrl, HostValueError, HostValues, Kind, Markers};
+use aegis_adapters::{BaseUrl, HostValueError, HostValues, Markers};
 use aegis_api::version_1::SyncRequest;
 use aegis_application::ControllerUrl;
 use aegis_domain::HostName;
@@ -223,10 +223,7 @@ pub fn sync(flags: &Flags) -> Result<Rendered, Failure> {
 /// Where `aegis install` puts the agent's state directory, when `--state` does not say.
 const DEFAULT_STATE: &str = "/var/lib/aegis/state";
 
-/// Where `aegis install` clones the repository, when `--checkout` does not say.
-const DEFAULT_CHECKOUT: &str = "/var/lib/aegis/repo";
-
-/// `aegis markers [--state DIR] [--checkout DIR] [--clear STACK]`: list the commits the agent
+/// `aegis markers [--state DIR] [--clear STACK]`: list the commits the agent
 /// rolled back, or forget the one of a stack.
 ///
 /// # Errors
@@ -234,8 +231,7 @@ const DEFAULT_CHECKOUT: &str = "/var/lib/aegis/repo";
 /// Returns a [`Failure`] for an invalid `--clear` or when the async runtime cannot start.
 pub fn markers(flags: &Flags) -> Result<Rendered, Failure> {
     let state = flags.value("--state").unwrap_or(DEFAULT_STATE);
-    let checkout = flags.value("--checkout").unwrap_or(DEFAULT_CHECKOUT);
-    let held = Markers::new(state, checkout);
+    let held = Markers::new(state);
     let Some(stack) = flags.value("--clear") else {
         return Ok(operator::markers(&block_on(held.list())?));
     };
@@ -245,10 +241,7 @@ pub fn markers(flags: &Flags) -> Result<Rendered, Failure> {
             flag: "--clear",
             cause,
         })?;
-    block_on(async {
-        held.clear(&project, Kind::Rollback).await;
-        held.clear(&project, Kind::Handoff).await;
-    })?;
+    block_on(held.clear(&project))?;
     Ok(operator::cleared(&project))
 }
 
@@ -397,11 +390,7 @@ mod tests {
     #[test]
     fn markers_lists_what_the_agent_holds_back() {
         let root = state_with_a_marker("list");
-        let line = format!(
-            "markers --state {} --checkout {}",
-            root.display(),
-            root.display()
-        );
+        let line = format!("markers --state {}", root.display());
         let shown = markers(&flags(&line)).unwrap();
         assert!(shown.text().contains("aegis-web  rollback  abcdef1"));
     }
@@ -409,11 +398,7 @@ mod tests {
     #[test]
     fn markers_clear_forgets_the_marker_of_the_stack() {
         let root = state_with_a_marker("clear");
-        let line = format!(
-            "markers --state {} --checkout {} --clear web",
-            root.display(),
-            root.display()
-        );
+        let line = format!("markers --state {} --clear web", root.display());
         markers(&flags(&line)).unwrap();
         assert!(!root.join("aegis-web.toml").exists());
     }

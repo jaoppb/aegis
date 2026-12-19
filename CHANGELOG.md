@@ -6,6 +6,14 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Upgrading
+
+- From 0.3.x to 0.4.0: the agent no longer reads the loose rollback and handoff markers older agents kept in the `.git` directory of the checkout (`.git/aegis-handoff-failed`, `.git/aegis-rollback-failed-<project>`, `.git/aegis-rollback-pins-<project>.yaml`), and nothing migrates or deletes them. A commit one of them still held back is tried again at the next reconcile; remove the files by hand if you like (#294, #PR)
+
+### Changed
+
+- The agent's rollback-marker fallback to the `.git` directory is gone, and `aegis markers` loses its `--checkout` flag, which only located those files (#294, #PR)
+
 ## [0.3.0] - 2026-12-17
 
 ### Upgrading
