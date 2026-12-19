@@ -267,6 +267,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_report_and_a_reconcile_request_ignore_fields_they_do_not_know() {
+        let report = r#"{"host":"h","commit":"3fe0623","stacks":[],"extra":1}"#;
+        let read: StatusReport = serde_json::from_str(report).unwrap();
+        assert_eq!(read, StatusReport::new("h", "3fe0623", Vec::new()));
+        let request = r#"{"commit":"3fe0623","extra":1}"#;
+        assert!(serde_json::from_str::<ReconcileRequest>(request).is_ok());
+    }
+
+    #[test]
     fn the_status_of_a_host_lives_under_that_host() {
         assert_eq!(
             host_status_path("jao-server"),

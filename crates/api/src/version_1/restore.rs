@@ -70,7 +70,6 @@ pub enum Occupancy {
 
 /// The archives of a volume, and whether the volume holds data now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ArchiveListing {
     archives: Vec<String>,
     occupancy: Occupancy,
@@ -113,7 +112,6 @@ pub enum RestoreOutcome {
 
 /// What a restore did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Restoration {
     outcome: RestoreOutcome,
     detail: String,
@@ -166,8 +164,16 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_field_of_a_listing_is_refused() {
+    fn an_unknown_field_of_a_listing_is_ignored() {
         let text = r#"{"archives":[],"occupancy":"empty","extra":1}"#;
-        assert!(serde_json::from_str::<ArchiveListing>(text).is_err());
+        let read: ArchiveListing = serde_json::from_str(text).unwrap();
+        assert_eq!(read, ArchiveListing::new(Vec::new(), Occupancy::Empty));
+    }
+
+    #[test]
+    fn an_unknown_field_of_a_restoration_is_ignored() {
+        let text = r#"{"outcome":"restored","detail":"done","extra":1}"#;
+        let read: Restoration = serde_json::from_str(text).unwrap();
+        assert_eq!(read, Restoration::new(RestoreOutcome::Restored, "done"));
     }
 }

@@ -84,7 +84,6 @@ impl EnrollRequest {
 
 /// The answer of `POST /v1/enrollments`. The key is a secret: `Debug` hides it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EnrollResponse {
     tailnet: String,
     key: Option<String>,
@@ -143,6 +142,13 @@ mod tests {
     fn an_enroll_request_with_an_unknown_field_is_refused() {
         let json = r#"{"stack":"s","hostname":"a","tags":[],"state":"populated","extra":1}"#;
         assert!(serde_json::from_str::<EnrollRequest>(json).is_err());
+    }
+
+    #[test]
+    fn an_enroll_response_with_an_unknown_field_is_read() {
+        let json = r#"{"tailnet":"tail1234.ts.net","key":null,"extra":1}"#;
+        let read: EnrollResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(read, EnrollResponse::new("tail1234.ts.net", None));
     }
 
     #[test]

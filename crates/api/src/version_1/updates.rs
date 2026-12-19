@@ -35,7 +35,6 @@ pub enum UpdateKind {
 
 /// Which service of which stack of which host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct UpdateSite {
     host: String,
     stack: String,
@@ -74,7 +73,6 @@ impl UpdateSite {
 
 /// The verdict on one service and its detail.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct UpdateOutcome {
     kind: UpdateKind,
     detail: Option<String>,
@@ -111,7 +109,6 @@ impl UpdateOutcome {
 
 /// What the controller found for one service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ServiceUpdate {
     site: UpdateSite,
     image: Option<String>,
@@ -150,7 +147,7 @@ impl ServiceUpdate {
 
 /// The file that holds a sidecar pin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case")]
 pub enum PinHome {
     /// The fleet file `aegis/aegis.toml`.
     Fleet,
@@ -175,7 +172,6 @@ pub enum PinSidecar {
 
 /// Which sidecar, pinned in which file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PinSite {
     home: PinHome,
     sidecar: PinSidecar,
@@ -204,7 +200,6 @@ impl PinSite {
 /// What the controller found for one sidecar image: the current pin, the newest candidate (the
 /// `detail` of a `newer_tag` or `digest_changed` outcome) and the policy that governs it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PinUpdate {
     site: PinSite,
     image: String,
@@ -276,7 +271,6 @@ pub enum BumpKind {
 
 /// The bump of one stack of one host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StackBumped {
     host: String,
     stack: String,
@@ -332,7 +326,6 @@ impl StackBumped {
 
 /// The updates of the last look, how long ago it was and what was put into git.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct UpdatesStatus {
     seconds_ago: Option<u64>,
     services: Vec<ServiceUpdate>,
@@ -412,6 +405,20 @@ mod tests {
         let older = r#"{"seconds_ago":1,"services":[]}"#;
         let status: UpdatesStatus = serde_json::from_str(older).unwrap();
         assert_eq!(status.pins(), []);
+    }
+
+    #[test]
+    fn fields_a_newer_controller_adds_to_the_updates_are_ignored() {
+        let newer = r#"{"seconds_ago":1,"extra":1,"services":[{"site":{"host":"h","stack":"web","service":"app","extra":1},"image":"nginx:1","extra":1,"outcome":{"kind":"up_to_date","detail":null,"extra":1}}],"pins":[{"site":{"home":{"stack":{"host":"h","stack":"web","extra":1}},"sidecar":"caddy","extra":1},"image":"caddy:2","policy":"manual","outcome":{"kind":"built_in","detail":null},"extra":1}]}"#;
+        let status: UpdatesStatus = serde_json::from_str(newer).unwrap();
+        assert_eq!(status.services().len(), 1);
+        assert_eq!(status.pins().len(), 1);
+    }
+
+    #[test]
+    fn a_pin_home_this_client_does_not_know_is_still_refused() {
+        let newer = r#"{"home":"elsewhere","sidecar":"caddy"}"#;
+        assert!(serde_json::from_str::<PinSite>(newer).is_err());
     }
 
     #[test]
