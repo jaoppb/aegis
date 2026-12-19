@@ -262,8 +262,14 @@ fn took_ms(started: std::time::Instant) -> u64 {
 struct Settings {
     listen: ListenAddress,
     hosting: Hosting,
-    markers: Markers,
+    disk: Disk,
     controller: BaseUrl,
+}
+
+/// Where the agent keeps its files: the checkout it deploys from and its markers.
+struct Disk {
+    checkout: PathBuf,
+    markers: Markers,
 }
 
 /// Which stacks the agent deploys: its host's, and the reserved ones it opted in to.
@@ -332,9 +338,9 @@ fn absolute(variable: &'static str, value: &str) -> Result<PathBuf, ServeError> 
 }
 
 impl Settings {
-    /// The checkout the agent deploys from, which its markers know.
+    /// The checkout the agent deploys from.
     fn checkout(&self) -> &std::path::Path {
-        self.markers.checkout()
+        &self.disk.checkout
     }
 
     fn from_env() -> Result<Self, ServeError> {
@@ -354,7 +360,10 @@ impl Settings {
                     std::env::var(ALLOW_CAPS_VAR).ok().as_deref(),
                 )?,
             },
-            markers: Markers::new(state, checkout),
+            disk: Disk {
+                checkout,
+                markers: Markers::new(state),
+            },
             controller: BaseUrl::new(required(CONTROLLER_VAR)?),
         })
     }
@@ -375,7 +384,7 @@ impl Settings {
         let controller = StackName::new(CONTROLLER_STACK)
             .and_then(|name| ProjectName::for_stack(&name))
             .map_err(|error| invalid("controller stack", &error))?;
-        let markers = self.markers.clone();
+        let markers = self.disk.markers.clone();
         let guarded = Guarded::new(controller, markers.clone());
         let rolling =
             RollingBackCompose::new(rejoining, DockerContainers::new(self.checkout()), guarded);
@@ -446,7 +455,7 @@ impl Settings {
         let reconciler = Reconciler::new(self.hosting.host.clone(), ports);
         let reserved = reconciler.with_reserved(self.hosting.reserved.clone());
         let inner = reserved.with_removal(self.removal()?);
-        let docker = DockerContainers::new(self.checkout()).with_markers(self.markers.clone());
+        let docker = DockerContainers::new(self.checkout()).with_markers(self.disk.markers.clone());
         let recovery = Recovery::new(inner, docker, self.hosting.reserved.clone());
         Ok(recovery.with_events(Tracing))
     }

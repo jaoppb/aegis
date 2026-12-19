@@ -94,7 +94,7 @@ where
     if *project != this.guarded.project {
         return this.runner.converge(request).await;
     }
-    refuse_rolled_back(&this.guarded.markers, Kind::Rollback, request).await?;
+    refuse_rolled_back(&this.guarded.markers, request).await?;
     let before = this
         .containers
         .images(project)
@@ -120,7 +120,7 @@ where
     let project = request.target().project();
     let markers = &this.guarded.markers;
     let Err(cause) = deploy(this, request).await else {
-        markers.clear(project, Kind::Rollback).await;
+        markers.clear(project).await;
         return Ok(());
     };
     let restored = pin_again(this, request, before).await;

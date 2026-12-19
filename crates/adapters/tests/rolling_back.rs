@@ -125,7 +125,7 @@ fn setup(name: &str, before: Images, health: Health) -> Setup {
     });
     let deployed = Arc::new(Mutex::new(Vec::new()));
     let runner = Runner(Arc::clone(&deployed));
-    let markers = Markers::new(checkout.join("state"), &checkout);
+    let markers = Markers::new(checkout.join("state"));
     let guarded = Guarded::new(project("controller"), markers.clone());
     let compose = RollingBackCompose::new(runner, Boxes { before, health }, guarded);
     Setup {

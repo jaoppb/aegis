@@ -4,9 +4,6 @@
 //! that was rolled back, which mechanism rolled it back and a closed [`Cause`], never the text of
 //! an error. The state directory is not part of the checkout, so a checkout never cleans it. The
 //! rollback pins of a project sit beside it as `<state>/<project>.pins.yaml`.
-//!
-//! Before this scheme the markers were loose files in the `.git` directory of the checkout. They
-//! are still honoured when the new file is absent and are deleted when the new file is written.
 
 use std::path::{Path, PathBuf};
 
@@ -34,15 +31,6 @@ impl Kind {
         [Self::Rollback, Self::Handoff]
             .into_iter()
             .find(|kind| kind.key() == key)
-    }
-
-    /// The loose file in the git directory that older agents used for this kind, relative to the
-    /// checkout.
-    fn legacy(self, project: &ProjectName) -> PathBuf {
-        match self {
-            Self::Rollback => PathBuf::from(format!(".git/aegis-rollback-failed-{project}")),
-            Self::Handoff => PathBuf::from(".git/aegis-handoff-failed"),
-        }
     }
 }
 
@@ -217,24 +205,18 @@ impl Wire {
     }
 }
 
-/// The markers of one agent: its state directory and the checkout whose `.git` directory held
-/// them before.
+/// The markers of one agent, kept in its state directory.
 #[derive(Debug, Clone)]
 pub struct Markers {
     state: PathBuf,
-    checkout: PathBuf,
 }
 
 impl Markers {
-    /// The markers kept in `state`, and the loose files of older agents in `checkout`.
+    /// The markers kept in `state`.
     #[must_use]
-    pub fn new<State: Into<PathBuf>, Directory: Into<PathBuf>>(
-        state: State,
-        checkout: Directory,
-    ) -> Self {
+    pub fn new<State: Into<PathBuf>>(state: State) -> Self {
         Self {
             state: state.into(),
-            checkout: checkout.into(),
         }
     }
 
@@ -244,7 +226,7 @@ impl Markers {
     pub fn beside<Directory: Into<PathBuf>>(checkout: Directory) -> Self {
         let checkout = checkout.into();
         let parent = checkout.parent().unwrap_or(&checkout);
-        Self::new(parent.join("state"), checkout)
+        Self::new(parent.join("state"))
     }
 
     /// The same markers kept in `state`.
@@ -260,12 +242,6 @@ impl Markers {
         &self.state
     }
 
-    /// The checkout older agents kept their markers in.
-    #[must_use]
-    pub fn checkout(&self) -> &Path {
-        &self.checkout
-    }
-
     /// The file that holds the marker of `project`.
     #[must_use]
     pub fn path(&self, project: &ProjectName) -> PathBuf {
@@ -278,13 +254,9 @@ impl Markers {
         self.state.join(format!("{project}.pins.yaml"))
     }
 
-    /// The marker of `project`, or the one an older agent wrote as `legacy` when there is none.
-    pub async fn read(&self, project: &ProjectName, legacy: Kind) -> Option<Marker> {
-        let found = self.record(project).await.into_marker(project);
-        match found {
-            Some(marker) => Some(marker),
-            None => self.read_legacy(project, legacy).await,
-        }
+    /// The marker of `project`, or `None` when it has none.
+    pub async fn read(&self, project: &ProjectName) -> Option<Marker> {
+        self.record(project).await.into_marker(project)
     }
 
     /// The record of `project`: empty when the file is absent or unreadable, a lost record.
@@ -308,39 +280,22 @@ impl Markers {
         self.store(project, &record).await.unwrap_or_default();
     }
 
-    async fn read_legacy(&self, project: &ProjectName, kind: Kind) -> Option<Marker> {
-        let path = self.checkout.join(kind.legacy(project));
-        let text = tokio::fs::read_to_string(path).await.ok()?;
-        let first = text.lines().next()?;
-        let commit = CommitSha::new(first.trim()).ok()?;
-        Some(Marker::new(project.clone(), commit, kind))
-    }
-
-    /// Remember `marker`, and forget the loose file of an older agent it replaces. A failure to
-    /// write is ignored: the worst it costs is one more try of the commit.
+    /// Remember `marker`. A failure to write is ignored: the worst it costs is one more try of the commit.
     pub async fn write(&self, marker: &Marker) {
         let record = self.record(marker.project()).await.with_marker(marker);
         self.store(marker.project(), &record)
             .await
             .unwrap_or_default();
-        self.forget_legacy(marker.project(), marker.kind()).await;
     }
 
     async fn store(&self, project: &ProjectName, record: &Wire) -> Option<()> {
         persist(&self.state, self.path(project), record).await
     }
 
-    /// Forget the marker of `project`, including the loose file of an older agent for `legacy`.
-    /// The commit the project was applied at stays.
-    pub async fn clear(&self, project: &ProjectName, legacy: Kind) {
+    /// Forget the marker of `project`. The commit the project was applied at stays.
+    pub async fn clear(&self, project: &ProjectName) {
         let record = self.record(project).await.without_marker();
         self.store(project, &record).await.unwrap_or_default();
-        self.forget_legacy(project, legacy).await;
-    }
-
-    async fn forget_legacy(&self, project: &ProjectName, kind: Kind) {
-        let path = self.checkout.join(kind.legacy(project));
-        tokio::fs::remove_file(path).await.ok();
     }
 
     /// Every marker in the state directory, by project name.

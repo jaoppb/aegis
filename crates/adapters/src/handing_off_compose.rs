@@ -3,7 +3,7 @@
 
 use aegis_application::{ComposeError, ComposeRunner, DeployRequest, Hosting, Reason};
 
-use crate::markers::{Kind, Markers};
+use crate::markers::Markers;
 
 /// Runs `runner`, except for the stack of the agent itself, which `host` hands off.
 #[derive(Debug)]
@@ -49,24 +49,22 @@ where
     if own.as_ref() != Some(request.target().project()) {
         return this.runner.converge(request).await;
     }
-    refuse_rolled_back(&this.markers, Kind::Handoff, request).await?;
+    refuse_rolled_back(&this.markers, request).await?;
     this.host.hand_off(request).await.map_err(ComposeError::new)
 }
 
 /// An error when `request`'s commit was already rolled back, so that the same commit is not
-/// deployed again on every poll. `legacy` names the loose file of an older agent that still
-/// counts.
+/// deployed again on every poll.
 ///
 /// # Errors
 ///
 /// Returns a [`ComposeError`] when the marker of the project names the commit of `request`.
 pub async fn refuse_rolled_back(
     markers: &Markers,
-    legacy: Kind,
     request: &DeployRequest,
 ) -> Result<(), ComposeError> {
     let project = request.target().project();
-    let Some(marker) = markers.read(project, legacy).await else {
+    let Some(marker) = markers.read(project).await else {
         return Ok(());
     };
     if marker.commit() != request.commit() {

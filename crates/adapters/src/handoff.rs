@@ -2,6 +2,8 @@
 //! --directory <d> --commit <c> --checkout <path> --state <path> [--built <service>]...`. It runs [`Upgrade`]
 //! and writes down a rolled-back commit, so the agent does not try it again.
 
+use std::path::PathBuf;
+
 use aegis_application::{BuiltServices, DeployRequest, Reason, Target, Upgrade, Upgraded};
 use aegis_domain::{CommitSha, ProjectName, RepoPath, ServiceName, ValueError};
 
@@ -34,6 +36,7 @@ pub enum HandoffError {
 struct Arguments {
     request: DeployRequest,
     markers: Markers,
+    checkout: PathBuf,
 }
 
 fn invalid(cause: &impl std::fmt::Display) -> HandoffError {
@@ -69,17 +72,15 @@ impl Arguments {
         let target = Target::new(project, directory);
         Ok(Self {
             request: DeployRequest::new(target, commit, built),
-            markers: Markers::new(
-                value_of(arguments, "--state")?,
-                value_of(arguments, "--checkout")?,
-            ),
+            markers: Markers::new(value_of(arguments, "--state")?),
+            checkout: PathBuf::from(value_of(arguments, "--checkout")?),
         })
     }
 }
 
 async fn upgrade(arguments: Arguments) -> Result<(), HandoffError> {
     let markers = arguments.markers;
-    let checkout = markers.checkout().to_path_buf();
+    let checkout = arguments.checkout;
     let values = HostValues::from_environment().map_err(HandoffError::HostValues)?;
     let compose = DockerCompose::new(&checkout).with_host_values(values);
     let containers = DockerContainers::new(&checkout);
@@ -90,7 +91,7 @@ async fn upgrade(arguments: Arguments) -> Result<(), HandoffError> {
         .await
         .map_err(HandoffError::Failed)?;
     let Upgraded::RolledBack(reason) = upgraded else {
-        markers.clear(project, Kind::Handoff).await;
+        markers.clear(project).await;
         markers
             .record_applied(project, arguments.request.commit())
             .await;

@@ -25,7 +25,7 @@ fn markers(name: &str) -> Markers {
         std::env::temp_dir().join(format!("aegis-markers-{}-{name}", std::process::id()));
     block_on(tokio::fs::remove_dir_all(&root)).ok();
     block_on(tokio::fs::create_dir_all(root.join("repo/.git"))).unwrap();
-    Markers::new(root.join("state"), root.join("repo"))
+    Markers::new(root.join("state"))
 }
 
 #[cfg(test)]
@@ -41,12 +41,6 @@ fn a_marker_is_one_file_per_project_in_the_state_directory() {
     let path = markers.state().join("aegis-controller.toml");
     assert_eq!(markers.path(&project("controller")), path);
     assert!(path.exists());
-    assert!(
-        !markers
-            .checkout()
-            .join(".git/aegis-rollback-failed-aegis-controller")
-            .exists()
-    );
 }
 
 #[test]
@@ -54,7 +48,7 @@ fn a_marker_reads_back_what_was_written() {
     let markers = markers("roundtrip");
     let written = marker("agent", Kind::Handoff);
     block_on(markers.write(&written));
-    let read = block_on(markers.read(&project("agent"), Kind::Handoff));
+    let read = block_on(markers.read(&project("agent")));
     assert_eq!(read, Some(written));
 }
 
@@ -66,63 +60,19 @@ fn the_rollback_pins_of_a_project_sit_beside_its_marker() {
 }
 
 #[test]
-fn a_loose_rollback_file_of_an_older_agent_is_still_honoured() {
-    let markers = markers("legacy-rollback");
-    let legacy = markers
-        .checkout()
-        .join(".git/aegis-rollback-failed-aegis-controller");
-    block_on(tokio::fs::write(legacy, "abcdef1\nsome old text\n")).unwrap();
-    let read = block_on(markers.read(&project("controller"), Kind::Rollback)).unwrap();
-    assert_eq!(read.commit().as_str(), "abcdef1");
-    assert_eq!(read.cause(), Cause::Unspecified);
-}
-
-#[test]
-fn the_loose_handoff_file_belongs_to_the_agents_own_project() {
-    let markers = markers("legacy-handoff");
-    let legacy = markers.checkout().join(".git/aegis-handoff-failed");
-    block_on(tokio::fs::write(legacy, "abcdef1\nreason\n")).unwrap();
-    let read = block_on(markers.read(&project("agent"), Kind::Handoff));
-    assert_eq!(read.unwrap().kind(), Kind::Handoff);
-    assert!(block_on(markers.read(&project("agent"), Kind::Rollback)).is_none());
-}
-
-#[test]
-fn writing_a_marker_deletes_the_loose_file_it_replaces() {
-    let markers = markers("migrate");
-    let legacy = markers
-        .checkout()
-        .join(".git/aegis-rollback-failed-aegis-controller");
-    block_on(tokio::fs::write(&legacy, "abcdef1\nold\n")).unwrap();
+fn a_loose_file_of_an_older_agent_is_ignored_and_left_in_place() {
+    let markers = markers("legacy");
+    let git = markers.state().parent().unwrap().join("repo/.git");
+    let rollback = git.join("aegis-rollback-failed-aegis-controller");
+    let handoff = git.join("aegis-handoff-failed");
+    block_on(tokio::fs::write(&rollback, "abcdef1\nold\n")).unwrap();
+    block_on(tokio::fs::write(&handoff, "abcdef1\nold\n")).unwrap();
+    assert!(block_on(markers.read(&project("controller"))).is_none());
+    assert!(block_on(markers.read(&project("agent"))).is_none());
     block_on(markers.write(&marker("controller", Kind::Rollback)));
-    assert!(!legacy.exists());
-    let read = block_on(markers.read(&project("controller"), Kind::Rollback)).unwrap();
-    assert_eq!(read.cause(), Cause::DeployFailed);
-}
-
-#[test]
-fn the_state_file_wins_over_a_loose_one() {
-    let markers = markers("precedence");
-    block_on(markers.write(&marker("controller", Kind::Rollback)));
-    let legacy = markers
-        .checkout()
-        .join(".git/aegis-rollback-failed-aegis-controller");
-    block_on(tokio::fs::write(legacy, "0123456\nold\n")).unwrap();
-    let read = block_on(markers.read(&project("controller"), Kind::Rollback)).unwrap();
-    assert_eq!(read.commit().as_str(), "abcdef1");
-}
-
-#[test]
-fn clearing_forgets_the_marker_and_the_loose_file() {
-    let markers = markers("clear");
-    block_on(markers.write(&marker("controller", Kind::Rollback)));
-    let legacy = markers
-        .checkout()
-        .join(".git/aegis-rollback-failed-aegis-controller");
-    block_on(tokio::fs::write(&legacy, "abcdef1\nold\n")).unwrap();
-    block_on(markers.clear(&project("controller"), Kind::Rollback));
-    assert!(block_on(markers.read(&project("controller"), Kind::Rollback)).is_none());
-    assert!(!legacy.exists());
+    block_on(markers.clear(&project("controller")));
+    assert!(rollback.exists());
+    assert!(handoff.exists());
 }
 
 #[test]
@@ -154,7 +104,7 @@ fn a_marker_file_that_is_not_valid_is_ignored() {
         "rolled_back = 1",
     ))
     .unwrap();
-    assert!(block_on(markers.read(&project("web"), Kind::Rollback)).is_none());
+    assert!(block_on(markers.read(&project("web"))).is_none());
 }
 
 #[cfg(test)]
@@ -189,7 +139,7 @@ fn writing_a_marker_keeps_the_applied_commit() {
         block_on(markers.applied(&project("controller"))),
         Some(commit("1111111"))
     );
-    let read = block_on(markers.read(&project("controller"), Kind::Rollback));
+    let read = block_on(markers.read(&project("controller")));
     assert_eq!(read, Some(marker("controller", Kind::Rollback)));
 }
 
@@ -198,11 +148,8 @@ fn clearing_a_marker_keeps_the_applied_commit() {
     let markers = markers("keep-on-clear");
     block_on(markers.record_applied(&project("controller"), &commit("1111111")));
     block_on(markers.write(&marker("controller", Kind::Rollback)));
-    block_on(markers.clear(&project("controller"), Kind::Rollback));
-    assert_eq!(
-        block_on(markers.read(&project("controller"), Kind::Rollback)),
-        None
-    );
+    block_on(markers.clear(&project("controller")));
+    assert_eq!(block_on(markers.read(&project("controller"))), None);
     assert_eq!(
         block_on(markers.applied(&project("controller"))),
         Some(commit("1111111"))
@@ -213,7 +160,7 @@ fn clearing_a_marker_keeps_the_applied_commit() {
 fn clearing_a_marker_deletes_a_file_that_holds_nothing_else() {
     let markers = markers("delete-empty");
     block_on(markers.write(&marker("controller", Kind::Rollback)));
-    block_on(markers.clear(&project("controller"), Kind::Rollback));
+    block_on(markers.clear(&project("controller")));
     assert!(!markers.path(&project("controller")).exists());
 }
 

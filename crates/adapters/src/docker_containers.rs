@@ -12,7 +12,7 @@ use aegis_domain::{CommitSha, ProjectName, ServiceName};
 
 use crate::COMPOSE_FILE;
 use crate::cli;
-use crate::markers::{Kind, Markers};
+use crate::markers::Markers;
 use crate::tokio_runtime::TokioRunner;
 
 /// How long one `docker` call may take.
@@ -139,7 +139,7 @@ async fn behind(
 ) -> Option<Applied> {
     let markers = markers?;
     let recorded = markers.applied(project).await?;
-    let held = markers.read(project, Kind::Rollback).await;
+    let held = markers.read(project).await;
     let rolled_back = held.is_some_and(|marker| marker.commit() == commit);
     (recorded != *commit && !rolled_back).then_some(Applied::Behind)
 }

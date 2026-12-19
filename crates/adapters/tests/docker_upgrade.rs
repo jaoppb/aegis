@@ -176,10 +176,7 @@ async fn guarded_compose(
     tokio::fs::create_dir_all(checkout.join(".git"))
         .await
         .unwrap();
-    let guarded = Guarded::new(
-        project.clone(),
-        Markers::new(checkout.join("state"), checkout),
-    );
+    let guarded = Guarded::new(project.clone(), Markers::new(checkout.join("state")));
     let containers = DockerContainers::new(checkout);
     RollingBackCompose::new(DockerCompose::new(checkout), containers, guarded)
 }
