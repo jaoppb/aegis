@@ -42,6 +42,7 @@ items = [
     { name = "area:tooling", color = "c5def5", description = "Flake, Nix, Just, CI, Cargo workspace, repo config" },
     { name = "accessibility", color = "f143ab", description = "Barrier affecting people with disabilities" },
     { name = "skip-changelog", color = "ededed", description = "Pull request that needs no CHANGELOG.md entry" },
+    { name = "api-breaking", color = "b60205", description = "Pull request that breaks the /v1 API on purpose" },
 ]
 
 [github.milestones]
