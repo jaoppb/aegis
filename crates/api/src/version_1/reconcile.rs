@@ -1,6 +1,7 @@
 //! The reconcile request the controller sends an agent, and the status report that comes back.
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 /// The path of the reconcile endpoint, served by agents.
 pub const RECONCILIATIONS_PATH: &str = "/v1/reconciliations";
@@ -27,7 +28,7 @@ pub const MAX_REPLY_BYTES: usize = 1_048_576;
 
 /// The body of `POST /v1/reconciliations`: converge the host to one commit of the repository. The
 /// commit is 7 to 64 lower-case hex digits; anything else is answered `400`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ReconcileRequest {
     commit: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,7 +70,7 @@ impl ReconcileRequest {
 }
 
 /// What happened to a stack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum StackState {
     /// The stack was brought up.
@@ -86,7 +87,7 @@ pub enum StackState {
 }
 
 /// Whether the backups of a stack are as recent as they should be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Punctuality {
     /// Every volume with an archive has one younger than two intervals.
@@ -96,7 +97,7 @@ pub enum Punctuality {
 }
 
 /// How the scheduled backups of a stack stand, as its agent reports them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct BackupStatus {
     last_success: Option<u64>,
     failure: Option<String>,
@@ -141,7 +142,7 @@ impl BackupStatus {
 }
 
 /// The result for one stack.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct StackStatus {
     directory: String,
     state: StackState,
@@ -203,7 +204,7 @@ impl StackStatus {
 
 /// The body of `PUT /v1/hosts/{host}/status` and of the reconcile answer: what one host did with
 /// one commit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct StatusReport {
     host: String,
     commit: String,

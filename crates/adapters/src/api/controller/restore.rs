@@ -2,6 +2,7 @@
 //! a restoration. Each call is for an operator, and the controller carries it to the agent of the
 //! host and streams the answer or the archive back, without keeping any of it.
 
+use crate::api::documented::{BadGateway, Conflict, Malformed, NotFound, OperatorCalls};
 use std::sync::Arc;
 
 use aegis_api::version_1::{
@@ -67,7 +68,22 @@ fn relayed(error: ClientError) -> Refusal {
     }
 }
 
-async fn list(
+#[utoipa::path(
+    get,
+    path = ARCHIVES_PATH,
+    operation_id = "list_archives",
+    tag = "operator",
+    params(
+        ("host" = String, Path, description = "The host of the stack."),
+        ("stack" = String, Path, description = "The stack."),
+        ("volume" = String, Path, description = "The volume, by its name in `compose.yaml`."),
+    ),
+    responses(
+        (status = 200, description = "The archives of the volume, newest first.", body = ArchiveListing),
+        OperatorCalls, Malformed, NotFound, Conflict, BadGateway,
+    ),
+)]
+pub(super) async fn list(
     State(shared): State<Arc<Shared>>,
     address: Named<VolumeAddress>,
 ) -> Result<Json<ArchiveListing>, Refusal> {
@@ -93,7 +109,23 @@ async fn pull(mut response: reqwest::Response) -> Option<Pull> {
     Some(Pull { chunk, response })
 }
 
-async fn read(
+#[utoipa::path(
+    get,
+    path = ARCHIVE_PATH,
+    operation_id = "download_archive",
+    tag = "operator",
+    params(
+        ("host" = String, Path, description = "The host of the stack."),
+        ("stack" = String, Path, description = "The stack."),
+        ("volume" = String, Path, description = "The volume, by its name in `compose.yaml`."),
+        ("archive" = String, Path, description = "The file name of the archive."),
+    ),
+    responses(
+        (status = 200, description = "The encrypted archive, streamed.", body = Vec<u8>, content_type = "application/octet-stream"),
+        OperatorCalls, Malformed, NotFound, Conflict, BadGateway,
+    ),
+)]
+pub(super) async fn read(
     State(shared): State<Arc<Shared>>,
     address: Named<ArchiveAddress>,
 ) -> Result<Body, Refusal> {
@@ -107,7 +139,24 @@ async fn read(
     Ok(Body::from_stream(stream))
 }
 
-async fn restore(
+#[utoipa::path(
+    post,
+    path = RESTORATIONS_PATH,
+    operation_id = "restore_volume",
+    tag = "operator",
+    params(
+        ("host" = String, Path, description = "The host of the stack."),
+        ("stack" = String, Path, description = "The stack."),
+        ("volume" = String, Path, description = "The volume, by its name in `compose.yaml`."),
+        ("x-aegis-wait-seconds" = Option<u64>, Header, description = "Seconds the restored stack may take to be healthy."),
+    ),
+    request_body(content = Vec<u8>, content_type = "application/x-tar"),
+    responses(
+        (status = 200, description = "The restore ended; the outcome says how.", body = Restoration),
+        OperatorCalls, Malformed, NotFound, Conflict, BadGateway,
+    ),
+)]
+pub(super) async fn restore(
     State(shared): State<Arc<Shared>>,
     address: Named<VolumeAddress>,
     request: Request,

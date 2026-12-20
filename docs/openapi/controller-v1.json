@@ -1,0 +1,2027 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Aegis controller API",
+    "description": "The HTTP API of the Aegis controller under `/v1`. Every error is an RFC 9457 problem (`application/problem+json`) with a `kind` of the closed `ProblemKind`; the agent's own API is not documented here.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "1"
+  },
+  "paths": {
+    "/v1/enrollments": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "operationId": "enroll",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The node is enrolled; a new sidecar key is in the body unless it already was.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not tagged as an agent (`not_admitted`), or is the agent of another host (`wrong_host`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many sidecar keys were minted in the window (`rate_limited`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/fleet": {
+      "get": {
+        "tags": [
+          "agent",
+          "operator"
+        ],
+        "summary": "The whole status for an operator, and the agent's own part for an agent.",
+        "operationId": "fleet",
+        "parameters": [
+          {
+            "name": "events",
+            "in": "query",
+            "description": "How many events each host shows.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The whole status for an operator, the agent's own part for an agent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControllerStatus"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is neither an agent nor an operator (`not_admitted`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/health": {
+      "get": {
+        "tags": [
+          "agent",
+          "operator"
+        ],
+        "summary": "The answer to `GET /v1/health`: which side of the API the server is.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "The server is up; the body says which side it is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is neither an agent nor an operator (`not_admitted`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "list_archives",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "path",
+            "description": "The host of the stack.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stack",
+            "in": "path",
+            "description": "The stack.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "volume",
+            "in": "path",
+            "description": "The volume, by its name in `compose.yaml`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The archives of the volume, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveListing"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an operator (`not_admitted`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The host, volume or archive the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the state of the controller or the agent (`not_ready`, `commit_unreadable`, `ambiguous_node`, `busy`, `safety_kept`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives/{archive}": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "download_archive",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "path",
+            "description": "The host of the stack.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stack",
+            "in": "path",
+            "description": "The stack.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "volume",
+            "in": "path",
+            "description": "The volume, by its name in `compose.yaml`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "archive",
+            "in": "path",
+            "description": "The file name of the archive.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The encrypted archive, streamed.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an operator (`not_admitted`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The host, volume or archive the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the state of the controller or the agent (`not_ready`, `commit_unreadable`, `ambiguous_node`, `busy`, `safety_kept`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/hosts/{host}/stacks/{stack}/volumes/{volume}/restorations": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "restore_volume",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "path",
+            "description": "The host of the stack.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stack",
+            "in": "path",
+            "description": "The stack.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "volume",
+            "in": "path",
+            "description": "The volume, by its name in `compose.yaml`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-aegis-wait-seconds",
+            "in": "header",
+            "description": "Seconds the restored stack may take to be healthy.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-tar": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The restore ended; the outcome says how.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Restoration"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an operator (`not_admitted`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The host, volume or archive the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the state of the controller or the agent (`not_ready`, `commit_unreadable`, `ambiguous_node`, `busy`, `safety_kept`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/hosts/{host}/status": {
+      "put": {
+        "tags": [
+          "agent"
+        ],
+        "operationId": "report_status",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "path",
+            "description": "The host the report is of.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The report was kept."
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not tagged as an agent (`not_admitted`), or is the agent of another host (`wrong_host`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than the route takes (`too_large`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/hosts/{host}/syncs": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "sync_host",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "path",
+            "description": "The host to sync.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The sync ran; the host's result is in the body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an operator (`not_admitted`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The host, volume or archive the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the state of the controller or the agent (`not_ready`, `commit_unreadable`, `ambiguous_node`, `busy`, `safety_kept`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/nodes/{hostname}": {
+      "delete": {
+        "tags": [
+          "agent"
+        ],
+        "operationId": "delete_node",
+        "parameters": [
+          {
+            "name": "hostname",
+            "in": "path",
+            "description": "The tailnet hostname of the node.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The node is deleted, or was already gone."
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not tagged as an agent (`not_admitted`), or is the agent of another host (`wrong_host`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the state of the controller or the agent (`not_ready`, `commit_unreadable`, `ambiguous_node`, `busy`, `safety_kept`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/syncs": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "sync_fleet",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The syncs ran; each host's result is in the body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an operator (`not_admitted`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the state of the controller or the agent (`not_ready`, `commit_unreadable`, `ambiguous_node`, `busy`, `safety_kept`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/updates": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "list_updates",
+        "responses": {
+          "200": {
+            "description": "The newer images the last look found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesStatus"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an operator (`not_admitted`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/webhooks": {
+      "post": {
+        "tags": [
+          "webhook"
+        ],
+        "operationId": "receive_webhook",
+        "parameters": [
+          {
+            "name": "x-hub-signature-256",
+            "in": "header",
+            "description": "The HMAC-SHA256 of the body under the shared secret.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-github-event",
+            "in": "header",
+            "description": "The kind of GitHub event.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A GitHub `ping` with a valid signature."
+          },
+          "202": {
+            "description": "Accepted: the controller looks at the repository now, or the event needs no look."
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature of the body is missing or wrong (`signature_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than the route takes (`too_large`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Agent": {
+        "type": "string",
+        "description": "Whether the controller has an agent address for a host. A host of the repository without one\nis never told to reconcile.",
+        "enum": [
+          "mapped",
+          "unmapped"
+        ]
+      },
+      "ApprovalKind": {
+        "type": "string",
+        "description": "What a node advertises that the tailnet has not approved.",
+        "enum": [
+          "routes",
+          "exit_node"
+        ]
+      },
+      "ArchiveListing": {
+        "type": "object",
+        "description": "The archives of a volume, and whether the volume holds data now.",
+        "required": [
+          "archives",
+          "occupancy"
+        ],
+        "properties": {
+          "archives": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "occupancy": {
+            "$ref": "#/components/schemas/Occupancy"
+          }
+        }
+      },
+      "BackupStatus": {
+        "type": "object",
+        "description": "How the scheduled backups of a stack stand, as its agent reports them.",
+        "required": [
+          "punctuality"
+        ],
+        "properties": {
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_success": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "punctuality": {
+            "$ref": "#/components/schemas/Punctuality"
+          }
+        }
+      },
+      "BumpKind": {
+        "type": "string",
+        "description": "What came of putting the newer images of one stack into git.",
+        "enum": [
+          "proposed",
+          "merging",
+          "merged",
+          "commit_failed"
+        ]
+      },
+      "Confirmation": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "The host reported the target commit.",
+            "enum": [
+              "confirmed"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The host has not reported the target commit yet.",
+            "enum": [
+              "pending"
+            ]
+          },
+          {
+            "type": "object",
+            "description": "The last call to the host's agent failed, for this reason, and is retried every poll.",
+            "required": [
+              "failing"
+            ],
+            "properties": {
+              "failing": {
+                "type": "string",
+                "description": "The last call to the host's agent failed, for this reason, and is retried every poll."
+              }
+            }
+          }
+        ],
+        "description": "Whether a host reported the target commit. On the wire it is the string `\"confirmed\"` or\n`\"pending\"`, or `{\"failing\": \"<reason>\"}`."
+      },
+      "ControllerStatus": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Trouble"
+          },
+          {
+            "type": "object",
+            "required": [
+              "hosts"
+            ],
+            "properties": {
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/HostStatus"
+                }
+              },
+              "target": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TargetStatus"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The body of `GET /v1/fleet`.\n\nAbsent values are `null`, never left out. `target` is the last good commit and stays in force\nwhile `invalid` names a newer commit whose tree cannot be read, or `fetch_error` says the remote\ncannot be reached. `refusals` lists the requests for nodes the controller refused (at most 50\nentries, kept in memory and forgotten when the controller restarts); a status without it\n(from an older controller) reads as having none.\n\nAn operator gets the whole fleet. An agent gets only its own host: the target with the\nrejected stacks of its host, its own `HostStatus` and its own refusals, and never `invalid` or\n`fetch_error`."
+      },
+      "Counted": {
+        "type": "object",
+        "description": "How many times a request was refused, and how long ago the last time was.",
+        "required": [
+          "count",
+          "seconds_ago"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "seconds_ago": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "DriftReason": {
+        "type": "string",
+        "description": "Why a host or stack runs something other than the target commit says.",
+        "enum": [
+          "behind",
+          "not_running"
+        ]
+      },
+      "Drifted": {
+        "type": "object",
+        "description": "A host or a stack of it whose last report differs from what git says.",
+        "required": [
+          "host",
+          "reason"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/DriftReason"
+          },
+          "stack": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EnrollRequest": {
+        "type": "object",
+        "description": "The body of `POST /v1/enrollments`.",
+        "required": [
+          "stack",
+          "hostname",
+          "tags",
+          "state"
+        ],
+        "properties": {
+          "hostname": {
+            "type": "string"
+          },
+          "stack": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/SidecarVolume"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "EnrollResponse": {
+        "type": "object",
+        "description": "The answer of `POST /v1/enrollments`. The key is a secret: `Debug` hides it.",
+        "required": [
+          "tailnet"
+        ],
+        "properties": {
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tailnet": {
+            "type": "string"
+          }
+        }
+      },
+      "EventResult": {
+        "type": "string",
+        "description": "What a recorded event says happened. On the wire it is the lower-case word.",
+        "enum": [
+          "running",
+          "failed",
+          "invalid",
+          "orphaned",
+          "purged",
+          "unanswered"
+        ]
+      },
+      "EventStatus": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EventSubject"
+          },
+          {
+            "$ref": "#/components/schemas/EventTiming"
+          },
+          {
+            "type": "object",
+            "required": [
+              "host",
+              "result"
+            ],
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "result": {
+                "$ref": "#/components/schemas/EventResult"
+              }
+            }
+          }
+        ],
+        "description": "One recorded event: what happened to a stack (or to the call to a host) and when."
+      },
+      "EventSubject": {
+        "type": "object",
+        "description": "The commit and stack an event is about, when it is about one.",
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stack": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EventTiming": {
+        "type": "object",
+        "description": "When an event happened, and how long its reconcile took.",
+        "required": [
+          "seconds_ago"
+        ],
+        "properties": {
+          "seconds_ago": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "took_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "Heading": {
+        "type": "object",
+        "description": "The `title` and `status` of a problem, shown flat in [`Problem`].",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "description": "The body of `GET /v1/health`.",
+        "required": [
+          "version",
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "History": {
+        "type": "object",
+        "description": "What the controller derived or recorded about the hosts over time: shown flat in\n[`ControllerStatus`].",
+        "properties": {
+          "approvals_unread": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "drift": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Drifted"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventStatus"
+            }
+          },
+          "pending_approvals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PendingApproval"
+            }
+          }
+        }
+      },
+      "HostStatus": {
+        "type": "object",
+        "description": "One host: whether the controller can reach an agent for it, whether it confirmed the target and\nwhat it last reported.",
+        "required": [
+          "host",
+          "agent",
+          "confirmation"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/Agent"
+          },
+          "confirmation": {
+            "$ref": "#/components/schemas/Confirmation"
+          },
+          "host": {
+            "type": "string"
+          },
+          "report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatusReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "HostSync": {
+        "type": "object",
+        "description": "What a sync did on one host: the report of its agent, or why there is none.",
+        "required": [
+          "host"
+        ],
+        "properties": {
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "type": "string"
+          },
+          "report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatusReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "InvalidCommit": {
+        "type": "object",
+        "description": "A commit whose tree could not be read at all, so the last good commit stays in force.",
+        "required": [
+          "commit",
+          "details"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Occupancy": {
+        "type": "string",
+        "description": "Whether a volume holds data.",
+        "enum": [
+          "empty",
+          "occupied"
+        ]
+      },
+      "PendingApproval": {
+        "type": "object",
+        "description": "A tailnet node of a stack that advertises routes or an exit node the tailnet has not approved.",
+        "required": [
+          "host",
+          "stack",
+          "node",
+          "kind"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ApprovalKind"
+          },
+          "node": {
+            "type": "string"
+          },
+          "stack": {
+            "type": "string"
+          }
+        }
+      },
+      "PinHome": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "The fleet file `aegis/aegis.toml`.",
+            "enum": [
+              "fleet"
+            ]
+          },
+          {
+            "type": "object",
+            "description": "The `aegis.toml` of a stack of a host.",
+            "required": [
+              "stack"
+            ],
+            "properties": {
+              "stack": {
+                "type": "object",
+                "description": "The `aegis.toml` of a stack of a host.",
+                "required": [
+                  "host",
+                  "stack"
+                ],
+                "properties": {
+                  "host": {
+                    "type": "string",
+                    "description": "The host."
+                  },
+                  "stack": {
+                    "type": "string",
+                    "description": "The stack."
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "description": "The file that holds a sidecar pin."
+      },
+      "PinSidecar": {
+        "type": "string",
+        "description": "A sidecar Aegis adds to a stack.",
+        "enum": [
+          "tailscale",
+          "caddy"
+        ]
+      },
+      "PinSite": {
+        "type": "object",
+        "description": "Which sidecar, pinned in which file.",
+        "required": [
+          "home",
+          "sidecar"
+        ],
+        "properties": {
+          "home": {
+            "$ref": "#/components/schemas/PinHome"
+          },
+          "sidecar": {
+            "$ref": "#/components/schemas/PinSidecar"
+          }
+        }
+      },
+      "PinUpdate": {
+        "type": "object",
+        "description": "What the controller found for one sidecar image: the current pin, the newest candidate (the\n`detail` of a `newer_tag` or `digest_changed` outcome) and the policy that governs it.",
+        "required": [
+          "site",
+          "image",
+          "policy",
+          "outcome"
+        ],
+        "properties": {
+          "image": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/UpdateOutcome"
+          },
+          "policy": {
+            "type": "string"
+          },
+          "site": {
+            "$ref": "#/components/schemas/PinSite"
+          }
+        }
+      },
+      "Problem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Heading"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "detail": {
+                "type": "string"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ProblemKind"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "The body of an error answer, sent as [`PROBLEM_JSON`].\n\n`detail` is a fixed text or a text built from validated identifiers; it never holds the text\nof an error of `tailscale`, `sops`, `docker` or `git`."
+      },
+      "ProblemKind": {
+        "type": "string",
+        "description": "Why a request was refused: one kind per reason a client could act on differently, named for\nthe cause and never for the status.",
+        "x-extensible-enum": [
+          "not_admitted",
+          "identity_unavailable",
+          "wrong_host",
+          "malformed_request",
+          "too_large",
+          "no_such_route",
+          "method_not_allowed",
+          "internal",
+          "not_ready",
+          "commit_unreadable",
+          "repository_unreachable",
+          "no_such_host",
+          "rate_limited",
+          "not_placed",
+          "wrong_tags",
+          "tag_not_allowed",
+          "not_purged",
+          "ambiguous_node",
+          "tailnet_failed",
+          "agent_failed",
+          "checkout_failed",
+          "signature_invalid",
+          "no_such_volume",
+          "no_such_archive",
+          "other_host",
+          "busy",
+          "safety_kept",
+          "restore_failed",
+          "unknown"
+        ]
+      },
+      "Punctuality": {
+        "type": "string",
+        "description": "Whether the backups of a stack are as recent as they should be.",
+        "enum": [
+          "ontime",
+          "overdue"
+        ]
+      },
+      "RefusalReason": {
+        "type": "string",
+        "description": "Why the controller refused a request an agent made for a node.",
+        "enum": [
+          "rate_limited",
+          "not_placed",
+          "wrong_tags",
+          "not_purged"
+        ]
+      },
+      "Refused": {
+        "type": "object",
+        "description": "A kind of request the controller refused, and how often: the same host, stack and reason are\none entry.",
+        "required": [
+          "host",
+          "reason",
+          "times"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/RefusalReason"
+          },
+          "stack": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "times": {
+            "$ref": "#/components/schemas/Counted"
+          }
+        }
+      },
+      "Restoration": {
+        "type": "object",
+        "description": "What a restore did.",
+        "required": [
+          "outcome",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/RestoreOutcome"
+          }
+        }
+      },
+      "RestoreOutcome": {
+        "type": "string",
+        "description": "How a restore ended.",
+        "enum": [
+          "restored",
+          "rolled_back",
+          "failed"
+        ]
+      },
+      "Role": {
+        "type": "string",
+        "description": "Which side of the API a server is.",
+        "enum": [
+          "controller",
+          "agent"
+        ]
+      },
+      "ServiceUpdate": {
+        "type": "object",
+        "description": "What the controller found for one service.",
+        "required": [
+          "site",
+          "outcome"
+        ],
+        "properties": {
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/UpdateOutcome"
+          },
+          "site": {
+            "$ref": "#/components/schemas/UpdateSite"
+          }
+        }
+      },
+      "SidecarVolume": {
+        "type": "string",
+        "description": "What the agent found in the sidecar's state volume.",
+        "enum": [
+          "empty",
+          "populated"
+        ]
+      },
+      "StackBumped": {
+        "type": "object",
+        "description": "The bump of one stack of one host.",
+        "required": [
+          "host",
+          "stack",
+          "kind",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BumpKind"
+          },
+          "stack": {
+            "type": "string"
+          }
+        }
+      },
+      "StackState": {
+        "type": "string",
+        "description": "What happened to a stack.",
+        "enum": [
+          "running",
+          "failed",
+          "invalid",
+          "orphaned",
+          "purged"
+        ]
+      },
+      "StackStatus": {
+        "type": "object",
+        "description": "The result for one stack.",
+        "required": [
+          "directory",
+          "state",
+          "details"
+        ],
+        "properties": {
+          "backup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "directory": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/StackState"
+          }
+        }
+      },
+      "StatusReport": {
+        "type": "object",
+        "description": "The body of `PUT /v1/hosts/{host}/status` and of the reconcile answer: what one host did with\none commit.",
+        "required": [
+          "host",
+          "commit",
+          "stacks"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "stacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StackStatus"
+            }
+          },
+          "took_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "SyncRequest": {
+        "type": "object",
+        "description": "The body of a sync request: which stack to sync, when not all of them.",
+        "properties": {
+          "stack": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SyncResponse": {
+        "type": "object",
+        "description": "The answer of a sync: one entry per host that was asked.",
+        "required": [
+          "hosts"
+        ],
+        "properties": {
+          "hosts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostSync"
+            }
+          }
+        }
+      },
+      "TargetStatus": {
+        "type": "object",
+        "description": "The commit the hosts should be at, and the stacks it holds that no agent will deploy.",
+        "required": [
+          "commit",
+          "rejected"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "rejected": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StackStatus"
+            }
+          }
+        }
+      },
+      "Trouble": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/History"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "fetch_error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "invalid": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/InvalidCommit"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "refusals": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            }
+          }
+        ],
+        "description": "What is wrong, beside what each host reported: shown flat in [`ControllerStatus`]."
+      },
+      "UpdateKind": {
+        "type": "string",
+        "description": "What came of looking at one service.",
+        "enum": [
+          "manual",
+          "built",
+          "built_in",
+          "skipped",
+          "up_to_date",
+          "newer_tag",
+          "digest_changed",
+          "unpinned",
+          "failed"
+        ]
+      },
+      "UpdateOutcome": {
+        "type": "object",
+        "description": "The verdict on one service and its detail.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/UpdateKind"
+          }
+        }
+      },
+      "UpdateSite": {
+        "type": "object",
+        "description": "Which service of which stack of which host.",
+        "required": [
+          "host",
+          "stack",
+          "service"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "stack": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdatesStatus": {
+        "type": "object",
+        "description": "The updates of the last look, how long ago it was and what was put into git.",
+        "required": [
+          "services"
+        ],
+        "properties": {
+          "bumps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StackBumped"
+            }
+          },
+          "pins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PinUpdate"
+            }
+          },
+          "seconds_ago": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceUpdate"
+            }
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "operator",
+      "description": "Called by an operator."
+    },
+    {
+      "name": "agent",
+      "description": "Called by the agent of a host."
+    },
+    {
+      "name": "webhook",
+      "description": "Called by the repository's host, on the webhook listener."
+    }
+  ]
+}

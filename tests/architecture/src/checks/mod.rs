@@ -5,6 +5,7 @@ pub mod exceptions;
 pub mod fields;
 pub mod manifests;
 pub mod names;
+pub mod openapi;
 pub mod size;
 pub mod tuples;
 
@@ -21,5 +22,6 @@ pub fn run_all(workspace: &Workspace) -> Report {
     violations.extend(exceptions::check(workspace));
     violations.extend(events::check(workspace));
     violations.extend(manifests::check(workspace));
+    violations.extend(openapi::check(workspace));
     Report::new(violations)
 }

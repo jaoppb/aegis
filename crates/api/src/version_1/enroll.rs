@@ -4,12 +4,13 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 /// The path of the enrolment endpoint, served by the controller.
 pub const ENROLLMENTS_PATH: &str = "/v1/enrollments";
 
 /// What the agent found in the sidecar's state volume.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SidecarVolume {
     /// Nothing is stored: the node has never joined the tailnet.
@@ -19,7 +20,7 @@ pub enum SidecarVolume {
 }
 
 /// The body of `POST /v1/enrollments`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnrollRequest {
     stack: String,
@@ -83,7 +84,7 @@ impl EnrollRequest {
 }
 
 /// The answer of `POST /v1/enrollments`. The key is a secret: `Debug` hides it.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct EnrollResponse {
     tailnet: String,
     key: Option<String>,

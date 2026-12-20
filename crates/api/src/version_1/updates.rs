@@ -2,6 +2,7 @@
 //! newer images, read with `GET /v1/updates`.
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 /// The route of the image updates the controller found, served to operators.
 ///
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub const UPDATES_PATH: &str = "/v1/updates";
 
 /// What came of looking at one service.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateKind {
     /// The policy is `manual`, so no registry was asked.
@@ -34,7 +35,7 @@ pub enum UpdateKind {
 }
 
 /// Which service of which stack of which host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct UpdateSite {
     host: String,
     stack: String,
@@ -72,7 +73,7 @@ impl UpdateSite {
 }
 
 /// The verdict on one service and its detail.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct UpdateOutcome {
     kind: UpdateKind,
     detail: Option<String>,
@@ -108,7 +109,7 @@ impl UpdateOutcome {
 }
 
 /// What the controller found for one service.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ServiceUpdate {
     site: UpdateSite,
     image: Option<String>,
@@ -146,7 +147,7 @@ impl ServiceUpdate {
 }
 
 /// The file that holds a sidecar pin.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PinHome {
     /// The fleet file `aegis/aegis.toml`.
@@ -161,7 +162,7 @@ pub enum PinHome {
 }
 
 /// A sidecar Aegis adds to a stack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PinSidecar {
     /// The tailscale node.
@@ -171,7 +172,7 @@ pub enum PinSidecar {
 }
 
 /// Which sidecar, pinned in which file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct PinSite {
     home: PinHome,
     sidecar: PinSidecar,
@@ -199,7 +200,7 @@ impl PinSite {
 
 /// What the controller found for one sidecar image: the current pin, the newest candidate (the
 /// `detail` of a `newer_tag` or `digest_changed` outcome) and the policy that governs it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct PinUpdate {
     site: PinSite,
     image: String,
@@ -255,7 +256,7 @@ impl PinUpdate {
 }
 
 /// What came of putting the newer images of one stack into git.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BumpKind {
     /// A pull request is open and waits for a person; the detail is its address.
@@ -270,7 +271,7 @@ pub enum BumpKind {
 }
 
 /// The bump of one stack of one host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct StackBumped {
     host: String,
     stack: String,
@@ -325,7 +326,7 @@ impl StackBumped {
 }
 
 /// The updates of the last look, how long ago it was and what was put into git.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct UpdatesStatus {
     seconds_ago: Option<u64>,
     services: Vec<ServiceUpdate>,

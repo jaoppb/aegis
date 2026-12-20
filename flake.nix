@@ -185,6 +185,8 @@
               lefthook
               rumdl
               gh
+              # `oasdiff breaking` gates changes to the OpenAPI document (just openapi-breaking-check).
+              oasdiff
               # Issue workflow and repository config (tools.toml).
               tools.packages.${system}.tools
               jq

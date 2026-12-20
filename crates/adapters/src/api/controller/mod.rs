@@ -7,6 +7,7 @@
 
 mod approvals;
 mod binding;
+mod document;
 mod drift;
 mod history;
 mod orchestration;
@@ -17,7 +18,9 @@ mod vigil;
 mod webhook;
 
 pub use binding::Binding;
+pub use document::controller_document;
 
+use super::documented::{AgentCalls, AnyCalls, Malformed, TooLarge};
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -105,7 +108,7 @@ impl Book {
 }
 
 /// The shared state: the book and the agent clients, by host name.
-struct Shared {
+pub(super) struct Shared {
     book: Mutex<Book>,
     agents: BTreeMap<HostName, ApiClient>,
     /// What the controller remembers besides the book.
@@ -326,7 +329,7 @@ fn wrong_host(detail: &'static str) -> Refusal {
 
 /// The host a request is for: the host in the path of the route, which must be the host the
 /// calling agent serves (`403` for a caller that serves none, or serves another host).
-struct OwnHost(HostName);
+pub(super) struct OwnHost(HostName);
 
 impl FromRequestParts<Arc<Shared>> for OwnHost {
     type Rejection = Refusal;
@@ -410,7 +413,19 @@ fn own_target(goal: &Goal, host: &HostName) -> TargetStatus {
     TargetStatus::new(goal.commit().as_str(), own.map(rejection_status).collect())
 }
 
-async fn receive(
+#[utoipa::path(
+    put,
+    path = HOST_STATUS_PATH,
+    operation_id = "report_status",
+    tag = "agent",
+    params(("host" = String, Path, description = "The host the report is of.")),
+    request_body = StatusReport,
+    responses(
+        (status = 204, description = "The report was kept."),
+        AgentCalls, Malformed, TooLarge,
+    ),
+)]
+pub(super) async fn receive(
     State(shared): State<Arc<Shared>>,
     OwnHost(host): OwnHost,
     sent: Sent<StatusReport>,
@@ -429,7 +444,18 @@ fn shown_in(query: Option<&str>) -> usize {
 }
 
 /// The whole status for an operator, and the agent's own part for an agent.
-async fn snapshot(
+#[utoipa::path(
+    get,
+    path = FLEET_PATH,
+    operation_id = "fleet",
+    tags = ["agent", "operator"],
+    params(("events" = Option<usize>, Query, description = "How many events each host shows.")),
+    responses(
+        (status = 200, description = "The whole status for an operator, the agent's own part for an agent.", body = ControllerStatus),
+        AnyCalls,
+    ),
+)]
+pub(super) async fn snapshot(
     State(shared): State<Arc<Shared>>,
     caller: Calling,
     RawQuery(query): RawQuery,

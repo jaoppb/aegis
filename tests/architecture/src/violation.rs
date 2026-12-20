@@ -34,6 +34,9 @@ pub enum Rule {
     ManifestDependency,
     /// A workspace dependency version is not exact.
     ManifestVersion,
+    /// A route of the controller API is missing from the `OpenAPI` document or carries the wrong
+    /// tags.
+    OpenapiRoute,
 }
 
 impl Rule {
@@ -55,6 +58,7 @@ impl Rule {
             Self::EventField => "event-field",
             Self::ManifestDependency => "manifest-dependency",
             Self::ManifestVersion => "manifest-version",
+            Self::OpenapiRoute => "openapi-route",
         }
     }
 }

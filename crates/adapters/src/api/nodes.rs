@@ -2,6 +2,7 @@
 //! purged stack, and the agent's [`NodeDeleter`] that asks for it. The agent holds no Tailscale
 //! credentials: the controller does the call.
 
+use super::documented::{AgentCalls, BadGateway, Conflict, Malformed};
 use std::sync::Arc;
 
 use aegis_api::version_1::{NODE_PATH, ProblemKind};
@@ -19,7 +20,7 @@ use crate::tailscale::StackNodes;
 
 /// What the deletion handler works with: what deletes the node, and how a request is bound to its
 /// caller.
-struct Removal {
+pub(super) struct Removal {
     remover: StackNodes,
     binding: Binding,
 }
@@ -64,7 +65,18 @@ fn device_of(label: &NodeLabel) -> Result<HostName, Refusal> {
     HostName::new(label.as_str()).map_err(|error| malformed(&error))
 }
 
-async fn remove(
+#[utoipa::path(
+    delete,
+    path = NODE_PATH,
+    operation_id = "delete_node",
+    tag = "agent",
+    params(("hostname" = String, Path, description = "The tailnet hostname of the node.")),
+    responses(
+        (status = 204, description = "The node is deleted, or was already gone."),
+        AgentCalls, Malformed, Conflict, BadGateway,
+    ),
+)]
+pub(super) async fn remove(
     State(removal): State<Arc<Removal>>,
     caller: Calling,
     hostname: Named<String>,

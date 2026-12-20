@@ -1,5 +1,6 @@
 //! What the controller remembers of its last look at the registries, and `GET /v1/updates`.
 
+use crate::api::documented::OperatorCalls;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -119,7 +120,17 @@ fn outcome(verdict: &Verdict) -> UpdateOutcome {
     }
 }
 
-async fn latest(State(shared): State<Arc<Shared>>) -> Json<UpdatesStatus> {
+#[utoipa::path(
+    get,
+    path = UPDATES_PATH,
+    operation_id = "list_updates",
+    tag = "operator",
+    responses(
+        (status = 200, description = "The newer images the last look found.", body = UpdatesStatus),
+        OperatorCalls,
+    ),
+)]
+pub(super) async fn latest(State(shared): State<Arc<Shared>>) -> Json<UpdatesStatus> {
     let status = shared
         .looked()
         .as_ref()
