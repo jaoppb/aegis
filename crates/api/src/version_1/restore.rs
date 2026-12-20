@@ -5,6 +5,7 @@
 //! identity never leaves it, and the agent receives the plain archive of the volume.
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 /// The route that lists the archives of a volume.
 ///
@@ -59,7 +60,7 @@ pub fn restorations_path(host: &str, stack: &str, volume: &str) -> String {
 }
 
 /// Whether a volume holds data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Occupancy {
     /// Nothing is in it.
@@ -69,7 +70,7 @@ pub enum Occupancy {
 }
 
 /// The archives of a volume, and whether the volume holds data now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ArchiveListing {
     archives: Vec<String>,
     occupancy: Occupancy,
@@ -99,7 +100,7 @@ impl ArchiveListing {
 }
 
 /// How a restore ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RestoreOutcome {
     /// The volume holds the archive and the stack runs healthy on it.
@@ -111,7 +112,7 @@ pub enum RestoreOutcome {
 }
 
 /// What a restore did.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Restoration {
     outcome: RestoreOutcome,
     detail: String,

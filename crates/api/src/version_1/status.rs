@@ -2,6 +2,7 @@
 //! what is wrong with the newest commit, and what each host reported.
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use super::reconcile::{StackStatus, StatusReport};
 
@@ -15,7 +16,7 @@ pub const FLEET_PATH: &str = "/v1/fleet";
 pub const EVENTS_QUERY: &str = "events";
 
 /// A commit whose tree could not be read at all, so the last good commit stays in force.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct InvalidCommit {
     commit: String,
     details: Vec<String>,
@@ -45,7 +46,7 @@ impl InvalidCommit {
 }
 
 /// The commit the hosts should be at, and the stacks it holds that no agent will deploy.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct TargetStatus {
     commit: String,
     rejected: Vec<StackStatus>,
@@ -76,7 +77,7 @@ impl TargetStatus {
 
 /// Whether the controller has an agent address for a host. A host of the repository without one
 /// is never told to reconcile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Agent {
     /// The controller knows where the agent listens.
@@ -87,7 +88,7 @@ pub enum Agent {
 
 /// Whether a host reported the target commit. On the wire it is the string `"confirmed"` or
 /// `"pending"`, or `{"failing": "<reason>"}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Confirmation {
     /// The host reported the target commit.
@@ -100,7 +101,7 @@ pub enum Confirmation {
 
 /// One host: whether the controller can reach an agent for it, whether it confirmed the target and
 /// what it last reported.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct HostStatus {
     host: String,
     agent: Agent,
@@ -155,7 +156,7 @@ impl HostStatus {
 }
 
 /// Why the controller refused a request an agent made for a node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RefusalReason {
     /// The agent asked for more keys than the limit allows in the window.
@@ -173,7 +174,7 @@ pub enum RefusalReason {
 
 /// A kind of request the controller refused, and how often: the same host, stack and reason are
 /// one entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Refused {
     host: String,
     stack: Option<String>,
@@ -182,7 +183,7 @@ pub struct Refused {
 }
 
 /// How many times a request was refused, and how long ago the last time was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Counted {
     count: u32,
     seconds_ago: u64,
@@ -255,7 +256,7 @@ impl Refused {
 }
 
 /// What a recorded event says happened. On the wire it is the lower-case word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum EventResult {
     /// The stack was brought up.
@@ -273,7 +274,7 @@ pub enum EventResult {
 }
 
 /// One recorded event: what happened to a stack (or to the call to a host) and when.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct EventStatus {
     host: String,
     #[serde(flatten)]
@@ -284,14 +285,14 @@ pub struct EventStatus {
 }
 
 /// The commit and stack an event is about, when it is about one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 struct EventSubject {
     commit: Option<String>,
     stack: Option<String>,
 }
 
 /// When an event happened, and how long its reconcile took.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 struct EventTiming {
     seconds_ago: u64,
     took_ms: Option<u64>,
@@ -377,7 +378,7 @@ impl EventStatus {
 }
 
 /// Why a host or stack runs something other than the target commit says.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DriftReason {
     /// The host's last report is for another commit than the target, and it has not caught up.
@@ -387,7 +388,7 @@ pub enum DriftReason {
 }
 
 /// A host or a stack of it whose last report differs from what git says.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Drifted {
     host: String,
     stack: Option<String>,
@@ -434,7 +435,7 @@ impl Drifted {
 }
 
 /// What a node advertises that the tailnet has not approved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalKind {
     /// Subnet routes.
@@ -444,7 +445,7 @@ pub enum ApprovalKind {
 }
 
 /// A tailnet node of a stack that advertises routes or an exit node the tailnet has not approved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct PendingApproval {
     host: String,
     stack: String,
@@ -500,7 +501,7 @@ impl PendingApproval {
 }
 
 /// What is wrong, beside what each host reported: shown flat in [`ControllerStatus`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 struct Trouble {
     invalid: Option<InvalidCommit>,
     fetch_error: Option<String>,
@@ -512,7 +513,7 @@ struct Trouble {
 
 /// What the controller derived or recorded about the hosts over time: shown flat in
 /// [`ControllerStatus`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 struct History {
     #[serde(default)]
     drift: Vec<Drifted>,
@@ -535,7 +536,7 @@ struct History {
 /// An operator gets the whole fleet. An agent gets only its own host: the target with the
 /// rejected stacks of its host, its own `HostStatus` and its own refusals, and never `invalid` or
 /// `fetch_error`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ControllerStatus {
     target: Option<TargetStatus>,
     #[serde(flatten)]

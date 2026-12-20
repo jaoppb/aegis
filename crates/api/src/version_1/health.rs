@@ -1,6 +1,7 @@
 //! The health endpoint both servers expose.
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 /// The version this module describes.
 pub const VERSION: &str = "v1";
@@ -9,7 +10,7 @@ pub const VERSION: &str = "v1";
 pub const HEALTH_PATH: &str = "/v1/health";
 
 /// Which side of the API a server is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     /// The controller.
@@ -19,7 +20,7 @@ pub enum Role {
 }
 
 /// The body of `GET /v1/health`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Health {
     version: String,
     role: Role,

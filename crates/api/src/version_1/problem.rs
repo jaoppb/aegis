@@ -10,6 +10,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 /// The media type of a [`Problem`].
 pub const PROBLEM_JSON: &str = "application/problem+json";
@@ -19,7 +20,7 @@ const ABOUT_BLANK: &str = "about:blank";
 
 /// Why a request was refused: one kind per reason a client could act on differently, named for
 /// the cause and never for the status.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProblemKind {
     /// The caller's role is not admitted on the route (`403`).
@@ -85,7 +86,7 @@ pub enum ProblemKind {
 }
 
 /// The `title` and `status` of a problem, shown flat in [`Problem`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 struct Heading {
     #[serde(default)]
     title: String,
@@ -96,7 +97,7 @@ struct Heading {
 ///
 /// `detail` is a fixed text or a text built from validated identifiers; it never holds the text
 /// of an error of `tailscale`, `sops`, `docker` or `git`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Problem {
     #[serde(rename = "type", default = "about_blank")]
     category: String,

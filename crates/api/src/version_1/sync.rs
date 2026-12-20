@@ -2,6 +2,7 @@
 //! the next poll. `POST /v1/syncs` syncs every host, `POST /v1/hosts/{host}/syncs` one host.
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use super::reconcile::StatusReport;
 
@@ -25,7 +26,7 @@ pub fn host_syncs_path(host: &str) -> String {
 }
 
 /// The body of a sync request: which stack to sync, when not all of them.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SyncRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,7 +56,7 @@ impl SyncRequest {
 }
 
 /// What a sync did on one host: the report of its agent, or why there is none.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct HostSync {
     host: String,
     report: Option<StatusReport>,
@@ -103,7 +104,7 @@ impl HostSync {
 }
 
 /// The answer of a sync: one entry per host that was asked.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct SyncResponse {
     hosts: Vec<HostSync>,
 }
