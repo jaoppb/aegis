@@ -8,18 +8,18 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Upgrading
 
-- From 0.3.x to 0.4.0: errors of the controller and agent API are now `application/problem+json` bodies, and the released 0.3.x `aegis` and agents reject an answer field they do not know: upgrade the CLI and the agents to 0.4.0 before, or together with, a controller newer than 0.4.0. In between, a 0.3.x `aegis` prints the JSON of a problem as the reason of a failed restore; nothing else changes for it (#31, #PR)
+- From 0.3.x to 0.4.0: errors of the controller and agent API are now `application/problem+json` bodies, and the released 0.3.x `aegis` and agents reject an answer field they do not know: upgrade the CLI and the agents to 0.4.0 before, or together with, a controller newer than 0.4.0. In between, a 0.3.x `aegis` prints the JSON of a problem as the reason of a failed restore; nothing else changes for it (#31, #333)
 - From 0.3.x to 0.4.0: the agent no longer reads the loose rollback and handoff markers older agents kept in the `.git` directory of the checkout (`.git/aegis-handoff-failed`, `.git/aegis-rollback-failed-<project>`, `.git/aegis-rollback-pins-<project>.yaml`), and nothing migrates or deletes them. A commit one of them still held back is tried again at the next reconcile; remove the files by hand if you like (#294, #326)
 
 ### Added
 
-- Every error of the controller and the agent API is an RFC 9457 problem (`application/problem+json`) with a closed `kind`, such as `{"type":"about:blank","title":"Conflict","status":409,"detail":"no commit has loaded yet","kind":"not_ready"}`: what a route or the caller check refuses, a body or path a route cannot read, a path no route has and a method a route does not take. `aegis` prints the `detail` the controller gave instead of guessing from the status; see the Errors section of `docs/controller.md` for the kinds (#31, #PR)
+- Every error of the controller and the agent API is an RFC 9457 problem (`application/problem+json`) with a closed `kind`, such as `{"type":"about:blank","title":"Conflict","status":409,"detail":"no commit has loaded yet","kind":"not_ready"}`: what a route or the caller check refuses, a body or path a route cannot read, a path no route has and a method a route does not take. `aegis` prints the `detail` the controller gave instead of guessing from the status; see the Errors section of `docs/controller.md` for the kinds (#31, #333)
 
 ### Changed
 
-- Error bodies no longer hold what `tailscale`, `git` or `docker` printed: a failed mint, node deletion, fetch, checkout or restore answers a fixed text with its `kind` (#31, #PR)
-- `DELETE /v1/nodes/{hostname}` answers `204` for a node that is already gone, instead of a `404` that said `no such node`; an agent of either version reads both as done (#31, #PR)
-- The answers of the API (`GET /v1/updates`, the enrolment answer, the restore answers) ignore fields they do not know, so a later release can add one; request bodies still reject them (#31, #PR)
+- Error bodies no longer hold what `tailscale`, `git` or `docker` printed: a failed mint, node deletion, fetch, checkout or restore answers a fixed text with its `kind` (#31, #333)
+- `DELETE /v1/nodes/{hostname}` answers `204` for a node that is already gone, instead of a `404` that said `no such node`; an agent of either version reads both as done (#31, #333)
+- The answers of the API (`GET /v1/updates`, the enrolment answer, the restore answers) ignore fields they do not know, so a later release can add one; request bodies still reject them (#31, #333)
 - The agent's rollback-marker fallback to the `.git` directory is gone, and `aegis markers` loses its `--checkout` flag, which only located those files (#294, #326)
 
 ### Fixed
