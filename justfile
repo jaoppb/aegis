@@ -32,6 +32,10 @@ lint:
 test:
     cargo nextest run --workspace --all-features --no-tests=pass
 
+# Regenerate docs/openapi/controller-v1.json from the code (the drift test fails while it is stale).
+openapi:
+    cargo nextest run -p aegis-gitops-adapters --all-features --run-ignored only -E 'binary(openapi) and test(write_the_document)'
+
 # Run the tests that need a Docker daemon: the agent's self-upgrade against real containers (ignored by `just test`).
 docker-test:
     cargo nextest run -p aegis-gitops-adapters --all-features --run-ignored only -E 'binary(docker_upgrade)'
@@ -134,6 +138,10 @@ changelog-check base labels="":
     export BASE={{ quote(base) }} LABELS={{ quote(labels) }}
     set -euo pipefail
     tools changelog check --base "$BASE" --labels "$LABELS" --skip-label skip-changelog --changelog CHANGELOG.md --watch crates/ --watch action.yml --watch .github/actions/ --watch .github/workflows/
+
+# Fail when docs/openapi/controller-v1.json has a breaking change against `base` (such as origin/main), unless `labels` (comma-separated) has api-breaking.
+openapi-breaking-check base labels="":
+    scripts/openapi-breaking-check.sh {{ quote(base) }} {{ quote(labels) }}
 
 # Audit open issues against the workflow rules (needs `gh` auth).
 issues-check:

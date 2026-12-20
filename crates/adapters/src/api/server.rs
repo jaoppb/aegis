@@ -3,6 +3,7 @@
 //! Every request goes through [`Admitted`], which resolves the peer's tailnet identity and checks
 //! its ACL tag before any handler runs.
 
+use super::documented::AnyCalls;
 use std::env::VarError;
 use std::net::SocketAddr;
 use std::str::FromStr;
@@ -155,6 +156,21 @@ where
     Ok(next.run(request).await)
 }
 
+/// The answer to `GET /v1/health`: which side of the API the server is.
+#[utoipa::path(
+    get,
+    path = HEALTH_PATH,
+    operation_id = "health",
+    tags = ["agent", "operator"],
+    responses(
+        (status = 200, description = "The server is up; the body says which side it is.", body = Health),
+        AnyCalls,
+    ),
+)]
+pub(super) async fn health(State(role): State<Role>) -> Json<Health> {
+    Json(Health::for_role(role))
+}
+
 /// The authorizer and the callers one group of routes admits.
 struct Door<Lookup> {
     gate: Gate<Lookup>,
@@ -256,10 +272,9 @@ where
     Lookup: WhoIs + Send + Sync + 'static,
 {
     let gate = Arc::new(authorizer);
-    let health = Router::new().route(
-        HEALTH_PATH,
-        get(move || async move { Json(Health::for_role(role)) }),
-    );
+    let health = Router::new()
+        .route(HEALTH_PATH, get(health))
+        .with_state(role);
     let open = routes.either.merge(health);
     let guarded_routes = [
         guarded(routes.tagged, &gate, Admit::Tagged),

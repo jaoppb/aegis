@@ -1,6 +1,7 @@
 //! `POST /v1/enrollments`: the controller's side, which answers an agent's enrolment request, and
 //! the client an agent uses to ask it.
 
+use super::documented::{AgentCalls, BadGateway, Malformed, RateLimited};
 use std::sync::Arc;
 
 use aegis_api::version_1::{
@@ -24,7 +25,7 @@ use crate::secret_variable::SecretVariable;
 use crate::tailscale::{ClientId, ClientSecret, OAuthCredentials, StackNodes, TailscaleApi};
 
 /// What the enrolment handler works with: who answers, and how a request is bound to its caller.
-struct Gated<Enrol> {
+pub(super) struct Gated<Enrol> {
     enroller: Enrol,
     binding: Binding,
 }
@@ -99,7 +100,18 @@ fn response_of(grant: &Grant) -> EnrollResponse {
     EnrollResponse::new(grant.tailnet().as_str(), key)
 }
 
-async fn enroll<Enrol>(
+#[utoipa::path(
+    post,
+    path = ENROLLMENTS_PATH,
+    operation_id = "enroll",
+    tag = "agent",
+    request_body = EnrollRequest,
+    responses(
+        (status = 200, description = "The node is enrolled; a new sidecar key is in the body unless it already was.", body = EnrollResponse),
+        AgentCalls, Malformed, RateLimited, BadGateway,
+    ),
+)]
+pub(super) async fn enroll<Enrol>(
     State(gated): State<Arc<Gated<Enrol>>>,
     caller: Calling,
     sent: Sent<EnrollRequest>,

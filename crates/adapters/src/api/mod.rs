@@ -5,6 +5,7 @@ mod agent;
 mod client;
 mod controller;
 mod controller_env;
+mod documented;
 mod enroll;
 mod extract;
 mod nodes;
@@ -20,7 +21,7 @@ pub use agent::{
     reconcile_at_start, reconcile_routes, restore_routes, serve_agent, serve_agent_from_env,
 };
 pub use client::{ApiClient, ClientError, Upload};
-pub use controller::{AgentAddress, Binding, Hub, Upkeep};
+pub use controller::{AgentAddress, Binding, Hub, Upkeep, controller_document};
 pub use controller_env::{REPOSITORY_REQUIRED, serve_controller_from_env};
 pub use enroll::{
     CLIENT_ID_VAR, CLIENT_SECRET_VAR, CONTROLLER_REQUIRED, ControllerDesk, enroll_routes,

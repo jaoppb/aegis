@@ -2,6 +2,7 @@
 //! at it now. The route is served on its own listener, outside the tailnet check, so the only
 //! thing that admits a caller is the HMAC of the body under the shared secret.
 
+use crate::api::documented::{Malformed, TooLarge, Unsigned};
 use std::sync::Arc;
 
 use aegis_api::version_1::{
@@ -22,7 +23,7 @@ use crate::api::refusal::{Refusal, malformed, method_not_allowed, no_such_route}
 
 /// What the webhook route works with: the shared secret, the branch a push must be to and the
 /// controller's state, whose poll loop it wakes.
-struct Hearing {
+pub(super) struct Hearing {
     secret: Secret,
     reference: String,
     shared: Arc<Shared>,
@@ -50,7 +51,23 @@ struct Push {
     reference: String,
 }
 
-async fn receive(
+#[utoipa::path(
+    post,
+    path = WEBHOOKS_PATH,
+    operation_id = "receive_webhook",
+    tag = "webhook",
+    params(
+        ("x-hub-signature-256" = String, Header, description = "The HMAC-SHA256 of the body under the shared secret."),
+        ("x-github-event" = Option<String>, Header, description = "The kind of GitHub event."),
+    ),
+    request_body(content = String, content_type = "application/json"),
+    responses(
+        (status = 200, description = "A GitHub `ping` with a valid signature."),
+        (status = 202, description = "Accepted: the controller looks at the repository now, or the event needs no look."),
+        Malformed, Unsigned, TooLarge,
+    ),
+)]
+pub(super) async fn receive(
     State(hearing): State<Arc<Hearing>>,
     headers: HeaderMap,
     body: Whole,

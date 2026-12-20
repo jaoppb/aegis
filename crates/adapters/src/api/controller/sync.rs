@@ -1,6 +1,7 @@
 //! `POST /v1/syncs` and `POST /v1/hosts/{host}/syncs`: an operator asks the controller to look at
 //! the repository now and make the agents converge, instead of waiting for the next poll.
 
+use crate::api::documented::{BadGateway, Conflict, Malformed, NotFound, OperatorCalls};
 use std::sync::Arc;
 
 use aegis_api::version_1::{
@@ -20,7 +21,7 @@ use crate::api::extract::{Named, Sent};
 use crate::api::refusal::{Refusal, malformed, no_such_host};
 
 /// What a sync handler works with: the controller's state and the poller that fetches.
-struct Syncing<Obs> {
+pub(super) struct Syncing<Obs> {
     syncer: Arc<Orchestrator>,
     shared: Arc<Shared>,
     poller: Arc<Obs>,
@@ -124,7 +125,18 @@ where
     )))
 }
 
-async fn sync_all<Obs>(
+#[utoipa::path(
+    post,
+    path = SYNCS_PATH,
+    operation_id = "sync_fleet",
+    tag = "operator",
+    request_body = SyncRequest,
+    responses(
+        (status = 200, description = "The syncs ran; each host's result is in the body.", body = SyncResponse),
+        OperatorCalls, Malformed, Conflict, BadGateway,
+    ),
+)]
+pub(super) async fn sync_all<Obs>(
     State(syncing): State<Syncing<Obs>>,
     sent: Sent<SyncRequest>,
 ) -> Result<Json<SyncResponse>, Refusal>
@@ -135,7 +147,19 @@ where
     run(&syncing, hosts, &sent.into_inner()).await
 }
 
-async fn sync_host<Obs>(
+#[utoipa::path(
+    post,
+    path = HOST_SYNCS_PATH,
+    operation_id = "sync_host",
+    tag = "operator",
+    params(("host" = String, Path, description = "The host to sync.")),
+    request_body = SyncRequest,
+    responses(
+        (status = 200, description = "The sync ran; the host's result is in the body.", body = SyncResponse),
+        OperatorCalls, Malformed, NotFound, Conflict, BadGateway,
+    ),
+)]
+pub(super) async fn sync_host<Obs>(
     State(syncing): State<Syncing<Obs>>,
     name: Named<String>,
     sent: Sent<SyncRequest>,
