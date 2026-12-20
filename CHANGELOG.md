@@ -14,6 +14,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 ### Added
 
 - Every error of the controller and the agent API is an RFC 9457 problem (`application/problem+json`) with a closed `kind`, such as `{"type":"about:blank","title":"Conflict","status":409,"detail":"no commit has loaded yet","kind":"not_ready"}`: what a route or the caller check refuses, a body or path a route cannot read, a path no route has and a method a route does not take. `aegis` prints the `detail` the controller gave instead of guessing from the status; see the Errors section of `docs/controller.md` for the kinds (#31, #333)
+- The controller API is described by one OpenAPI 3.1 document, `docs/openapi/controller-v1.json`, generated from the code (`just openapi`) with the bodies, status codes and caller of every route; a test fails when it is stale, and the `OpenAPI Breaking` check (`oasdiff`) fails a pull request that breaks `/v1` unless it carries the `api-breaking` label. `/v1` now changes only additively (#329, #334)
 
 ### Changed
 
