@@ -18,13 +18,13 @@ use aegis_adapters::operator::{
     Answer, Asker, Consent, Finding, Identity, Plan, RestoreError, Terms, Wanted,
 };
 use aegis_adapters::{BaseUrl, DockerBackup, FsRepo, SerdeStackParser, SopsCheck};
+use aegis_api::version_1::ProblemKind;
 use aegis_application::{
     EnrollError, EnrollmentRequest, Grant, PeerAddress, Poller, Reason, Repository,
     SidecarEnroller, WhoIs, WhoIsError,
 };
 use aegis_domain::{HostName, Login, Logins, PeerIdentity, StackName, VolumeName};
 use axum::Router;
-use reqwest::StatusCode;
 use tokio::net::TcpListener;
 
 #[cfg(test)]
@@ -428,8 +428,9 @@ async fn refusals() {
     let missing = Plan::new(route("nope"), identity);
     let answer = aegis_adapters::operator::restore(&world.client, &missing, &Says(Answer::Nobody));
     match answer.await.unwrap_err() {
-        RestoreError::Controller(ClientError::Refused(status, _)) => {
-            assert_eq!(status, StatusCode::NOT_FOUND);
+        RestoreError::Controller(ClientError::Refused(problem)) => {
+            assert_eq!(problem.status(), 404);
+            assert_eq!(problem.kind(), ProblemKind::NoSuchVolume);
         }
         other => panic!("{other}"),
     }
@@ -444,12 +445,11 @@ fn a_volume_the_stack_does_not_declare_is_refused_with_a_404_before_anything_is_
 async fn not_an_operator() {
     let world = world("outsider", "eve@example.com").await;
     let listed = world.client.archives(&route("data")).await;
-    match listed {
-        Err(ClientError::Refused(status, _) | ClientError::Rejected(status)) => {
-            assert_eq!(status, StatusCode::FORBIDDEN);
-        }
-        other => panic!("{other:?}"),
-    }
+    let Err(ClientError::Refused(problem)) = listed else {
+        panic!("{listed:?}");
+    };
+    assert_eq!(problem.status(), 403);
+    assert_eq!(problem.kind(), ProblemKind::NotAdmitted);
 }
 
 #[test]

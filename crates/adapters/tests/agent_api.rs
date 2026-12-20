@@ -11,7 +11,9 @@ use aegis_adapters::BaseUrl;
 use aegis_adapters::api::{
     ApiClient, ClientError, reconcile_at_start, reconcile_routes, serve_agent,
 };
-use aegis_api::version_1::{HOST_STATUS_PATH, ReconcileRequest, StackState, StatusReport};
+use aegis_api::version_1::{
+    HOST_STATUS_PATH, ProblemKind, ReconcileRequest, StackState, StatusReport,
+};
 use aegis_application::{
     GitError, PeerAddress, Reason, Reconcile, ReconcileError, WhoIs, WhoIsError,
 };
@@ -188,12 +190,18 @@ fn a_stack_name_that_is_not_a_name_is_refused_before_anything_runs() {
         let running = agent(Some("tag:aegis-controller")).await;
         let request = ReconcileRequest::new("abc1234").only("../etc");
         let result = running.client.reconcile(&request).await;
-        assert!(matches!(
-            result,
-            Err(ClientError::Rejected(StatusCode::BAD_REQUEST))
-        ));
+        assert_eq!(kind_of(&result), (400, ProblemKind::MalformedRequest));
         assert!(running.runs.lock().unwrap().is_empty());
     });
+}
+
+/// The status and the kind of the problem a refused reconcile answered.
+#[cfg(test)]
+fn kind_of(result: &Result<StatusReport, ClientError>) -> (u16, ProblemKind) {
+    match result {
+        Err(ClientError::Refused(problem)) => (problem.status(), problem.kind()),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
 }
 
 #[cfg(test)]
@@ -203,10 +211,7 @@ async fn refused(caller: Option<&'static str>) {
         .client
         .reconcile(&ReconcileRequest::new("abc1234"))
         .await;
-    assert!(matches!(
-        result,
-        Err(ClientError::Rejected(StatusCode::FORBIDDEN))
-    ));
+    assert_eq!(kind_of(&result), (403, ProblemKind::NotAdmitted));
     assert!(running.runs.lock().unwrap().is_empty());
 }
 
@@ -224,10 +229,7 @@ async fn bad_request(running: &Running, commit: &str) {
         .client
         .reconcile(&ReconcileRequest::new(commit))
         .await;
-    assert!(matches!(
-        result,
-        Err(ClientError::Rejected(StatusCode::BAD_REQUEST))
-    ));
+    assert_eq!(kind_of(&result), (400, ProblemKind::MalformedRequest));
 }
 
 #[test]
@@ -249,10 +251,9 @@ fn a_failed_checkout_is_a_bad_gateway() {
         let (client, ..) =
             agent_for(Some("tag:aegis-controller"), Some("no such commit"), dead).await;
         let result = client.reconcile(&ReconcileRequest::new("abc1234")).await;
-        assert!(matches!(
-            result,
-            Err(ClientError::Rejected(StatusCode::BAD_GATEWAY))
-        ));
+        assert_eq!(kind_of(&result), (502, ProblemKind::CheckoutFailed));
+        let said = result.unwrap_err().to_string();
+        assert!(!said.contains("no such commit"), "git's words: {said}");
     });
 }
 

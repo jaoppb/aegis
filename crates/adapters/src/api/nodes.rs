@@ -4,16 +4,17 @@
 
 use std::sync::Arc;
 
-use aegis_api::version_1::{NODE_GONE, NODE_PATH};
-use aegis_application::{Caller, TailnetError};
+use aegis_api::version_1::{NODE_PATH, ProblemKind};
+use aegis_application::TailnetError;
 use aegis_domain::{HostName, NodeLabel};
-use axum::extract::{Path, State};
+use axum::Router;
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::delete;
-use axum::{Extension, Router};
 
 use super::Binding;
-use super::refusal::Refusal;
+use super::extract::{Calling, Named};
+use super::refusal::{Refusal, malformed};
 use crate::tailscale::StackNodes;
 
 /// What the deletion handler works with: what deletes the node, and how a request is bound to its
@@ -34,42 +35,78 @@ pub fn node_routes(remover: StackNodes, binding: Binding) -> Router {
         .with_state(Arc::new(Removal { remover, binding }))
 }
 
-fn reason_of(error: &TailnetError) -> String {
+/// What a removal that failed comes to. A node that is not there is as deleted as one that just
+/// was, so the agent of any version reads the answer as done. What Tailscale answered is never
+/// part of a refusal.
+fn unsettled(error: &TailnetError) -> Result<StatusCode, Refusal> {
     match error {
-        TailnetError::NoSuchDevice => NODE_GONE.to_owned(),
-        other => other.to_string(),
-    }
-}
-
-const fn status_of(error: &TailnetError) -> StatusCode {
-    match error {
-        TailnetError::NoSuchDevice => StatusCode::NOT_FOUND,
-        TailnetError::AmbiguousHostname => StatusCode::CONFLICT,
+        TailnetError::NoSuchDevice => Ok(StatusCode::NO_CONTENT),
+        TailnetError::AmbiguousHostname => Err(Refusal::new(
+            StatusCode::CONFLICT,
+            ProblemKind::AmbiguousNode,
+            &"the hostname matches several nodes, so none was deleted",
+        )),
         TailnetError::InsecureBase | TailnetError::Rejected(_) | TailnetError::Unavailable(_) => {
-            StatusCode::BAD_GATEWAY
+            Err(Refusal::new(
+                StatusCode::BAD_GATEWAY,
+                ProblemKind::TailnetFailed,
+                &"Tailscale refused the call or could not be reached",
+            ))
         }
     }
 }
 
 fn label_of(hostname: &str) -> Result<NodeLabel, Refusal> {
-    NodeLabel::new(hostname).map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error))
+    NodeLabel::new(hostname).map_err(|error| malformed(&error))
 }
 
 fn device_of(label: &NodeLabel) -> Result<HostName, Refusal> {
-    HostName::new(label.as_str()).map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error))
+    HostName::new(label.as_str()).map_err(|error| malformed(&error))
 }
 
 async fn remove(
     State(removal): State<Arc<Removal>>,
-    Extension(caller): Extension<Caller>,
-    Path(hostname): Path<String>,
+    caller: Calling,
+    hostname: Named<String>,
 ) -> Result<StatusCode, Refusal> {
-    let host = removal.binding.host_of(&caller)?;
-    let label = label_of(&hostname)?;
+    let host = removal.binding.host_of(&caller.into_inner())?;
+    let label = label_of(&hostname.into_inner())?;
     removal.binding.admit_deletion(&host, &label)?;
     let device = device_of(&label)?;
     let outcome = removal.remover.remove(&device).await;
-    outcome
-        .map(|()| StatusCode::NO_CONTENT)
-        .map_err(|error| Refusal::new(status_of(&error), &reason_of(&error)))
+    outcome.map_or_else(|error| unsettled(&error), |()| Ok(StatusCode::NO_CONTENT))
+}
+
+#[cfg(test)]
+mod tests {
+    use aegis_application::Reason;
+
+    use super::*;
+
+    #[test]
+    fn a_node_that_is_already_gone_counts_as_deleted() {
+        let gone = unsettled(&TailnetError::NoSuchDevice).unwrap();
+        assert_eq!(gone, StatusCode::NO_CONTENT);
+    }
+
+    fn hides(failure: &TailnetError) -> bool {
+        let refusal = unsettled(failure).unwrap_err();
+        let problem = refusal.problem();
+        let failed = problem.kind() == ProblemKind::TailnetFailed && problem.status() == 502;
+        failed && !problem.detail().contains("tskey")
+    }
+
+    #[test]
+    fn what_tailscale_answered_never_reaches_the_body() {
+        let said = Reason::new(&"tskey-secret-text");
+        assert!(hides(&TailnetError::Rejected(said.clone())));
+        assert!(hides(&TailnetError::Unavailable(said)));
+    }
+
+    #[test]
+    fn several_nodes_of_one_name_are_a_conflict() {
+        let refusal = unsettled(&TailnetError::AmbiguousHostname).unwrap_err();
+        assert_eq!(refusal.problem().kind(), ProblemKind::AmbiguousNode);
+        assert_eq!(refusal.problem().status(), 409);
+    }
 }

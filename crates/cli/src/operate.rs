@@ -12,7 +12,7 @@ use aegis_adapters::operator::{
     RestoreError, Terms, Wanted, load_checkout_with,
 };
 use aegis_adapters::{BaseUrl, HostValueError, HostValues, Markers};
-use aegis_api::version_1::SyncRequest;
+use aegis_api::version_1::{Problem, ProblemKind, SyncRequest};
 use aegis_application::ControllerUrl;
 use aegis_domain::HostName;
 
@@ -50,10 +50,7 @@ pub enum Failure {
 /// A readable account of a failed call, with what to do about the usual causes.
 fn describe(error: &ClientError) -> String {
     match error {
-        ClientError::Rejected(status) => refusal(status.as_u16()),
-        ClientError::Refused(status, reason) => {
-            format!("the controller answered {status}: {reason}")
-        }
+        ClientError::Refused(problem) => refused(problem),
         ClientError::Transport(cause) if cause.is_timeout() => {
             "the controller did not answer in time".to_owned()
         }
@@ -67,12 +64,25 @@ fn describe(error: &ClientError) -> String {
     }
 }
 
-/// What a status the controller answered means to an operator.
+/// What to do about a controller that does not admit this machine.
+const NOT_ADMITTED: &str = "the controller refused this machine: your Tailscale login must be \
+listed in AEGIS_OPERATORS on the controller";
+
+/// What a refusal of the controller means to an operator: what to do when the caller is not
+/// admitted, else the detail the controller gave. A controller older than 0.4.0 gives none, and
+/// its status is read for the usual cause.
+fn refused(problem: &Problem) -> String {
+    match problem.kind() {
+        ProblemKind::NotAdmitted => NOT_ADMITTED.to_owned(),
+        ProblemKind::Unknown if problem.detail().is_empty() => refusal(problem.status()),
+        _ => format!("the controller answered {problem}"),
+    }
+}
+
+/// What a status a controller older than 0.4.0 answered means to an operator.
 fn refusal(status: u16) -> String {
     match status {
-        403 => "the controller refused this machine: your Tailscale login must be listed in \
-AEGIS_OPERATORS on the controller"
-            .to_owned(),
+        403 => NOT_ADMITTED.to_owned(),
         404 => "the controller answered 404: it has no agent for that host, or is an older version"
             .to_owned(),
         409 => {
@@ -406,6 +416,31 @@ mod tests {
     #[test]
     fn markers_clear_refuses_a_name_that_is_not_a_stack() {
         assert!(markers(&flags("markers --clear ../x")).is_err());
+    }
+
+    #[test]
+    fn a_refusal_reads_as_the_detail_the_controller_gave() {
+        let unready = Problem::new(409, "Conflict", ProblemKind::NotReady);
+        let said = refused(&unready.saying("no commit has loaded yet"));
+        assert_eq!(
+            said,
+            "the controller answered 409 Conflict: no commit has loaded yet"
+        );
+        assert!(!said.contains('{'), "the raw body is never printed");
+    }
+
+    #[test]
+    fn a_caller_that_is_not_admitted_is_told_about_the_operators() {
+        let denied = Problem::new(403, "Forbidden", ProblemKind::NotAdmitted);
+        assert!(refused(&denied.saying("the caller is not admitted")).contains("AEGIS_OPERATORS"));
+    }
+
+    #[test]
+    fn a_refusal_of_an_older_controller_is_read_by_its_status() {
+        let bare = Problem::new(409, "Conflict", ProblemKind::Unknown);
+        assert!(refused(&bare).contains("no commit has loaded"));
+        let plain = bare.saying("the stack does not declare that volume");
+        assert!(refused(&plain).contains("the stack does not declare that volume"));
     }
 
     #[test]

@@ -24,8 +24,10 @@ The body is read up to 1 MiB. The request must carry `X-Hub-Signature-256: sha25
 | `202` | Accepted: the controller looks at the repository now. Also answered, without a look, to an event that is not a push and to a push to another branch than `AEGIS_REPO_BRANCH`. |
 | `200` | A GitHub `ping` (`X-GitHub-Event: ping`) with a valid signature. |
 | `400` | `X-GitHub-Event: push` with a body that is not JSON with a `ref`. |
-| `401` | The signature is missing, malformed or wrong. |
-| `413` | The body is over 1 MiB. |
+| `401` | The signature is missing, malformed or wrong (`signature_invalid`). |
+| `413` | The body is over 1 MiB (`too_large`). |
+
+Every error is a problem body with a `kind` ([controller.md](controller.md#errors)), also for another path (`404`) or method (`405`) on this listener.
 
 With `X-GitHub-Event: push` only a push whose `ref` is `refs/heads/<AEGIS_REPO_BRANCH>` counts. Without that header the body is not read: any request with a valid signature counts, which is the generic webhook.
 

@@ -3,18 +3,21 @@
 
 use std::sync::Arc;
 
-use aegis_api::version_1::{ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, SidecarVolume};
+use aegis_api::version_1::{
+    ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, ProblemKind, SidecarVolume,
+};
 use aegis_application::{
-    Caller, EnrollError, Enrolled, Enroller, EnrollmentRequest, Grant, SidecarEnroller,
-    SidecarIdentity, StateVolume, TagError,
+    EnrollError, Enrolled, Enroller, EnrollmentRequest, Grant, SidecarEnroller, SidecarIdentity,
+    StateVolume, TagError,
 };
 use aegis_domain::{NodeLabel, StackName, TailnetTag, TailnetTags, ValueError};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
-use axum::{Extension, Json, Router};
+use axum::{Json, Router};
 
-use super::refusal::Refusal;
+use super::extract::{Calling, Sent};
+use super::refusal::{Refusal, malformed};
 use super::server::ServeError;
 use super::{Binding, ClientError};
 use crate::secret_variable::SecretVariable;
@@ -39,12 +42,20 @@ where
         .with_state(Arc::new(Gated { enroller, binding }))
 }
 
-const fn status_of(error: &EnrollError) -> StatusCode {
+/// Why an enrolment did not complete. What Tailscale answered is never part of it: the kind says
+/// that Tailscale failed, and the text stays out of the body.
+fn refusal_of(error: &EnrollError) -> Refusal {
     match error {
-        EnrollError::Tags(TagError::Empty) => StatusCode::BAD_REQUEST,
-        EnrollError::Tags(_) => StatusCode::FORBIDDEN,
+        EnrollError::Tags(TagError::Empty) => malformed(&TagError::Empty),
+        EnrollError::Tags(tags) => {
+            Refusal::new(StatusCode::FORBIDDEN, ProblemKind::TagNotAllowed, tags)
+        }
         EnrollError::Mint(_) | EnrollError::Tailnet(_) | EnrollError::Controller(_) => {
-            StatusCode::BAD_GATEWAY
+            Refusal::new(
+                StatusCode::BAD_GATEWAY,
+                ProblemKind::TailnetFailed,
+                &"Tailscale refused the call or could not be reached",
+            )
         }
     }
 }
@@ -90,21 +101,17 @@ fn response_of(grant: &Grant) -> EnrollResponse {
 
 async fn enroll<Enrol>(
     State(gated): State<Arc<Gated<Enrol>>>,
-    Extension(caller): Extension<Caller>,
-    Json(request): Json<EnrollRequest>,
+    caller: Calling,
+    sent: Sent<EnrollRequest>,
 ) -> Result<Json<EnrollResponse>, Refusal>
 where
     Enrol: SidecarEnroller + Send + Sync + 'static,
 {
-    let host = gated.binding.host_of(&caller)?;
-    let request =
-        request_of(&request).map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error))?;
+    let host = gated.binding.host_of(&caller.into_inner())?;
+    let request = request_of(&sent.into_inner()).map_err(|error| malformed(&error))?;
     gated.binding.admit_enrollment(&host, &request)?;
-    let grant = gated
-        .enroller
-        .enroll(&request)
-        .await
-        .map_err(|error| Refusal::new(status_of(&error), &error))?;
+    let grant = gated.enroller.enroll(&request).await;
+    let grant = grant.map_err(|error| refusal_of(&error))?;
     Ok(Json(response_of(&grant)))
 }
 
@@ -124,9 +131,7 @@ impl ControllerDesk {
 
 fn reason_of(error: &ClientError) -> aegis_application::Reason {
     match error {
-        ClientError::Rejected(status) | ClientError::Refused(status, _) => {
-            aegis_application::Reason::new(status)
-        }
+        ClientError::Refused(problem) => aegis_application::Reason::new(problem),
         ClientError::Transport(_) | ClientError::TooLarge | ClientError::Undecodable => {
             aegis_application::Reason::new(&"the call failed")
         }
@@ -242,4 +247,44 @@ pub(super) fn enroll_desks_from_env() -> Result<EnrollDesks, ServeError> {
         removing,
         api,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use aegis_application::{Reason, TailnetError};
+
+    use super::*;
+
+    fn hides(error: &EnrollError) -> bool {
+        let refusal = refusal_of(error);
+        let problem = refusal.problem();
+        let failed = problem.kind() == ProblemKind::TailnetFailed && problem.status() == 502;
+        failed && !problem.detail().contains("tskey")
+    }
+
+    #[test]
+    fn what_tailscale_answered_to_a_mint_never_reaches_the_body() {
+        let said = TailnetError::Rejected(Reason::new(&"tskey-secret-text"));
+        assert!(hides(&EnrollError::Mint(said.clone())));
+        assert!(hides(&EnrollError::Tailnet(said)));
+        let relayed = EnrollError::Controller(Reason::new(&"tskey-secret-text"));
+        assert!(hides(&relayed));
+    }
+
+    #[test]
+    fn a_tag_a_node_may_not_carry_is_forbidden_and_names_the_tag() {
+        let tag = TailnetTag::new("tag:admin").unwrap();
+        let refusal = refusal_of(&EnrollError::Tags(TagError::NotAllowed(tag)));
+        let problem = refusal.problem();
+        assert_eq!(problem.kind(), ProblemKind::TagNotAllowed);
+        assert_eq!(problem.status(), 403);
+        assert!(problem.detail().contains("tag:admin"));
+    }
+
+    #[test]
+    fn a_node_without_a_tag_is_a_malformed_request() {
+        let refusal = refusal_of(&EnrollError::Tags(TagError::Empty));
+        assert_eq!(refusal.problem().kind(), ProblemKind::MalformedRequest);
+        assert_eq!(refusal.problem().status(), 400);
+    }
 }

@@ -650,11 +650,10 @@ enum Reply {
 }
 
 #[cfg(test)]
-const fn reply<Answer>(result: &Result<Answer, ClientError>) -> Reply {
+fn reply<Answer>(result: &Result<Answer, ClientError>) -> Reply {
     match result {
         Ok(_) => Reply::Answered,
-        Err(ClientError::Rejected(status)) => Reply::Refused(*status),
-        Err(_) => Reply::Broken,
+        Err(error) => error.status().map_or(Reply::Broken, Reply::Refused),
     }
 }
 

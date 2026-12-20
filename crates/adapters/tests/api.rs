@@ -39,7 +39,7 @@ mod cases {
     use super::{Scripted, refused};
     use aegis_adapters::BaseUrl;
     use aegis_adapters::api::{ApiClient, ClientError, serve};
-    use aegis_api::version_1::{Health, Role};
+    use aegis_api::version_1::{Health, PROBLEM_JSON, Problem, ProblemKind, Role};
     use aegis_application::{Reason, WhoIsError};
     use std::sync::Arc;
 
@@ -74,8 +74,8 @@ mod cases {
 
     fn status_of(result: Result<Health, ClientError>) -> StatusCode {
         match result {
-            Err(ClientError::Rejected(status)) => status,
-            other => panic!("expected a rejection, got {other:?}"),
+            Err(ClientError::Refused(problem)) => StatusCode::from_u16(problem.status()).unwrap(),
+            other => panic!("expected a refusal, got {other:?}"),
         }
     }
 
@@ -166,5 +166,100 @@ mod cases {
     fn a_denied_peer_gets_no_answer_on_any_path() {
         let unknown = runtime().block_on(status_of_get("/v1/other"));
         assert_eq!(unknown, StatusCode::FORBIDDEN);
+    }
+
+    /// What a refusal looked like on the wire.
+    struct Refused {
+        status: StatusCode,
+        media: String,
+        problem: Problem,
+    }
+
+    /// The refusal of an agent's server, which resolves every peer to `lookup`, of `call`.
+    async fn refusal_of(call: Call, lookup: Scripted) -> Refused {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}{}", listener.local_addr().unwrap(), call.path);
+        tokio::spawn(serve(listener, Role::Agent, lookup));
+        drop(rustls::crypto::ring::default_provider().install_default());
+        let client = reqwest::Client::new();
+        let response = client.request(call.method, url).send().await.unwrap();
+        let media = response.headers()[reqwest::header::CONTENT_TYPE].to_str();
+        Refused {
+            status: response.status(),
+            media: media.unwrap().to_owned(),
+            problem: response.json().await.unwrap(),
+        }
+    }
+
+    /// A method on a path.
+    struct Call {
+        method: reqwest::Method,
+        path: &'static str,
+    }
+
+    fn get(path: &'static str) -> Call {
+        let method = reqwest::Method::GET;
+        Call { method, path }
+    }
+
+    fn refused_with(call: Call, lookup: Scripted) -> Refused {
+        runtime().block_on(refusal_of(call, lookup))
+    }
+
+    #[test]
+    fn the_guard_refuses_with_a_problem_body() {
+        let refused = refused_with(get("/v1/health"), tagged(&[]));
+        assert_eq!(refused.status, StatusCode::FORBIDDEN);
+        assert_eq!(refused.media, PROBLEM_JSON);
+        assert_eq!(refused.problem.kind(), ProblemKind::NotAdmitted);
+        assert_eq!(refused.problem.status(), 403);
+        assert_eq!(refused.problem.title(), "Forbidden");
+    }
+
+    #[test]
+    fn a_peer_admitted_nowhere_gets_the_guards_refusal_on_a_path_no_route_has() {
+        let untagged = refused_with(get("/v1/other"), tagged(&[]));
+        assert_eq!(untagged.problem.kind(), ProblemKind::NotAdmitted);
+        let unknown = Scripted::answering(Err(WhoIsError::Unknown));
+        let unresolved = refused_with(get("/v1/other"), unknown);
+        assert_eq!(unresolved.status, StatusCode::FORBIDDEN);
+        assert_eq!(unresolved.problem.kind(), ProblemKind::NotAdmitted);
+    }
+
+    #[test]
+    fn a_failed_lookup_is_a_problem_that_does_not_say_what_the_lookup_printed() {
+        let failed = Scripted::answering(Err(WhoIsError::Unavailable(Reason::new(&"daemon down"))));
+        let refused = refused_with(get("/v1/health"), failed);
+        assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(refused.media, PROBLEM_JSON);
+        assert_eq!(refused.problem.kind(), ProblemKind::IdentityUnavailable);
+        assert!(!refused.problem.detail().contains("daemon down"));
+    }
+
+    #[test]
+    fn an_admitted_peer_gets_a_problem_for_a_path_no_route_has() {
+        let refused = refused_with(get("/v1/other"), tagged(&["tag:aegis-controller"]));
+        assert_eq!(refused.status, StatusCode::NOT_FOUND);
+        assert_eq!(refused.media, PROBLEM_JSON);
+        assert_eq!(refused.problem.kind(), ProblemKind::NoSuchRoute);
+    }
+
+    #[test]
+    fn an_admitted_peer_gets_a_problem_for_a_method_the_route_does_not_take() {
+        let method = reqwest::Method::POST;
+        let path = "/v1/health";
+        let refused = refused_with(Call { method, path }, tagged(&["tag:aegis-controller"]));
+        assert_eq!(refused.status, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(refused.media, PROBLEM_JSON);
+        assert_eq!(refused.problem.kind(), ProblemKind::MethodNotAllowed);
+    }
+
+    #[test]
+    fn a_peer_admitted_nowhere_gets_the_guards_refusal_for_a_wrong_method_too() {
+        let method = reqwest::Method::POST;
+        let path = "/v1/health";
+        let refused = refused_with(Call { method, path }, tagged(&[]));
+        assert_eq!(refused.status, StatusCode::FORBIDDEN);
+        assert_eq!(refused.problem.kind(), ProblemKind::NotAdmitted);
     }
 }

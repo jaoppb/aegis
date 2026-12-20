@@ -1,16 +1,18 @@
 //! The path of the restore routes: a host, a stack, a volume and, for one archive, its file name.
 
+use aegis_api::version_1::ProblemKind;
 use aegis_api::version_1::{DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, WAIT_HEADER};
 use aegis_application::RestoreTarget;
 use aegis_domain::{Archive, HostName, StackName, VolumeName};
 use axum::http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 
-use super::refusal::Refusal;
+use super::refusal::{Refusal, malformed};
 use super::volume_route::VolumeRoute;
 
-fn malformed(error: &impl std::fmt::Display) -> Refusal {
-    Refusal::new(StatusCode::BAD_REQUEST, error)
+fn no_such_archive() -> Refusal {
+    let detail = "that is not an archive name";
+    Refusal::new(StatusCode::NOT_FOUND, ProblemKind::NoSuchArchive, &detail)
 }
 
 /// The `{host}`, `{stack}` and `{volume}` of a restore route.
@@ -63,8 +65,7 @@ impl ArchiveAddress {
 
     /// The archive its file name stands for.
     pub(super) fn archive(&self) -> Result<Archive, Refusal> {
-        Archive::parse(&self.archive)
-            .ok_or_else(|| Refusal::new(StatusCode::NOT_FOUND, &"that is not an archive name"))
+        Archive::parse(&self.archive).ok_or_else(no_such_archive)
     }
 }
 
@@ -79,12 +80,8 @@ pub(super) fn wait_seconds(headers: &HeaderMap) -> Result<u64, Refusal> {
         .ok()
         .and_then(|text| text.parse::<u64>().ok());
     let seconds = seconds.filter(|count| *count > 0);
-    let seconds = seconds.ok_or_else(|| {
-        Refusal::new(
-            StatusCode::BAD_REQUEST,
-            &"the wait is a number of seconds above zero",
-        )
-    })?;
+    let seconds =
+        seconds.ok_or_else(|| malformed(&"the wait is a number of seconds above zero"))?;
     Ok(seconds.min(MAX_WAIT_SECONDS))
 }
 

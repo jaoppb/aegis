@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aegis_api::version_1::{
-    ARCHIVE_PATH, ARCHIVES_PATH, ArchiveListing, Occupancy, RESTORATIONS_PATH, Restoration,
-    RestoreOutcome,
+    ARCHIVE_PATH, ARCHIVES_PATH, ArchiveListing, Occupancy, ProblemKind, RESTORATIONS_PATH,
+    Restoration, RestoreOutcome,
 };
 use aegis_application::{
     Content, Listing, Patience, RestoreError, RestorePorts, RestoreTarget, RestoreTicket,
@@ -20,7 +20,7 @@ use aegis_application::{
 };
 use aegis_domain::{Archive, HostName};
 use axum::body::Body;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -29,7 +29,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex, OwnedMutexGuard, TryLockError};
 use tokio::task::JoinHandle;
 
-use super::refusal::Refusal;
+use super::extract::Named;
+use super::refusal::{Refusal, internal, malformed};
 use super::volume_address::{ArchiveAddress, VolumeAddress, wait_seconds};
 use crate::{DockerBackup, FsVault, SystemCalendar};
 
@@ -60,7 +61,7 @@ impl Restore {
         let named = address.host()?;
         let own = named == self.host;
         let found = own.then_some(());
-        found.ok_or_else(|| Refusal::new(StatusCode::NOT_FOUND, &"this agent serves another host"))
+        found.ok_or_else(other_host)
     }
 
     fn busy(&self) -> Result<OwnedMutexGuard<()>, Refusal> {
@@ -68,9 +69,15 @@ impl Restore {
     }
 }
 
+fn other_host() -> Refusal {
+    let detail = "this agent serves another host";
+    Refusal::new(StatusCode::NOT_FOUND, ProblemKind::OtherHost, &detail)
+}
+
 fn busy(_busy: TryLockError) -> Refusal {
     let reason = "the agent is busy with a reconcile, a backup or a restore: try again";
-    Refusal::new(StatusCode::CONFLICT, &reason).retry_after(Duration::from_secs(30))
+    Refusal::new(StatusCode::CONFLICT, ProblemKind::Busy, &reason)
+        .retry_after(Duration::from_secs(30))
 }
 
 /// The restore routes, to be served behind the check that admits the controller alone.
@@ -82,13 +89,32 @@ pub(super) fn routes(restore: Restore) -> Router {
         .with_state(Arc::new(restore))
 }
 
+/// Why a restore was refused. The fixed texts are the ones of [`RestoreError`]; what stands in
+/// the way of a restore that cannot run can be Docker's own words, so it stays out of the body.
 fn refused(error: &RestoreError) -> Refusal {
-    let status = match error {
-        RestoreError::Undeclared | RestoreError::NoArchive => StatusCode::NOT_FOUND,
-        RestoreError::SafetyKept(_) => StatusCode::CONFLICT,
-        RestoreError::Unavailable(_) => StatusCode::INTERNAL_SERVER_ERROR,
-    };
-    Refusal::new(status, error)
+    match error {
+        RestoreError::Undeclared => Refusal::new(
+            StatusCode::NOT_FOUND,
+            ProblemKind::NoSuchVolume,
+            &"the stack does not declare that volume under [backup]",
+        ),
+        RestoreError::NoArchive => Refusal::new(
+            StatusCode::NOT_FOUND,
+            ProblemKind::NoSuchArchive,
+            &"the volume has no such archive",
+        ),
+        RestoreError::SafetyKept(_) => Refusal::new(
+            StatusCode::CONFLICT,
+            ProblemKind::SafetyKept,
+            &"the safety volume `aegis-<stack>_<volume>-pre-restore` of an earlier restore is \
+still there: check it, then remove it",
+        ),
+        RestoreError::Unavailable(_) => Refusal::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ProblemKind::RestoreFailed,
+            &"the restore cannot run on this host now",
+        ),
+    }
 }
 
 fn listed(listing: &Listing) -> ArchiveListing {
@@ -102,8 +128,9 @@ fn listed(listing: &Listing) -> ArchiveListing {
 
 async fn list(
     State(restore): State<Arc<Restore>>,
-    Path(address): Path<VolumeAddress>,
+    address: Named<VolumeAddress>,
 ) -> Result<Json<ArchiveListing>, Refusal> {
+    let address = address.into_inner();
     restore.require_own(&address)?;
     let target = address.target()?;
     let _turn = restore.busy()?;
@@ -148,8 +175,9 @@ fn chunks(file: tokio::fs::File) -> Body {
 
 async fn read(
     State(restore): State<Arc<Restore>>,
-    Path(address): Path<ArchiveAddress>,
+    address: Named<ArchiveAddress>,
 ) -> Result<Body, Refusal> {
+    let address = address.into_inner();
     restore.require_own(address.volume())?;
     let target = address.volume().target()?;
     let archive = address.archive()?;
@@ -158,7 +186,13 @@ async fn read(
     drop(guard);
     let path = located.map_err(|error| refused(&error))?;
     let file = tokio::fs::File::open(path.as_str()).await;
-    let gone = |_| Refusal::new(StatusCode::NOT_FOUND, &"the archive cannot be opened");
+    let gone = |_| {
+        Refusal::new(
+            StatusCode::NOT_FOUND,
+            ProblemKind::NoSuchArchive,
+            &"the archive cannot be opened",
+        )
+    };
     file.map(chunks).map_err(gone)
 }
 
@@ -174,10 +208,7 @@ impl Drop for Spool {
 }
 
 fn stopped_early() -> Refusal {
-    Refusal::new(
-        StatusCode::BAD_REQUEST,
-        &"the archive stopped before its end",
-    )
+    malformed(&"the archive stopped before its end")
 }
 
 /// Write the body to the file of `ticket`, readable by the agent alone. Nothing of a body that
@@ -189,8 +220,7 @@ async fn spool(ticket: &RestoreTicket, body: Body) -> Result<Spool, Refusal> {
     let mut options = tokio::fs::OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
     let file = options.open(&spool.path).await;
-    let mut file =
-        file.map_err(|_| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, &"cannot spool"))?;
+    let mut file = file.map_err(|_| internal("cannot spool the archive"))?;
     let mut stream = body.into_data_stream();
     let mut written = 0_usize;
     while let Some(chunk) = stream.next().await {
@@ -264,15 +294,17 @@ async fn start(
 
 async fn restore_volume(
     State(restore): State<Arc<Restore>>,
-    Path(address): Path<VolumeAddress>,
+    address: Named<VolumeAddress>,
     request: Request,
 ) -> Result<Json<Restoration>, Refusal> {
+    let address = address.into_inner();
     restore.require_own(&address)?;
     let target = address.target()?;
     let task = start(&restore, &target, request).await?;
     let failed = |_| {
         Refusal::new(
             StatusCode::INTERNAL_SERVER_ERROR,
+            ProblemKind::RestoreFailed,
             &"the restore task failed",
         )
     };
@@ -292,6 +324,39 @@ pub(super) const fn restorer(
 #[cfg(test)]
 mod tests {
     use crate::SPOOL_PREFIX;
+
+    use aegis_api::version_1::{Problem, ProblemKind};
+    use aegis_application::RestoreError;
+
+    use super::refused;
+
+    fn problem_of(error: &RestoreError) -> Problem {
+        refused(error).problem().clone()
+    }
+
+    #[test]
+    fn what_stands_in_the_way_of_a_restore_never_reaches_the_body() {
+        let docker = RestoreError::Unavailable("docker: secret-text".to_owned());
+        let problem = problem_of(&docker);
+        assert_eq!(problem.kind(), ProblemKind::RestoreFailed);
+        assert!(!problem.detail().contains("secret-text"));
+    }
+
+    #[test]
+    fn each_refused_restore_has_its_own_kind_and_status() {
+        let kept = problem_of(&RestoreError::SafetyKept("web_data_safety".to_owned()));
+        let undeclared = problem_of(&RestoreError::Undeclared);
+        let missing = problem_of(&RestoreError::NoArchive);
+        let kinds = [kept.kind(), undeclared.kind(), missing.kind()];
+        let expected = [
+            ProblemKind::SafetyKept,
+            ProblemKind::NoSuchVolume,
+            ProblemKind::NoSuchArchive,
+        ];
+        assert_eq!(kinds, expected);
+        let statuses = [kept.status(), undeclared.status(), missing.status()];
+        assert_eq!(statuses, [409, 404, 404]);
+    }
 
     #[test]
     fn the_spool_file_is_swept_like_a_half_written_archive() {

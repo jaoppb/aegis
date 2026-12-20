@@ -4,11 +4,11 @@
 use std::sync::Arc;
 
 use aegis_api::version_1::{
-    HOST_SYNCS_PATH, HostSync, SYNCS_PATH, StatusReport, SyncRequest, SyncResponse,
+    HOST_SYNCS_PATH, HostSync, ProblemKind, SYNCS_PATH, StatusReport, SyncRequest, SyncResponse,
 };
 use aegis_application::{Assignment, Observe, Setback, SkipKind, Synced, Unsyncable};
 use aegis_domain::{HostName, HostNames, StackName};
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
@@ -16,7 +16,8 @@ use tracing::Instrument;
 
 use super::Shared;
 use super::orchestration::{Orchestrator, Traced};
-use crate::api::refusal::Refusal;
+use crate::api::extract::{Named, Sent};
+use crate::api::refusal::{Refusal, malformed, no_such_host};
 
 /// What a sync handler works with: the controller's state and the poller that fetches.
 struct Syncing<Obs> {
@@ -57,19 +58,30 @@ where
 /// The stack a request limits the sync to, when it names one.
 fn stack_of(request: &SyncRequest) -> Result<Option<StackName>, Refusal> {
     let named = request.stack().map(StackName::new);
-    named
-        .transpose()
-        .map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error))
+    named.transpose().map_err(|error| malformed(&error))
 }
 
 /// Why there is no commit to sync to: a remote that cannot be fetched is a bad gateway, anything
-/// else a conflict with the state of the repository.
+/// else a conflict with the state of the repository. What git said of the fetch can name the
+/// remote, so it stays out of the body.
 fn refusal_of(error: &Unsyncable) -> Refusal {
-    let status = match error {
-        Unsyncable::Unreachable(_) => StatusCode::BAD_GATEWAY,
-        Unsyncable::Unloadable(_) | Unsyncable::Unloaded => StatusCode::CONFLICT,
-    };
-    Refusal::new(status, error)
+    match error {
+        Unsyncable::Unreachable(_) => Refusal::new(
+            StatusCode::BAD_GATEWAY,
+            ProblemKind::RepositoryUnreachable,
+            &"the repository cannot be fetched",
+        ),
+        Unsyncable::Unloadable(_) => Refusal::new(
+            StatusCode::CONFLICT,
+            ProblemKind::CommitUnreadable,
+            &"the newest commit cannot be read",
+        ),
+        Unsyncable::Unloaded => Refusal::new(
+            StatusCode::CONFLICT,
+            ProblemKind::NotReady,
+            &"no commit has loaded yet",
+        ),
+    }
 }
 
 /// What an operator reads of a host whose sync has no report.
@@ -114,32 +126,25 @@ where
 
 async fn sync_all<Obs>(
     State(syncing): State<Syncing<Obs>>,
-    Json(request): Json<SyncRequest>,
+    sent: Sent<SyncRequest>,
 ) -> Result<Json<SyncResponse>, Refusal>
 where
     Obs: Observe + Send + Sync + 'static,
 {
     let hosts = syncing.shared.mapped();
-    run(&syncing, hosts, &request).await
+    run(&syncing, hosts, &sent.into_inner()).await
 }
 
 async fn sync_host<Obs>(
     State(syncing): State<Syncing<Obs>>,
-    Path(name): Path<String>,
-    Json(request): Json<SyncRequest>,
+    name: Named<String>,
+    sent: Sent<SyncRequest>,
 ) -> Result<Json<SyncResponse>, Refusal>
 where
     Obs: Observe + Send + Sync + 'static,
 {
-    let host =
-        HostName::new(name).map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error))?;
+    let host = HostName::new(name.into_inner()).map_err(|error| malformed(&error))?;
     let mapped = syncing.shared.agents.contains_key(&host);
-    let found = mapped.then_some(()).ok_or_else(|| {
-        Refusal::new(
-            StatusCode::NOT_FOUND,
-            &"the controller has no agent for the host",
-        )
-    });
-    found?;
-    run(&syncing, HostNames::from_iter([host]), &request).await
+    mapped.then_some(()).ok_or_else(no_such_host)?;
+    run(&syncing, HostNames::from_iter([host]), &sent.into_inner()).await
 }

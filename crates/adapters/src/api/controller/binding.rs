@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Instant;
 
-use aegis_api::version_1::RefusalReason;
+use aegis_api::version_1::{ProblemKind, RefusalReason};
 use aegis_application::{
     Caller, EnrollmentRequest, Exceeded, Goal, Minting, Misplaced, StateVolume, check_enrollment,
     knows_stack, node_count, purges_node,
@@ -32,7 +32,7 @@ impl Binding {
     /// The host the calling agent serves: its name on the tailnet, which must be a host the
     /// controller has an agent for.
     pub(in crate::api) fn host_of(&self, caller: &Caller) -> Result<HostName, Refusal> {
-        self.shared.host_of(caller).map_err(not_an_agent)
+        self.shared.host_of(caller)
     }
 
     /// Let `request` of the agent of `host` through when the desired state places its stack on
@@ -84,22 +84,28 @@ impl Binding {
 
     fn exceeded(&self, who: Who<'_>, exceeded: &Exceeded) -> Refusal {
         self.note(who, RefusalReason::RateLimited);
-        Refusal::new(StatusCode::TOO_MANY_REQUESTS, exceeded).retry_after(exceeded.retry_after())
+        Refusal::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            ProblemKind::RateLimited,
+            exceeded,
+        )
+        .retry_after(exceeded.retry_after())
     }
 
     fn misplaced(&self, who: Who<'_>, misplaced: Misplaced) -> Refusal {
-        let reason = match misplaced {
-            Misplaced::NotPlaced => RefusalReason::NotPlaced,
-            Misplaced::WrongTags => RefusalReason::WrongTags,
+        let (reason, kind) = match misplaced {
+            Misplaced::NotPlaced => (RefusalReason::NotPlaced, ProblemKind::NotPlaced),
+            Misplaced::WrongTags => (RefusalReason::WrongTags, ProblemKind::WrongTags),
         };
         self.note(who, reason);
-        Refusal::new(StatusCode::FORBIDDEN, &misplaced)
+        Refusal::new(StatusCode::FORBIDDEN, kind, &misplaced)
     }
 
     fn not_purged(&self, host: &HostName) -> Refusal {
         self.note(Who::new(host, None), RefusalReason::NotPurged);
         Refusal::new(
             StatusCode::FORBIDDEN,
+            ProblemKind::NotPurged,
             &"the desired state does not let this host delete that node",
         )
     }
@@ -134,11 +140,10 @@ const fn state_of(goal: &Goal) -> &DesiredState {
     goal.outcome().state()
 }
 
-fn not_an_agent(status: StatusCode) -> Refusal {
-    let reason = "the caller is not the agent of a host of this controller";
-    Refusal::new(status, &reason)
-}
-
 fn unloaded() -> Refusal {
-    Refusal::new(StatusCode::SERVICE_UNAVAILABLE, &"no commit has loaded yet")
+    Refusal::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        ProblemKind::NotReady,
+        &"no commit has loaded yet",
+    )
 }

@@ -6,6 +6,7 @@ mod client;
 mod controller;
 mod controller_env;
 mod enroll;
+mod extract;
 mod nodes;
 mod refusal;
 mod restoring;
