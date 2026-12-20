@@ -22,18 +22,25 @@ cp "${FIXTURES}/base.json" docs/openapi/controller-v1.json
 git add . && git commit -qm "document"
 
 failures=0
-check() {
-    if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; failures=$((failures + 1)); fi
+report() {
+    if [[ "$1" == "$2" ]]; then echo "ok   $3"; else echo "FAIL $3"; failures=$((failures + 1)); fi
 }
-runs() { cp "${FIXTURES}/$1.json" docs/openapi/controller-v1.json; "${SCRIPT}" main "${2:-}" >/dev/null 2>&1; }
 
-check "an unchanged document passes" "runs base"
-check "a new value of kind passes" "runs kind-added"
-check "a new response field passes" "runs field-added"
-check "a removed response field fails" "! runs field-removed"
-check "a removed success status fails" "! runs status-removed"
-check "api-breaking lets a removed field through" "runs field-removed api-breaking,skip-changelog"
-check "another label does not" "! runs field-removed skip-changelog"
-check "a base without a document passes" "cp ${FIXTURES}/field-removed.json docs/openapi/controller-v1.json; ${SCRIPT} no-document >/dev/null 2>&1"
+# run <fixture> <base-ref> [labels]: the exit code of the check on the fixture as the document.
+run() {
+    cp "${FIXTURES}/$1.json" docs/openapi/controller-v1.json
+    local code=0
+    "${SCRIPT}" "$2" "${3:-}" >/dev/null 2>&1 || code=$?
+    echo "${code}"
+}
+
+report "$(run base main)" 0 "an unchanged document passes"
+report "$(run kind-added main)" 0 "a new value of kind passes"
+report "$(run field-added main)" 0 "a new response field passes"
+report "$(run field-removed main)" 1 "a removed response field fails"
+report "$(run status-removed main)" 1 "a removed success status fails"
+report "$(run field-removed main api-breaking,skip-changelog)" 0 "api-breaking lets a removed field through"
+report "$(run field-removed main skip-changelog)" 1 "another label does not"
+report "$(run field-removed no-document)" 0 "a base without a document passes"
 
 exit "${failures}"
