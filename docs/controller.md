@@ -4,7 +4,7 @@ The controller polls the GitOps repository, loads and validates each new commit,
 
 ## Routes
 
-The API is resource-oriented: resources are plural nouns, no path has a verb, and the HTTP method states the action. Every route is also answered `403` to a caller its role does not admit, `503` when the whois lookup fails (and, for a route that reads the desired state, before a commit has loaded), and the framework's `415` or `422` for a body that is not the JSON the route takes.
+The API is resource-oriented: resources are plural nouns, no path has a verb, and the HTTP method states the action. Every route is also answered `403` to a caller its role does not admit, `503` when the whois lookup fails (and, for a route that reads the desired state, before a commit has loaded), and `415` or `422` for a body that is not the JSON the route takes. Every error has the same body, a problem with a `kind` ([Errors](#errors)).
 
 | Route | Caller | Statuses |
 |-------|--------|----------|
@@ -12,13 +12,68 @@ The API is resource-oriented: resources are plural nouns, no path has a verb, an
 | `GET /v1/fleet` | agent (its own host), operator | `200` |
 | `PUT /v1/hosts/{host}/status` | the agent of `{host}` | `204`, `400`, `403`, `413` |
 | `POST /v1/enrollments` | agent | `200`, `400`, `403`, `429`, `502` |
-| `DELETE /v1/nodes/{hostname}` | agent | `204`, `400`, `403`, `404`, `409`, `502` |
+| `DELETE /v1/nodes/{hostname}` | agent | `204` (deleted, or already gone), `400`, `403`, `409`, `502` |
 | `GET /v1/updates` | operator | `200` |
 | `POST /v1/webhooks` | signed (the webhook listener only) | `200`, `202`, `400`, `401`, `413` |
 | `POST /v1/syncs` | operator | `200`, `400`, `409`, `502` |
 | `POST /v1/hosts/{host}/syncs` | operator | `200`, `400`, `404`, `409`, `502` |
 
 The controller calls the agent's `POST /v1/reconciliations` ([agent.md](agent.md)).
+
+## Errors
+
+Every error the controller and the agent answer is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem, sent as `application/problem+json`. That covers what a route refuses, what the caller check refuses, a body or a path the route cannot read, a path no route has (`404`) and a method a route does not take (`405`):
+
+```json
+{"type": "about:blank", "title": "Conflict", "status": 409, "detail": "no commit has loaded yet", "kind": "not_ready"}
+```
+
+- `type` is always `about:blank` and `title` is the phrase of the status. The meaning is in `kind`.
+- `kind` is a closed word, one per reason a client could act on differently, named for the cause and not for the status. Switch on it, never on `detail`.
+- `detail` is for a person. It is a fixed text, or a message Aegis built from the names in the request; it never holds what `tailscale`, `sops`, `docker` or `git` printed.
+- A `429`, and the agent's `409` for `busy`, also carry `Retry-After`.
+- A caller that no route admits gets `403` with `not_admitted` on every path, also one that no route has, so it learns nothing about the routes.
+
+| `kind` | Status | Meaning |
+|--------|--------|---------|
+| `not_admitted` | `403` | The caller's role is not admitted on the route. |
+| `identity_unavailable` | `503` | The whois lookup failed, so the caller could not be identified. |
+| `wrong_host` | `403` | The caller is the agent of no host of `AEGIS_AGENTS`, or of another host than the path names. |
+| `malformed_request` | `400`, `415`, `422` | The body, the path, a name in them or a header is not what the route takes. |
+| `too_large` | `413` | The body is over the route's limit. |
+| `no_such_route` | `404` | No route has that path. |
+| `method_not_allowed` | `405` | The route does not take that method. |
+| `internal` | `500` | A fault of the server. |
+| `not_ready` | `409`, `503` | No commit has loaded yet. |
+| `commit_unreadable` | `409` | The newest commit cannot be read. |
+| `repository_unreachable` | `502` | The repository cannot be fetched. |
+| `no_such_host` | `404` | The controller has no agent for the host. |
+| `rate_limited` | `429` | Too many sidecar keys were minted in the window ([exposure.md](exposure.md)). |
+| `not_placed` | `403` | The desired state does not place that node on the caller's host. |
+| `wrong_tags` | `403` | The tags asked for are not the node's. |
+| `tag_not_allowed` | `403` | A tag is reserved for Aegis or is not in `AEGIS_ENROLL_TAGS`. |
+| `not_purged` | `403` | The desired state does not let the host delete that node. |
+| `ambiguous_node` | `409` | Several tailnet nodes share the hostname, so none was deleted. |
+| `tailnet_failed` | `502` | Tailscale refused the call or could not be reached. |
+| `agent_failed` | `502` | A call the controller relayed to an agent failed. |
+| `signature_invalid` | `401` | The signature of a webhook is missing or wrong ([webhooks.md](webhooks.md)). |
+| `checkout_failed` | `502` | The agent's checkout could not move to the commit ([agent.md](agent.md)). |
+| `no_such_volume` | `404` | The stack does not declare that volume under `[backup]` ([backups.md](backups.md)). |
+| `no_such_archive` | `404` | The volume has no such archive. |
+| `other_host` | `404` | The agent serves another host than the path names. |
+| `busy` | `409` | The agent is busy with a reconcile, a backup or a restore; `Retry-After` says when to ask again. |
+| `safety_kept` | `409` | The safety volume of an earlier restore is still there. |
+| `restore_failed` | `500` | The restore could not run. |
+
+The restore routes of the controller pass on the `kind` and the `detail` the agent answered for a `400`, `404` or `409`.
+
+**Compatibility.** A later release may add a `kind` or a member to the body. A client ignores the members it does not know and treats a `kind` it does not know as an unknown refusal of that status; the Rust client reads it as `unknown`, which no server sends. In the same way the answers of the API (`GET /v1/updates`, the enrolment answer, the restore answers) may gain fields, which a client from 0.4.0 on ignores. A request body still rejects a field the server does not know.
+
+**Upgrading from 0.3.x.** Errors used to be an empty body or a plain-text reason, and the released 0.3.x `aegis` and agents reject an answer field they do not know. Upgrade the CLI and the agents to 0.4.0 before, or together with, a controller newer than 0.4.0. In between:
+
+- A 0.3.x `aegis` or agent that meets a 0.4.0 server prints the JSON of the problem as the reason of a failed restore, and reads every other refusal by its status as before.
+- A 0.4.0 `aegis` or agent that meets a 0.3.x server reads its plain text as the `detail` of an `unknown` problem, and reads an empty body by its status.
+- Deleting a node that is already gone answers `204` instead of a `404` that said `no such node`. An agent of either version reads both as done.
 
 ## Configuration
 
@@ -83,7 +138,7 @@ An agent is the node it joined the tailnet as, and the controller binds each req
 |--------|---------|
 | `204` | The report was kept. It confirms the host only when it is for the target commit. |
 | `400` | The commit in the body is malformed, or the body names another host than the path. |
-| `403` | The caller is not tagged `tag:aegis-agent`, is no agent of a host of `AEGIS_AGENTS`, or the path names another host than the caller's. |
+| `403` | The caller is not tagged `tag:aegis-agent` (`not_admitted`), is no agent of a host of `AEGIS_AGENTS`, or the path names another host than the caller's (`wrong_host`). |
 | `413` | The body is larger than 1 MiB. |
 | `503` | The whois lookup failed. |
 
@@ -188,8 +243,8 @@ A host that could not be synced has `"report": null` and a `failure` (the agent 
 | `400` | The host or the stack name is malformed. |
 | `403` | The caller is not an operator. |
 | `404` | The host has no entry in `AEGIS_AGENTS` (`/v1/hosts/{host}/syncs` only). |
-| `409` | No commit has loaded yet, or the newest commit cannot be read. |
-| `502` | The repository cannot be fetched. |
+| `409` | No commit has loaded yet (`not_ready`), or the newest commit cannot be read (`commit_unreadable`). |
+| `502` | The repository cannot be fetched (`repository_unreachable`). |
 | `503` | The whois lookup failed. |
 
 ## Sidecar restarts

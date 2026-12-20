@@ -369,12 +369,12 @@ Keys are limited: per stack of a host, `AEGIS_MINT_PER_STACK` (3) times the numb
 |--------|---------|
 | `200` | The answer above. |
 | `400` | An invalid stack, hostname or tag. |
-| `403` | Another peer, a caller that is no agent of a host, a stack or hostname the desired state does not give the host, tags that are not the node's (`wrong_tags`), or a tag that is not allowed. |
+| `403` | Another peer (`not_admitted`), a caller that is no agent of a host (`wrong_host`), a stack or hostname the desired state does not give the host (`not_placed`), tags that are not the node's (`wrong_tags`), or a tag that is not allowed (`tag_not_allowed`). |
 | `429` | The key limit is reached; `Retry-After` says how many seconds until the oldest counted key leaves the window. |
-| `502` | Tailscale fails. |
+| `502` | Tailscale fails (`tailnet_failed`). What Tailscale answered is not in the body. |
 | `503` | The whois lookup failed, or no commit has loaded yet. |
 
-A body that is not this JSON, or has no `stack`, gets the framework's `415` or `422`; an empty `stack` is a `400`. Error bodies are a plain-text reason that holds no secret. An agent older than the controller sends no `stack` and is refused (`422`), and an agent newer than the controller is refused by the old controller for the extra field (`422`): upgrade the controller and the agents together.
+A body that is not this JSON, or has no `stack`, gets `415` or `422`; an empty `stack` is a `400`. Every error is a problem body with a `kind` that holds no secret ([controller.md](controller.md#errors)). An agent older than the controller sends no `stack` and is refused (`422`), and an agent newer than the controller is refused by the old controller for the extra field (`422`): upgrade the controller and the agents together.
 
 ## Things to know
 

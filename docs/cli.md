@@ -173,7 +173,7 @@ jao-server: at 3fe0623
   hosts/jao-server/pihole  running
 ```
 
-It exits `2` when the controller has no commit to sync to (`409`) or cannot fetch the repository (`502`). A host that is already reconciling is reported as not synced rather than queued.
+It exits `2` when the controller has no commit to sync to (`409`) or cannot fetch the repository (`502`), and prints the reason the controller gave ([controller.md](controller.md#errors)). A host that is already reconciling is reported as not synced rather than queued.
 
 ## `aegis markers`
 
