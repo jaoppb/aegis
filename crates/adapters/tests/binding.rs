@@ -15,7 +15,8 @@ use aegis_adapters::BaseUrl;
 use aegis_adapters::api::{AgentAddress, ApiClient, ClientError, Hub, enroll_routes, node_routes};
 use aegis_adapters::tailscale::{ClientId, ClientSecret, OAuthCredentials, TailscaleApi};
 use aegis_api::version_1::{
-    ControllerStatus, MAX_REPLY_BYTES, ReconcileRequest, RefusalReason, StatusReport,
+    ControllerStatus, MAX_REPLY_BYTES, PROBLEM_JSON, Problem, ProblemKind, ReconcileRequest,
+    RefusalReason, StatusReport,
 };
 use aegis_application::{
     Allowance, AuthKey, Caller, EnrollError, Enrolled, EnrollmentRequest, Grant, MintLimits,
@@ -724,6 +725,118 @@ fn an_agent_sees_only_the_rejected_stacks_of_its_own_host() {
             rejected_directories(&status_at(&world.operator).await).len(),
             3
         );
+    });
+}
+
+/// The kind of the problem `answer` carries, which must come as a problem body that repeats the
+/// status of the answer.
+#[cfg(test)]
+async fn kind_of(answer: reqwest::Response) -> ProblemKind {
+    assert_eq!(
+        answer.headers()[reqwest::header::CONTENT_TYPE],
+        PROBLEM_JSON
+    );
+    let status = answer.status().as_u16();
+    let problem: Problem = answer.json().await.unwrap();
+    assert_eq!(problem.status(), status);
+    assert_ne!(problem.detail(), "");
+    problem.kind()
+}
+
+#[test]
+fn a_refused_status_report_says_why_in_a_problem() {
+    runtime().block_on(async {
+        let world = world("report-kinds").await;
+        let other = json!({ "host": "g", "commit": "abc1234", "stacks": [] });
+        let garbled = json!({ "host": "h", "commit": "not a commit", "stacks": [] });
+        let crossed = put_json(&world.agent, "/v1/hosts/h/status", &other).await;
+        let elsewhere = put_json(&world.agent, "/v1/hosts/g/status", &other).await;
+        let malformed = put_json(&world.agent, "/v1/hosts/h/status", &garbled).await;
+        let shapeless = put_json(&world.agent, "/v1/hosts/h/status", &json!({})).await;
+        assert_eq!(shapeless.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let kinds = [
+            kind_of(crossed).await,
+            kind_of(elsewhere).await,
+            kind_of(malformed).await,
+            kind_of(shapeless).await,
+        ];
+        let expected = [
+            ProblemKind::MalformedRequest,
+            ProblemKind::WrongHost,
+            ProblemKind::MalformedRequest,
+            ProblemKind::MalformedRequest,
+        ];
+        assert_eq!(kinds, expected);
+    });
+}
+
+#[test]
+fn a_body_that_is_not_json_or_is_too_large_is_refused_with_a_problem() {
+    runtime().block_on(async {
+        let world = world("body-kinds").await;
+        let url = format!("{}/v1/hosts/h/status", world.agent);
+        let text = reqwest::Client::new().put(&url).body("hello");
+        let untyped = text.send().await.unwrap();
+        assert_eq!(untyped.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(kind_of(untyped).await, ProblemKind::MalformedRequest);
+        let filler = "x".repeat(MAX_REPLY_BYTES);
+        let big = json!({ "host": "h", "commit": "abc1234", "stacks": [], "padding": filler });
+        let oversized = put_json(&world.agent, "/v1/hosts/h/status", &big).await;
+        assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(kind_of(oversized).await, ProblemKind::TooLarge);
+    });
+}
+
+#[test]
+fn a_refused_enrolment_says_why_in_a_problem() {
+    runtime().block_on(async {
+        let limits = MintLimits::new(allowance(1), allowance(5), allowance(10));
+        let world = world_within("enrol-kinds", limits).await;
+        let unplaced = wish("nothing", "vaultwarden", &["tag:app"]);
+        let retagged = wish("vault", "vaultwarden", &["tag:admin"]);
+        let misnamed = wish("vault", "Not A Label", &["tag:app"]);
+        let stranger = enroll_at(&world.stranger, &vaultwarden()).await;
+        assert_eq!(kind_of(stranger).await, ProblemKind::WrongHost);
+        let kinds = [
+            kind_of(enroll_at(&world.agent, &unplaced).await).await,
+            kind_of(enroll_at(&world.agent, &retagged).await).await,
+            kind_of(enroll_at(&world.agent, &misnamed).await).await,
+        ];
+        let expected = [
+            ProblemKind::NotPlaced,
+            ProblemKind::WrongTags,
+            ProblemKind::MalformedRequest,
+        ];
+        assert_eq!(kinds, expected);
+        assert_eq!(enroll_at(&world.agent, &vaultwarden()).await.status(), 200);
+        let limited = enroll_at(&world.agent, &vaultwarden()).await;
+        assert!(limited.headers().contains_key("retry-after"));
+        assert_eq!(kind_of(limited).await, ProblemKind::RateLimited);
+    });
+}
+
+#[test]
+fn a_refused_node_deletion_says_why_in_a_problem() {
+    runtime().block_on(async {
+        let world = clean_world("delete-kinds").await;
+        let active = delete_node(&world.agent, "vaultwarden").await;
+        assert_eq!(kind_of(active).await, ProblemKind::NotPurged);
+        let stranger = delete_node(&world.stranger, "vault").await;
+        assert_eq!(kind_of(stranger).await, ProblemKind::WrongHost);
+        let unreachable = delete_node(&world.agent, "vault").await;
+        assert_eq!(unreachable.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(kind_of(unreachable).await, ProblemKind::TailnetFailed);
+    });
+}
+
+#[test]
+fn before_a_commit_loads_the_refusal_is_a_problem_that_says_not_ready() {
+    runtime().block_on(async {
+        let world = unloaded_world().await;
+        let enrolled = enroll_at(&world.agent, &vaultwarden()).await;
+        let deleted = delete_node(&world.agent, "vault").await;
+        let kinds = [kind_of(enrolled).await, kind_of(deleted).await];
+        assert_eq!(kinds, [ProblemKind::NotReady; 2]);
     });
 }
 

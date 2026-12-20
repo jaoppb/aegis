@@ -12,8 +12,8 @@ use aegis_adapters::api::{
 };
 use aegis_adapters::{BaseUrl, FsRepo, GitFollower, Remote, SerdeStackParser, SopsCheck};
 use aegis_api::version_1::{
-    EnrollRequest, HostSync, NODE_PATH, RECONCILIATIONS_PATH, ReconcileRequest, SidecarVolume,
-    StackState, StackStatus, StatusReport, SyncRequest,
+    EnrollRequest, HostSync, NODE_PATH, ProblemKind, RECONCILIATIONS_PATH, ReconcileRequest,
+    SidecarVolume, StackState, StackStatus, StatusReport, SyncRequest,
 };
 use aegis_application::{
     EnrollError, EnrollmentRequest, Grant, PeerAddress, Poller, Reason, Repository,
@@ -290,12 +290,18 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
+/// The kind of the problem a refused call answered.
 #[cfg(test)]
-const fn refused<Answer>(result: &Result<Answer, ClientError>) -> Option<StatusCode> {
+const fn kind_of<Answer>(result: &Result<Answer, ClientError>) -> Option<ProblemKind> {
     match result {
-        Err(ClientError::Rejected(status)) => Some(*status),
+        Err(ClientError::Refused(problem)) => Some(problem.kind()),
         _ => None,
     }
+}
+
+#[cfg(test)]
+fn refused<Answer>(result: &Result<Answer, ClientError>) -> Option<StatusCode> {
+    result.as_ref().err().and_then(ClientError::status)
 }
 
 #[test]
@@ -361,8 +367,10 @@ fn a_host_without_an_agent_is_not_found_and_a_bad_stack_is_a_bad_request() {
             .sync(Some(&nobody), &SyncRequest::everything())
             .await;
         assert_eq!(refused(&missing), Some(StatusCode::NOT_FOUND));
+        assert_eq!(kind_of(&missing), Some(ProblemKind::NoSuchHost));
         let bad = world.client.sync(None, &SyncRequest::only("../etc")).await;
         assert_eq!(refused(&bad), Some(StatusCode::BAD_REQUEST));
+        assert_eq!(kind_of(&bad), Some(ProblemKind::MalformedRequest));
         assert!(world.calls.lock().unwrap().is_empty());
     });
 }
@@ -374,6 +382,9 @@ fn a_remote_that_cannot_be_fetched_is_a_bad_gateway_and_nothing_is_asked_of_agen
         tokio::fs::remove_dir_all(world.origin()).await.unwrap();
         let result = world.client.sync(None, &SyncRequest::everything()).await;
         assert_eq!(refused(&result), Some(StatusCode::BAD_GATEWAY));
+        assert_eq!(kind_of(&result), Some(ProblemKind::RepositoryUnreachable));
+        let said = result.unwrap_err().to_string();
+        assert!(!said.contains("origin"), "git's words: {said}");
         assert!(world.calls.lock().unwrap().is_empty());
     });
 }
@@ -385,6 +396,7 @@ fn an_unreadable_commit_is_a_conflict_and_nothing_is_asked_of_agents() {
         world.commit(&[("hosts", "now a file")]).await;
         let result = world.client.sync(None, &SyncRequest::everything()).await;
         assert_eq!(refused(&result), Some(StatusCode::CONFLICT));
+        assert_eq!(kind_of(&result), Some(ProblemKind::CommitUnreadable));
         assert!(world.calls.lock().unwrap().is_empty());
     });
 }

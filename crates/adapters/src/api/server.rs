@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aegis_api::version_1::{HEALTH_PATH, Health, Role};
+use aegis_api::version_1::{HEALTH_PATH, Health, ProblemKind, Role};
 use aegis_application::{AccessError, Admit, Authorizer, LinkWatch, PeerAddress, WhoIs};
 use aegis_domain::{AegisRole, Logins, PeerIdentity, ValueError};
 use axum::extract::{ConnectInfo, Request, State};
@@ -19,6 +19,8 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use tokio::net::TcpListener;
+
+use super::refusal::{Refusal, internal, method_not_allowed, no_such_route, not_admitted};
 
 /// The environment variable that names the address to listen on, normally a tailnet address.
 pub(super) const LISTEN_VAR: &str = "AEGIS_LISTEN";
@@ -114,16 +116,23 @@ type Gate<Lookup> = Arc<Authorizer<Lookup>>;
 
 /// The peer address the transport recorded. A request without one means the server was wired
 /// without connection info, and it is refused.
-fn peer_of(request: &Request) -> Result<PeerAddress, StatusCode> {
+fn peer_of(request: &Request) -> Result<PeerAddress, Refusal> {
     let connection = request.extensions().get::<ConnectInfo<SocketAddr>>();
-    let ConnectInfo(address) = connection.ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let unwired = || internal("the server was wired without connection info");
+    let ConnectInfo(address) = connection.ok_or_else(unwired)?;
     Ok(PeerAddress::new(address.to_string()))
 }
 
-const fn status_of(error: &AccessError) -> StatusCode {
+/// The refusal of a peer the guard does not let through. The reason a lookup failed is never
+/// part of it: it can hold what `tailscale` printed.
+fn refusal_of(error: &AccessError) -> Refusal {
     match error {
-        AccessError::Denied => StatusCode::FORBIDDEN,
-        AccessError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+        AccessError::Denied => not_admitted(),
+        AccessError::Unavailable(_) => Refusal::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ProblemKind::IdentityUnavailable,
+            &"the caller could not be identified: the whois lookup failed",
+        ),
     }
 }
 
@@ -133,7 +142,7 @@ async fn identify<Lookup>(
     State(gate): State<Gate<Lookup>>,
     mut request: Request,
     next: Next,
-) -> Result<Response, StatusCode>
+) -> Result<Response, Refusal>
 where
     Lookup: WhoIs + Send + Sync + 'static,
 {
@@ -141,7 +150,7 @@ where
     let identity = gate
         .identify(&peer)
         .await
-        .map_err(|error| status_of(&error))?;
+        .map_err(|error| refusal_of(&error))?;
     request.extensions_mut().insert(identity);
     Ok(next.run(request).await)
 }
@@ -167,15 +176,15 @@ async fn admit<Lookup>(
     State(door): State<Door<Lookup>>,
     mut request: Request,
     next: Next,
-) -> Result<Response, StatusCode>
+) -> Result<Response, Refusal>
 where
     Lookup: WhoIs + Send + Sync + 'static,
 {
     let identity = request.extensions().get::<PeerIdentity>();
-    let known = identity.ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let known = identity.ok_or_else(|| internal("the peer of the request was not resolved"))?;
     door.gate
         .admits(known, door.admit)
-        .map_err(|error| status_of(&error))?;
+        .map_err(|error| refusal_of(&error))?;
     let caller = door.gate.caller_of(known);
     request.extensions_mut().insert(caller);
     Ok(next.run(request).await)
@@ -233,11 +242,15 @@ where
         gate: Arc::clone(gate),
         admit: admit_who,
     };
-    routes.layer(from_fn_with_state(door, admit::<Lookup>))
+    let answered = routes.method_not_allowed_fallback(|| async { method_not_allowed() });
+    answered.layer(from_fn_with_state(door, admit::<Lookup>))
 }
 
 /// The `/v1` routes of a server with `role`, and the `routes` it adds, each group behind its own
-/// admission check and all behind the resolution of the peer.
+/// admission check and all behind the resolution of the peer. A method a route does not take is
+/// answered behind the check of that route, and a path no route has behind the check that admits
+/// either caller, so a peer that is admitted nowhere gets the guard's refusal on every path and
+/// learns nothing about which routes exist.
 fn router<Lookup>(role: Role, authorizer: Authorizer<Lookup>, routes: Routes) -> Router
 where
     Lookup: WhoIs + Send + Sync + 'static,
@@ -247,10 +260,15 @@ where
         HEALTH_PATH,
         get(move || async move { Json(Health::for_role(role)) }),
     );
+    let open = routes.either.merge(health);
     let guarded_routes = [
         guarded(routes.tagged, &gate, Admit::Tagged),
         guarded(routes.operators, &gate, Admit::Operator),
-        guarded(routes.either.merge(health), &gate, Admit::Either),
+        guarded(
+            open.fallback(|| async { no_such_route() }),
+            &gate,
+            Admit::Either,
+        ),
     ];
     let merged = guarded_routes
         .into_iter()

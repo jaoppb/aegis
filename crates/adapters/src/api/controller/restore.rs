@@ -5,17 +5,18 @@
 use std::sync::Arc;
 
 use aegis_api::version_1::{
-    ARCHIVE_PATH, ARCHIVES_PATH, ArchiveListing, RESTORATIONS_PATH, Restoration,
+    ARCHIVE_PATH, ARCHIVES_PATH, ArchiveListing, ProblemKind, RESTORATIONS_PATH, Restoration,
 };
 use aegis_domain::HostName;
 use axum::body::Body;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 
-use super::{Shared, describe};
-use crate::api::refusal::Refusal;
+use super::Shared;
+use crate::api::extract::Named;
+use crate::api::refusal::{Refusal, no_such_host};
 use crate::api::volume_address::{ArchiveAddress, VolumeAddress, wait_seconds};
 use crate::api::{ApiClient, ClientError, Upload};
 
@@ -33,34 +34,44 @@ fn agent_of<'shared>(
     shared: &'shared Shared,
     host: &HostName,
 ) -> Result<&'shared ApiClient, Refusal> {
-    shared.agents.get(host).ok_or_else(|| {
-        Refusal::new(
-            StatusCode::NOT_FOUND,
-            &"the controller has no agent for the host",
-        )
-    })
+    shared.agents.get(host).ok_or_else(no_such_host)
 }
 
-/// What the agent refused, passed on when it is something the operator can act on; anything else
-/// is a failure of the agent, not of the request.
-fn relayed(error: ClientError) -> Refusal {
-    let actionable = [
-        StatusCode::BAD_REQUEST,
-        StatusCode::NOT_FOUND,
-        StatusCode::CONFLICT,
-    ];
+/// The statuses of an agent's refusal that an operator can act on.
+const ACTIONABLE: [u16; 3] = [400, 404, 409];
+
+/// How a call to the agent failed, in fixed words.
+fn words(error: &ClientError) -> &'static str {
     match error {
-        ClientError::Refused(status, reason) if actionable.contains(&status) => {
-            Refusal::new(status, &reason)
+        ClientError::Refused(_) => "the agent refused the call",
+        ClientError::Transport(cause) if cause.is_timeout() => "the agent timed out",
+        ClientError::Transport(cause) if cause.is_connect() => "the agent is unreachable",
+        ClientError::TooLarge => "the agent reply is too large",
+        ClientError::Undecodable => "the agent reply cannot be read",
+        ClientError::Transport(_) => "the call to the agent failed",
+    }
+}
+
+/// What the agent refused, passed on with its kind and detail when it is something the operator
+/// can act on; anything else is a failure of the agent, not of the request.
+fn relayed(error: ClientError) -> Refusal {
+    match error {
+        ClientError::Refused(problem) if ACTIONABLE.contains(&problem.status()) => {
+            Refusal::relayed(problem)
         }
-        other => Refusal::new(StatusCode::BAD_GATEWAY, &describe(&other)),
+        other => Refusal::new(
+            StatusCode::BAD_GATEWAY,
+            ProblemKind::AgentFailed,
+            &words(&other),
+        ),
     }
 }
 
 async fn list(
     State(shared): State<Arc<Shared>>,
-    Path(address): Path<VolumeAddress>,
+    address: Named<VolumeAddress>,
 ) -> Result<Json<ArchiveListing>, Refusal> {
+    let address = address.into_inner();
     let agent = agent_of(&shared, &address.host()?)?;
     let listing = agent.archives(&address.route()?).await;
     listing.map(Json).map_err(relayed)
@@ -84,8 +95,9 @@ async fn pull(mut response: reqwest::Response) -> Option<Pull> {
 
 async fn read(
     State(shared): State<Arc<Shared>>,
-    Path(address): Path<ArchiveAddress>,
+    address: Named<ArchiveAddress>,
 ) -> Result<Body, Refusal> {
+    let address = address.into_inner();
     let route = address.volume().route()?;
     let agent = agent_of(&shared, &address.volume().host()?)?;
     let response = agent.archive(&route, address.name()).await;
@@ -97,9 +109,10 @@ async fn read(
 
 async fn restore(
     State(shared): State<Arc<Shared>>,
-    Path(address): Path<VolumeAddress>,
+    address: Named<VolumeAddress>,
     request: Request,
 ) -> Result<Json<Restoration>, Refusal> {
+    let address = address.into_inner();
     let route = address.route()?;
     let agent = agent_of(&shared, &address.host()?)?;
     let wait = wait_seconds(request.headers())?;

@@ -8,8 +8,8 @@ use std::time::Duration;
 use aegis_adapters::api::{AgentAddress, Hub};
 use aegis_adapters::{BaseUrl, FsRepo, GitFollower, Remote, SerdeStackParser, SopsCheck};
 use aegis_api::version_1::{
-    MAX_WEBHOOK_BYTES, RECONCILIATIONS_PATH, ReconcileRequest, StackState, StackStatus,
-    StatusReport, WEBHOOKS_PATH,
+    MAX_WEBHOOK_BYTES, PROBLEM_JSON, Problem, ProblemKind, RECONCILIATIONS_PATH, ReconcileRequest,
+    StackState, StackStatus, StatusReport, WEBHOOKS_PATH,
 };
 use aegis_application::{Poller, Repository};
 use aegis_domain::{HostName, Secret};
@@ -141,6 +141,31 @@ impl World {
             .status()
     }
 
+    /// The kind of the problem the listener answers `request` with, which must come as a problem
+    /// body that repeats the status of the answer.
+    async fn kind_of(&self, request: reqwest::RequestBuilder) -> ProblemKind {
+        let answer = request.send().await.unwrap();
+        assert_eq!(
+            answer.headers()[reqwest::header::CONTENT_TYPE],
+            PROBLEM_JSON
+        );
+        let status = answer.status().as_u16();
+        let problem: Problem = answer.json().await.unwrap();
+        assert_eq!(problem.status(), status);
+        problem.kind()
+    }
+
+    /// A push event signed with the secret, with `body`.
+    fn push(&self, body: &[u8]) -> reqwest::RequestBuilder {
+        let signature = sign(SECRET, body);
+        let request = reqwest::Client::new().post(&self.hook).body(body.to_vec());
+        let headers = [
+            ("x-hub-signature-256", signature.as_str()),
+            ("x-github-event", "push"),
+        ];
+        with_headers(request, &headers)
+    }
+
     async fn signed(&self, event: Option<&str>, body: &[u8]) -> StatusCode {
         let signature = sign(SECRET, body);
         let mut headers = vec![("x-hub-signature-256", signature.as_str())];
@@ -226,6 +251,32 @@ fn a_body_over_the_limit_is_refused() {
             world.signed(None, &body).await,
             StatusCode::PAYLOAD_TOO_LARGE
         );
+    });
+}
+
+#[test]
+fn every_refusal_of_the_webhook_listener_is_a_problem_with_its_kind() {
+    runtime().block_on(async {
+        let world = World::new("kinds").await;
+        let client = reqwest::Client::new();
+        let unsigned = client.post(&world.hook).body("{}");
+        let oversized = world.push(&vec![b' '; MAX_WEBHOOK_BYTES + 1]);
+        let elsewhere = client.post(world.hook.replace(WEBHOOKS_PATH, "/v1/fleet"));
+        let kinds = [
+            world.kind_of(unsigned).await,
+            world.kind_of(world.push(b"{}")).await,
+            world.kind_of(oversized).await,
+            world.kind_of(elsewhere).await,
+            world.kind_of(client.get(&world.hook)).await,
+        ];
+        let expected = [
+            ProblemKind::SignatureInvalid,
+            ProblemKind::MalformedRequest,
+            ProblemKind::TooLarge,
+            ProblemKind::NoSuchRoute,
+            ProblemKind::MethodNotAllowed,
+        ];
+        assert_eq!(kinds, expected);
     });
 }
 

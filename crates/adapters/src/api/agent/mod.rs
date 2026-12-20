@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use aegis_api::version_1::{RECONCILIATIONS_PATH, ReconcileRequest, Role, StatusReport};
+use aegis_api::version_1::{
+    ProblemKind, RECONCILIATIONS_PATH, ReconcileRequest, Role, StatusReport,
+};
 use aegis_application::{
     Backups, Duty, OrphanSweep, Purge, Reconcile, ReconcileError, ReconcilePorts, Reconciler,
     Recovery, Remover, Repository, SecretStore, ServiceChecked, WhoIs,
@@ -15,7 +17,6 @@ use aegis_domain::{
 };
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use tokio::net::TcpListener;
@@ -26,6 +27,8 @@ mod startup;
 
 pub use startup::reconcile_at_start;
 
+use super::extract::Sent;
+use super::refusal::{Refusal, internal, malformed};
 use super::restoring;
 use super::server::{
     Guard, LISTEN_VAR, ListenAddress, Routes, ServeError, listen_from, serve_routes, tailnet_lost,
@@ -144,33 +147,20 @@ where
         .with_state(agent)
 }
 
-/// A refused reconcile: a status and a short plain-text reason that holds no secrets.
-struct Refusal {
-    status: StatusCode,
-    reason: String,
-}
-
-impl Refusal {
-    fn new(status: StatusCode, reason: &impl std::fmt::Display) -> Self {
-        Self {
-            status,
-            reason: reason.to_string(),
-        }
-    }
-}
-
-impl IntoResponse for Refusal {
-    fn into_response(self) -> Response {
-        (self.status, self.reason).into_response()
-    }
-}
-
 /// The stack a request limits the reconcile to, when it names one.
 fn focus_of(request: &ReconcileRequest) -> Result<Option<StackName>, Refusal> {
     let named = request.stack().map(StackName::new);
-    named
-        .transpose()
-        .map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error))
+    named.transpose().map_err(|error| malformed(&error))
+}
+
+/// The checkout could not move to the commit. What git said can name a remote or a path, so it
+/// stays out of the body.
+fn checkout_failed(_error: &ReconcileError) -> Refusal {
+    Refusal::new(
+        StatusCode::BAD_GATEWAY,
+        ProblemKind::CheckoutFailed,
+        &"the checkout could not move to the commit",
+    )
 }
 
 /// Converge the host in a task of its own, so dropping the handler (a transport that cancels on
@@ -191,18 +181,13 @@ where
         stack = focus.as_ref().map(tracing::field::display),
     );
     let task = tokio::spawn(take_turn(worker, commit, focus).instrument(span));
-    let failed = || {
-        Refusal::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &"the reconcile task failed",
-        )
-    };
-    let done = task.await.map_err(|_| failed())?;
-    done.map_err(|error| Refusal::new(StatusCode::BAD_GATEWAY, &error))
+    let done = task.await;
+    let done = done.map_err(|_| internal("the reconcile task failed"))?;
+    done.map_err(|error| checkout_failed(&error))
 }
 
 /// Wait for the turn, then reconcile. A checkout that cannot move to the commit is logged with no
-/// detail: git's message stays in the answer to the controller.
+/// detail, and the answer to the controller says only that it could not move.
 async fn take_turn<Run>(
     worker: Arc<Agent<Run>>,
     commit: CommitSha,
@@ -224,13 +209,13 @@ where
 
 async fn reconcile<Run>(
     State(agent): State<Arc<Agent<Run>>>,
-    Json(request): Json<ReconcileRequest>,
+    sent: Sent<ReconcileRequest>,
 ) -> Result<Json<StatusReport>, Refusal>
 where
     Run: Reconcile + Send + Sync + 'static,
 {
-    let commit = CommitSha::new(request.commit())
-        .map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error))?;
+    let request = sent.into_inner();
+    let commit = CommitSha::new(request.commit()).map_err(|error| malformed(&error))?;
     let focus = focus_of(&request)?;
     let whole = focus.is_none();
     let started = std::time::Instant::now();

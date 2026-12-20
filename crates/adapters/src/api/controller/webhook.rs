@@ -4,10 +4,11 @@
 
 use std::sync::Arc;
 
-use aegis_api::version_1::{EVENT_HEADER, MAX_WEBHOOK_BYTES, SIGNATURE_HEADER, WEBHOOKS_PATH};
+use aegis_api::version_1::{
+    EVENT_HEADER, MAX_WEBHOOK_BYTES, ProblemKind, SIGNATURE_HEADER, WEBHOOKS_PATH,
+};
 use aegis_domain::Secret;
 use axum::Router;
-use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
@@ -16,6 +17,8 @@ use serde::Deserialize;
 use sha2::Sha256;
 
 use super::Shared;
+use crate::api::extract::Whole;
+use crate::api::refusal::{Refusal, malformed, method_not_allowed, no_such_route};
 
 /// What the webhook route works with: the shared secret, the branch a push must be to and the
 /// controller's state, whose poll loop it wakes.
@@ -36,6 +39,8 @@ pub(super) fn routes(shared: Arc<Shared>, secret: Secret, branch: &str) -> Route
         .route(WEBHOOKS_PATH, post(receive))
         .layer(DefaultBodyLimit::max(MAX_WEBHOOK_BYTES))
         .with_state(Arc::new(hearing))
+        .fallback(|| async { no_such_route() })
+        .method_not_allowed_fallback(|| async { method_not_allowed() })
 }
 
 /// The part of a GitHub push event that says which ref moved.
@@ -48,17 +53,27 @@ struct Push {
 async fn receive(
     State(hearing): State<Arc<Hearing>>,
     headers: HeaderMap,
-    body: Bytes,
-) -> StatusCode {
+    body: Whole,
+) -> Result<StatusCode, Refusal> {
+    let body = body.into_inner();
     if !hearing.signed(&headers, &body) {
-        return StatusCode::UNAUTHORIZED;
+        return Err(unsigned());
     }
     match header(&headers, EVENT_HEADER) {
-        Some("ping") => StatusCode::OK,
+        Some("ping") => Ok(StatusCode::OK),
         Some("push") => hearing.pushed(&body),
-        Some(_) => StatusCode::ACCEPTED,
-        None => hearing.wake(),
+        Some(_) => Ok(StatusCode::ACCEPTED),
+        None => Ok(hearing.wake()),
     }
+}
+
+/// The refusal of a body that does not carry its HMAC under the shared secret.
+fn unsigned() -> Refusal {
+    Refusal::new(
+        StatusCode::UNAUTHORIZED,
+        ProblemKind::SignatureInvalid,
+        &"the signature of the body is missing or wrong",
+    )
 }
 
 impl Hearing {
@@ -75,11 +90,11 @@ impl Hearing {
     }
 
     /// A push wakes the loop only when it moved the followed branch.
-    fn pushed(&self, body: &[u8]) -> StatusCode {
+    fn pushed(&self, body: &[u8]) -> Result<StatusCode, Refusal> {
         match serde_json::from_slice::<Push>(body) {
-            Ok(push) if push.reference == self.reference => self.wake(),
-            Ok(_) => StatusCode::ACCEPTED,
-            Err(_) => StatusCode::BAD_REQUEST,
+            Ok(push) if push.reference == self.reference => Ok(self.wake()),
+            Ok(_) => Ok(StatusCode::ACCEPTED),
+            Err(_) => Err(malformed(&"the body is not a push event")),
         }
     }
 
@@ -194,12 +209,14 @@ mod tests {
 
     #[test]
     fn a_push_to_another_branch_is_ignored() {
-        let status = hearing().pushed(br#"{"ref":"refs/heads/dev"}"#);
+        let status = hearing().pushed(br#"{"ref":"refs/heads/dev"}"#).unwrap();
         assert_eq!(status, StatusCode::ACCEPTED);
     }
 
     #[test]
     fn a_push_without_a_ref_is_a_bad_request() {
-        assert_eq!(hearing().pushed(b"{}"), StatusCode::BAD_REQUEST);
+        let refusal = hearing().pushed(b"{}").unwrap_err();
+        assert_eq!(refusal.problem().kind(), ProblemKind::MalformedRequest);
+        assert_eq!(refusal.problem().status(), 400);
     }
 }

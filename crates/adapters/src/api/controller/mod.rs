@@ -24,6 +24,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::Routes;
+use super::extract::{Calling, Named, Sent};
+use super::refusal::{Refusal, malformed, no_such_host};
 use super::wire::rejection_status;
 use super::{ApiClient, ClientError};
 use crate::http::BaseUrl;
@@ -31,17 +33,18 @@ use crate::sqlite_history::SqliteChronicle;
 use crate::tailscale::TailscaleApi;
 use aegis_api::version_1::{
     Agent, Confirmation, ControllerStatus, Drifted, EVENTS_QUERY, EventStatus, FLEET_PATH,
-    HOST_STATUS_PATH, HostStatus, InvalidCommit, MAX_REPLY_BYTES, StatusReport, TargetStatus,
+    HOST_STATUS_PATH, HostStatus, InvalidCommit, MAX_REPLY_BYTES, ProblemKind, StatusReport,
+    TargetStatus,
 };
 use aegis_application::{
     Answer, Approvals, CallFailure, Caller, Confirmed, Entries, FailureKind, Fleet, Forge, Goal,
     Invalid, MintLimits, Notice, Observe, Publisher, Registry, UpdateScan,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, RepoPath, Secret};
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
-use axum::{Extension, Json, Router};
+use axum::{Json, Router};
 use orchestration::{Orchestrator, Traced, orchestrator};
 use updates::Looked;
 pub use updates::Upkeep;
@@ -146,7 +149,7 @@ impl Shared {
         let other = || CallFailure::new(FailureKind::WrongHost, &"the agent reported another host");
         asked.then_some(()).ok_or_else(other)?;
         self.verify(report)
-            .map_err(|status| CallFailure::new(FailureKind::Unverified, &status))
+            .map_err(|flaw| CallFailure::new(FailureKind::Unverified, &flaw))
     }
 
     fn book(&self) -> MutexGuard<'_, Book> {
@@ -170,10 +173,10 @@ impl Shared {
 
     /// The host an agent serves: the host its node name stands for (see [`Caller::hosts`]) that
     /// the controller has an agent for. An operator serves none.
-    fn host_of(&self, caller: &Caller) -> Result<HostName, StatusCode> {
+    fn host_of(&self, caller: &Caller) -> Result<HostName, Refusal> {
         let mut hosts = caller.hosts().into_iter();
         let served = hosts.find(|host| self.agents.contains_key(host));
-        served.ok_or(StatusCode::FORBIDDEN)
+        served.ok_or_else(|| wrong_host("the caller is not the agent of a host of this controller"))
     }
 
     fn mapped(&self) -> HostNames {
@@ -181,11 +184,11 @@ impl Shared {
     }
 
     /// A report about a known host and a well-formed commit.
-    fn verify(&self, report: StatusReport) -> Result<Confirmed<StatusReport>, StatusCode> {
-        let host = HostName::new(report.host()).map_err(|_| StatusCode::BAD_REQUEST)?;
-        let commit = CommitSha::new(report.commit()).map_err(|_| StatusCode::BAD_REQUEST)?;
+    fn verify(&self, report: StatusReport) -> Result<Confirmed<StatusReport>, Flaw> {
+        let host = HostName::new(report.host()).map_err(Flaw::Malformed)?;
+        let commit = CommitSha::new(report.commit()).map_err(Flaw::Malformed)?;
         let known = self.agents.contains_key(&host);
-        known.then_some(()).ok_or(StatusCode::NOT_FOUND)?;
+        known.then_some(()).ok_or(Flaw::UnknownHost)?;
         Ok(Confirmed::new(host, commit, report))
     }
 
@@ -297,34 +300,57 @@ fn confirmation_of(book: &Book, host: &HostName) -> Confirmation {
     })
 }
 
+/// What is wrong with a report an agent sent.
+#[derive(Debug, thiserror::Error)]
+enum Flaw {
+    /// The host or the commit of the report is not well-formed.
+    #[error("the report is malformed: {0}")]
+    Malformed(aegis_domain::ValueError),
+    /// The controller has no agent for the host of the report.
+    #[error("the report is about a host the controller has no agent for")]
+    UnknownHost,
+}
+
+/// The refusal of a report an agent pushed with a [`Flaw`].
+fn flawed(flaw: &Flaw) -> Refusal {
+    match flaw {
+        Flaw::Malformed(error) => malformed(error),
+        Flaw::UnknownHost => no_such_host(),
+    }
+}
+
+/// A caller that is the agent of no host of the controller, or of another host than it names.
+fn wrong_host(detail: &'static str) -> Refusal {
+    Refusal::new(StatusCode::FORBIDDEN, ProblemKind::WrongHost, &detail)
+}
+
 /// The host a request is for: the host in the path of the route, which must be the host the
 /// calling agent serves (`403` for a caller that serves none, or serves another host).
 struct OwnHost(HostName);
 
 impl FromRequestParts<Arc<Shared>> for OwnHost {
-    type Rejection = StatusCode;
+    type Rejection = Refusal;
 
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
         shared: &Arc<Shared>,
-    ) -> Result<Self, StatusCode> {
-        let caller = parts.extensions.get::<Caller>();
-        let served = shared.host_of(caller.ok_or(StatusCode::FORBIDDEN)?)?;
-        let Path(named) = Path::<String>::from_request_parts(parts, shared)
-            .await
-            .map_err(|_| StatusCode::BAD_REQUEST)?;
-        (named == served.as_str())
+    ) -> Result<Self, Refusal> {
+        let caller = Calling::from_request_parts(parts, shared).await?;
+        let served = shared.host_of(&caller.into_inner())?;
+        let named = Named::<String>::from_request_parts(parts, shared).await?;
+        (named.into_inner() == served.as_str())
             .then_some(Self(served))
-            .ok_or(StatusCode::FORBIDDEN)
+            .ok_or_else(|| wrong_host("the path names another host than the caller's"))
     }
 }
 
 /// Verify a report the agent of `host` pushed, then record it. The report names the host of its
 /// path.
-fn accept(shared: &Shared, host: &HostName, report: StatusReport) -> Result<(), StatusCode> {
+fn accept(shared: &Shared, host: &HostName, report: StatusReport) -> Result<(), Refusal> {
     let agreed = report.host() == host.as_str();
-    agreed.then_some(()).ok_or(StatusCode::BAD_REQUEST)?;
-    let verified = shared.verify(report)?;
+    let other = || malformed(&"the body names another host than the path");
+    agreed.then_some(()).ok_or_else(other)?;
+    let verified = shared.verify(report).map_err(|flaw| flawed(&flaw))?;
     shared.book().record(&verified);
     Ok(())
 }
@@ -332,7 +358,7 @@ fn accept(shared: &Shared, host: &HostName, report: StatusReport) -> Result<(), 
 /// What kind of failure a call came to, for the log.
 fn kind_of(error: &ClientError) -> FailureKind {
     match error {
-        ClientError::Rejected(_) | ClientError::Refused(..) => FailureKind::Status,
+        ClientError::Refused(_) => FailureKind::Status,
         ClientError::Transport(cause) if cause.is_timeout() => FailureKind::Timeout,
         ClientError::Transport(cause) if cause.is_connect() => FailureKind::Unreachable,
         ClientError::TooLarge => FailureKind::TooLarge,
@@ -344,8 +370,12 @@ fn kind_of(error: &ClientError) -> FailureKind {
 /// Why a call failed, without the agent's URL: the status is readable by every agent.
 fn describe(error: &ClientError) -> String {
     match error {
-        ClientError::Rejected(status) | ClientError::Refused(status, _) => {
-            format!("the agent answered {status}")
+        ClientError::Refused(problem) => {
+            format!(
+                "the agent answered {} {}",
+                problem.status(),
+                problem.title()
+            )
         }
         ClientError::Transport(cause) if cause.is_timeout() => "the agent timed out".to_owned(),
         ClientError::Transport(cause) if cause.is_connect() => {
@@ -383,10 +413,10 @@ fn own_target(goal: &Goal, host: &HostName) -> TargetStatus {
 async fn receive(
     State(shared): State<Arc<Shared>>,
     OwnHost(host): OwnHost,
-    Json(report): Json<StatusReport>,
-) -> StatusCode {
-    let accepted = accept(&shared, &host, report);
-    accepted.map_or_else(|status| status, |()| StatusCode::NO_CONTENT)
+    sent: Sent<StatusReport>,
+) -> Result<StatusCode, Refusal> {
+    accept(&shared, &host, sent.into_inner())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// How many events each host shows, from `?events=N`; the default when the query has no valid one.
@@ -401,10 +431,11 @@ fn shown_in(query: Option<&str>) -> usize {
 /// The whole status for an operator, and the agent's own part for an agent.
 async fn snapshot(
     State(shared): State<Arc<Shared>>,
-    Extension(caller): Extension<Caller>,
+    caller: Calling,
     RawQuery(query): RawQuery,
-) -> Result<Json<ControllerStatus>, StatusCode> {
+) -> Result<Json<ControllerStatus>, Refusal> {
     let shown = shown_in(query.as_deref());
+    let caller = caller.into_inner();
     match caller {
         Caller::Operator => Ok(Json(shared.snapshot(shown).await)),
         Caller::Agent(_) => {

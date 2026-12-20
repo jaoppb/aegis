@@ -11,6 +11,7 @@ pub mod world;
 use aegis_adapters::BaseUrl;
 use aegis_adapters::api::{ApiClient, ControllerDesk, node_routes, serve_controller};
 use aegis_adapters::tailscale::{ClientId, ClientSecret, OAuthCredentials, TailscaleApi};
+use aegis_api::version_1::{PROBLEM_JSON, Problem, ProblemKind};
 use aegis_application::{MintLimits, NodeDeleter, PeerAddress, WhoIs, WhoIsError};
 use aegis_domain::{HostName, NodeLabel, PeerIdentity, TailnetTag, TailnetTags};
 use axum::extract::{Path, State};
@@ -143,6 +144,48 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
+/// The problem a refusal carries, which must be sent as a problem body.
+#[cfg(test)]
+async fn problem_of(answer: reqwest::Response) -> Problem {
+    assert_eq!(
+        answer.headers()[reqwest::header::CONTENT_TYPE],
+        PROBLEM_JSON
+    );
+    answer.json().await.unwrap()
+}
+
+#[cfg(test)]
+async fn delete_on_the_wire(root: &str, hostname: &str) -> reqwest::Response {
+    let url = format!("{root}/v1/nodes/{hostname}");
+    reqwest::Client::new().delete(url).send().await.unwrap()
+}
+
+#[test]
+fn a_node_that_is_already_gone_is_answered_204_with_no_body() {
+    runtime().block_on(async {
+        let served = controller(Some("tag:aegis-agent"), vec![device("42", "other")]).await;
+        let answer = delete_on_the_wire(&served.root, "vault").await;
+        assert_eq!(answer.status(), StatusCode::NO_CONTENT);
+        assert_eq!(answer.text().await.unwrap(), "");
+        assert!(served.log.lock().unwrap().is_empty());
+    });
+}
+
+/// How a controller older than 0.4.0 says a node is not there.
+#[cfg(test)]
+async fn old_gone() -> (StatusCode, &'static str) {
+    (StatusCode::NOT_FOUND, "no such node")
+}
+
+#[test]
+fn the_404_text_of_an_older_controller_still_counts_as_deleted() {
+    runtime().block_on(async {
+        let old = Router::new().route("/v1/nodes/{hostname}", delete(old_gone));
+        let desk = ControllerDesk::new(ApiClient::new(serve(old).await).unwrap());
+        desk.delete_node(&node("vault")).await.unwrap();
+    });
+}
+
 #[cfg(test)]
 fn node(name: &str) -> NodeLabel {
     NodeLabel::new(name).unwrap()
@@ -189,6 +232,7 @@ fn a_peer_that_is_not_an_agent_is_refused_and_nothing_is_deleted() {
             .await
             .unwrap();
         assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+        assert_eq!(problem_of(answer).await.kind(), ProblemKind::NotAdmitted);
         assert!(served.log.lock().unwrap().is_empty());
     });
 }
@@ -203,6 +247,8 @@ fn a_hostname_that_is_not_a_dns_label_is_a_bad_request() {
             .await
             .unwrap();
         assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+        let problem = problem_of(answer).await;
+        assert_eq!(problem.kind(), ProblemKind::MalformedRequest);
         assert!(served.log.lock().unwrap().is_empty());
     });
 }
@@ -230,6 +276,7 @@ fn an_ambiguous_hostname_is_a_conflict_on_the_wire() {
             .await
             .unwrap();
         assert_eq!(answer.status(), StatusCode::CONFLICT);
+        assert_eq!(problem_of(answer).await.kind(), ProblemKind::AmbiguousNode);
     });
 }
 
@@ -265,5 +312,6 @@ fn an_unreachable_tailscale_is_a_bad_gateway() {
             .await
             .unwrap();
         assert_eq!(answer.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(problem_of(answer).await.kind(), ProblemKind::TailnetFailed);
     });
 }
