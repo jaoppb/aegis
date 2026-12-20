@@ -220,13 +220,27 @@ impl Manifest {
 pub struct Workspace {
     sources: Vec<SourceFile>,
     manifests: Vec<Manifest>,
+    openapi: Option<serde_json::Value>,
 }
 
 impl Workspace {
     /// A workspace made of already parsed files.
     #[must_use]
     pub const fn new(sources: Vec<SourceFile>, manifests: Vec<Manifest>) -> Self {
-        Self { sources, manifests }
+        Self {
+            sources,
+            manifests,
+            openapi: None,
+        }
+    }
+
+    /// The same workspace with the `OpenAPI` document of the controller API.
+    #[must_use]
+    pub fn with_openapi(self, openapi: serde_json::Value) -> Self {
+        Self {
+            openapi: Some(openapi),
+            ..self
+        }
     }
 
     /// Read every `.rs` file under `crates/` and `tests/`, and every `Cargo.toml` there and at the
@@ -244,6 +258,7 @@ impl Workspace {
         files
             .iter()
             .try_for_each(|relative| workspace.add(root, relative))?;
+        workspace.openapi = read_openapi(root)?;
         Ok(workspace)
     }
 
@@ -266,11 +281,32 @@ impl Workspace {
         &self.sources
     }
 
+    /// The `OpenAPI` document of the controller API, when the workspace has one.
+    #[must_use]
+    pub const fn openapi(&self) -> Option<&serde_json::Value> {
+        self.openapi.as_ref()
+    }
+
     /// The manifests.
     #[must_use]
     pub fn manifests(&self) -> &[Manifest] {
         &self.manifests
     }
+}
+
+/// Where the generated `OpenAPI` document of the controller API is committed.
+pub const OPENAPI_FILE: &str = "docs/openapi/controller-v1.json";
+
+fn read_openapi(root: &Path) -> Result<Option<serde_json::Value>, CheckError> {
+    let path = Path::new(OPENAPI_FILE);
+    let Ok(text) = std::fs::read_to_string(root.join(path)) else {
+        return Ok(None);
+    };
+    let parsed = serde_json::from_str(&text).map_err(|source| CheckError::Document {
+        path: path.to_path_buf(),
+        source,
+    });
+    parsed.map(Some)
 }
 
 fn is_wanted(path: &Path) -> bool {

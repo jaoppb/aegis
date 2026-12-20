@@ -29,4 +29,12 @@ pub enum CheckError {
         /// The parser's complaint.
         source: toml::de::Error,
     },
+    /// The `OpenAPI` document is not valid JSON.
+    #[error("cannot parse {path}: {source}")]
+    Document {
+        /// The path that failed.
+        path: PathBuf,
+        /// The parser's complaint.
+        source: serde_json::Error,
+    },
 }

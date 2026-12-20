@@ -310,4 +310,87 @@ mod cases {
         ];
         assert_eq!(report.rules(), expected);
     }
+
+    const NODES: &str = "crates/adapters/src/api/nodes.rs";
+    const NODE_ROUTE: &str = r#"
+        pub fn node_routes() -> Router {
+            Router::new().route("/v1/nodes/{hostname}", delete(remove))
+        }
+    "#;
+    fn documented(tags: &[&str]) -> serde_json::Value {
+        serde_json::json!({"paths": {"/v1/nodes/{hostname}": {"delete": {"tags": tags}}}})
+    }
+
+    fn routed(route: &str, document: Option<serde_json::Value>) -> Vec<Rule> {
+        let workspace = rust(NODES, route);
+        let workspace = match document {
+            Some(found) => workspace.with_openapi(found),
+            None => workspace,
+        };
+        let found = checks::openapi::check(&workspace);
+        found.iter().map(Violation::rule).collect()
+    }
+
+    #[test]
+    fn a_documented_route_with_its_group_tags_passes() {
+        assert_eq!(routed(NODE_ROUTE, Some(documented(&["agent"]))), vec![]);
+    }
+
+    #[test]
+    fn a_route_missing_from_the_document_is_rejected() {
+        let empty = serde_json::json!({"paths": {}});
+        assert_eq!(routed(NODE_ROUTE, Some(empty)), vec![Rule::OpenapiRoute]);
+    }
+
+    #[test]
+    fn a_route_without_a_document_is_rejected() {
+        assert_eq!(routed(NODE_ROUTE, None), vec![Rule::OpenapiRoute]);
+    }
+
+    #[test]
+    fn a_route_tagged_for_another_caller_is_rejected() {
+        let wrong = Some(documented(&["operator"]));
+        assert_eq!(routed(NODE_ROUTE, wrong), vec![Rule::OpenapiRoute]);
+    }
+
+    #[test]
+    fn a_route_in_a_file_no_group_names_is_rejected() {
+        let source = SourceFile::parse(
+            Path::new("crates/adapters/src/api/other.rs"),
+            NODE_ROUTE.to_owned(),
+        )
+        .unwrap();
+        let workspace = Workspace::new(vec![source], Vec::new());
+        let found = checks::openapi::check(&workspace.with_openapi(documented(&["agent"])));
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn the_agents_own_routes_are_not_documented() {
+        let source = SourceFile::parse(
+            Path::new("crates/adapters/src/api/restoring.rs"),
+            NODE_ROUTE.to_owned(),
+        )
+        .unwrap();
+        let workspace = Workspace::new(vec![source], Vec::new());
+        let found = checks::openapi::check(&workspace.with_openapi(serde_json::json!({})));
+        assert_eq!(found, Vec::new());
+    }
+
+    #[test]
+    fn a_path_constant_of_the_api_crate_is_resolved() {
+        let route = SourceFile::parse(
+            Path::new(NODES),
+            "fn routes() { Router::new().route(NODE_PATH, delete(remove)); }".to_owned(),
+        )
+        .unwrap();
+        let path = SourceFile::parse(
+            Path::new("crates/api/src/version_1/nodes.rs"),
+            r#"pub const NODE_PATH: &str = "/v1/nodes/{hostname}";"#.to_owned(),
+        )
+        .unwrap();
+        let workspace = Workspace::new(vec![route, path], Vec::new());
+        let found = checks::openapi::check(&workspace.with_openapi(documented(&["agent"])));
+        assert_eq!(found, Vec::new());
+    }
 }
