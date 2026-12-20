@@ -19,13 +19,7 @@ The route is outside the tailnet check, so the signature is the only thing that 
 
 The body is read up to 1 MiB. The request must carry `X-Hub-Signature-256: sha256=<hex>`, the HMAC-SHA256 of the **raw body** under the secret, compared in constant time.
 
-| Status | Meaning |
-|--------|---------|
-| `202` | Accepted: the controller looks at the repository now. Also answered, without a look, to an event that is not a push and to a push to another branch than `AEGIS_REPO_BRANCH`. |
-| `200` | A GitHub `ping` (`X-GitHub-Event: ping`) with a valid signature. |
-| `400` | `X-GitHub-Event: push` with a body that is not JSON with a `ref`. |
-| `401` | The signature is missing, malformed or wrong (`signature_invalid`). |
-| `413` | The body is over 1 MiB (`too_large`). |
+`202` means accepted: the controller looks at the repository now. It is also answered, without a look, to an event that is not a push and to a push to another branch than `AEGIS_REPO_BRANCH`. `200` answers a GitHub `ping` (`X-GitHub-Event: ping`) with a valid signature, `400` a push whose body is not JSON with a `ref`, `401` a missing, malformed or wrong signature (`signature_invalid`) and `413` a body over 1 MiB (`too_large`). The route is in the [OpenAPI document](openapi/controller-v1.json) (tag `webhook`).
 
 Every error is a problem body with a `kind` ([controller.md](controller.md#errors)), also for another path (`404`) or method (`405`) on this listener.
 

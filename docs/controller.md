@@ -4,19 +4,26 @@ The controller polls the GitOps repository, loads and validates each new commit,
 
 ## Routes
 
-The API is resource-oriented: resources are plural nouns, no path has a verb, and the HTTP method states the action. Every route is also answered `403` to a caller its role does not admit, `503` when the whois lookup fails (and, for a route that reads the desired state, before a commit has loaded), and `415` or `422` for a body that is not the JSON the route takes. Every error has the same body, a problem with a `kind` ([Errors](#errors)).
+The API is resource-oriented: resources are plural nouns, no path has a verb, and the HTTP method states the action. Every route behind the caller check is also answered `403` to a caller its role does not admit, `503` when the whois lookup fails (and, for a route that reads the desired state, before a commit has loaded), and `415` or `422` for a body that is not the JSON the route takes. Every error has the same body, a problem with a `kind` ([Errors](#errors)).
 
-| Route | Caller | Statuses |
-|-------|--------|----------|
-| `GET /v1/health` | agent, operator | `200` |
-| `GET /v1/fleet` | agent (its own host), operator | `200` |
-| `PUT /v1/hosts/{host}/status` | the agent of `{host}` | `204`, `400`, `403`, `413` |
-| `POST /v1/enrollments` | agent | `200`, `400`, `403`, `429`, `502` |
-| `DELETE /v1/nodes/{hostname}` | agent | `204` (deleted, or already gone), `400`, `403`, `409`, `502` |
-| `GET /v1/updates` | operator | `200` |
-| `POST /v1/webhooks` | signed (the webhook listener only) | `200`, `202`, `400`, `401`, `413` |
-| `POST /v1/syncs` | operator | `200`, `400`, `409`, `502` |
-| `POST /v1/hosts/{host}/syncs` | operator | `200`, `400`, `404`, `409`, `502` |
+| Route | Caller |
+|-------|--------|
+| `GET /v1/health` | agent, operator |
+| `GET /v1/fleet` | agent (its own host), operator |
+| `PUT /v1/hosts/{host}/status` | the agent of `{host}` |
+| `POST /v1/enrollments` | agent |
+| `DELETE /v1/nodes/{hostname}` | agent |
+| `GET /v1/updates` | operator |
+| `POST /v1/webhooks` | signed (the webhook listener only) |
+| `POST /v1/syncs` | operator |
+| `POST /v1/hosts/{host}/syncs` | operator |
+| `GET /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives` | operator |
+| `GET /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives/{archive}` | operator |
+| `POST /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/restorations` | operator |
+
+The bodies, headers and status codes of every route are in the [OpenAPI document](openapi/controller-v1.json) (OpenAPI 3.1, `docs/openapi/controller-v1.json`), which is generated from the code with `just openapi` and is the one source for them: a test fails when the file is stale, and each route is tagged `operator`, `agent` or `webhook` after its caller. The agent's own API is not in it.
+
+**Compatibility.** `/v1` changes only additively: new routes, new optional response fields and new `kind` values. A new response field is additive only towards clients at 0.4.0 or later (the 0.3.0 CLI and agents reject an unknown response field), and a new request field only towards a server at least as new as the client. A removal, a rename, a new value of a closed response enum, or any change `oasdiff` reports as an error is breaking and needs the `api-breaking` label on its pull request and a `Changed` changelog bullet marked breaking. The `OpenAPI Breaking` check compares the document with the one of the base branch, so it also applies to a route that no release has shipped yet.
 
 The controller calls the agent's `POST /v1/reconciliations` ([agent.md](agent.md)).
 
@@ -134,13 +141,7 @@ An agent is the node it joined the tailnet as, and the controller binds each req
 
 `PUT /v1/hosts/{host}/status` replaces the status report of one host with the report of its agent (see [agent.md](agent.md)); agents send it after each reconcile. It answers `204`, `403` when the path names a host other than the caller's, and `400` when the commit in the body is malformed or the body names another host than the path. The body is limited to 1 MiB.
 
-| Status | Meaning |
-|--------|---------|
-| `204` | The report was kept. It confirms the host only when it is for the target commit. |
-| `400` | The commit in the body is malformed, or the body names another host than the path. |
-| `403` | The caller is not tagged `tag:aegis-agent` (`not_admitted`), is no agent of a host of `AEGIS_AGENTS`, or the path names another host than the caller's (`wrong_host`). |
-| `413` | The body is larger than 1 MiB. |
-| `503` | The whois lookup failed. |
+The report confirms the host only when it is for the target commit. The statuses are in the [OpenAPI document](openapi/controller-v1.json).
 
 `GET /v1/fleet` answers the commit the hosts should be at and what each host reported. Absent values are `null`:
 
@@ -237,15 +238,7 @@ curl -X POST -H 'content-type: application/json' -d '{"stack":"web"}' \
 
 A host that could not be synced has `"report": null` and a `failure` (the agent is unreachable, answered an error, or is already reconciling). A whole-host sync is recorded like a poll reconcile and confirms the host; a sync of one stack is not, because its report covers one stack.
 
-| Status | Meaning |
-|--------|---------|
-| `200` | The syncs ran; each host's result is in the body. |
-| `400` | The host or the stack name is malformed. |
-| `403` | The caller is not an operator. |
-| `404` | The host has no entry in `AEGIS_AGENTS` (`/v1/hosts/{host}/syncs` only). |
-| `409` | No commit has loaded yet (`not_ready`), or the newest commit cannot be read (`commit_unreadable`). |
-| `502` | The repository cannot be fetched (`repository_unreachable`). |
-| `503` | The whois lookup failed. |
+The statuses are in the [OpenAPI document](openapi/controller-v1.json): `404` when the host has no entry in `AEGIS_AGENTS` (`/v1/hosts/{host}/syncs` only), `409` before a commit has loaded or when the newest commit cannot be read, `502` when the repository cannot be fetched.
 
 ## Sidecar restarts
 
