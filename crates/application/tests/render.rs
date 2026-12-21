@@ -130,7 +130,7 @@ impl InstallRecords for &Host {
 fn plan(controller: ControllerChoice) -> InstallPlan {
     let sources = Sources::new(
         RepoUrl::new("git@github.com:me/infra.git").unwrap(),
-        ControllerUrl::new("http://jao-server-aegis-controller:7480").unwrap(),
+        ControllerUrl::new("https://jao-server-aegis-controller.tailnet.ts.net:7480").unwrap(),
         HostPath::new("/var/lib/aegis/repo").unwrap(),
     );
     let host = HostName::new("jao-server").unwrap();

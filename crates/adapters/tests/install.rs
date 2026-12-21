@@ -505,7 +505,7 @@ fn install_with<Cipher: SecretEncryptor + Sync>(
     let key = block_on(host.ensure_age_key()).unwrap();
     let sources = Sources::new(
         RepoUrl::new("git@github.com:me/infra.git").unwrap(),
-        ControllerUrl::new("http://jao-server-aegis-controller:7480").unwrap(),
+        ControllerUrl::new("https://jao-server-aegis-controller.tailnet.ts.net:7480").unwrap(),
         HostPath::new("/var/lib/aegis/repo").unwrap(),
     );
     let image = ImageTag::new("0.1.0").unwrap();

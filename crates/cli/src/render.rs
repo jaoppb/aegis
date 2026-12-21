@@ -110,7 +110,7 @@ mod tests {
     }
 
     const REQUIRED: &str =
-        "render --repo git@host:r.git --host jao-server --controller http://c:7480";
+        "render --repo git@host:r.git --host jao-server --controller https://c:7480";
 
     fn recorded() -> InstallRecord {
         let line = format!("{REQUIRED} --with-controller --enroll-tags tag:app --operators a@b.co");

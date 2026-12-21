@@ -265,7 +265,7 @@ mod tests {
     }
 
     const REQUIRED: &str =
-        "install --repo git@host:r.git --host jao-server --controller http://c:7480";
+        "install --repo git@host:r.git --host jao-server --controller https://c:7480";
 
     #[test]
     fn the_agent_state_directory_has_a_default_and_can_be_set() {
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn a_missing_required_flag_is_named() {
-        let line = "install --host jao-server --controller http://c:7480";
+        let line = "install --host jao-server --controller https://c:7480";
         assert_eq!(
             plan(&flags(line), &oauth()).unwrap_err(),
             UsageError::Required("--repo")
@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn an_invalid_value_names_its_flag() {
-        let line = "install --repo r --host bad/host --controller http://c:7480";
+        let line = "install --repo r --host bad/host --controller https://c:7480";
         let error = plan(&flags(line), &oauth()).unwrap_err();
         assert!(matches!(error, UsageError::Invalid { flag: "--host", .. }));
         let relative = format!("{REQUIRED} --checkout relative/dir");

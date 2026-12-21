@@ -130,10 +130,40 @@ fn reject_password(value: &str) -> Result<(), ValueError> {
     Ok(())
 }
 
+/// The hosts whose plain `http` never leaves the machine.
+const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+
+/// Whether `value` is an `http` URL of a loopback host: the host is followed by nothing, a port
+/// or a path.
+fn is_loopback_http(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("http://") else {
+        return false;
+    };
+    LOOPBACK_HOSTS.iter().any(|host| {
+        rest.strip_prefix(host)
+            .is_some_and(|after| after.is_empty() || after.starts_with([':', '/']))
+    })
+}
+
+/// A URL of the controller: `https`, since the controller serves TLS with the tailnet
+/// certificate of its full `MagicDNS` name and a plain request only gets a redirect. `http` is
+/// accepted for a loopback host only, which a port forward or a test uses.
 fn validate_controller_url(value: &str) -> Result<(), ValueError> {
+    if !value.starts_with("https://") && !is_loopback_http(value) {
+        return Err(ValueError::NotHttps);
+    }
+    validate_url_text(value)
+}
+
+/// A URL of an agent: `http` or `https`, since agents serve plain `http` until they get TLS.
+fn validate_agent_url(value: &str) -> Result<(), ValueError> {
     if !(value.starts_with("http://") || value.starts_with("https://")) {
         return Err(ValueError::BadScheme);
     }
+    validate_url_text(value)
+}
+
+fn validate_url_text(value: &str) -> Result<(), ValueError> {
     let forbidden = value.chars().find(|candidate| {
         candidate.is_whitespace()
             || candidate.is_control()
@@ -175,7 +205,7 @@ text_value!(
 text_value!(
     /// The URL the controller reaches one agent at, without credentials.
     AgentUrl,
-    validate_controller_url
+    validate_agent_url
 );
 
 impl fmt::Debug for AgentUrl {

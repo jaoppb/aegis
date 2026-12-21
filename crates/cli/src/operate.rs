@@ -462,15 +462,15 @@ mod tests {
 
     #[test]
     fn the_flag_wins_over_the_variable() {
-        let flags = flags("status --controller http://flag:7480");
-        let base = controller_at(&flags, Some("http://env:7480".to_owned())).unwrap();
-        assert_eq!(base, BaseUrl::new("http://flag:7480"));
+        let flags = flags("status --controller https://flag:7480");
+        let base = controller_at(&flags, Some("https://env:7480".to_owned())).unwrap();
+        assert_eq!(base, BaseUrl::new("https://flag:7480"));
     }
 
     #[test]
     fn the_variable_is_the_fallback() {
-        let base = controller_at(&flags("status"), Some("http://env:7480".to_owned())).unwrap();
-        assert_eq!(base, BaseUrl::new("http://env:7480"));
+        let base = controller_at(&flags("status"), Some("https://env:7480".to_owned())).unwrap();
+        assert_eq!(base, BaseUrl::new("https://env:7480"));
     }
 
     #[test]
