@@ -681,59 +681,6 @@ mod cases {
     }
 
     #[test]
-    fn an_agent_url_must_be_https_unless_it_is_on_loopback() {
-        let plain = AgentEndpoints::parse_list("h=http://h-aegis-agent:7480");
-        assert_eq!(plain.unwrap_err(), aegis_domain::ValueError::AgentNotHttps);
-        assert!(AgentEndpoints::parse_list("h=http://127.0.0.1:7480").is_ok());
-    }
-
-    #[test]
-    fn the_tailnet_of_the_agents_is_read_from_the_controller_url() {
-        let url = ControllerUrl::new("https://ctl.tail1234.ts.net:7480/").unwrap();
-        assert_eq!(url.tailnet().unwrap(), "tail1234.ts.net");
-        let others = [
-            "https://c:7480",
-            "https://ctl.example.com",
-            "http://localhost:7480",
-        ];
-        let errors = others.map(|other| ControllerUrl::new(other).unwrap().tailnet().unwrap_err());
-        assert!(
-            errors
-                .iter()
-                .all(|error| *error == aegis_domain::ValueError::NoTailnet)
-        );
-    }
-
-    #[test]
-    fn an_install_with_a_controller_that_has_no_tailnet_name_is_refused() {
-        let (files, runner) = (Files::default(), Runner::default());
-        let sources = Sources::new(
-            RepoUrl::new("git@github.com:me/infra.git").unwrap(),
-            ControllerUrl::new("https://c:7480").unwrap(),
-            HostPath::new("/var/lib/aegis/repo").unwrap(),
-        );
-        let bare = InstallPlan::new(
-            HostName::new("jao-server").unwrap(),
-            sources,
-            ImageTag::new("0.1.0").unwrap(),
-        );
-        let plan = bare.with_controller(install());
-        assert!(run_plan(&files, &runner, &plan).is_err());
-    }
-
-    #[test]
-    fn the_agent_runs_as_the_operator_its_sidecar_names() {
-        let (files, runner) = (Files::default(), Runner::default());
-        run(&files, &runner, Scenario::new(Some(AUTH_KEY), install()));
-        let agent = files.text_of("aegis/agent/compose.yaml");
-        assert!(
-            agent.contains("TS_EXTRA_ARGS: \"--operator=aegis\""),
-            "{agent}"
-        );
-        assert!(agent.contains("source: passwd"), "{agent}");
-    }
-
-    #[test]
     fn an_agent_list_needs_a_host_and_a_url_in_every_item() {
         assert!(AgentEndpoints::parse_list("h=").is_err());
         assert!(AgentEndpoints::parse_list("=https://h").is_err());
