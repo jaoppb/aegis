@@ -696,10 +696,12 @@ mod cases {
             "https://ctl.example.com",
             "http://localhost:7480",
         ];
-        for other in others {
-            let error = ControllerUrl::new(other).unwrap().tailnet().unwrap_err();
-            assert_eq!(error, aegis_domain::ValueError::NoTailnet, "{other}");
-        }
+        let errors = others.map(|other| ControllerUrl::new(other).unwrap().tailnet().unwrap_err());
+        assert!(
+            errors
+                .iter()
+                .all(|error| *error == aegis_domain::ValueError::NoTailnet)
+        );
     }
 
     #[test]
