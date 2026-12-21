@@ -21,6 +21,27 @@ mod cases {
     }
 
     #[test]
+    fn a_released_key_gives_its_allowance_back() {
+        let mut limiter = limiter();
+        let now = Instant::now();
+        limiter.reserve(minting("a", "x"), now).unwrap();
+        limiter.reserve(minting("a", "x"), now).unwrap();
+        assert!(limiter.reserve(minting("a", "x"), now).is_err());
+        limiter.release(&minting("a", "x"));
+        assert!(limiter.reserve(minting("a", "x"), now).is_ok());
+    }
+
+    #[test]
+    fn releasing_a_key_that_was_not_counted_changes_nothing() {
+        let mut limiter = limiter();
+        let now = Instant::now();
+        limiter.reserve(minting("a", "x"), now).unwrap();
+        limiter.release(&minting("a", "other"));
+        limiter.reserve(minting("a", "x"), now).unwrap();
+        assert!(limiter.reserve(minting("a", "x"), now).is_err());
+    }
+
+    #[test]
     fn keys_within_every_allowance_are_counted() {
         let mut limiter = limiter();
         let now = Instant::now();

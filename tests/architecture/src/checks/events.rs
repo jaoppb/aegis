@@ -12,7 +12,7 @@ use crate::workspace::{SourceFile, Workspace};
 pub const EVENTS_FILE: &str = "crates/application/src/events.rs";
 
 /// The types an event field may have, compared by their last path segment.
-pub const ALLOWED: [&str; 22] = [
+pub const ALLOWED: [&str; 24] = [
     "HostName",
     "StackName",
     "RepoPath",
@@ -35,6 +35,8 @@ pub const ALLOWED: [&str; 22] = [
     "FailureKind",
     "ApprovalEvent",
     "Approval",
+    "TailnetEvent",
+    "TailnetCause",
 ];
 
 /// The type that wraps the one primitive an event holds.

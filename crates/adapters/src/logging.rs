@@ -8,6 +8,7 @@ use std::future::Future;
 
 use aegis_application::{
     ApprovalEvent, Event, Events, InstallEvent, LookEvent, ReconcileEvent, RenderEvent, SyncEvent,
+    TailnetEvent,
 };
 use aegis_domain::HostName;
 use tracing::Instrument;
@@ -160,6 +161,7 @@ impl Events for Tracing {
             Event::Install(each) => installed(each),
             Event::Render(each) => rendered(each),
             Event::Approval(each) => approval(each),
+            Event::Tailnet(each) => tailnet(each),
         }
     }
 }
@@ -274,6 +276,25 @@ fn approval(event: &ApprovalEvent) {
             kind,
         } => {
             tracing::warn!(target: EVENT_TARGET, %host, %stack, %node, kind = ?kind, "advertised routes wait for approval");
+        }
+    }
+}
+
+fn tailnet(event: &TailnetEvent) {
+    match event {
+        TailnetEvent::MintFailed {
+            host,
+            stack,
+            node,
+            cause,
+        } => {
+            tracing::warn!(target: EVENT_TARGET, %host, %stack, %node, cause = ?cause, "tailscale refused to mint a key");
+        }
+        TailnetEvent::PurgeFailed { host, node, cause } => {
+            tracing::warn!(target: EVENT_TARGET, %host, %node, cause = ?cause, "tailscale did not delete a node");
+        }
+        TailnetEvent::ApprovalsUnread { cause } => {
+            tracing::warn!(target: EVENT_TARGET, cause = ?cause, "tailscale did not answer the approval read");
         }
     }
 }

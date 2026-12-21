@@ -1,6 +1,6 @@
 //! The reason Aegis reports for a request Tailscale refused.
 
-use aegis_application::Reason;
+use aegis_application::{Reason, TailnetCause, TailnetError};
 use reqwest::StatusCode;
 
 use super::credentials::ClientSecret;
@@ -14,6 +14,20 @@ const WITHHELD: &str = "(message withheld: it may hold a secret)";
 
 /// What marks a Tailscale key, whether an auth key or an OAuth client secret.
 const KEY_PREFIX: &str = "tskey-";
+
+/// Which call of the API a refusal answers: the exchange of the credentials for a token, or the
+/// call the token was for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Step {
+    /// The OAuth client-credentials exchange.
+    Token,
+    /// Any other call.
+    Call,
+}
+
+/// The wording of a `403` that says the OAuth client may not use a tag. It is read only to choose
+/// the kind, and the message is dropped.
+const TAG_MARKER: &str = "tag";
 
 /// A refused request: its status, and the secret that must never reach an error.
 pub(super) struct Refusal<'secret> {
@@ -36,6 +50,17 @@ impl<'secret> Refusal<'secret> {
         )
     }
 
+    /// The error for the refusal at `step`: a closed cause chosen by the status (and, for a `403`,
+    /// by whether the message talks of a tag), or the bounded message when the status fits no
+    /// cause. The text is never kept in a classified error.
+    pub(super) fn error(&self, step: Step, body: &[u8]) -> TailnetError {
+        let cause = cause_of(step, self.status, body);
+        cause.map_or_else(
+            || TailnetError::Rejected(self.reason(body)),
+            TailnetError::Refused,
+        )
+    }
+
     fn described(&self, message: &str) -> Reason {
         Reason::new(&format!("{}: {}", self.status, shown(self, message)))
     }
@@ -45,6 +70,31 @@ impl<'secret> Refusal<'secret> {
         message.to_lowercase().contains(KEY_PREFIX)
             || (!exposed.is_empty() && message.contains(exposed))
     }
+}
+
+fn cause_of(step: Step, status: StatusCode, body: &[u8]) -> Option<TailnetCause> {
+    match (step, status) {
+        (_, StatusCode::TOO_MANY_REQUESTS) => Some(TailnetCause::RateLimited),
+        (_, failing) if failing.is_server_error() => Some(TailnetCause::Unavailable),
+        (Step::Token, refused) if refused.is_client_error() => {
+            Some(TailnetCause::CredentialsRejected)
+        }
+        (Step::Call, StatusCode::UNAUTHORIZED) => Some(TailnetCause::CredentialsRejected),
+        (Step::Call, StatusCode::FORBIDDEN) => Some(forbidden(body)),
+        _ => None,
+    }
+}
+
+/// A `403` is a tag the client may not use when its message names a tag, and a missing scope
+/// otherwise. The message is read to choose and then dropped.
+fn forbidden(body: &[u8]) -> TailnetCause {
+    let reply = serde_json::from_slice::<ErrorReply>(body).ok();
+    let message = reply.and_then(ErrorReply::into_message).unwrap_or_default();
+    let names_tag = message.to_lowercase().contains(TAG_MARKER);
+    if names_tag {
+        return TailnetCause::TagDenied;
+    }
+    TailnetCause::ScopeMissing
 }
 
 /// `message` cut to the limit, with an ellipsis when it was cut, and each unprintable

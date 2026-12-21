@@ -20,6 +20,7 @@ mod vigil;
 mod webhook;
 
 pub use binding::Binding;
+pub(super) use binding::{mint_failed, purge_failed};
 pub use document::controller_document;
 
 use super::documented::{AgentCalls, AnyCalls, Malformed, TooLarge};

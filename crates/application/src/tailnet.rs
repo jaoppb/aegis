@@ -78,9 +78,36 @@ pub enum DeviceRef {
     Hostname(HostName),
 }
 
+/// Why a call to the Tailscale API failed, as a closed kind. It is read from the HTTP status and
+/// the step of the call, never carried as the text Tailscale answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TailnetCause {
+    /// The OAuth client may not put the requested tag on a node: check `tagOwners`.
+    #[error("the OAuth client may not use that tag")]
+    TagDenied,
+    /// The OAuth client lacks a scope the call needs.
+    #[error("the OAuth client lacks a scope the call needs")]
+    ScopeMissing,
+    /// The OAuth credentials were rejected or have expired.
+    #[error("the OAuth credentials were rejected")]
+    CredentialsRejected,
+    /// Tailscale's own rate limit was reached.
+    #[error("Tailscale's rate limit was reached")]
+    RateLimited,
+    /// Tailscale could not be reached or failed.
+    #[error("Tailscale is unavailable")]
+    Unavailable,
+    /// Tailscale refused the call for a reason that fits none of the above.
+    #[error("Tailscale refused the call")]
+    Other,
+}
+
 /// A call to the Tailscale API did not succeed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TailnetError {
+    /// Tailscale refused the call for a cause that is known. Nothing it said is kept.
+    #[error("tailscale call failed: {0}")]
+    Refused(TailnetCause),
     /// The base URL would send the OAuth secret over an unprotected connection.
     #[error("the API URL must be https or loopback")]
     InsecureBase,
@@ -96,6 +123,21 @@ pub enum TailnetError {
     /// The call could not be made or its answer could not be read.
     #[error("tailscale call failed: {0}")]
     Unavailable(Reason),
+}
+
+impl TailnetError {
+    /// The cause of the failure as a closed kind; [`TailnetCause::Other`] when it fits none.
+    #[must_use]
+    pub const fn cause(&self) -> TailnetCause {
+        match self {
+            Self::Refused(cause) => *cause,
+            Self::Unavailable(_) => TailnetCause::Unavailable,
+            Self::InsecureBase
+            | Self::NoSuchDevice
+            | Self::AmbiguousHostname
+            | Self::Rejected(_) => TailnetCause::Other,
+        }
+    }
 }
 
 /// The Tailscale API: mints single-use, pre-authorized, non-ephemeral, tagged auth keys.

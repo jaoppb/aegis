@@ -9,7 +9,7 @@ use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
 use super::credentials::{ClientSecret, OAuthCredentials};
-use super::refusal::Refusal;
+use super::refusal::{Refusal, Step};
 use super::wire::{DeviceList, KeyReply, KeyRequest, TokenReply};
 use crate::http::BaseUrl;
 
@@ -96,7 +96,7 @@ impl TailscaleApi {
             ("scope", scope.name()),
         ];
         let request = self.http.post(self.base.join(TOKEN_PATH)).form(&form);
-        let reply: TokenReply = fetch(request, self.credentials.secret()).await?;
+        let reply: TokenReply = fetch(request, self.credentials.secret(), Step::Token).await?;
         Ok(reply.into_token())
     }
 
@@ -121,6 +121,7 @@ impl TailscaleApi {
         fetch(
             self.http.get(url).bearer_auth(token),
             self.credentials.secret(),
+            Step::Call,
         )
         .await
     }
@@ -174,7 +175,7 @@ impl KeyMinter for TailscaleApi {
         let url = self.base.join(KEYS_PATH);
         let body = KeyRequest::single_use(tags);
         let request = self.http.post(url).bearer_auth(token).json(&body);
-        let reply: KeyReply = fetch(request, self.credentials.secret()).await?;
+        let reply: KeyReply = fetch(request, self.credentials.secret(), Step::Call).await?;
         Ok(AuthKey::new(reply.into_key()))
     }
 }
@@ -216,23 +217,26 @@ async fn transmit(request: RequestBuilder) -> Result<Response, TailnetError> {
 
 /// Accept only a success answer. A refusal carries the API's message, bounded and without
 /// secrets.
-async fn accept(response: Response, secret: &ClientSecret) -> Result<Response, TailnetError> {
+async fn accept(
+    response: Response,
+    secret: &ClientSecret,
+    step: Step,
+) -> Result<Response, TailnetError> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
     }
     let body = read_bytes(response).await.unwrap_or_default();
-    Err(TailnetError::Rejected(
-        Refusal::new(status, secret).reason(&body),
-    ))
+    Err(Refusal::new(status, secret).error(step, &body))
 }
 
 /// Send `request` and read a success answer as `Reply`.
 async fn fetch<Reply: DeserializeOwned>(
     request: RequestBuilder,
     secret: &ClientSecret,
+    step: Step,
 ) -> Result<Reply, TailnetError> {
-    read(accept(transmit(request).await?, secret).await?).await
+    read(accept(transmit(request).await?, secret, step).await?).await
 }
 
 /// Delete a device. A `404` means it is already gone.
@@ -240,7 +244,7 @@ async fn delete(request: RequestBuilder, secret: &ClientSecret) -> Result<(), Ta
     let response = transmit(request).await?;
     match response.status() {
         StatusCode::NOT_FOUND => Err(TailnetError::NoSuchDevice),
-        _ => accept(response, secret).await.map(drop),
+        _ => accept(response, secret, Step::Call).await.map(drop),
     }
 }
 

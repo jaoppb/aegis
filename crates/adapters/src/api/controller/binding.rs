@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use aegis_api::version_1::{ProblemKind, RefusalReason};
 use aegis_application::{
-    Caller, EnrollmentRequest, Exceeded, Goal, Minting, Misplaced, StateVolume, check_enrollment,
-    knows_stack, node_count, purges_node,
+    Caller, EnrollmentRequest, Event, Events, Exceeded, Goal, Minting, Misplaced, StateVolume,
+    TailnetCause, TailnetEvent, check_enrollment, knows_stack, node_count, purges_node,
 };
 use aegis_domain::{DesiredState, HostName, NodeLabel, StackName};
 use axum::http::StatusCode;
@@ -16,6 +16,7 @@ use axum::http::StatusCode;
 use super::Shared;
 use super::vigil::Who;
 use crate::api::refusal::Refusal;
+use crate::logging::Tracing;
 
 /// The controller's way of binding a request to its caller: shared with the routes of the sidecar
 /// enrolment and of the node deletion, which are built beside the [`super::Hub`].
@@ -36,22 +37,30 @@ impl Binding {
     }
 
     /// Let `request` of the agent of `host` through when the desired state places its stack on
-    /// the host, and the key limits allow a mint. The refusals are remembered for the status.
+    /// the host, and the key limits allow a mint. The refusals are remembered for the status. Answers the key
+    /// reserved for a mint, if any.
     pub(in crate::api) fn admit_enrollment(
         &self,
         host: &HostName,
         request: &EnrollmentRequest,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Option<Minting>, Refusal> {
         let stack = request.stack();
         let judged = self.with_goal(|goal| judge(goal, host, request))?;
         let who = Who::new(host, judged.known.as_ref());
         judged
             .checked
             .map_err(|misplaced| self.misplaced(who, misplaced))?;
+        let minting = minting_of(host, stack, judged.nodes);
         match request.state() {
-            StateVolume::Empty => self.reserve(who, minting_of(host, stack, judged.nodes)),
-            StateVolume::Populated => Ok(()),
+            StateVolume::Empty => self.reserve(who, minting.clone()).map(|()| Some(minting)),
+            StateVolume::Populated => Ok(None),
         }
+    }
+
+    /// Take back the key reserved for `minting`: Tailscale refused the mint, so the failure must
+    /// not use up the allowance of the retry that follows the fix.
+    pub(in crate::api) fn release(&self, minting: &Minting) {
+        self.shared.vigil().limiter().release(minting);
     }
 
     /// Let the agent of `host` delete the node `node` when the desired state marks a stack of
@@ -113,6 +122,30 @@ impl Binding {
     fn note(&self, who: Who<'_>, reason: RefusalReason) {
         self.shared.vigil().refuse(who, reason);
     }
+}
+
+/// Say on the controller's log why the mint for the node of `request` failed: the host, stack,
+/// node and the closed cause, never what Tailscale answered.
+pub(in crate::api) fn mint_failed(
+    host: &HostName,
+    request: &EnrollmentRequest,
+    cause: TailnetCause,
+) {
+    Tracing.record(&Event::Tailnet(TailnetEvent::MintFailed {
+        host: host.clone(),
+        stack: request.stack().clone(),
+        node: request.node().clone(),
+        cause,
+    }));
+}
+
+/// Say on the controller's log why deleting the node `node` of `host` failed.
+pub(in crate::api) fn purge_failed(host: &HostName, node: &NodeLabel, cause: TailnetCause) {
+    Tracing.record(&Event::Tailnet(TailnetEvent::PurgeFailed {
+        host: host.clone(),
+        node: node.clone(),
+        cause,
+    }));
 }
 
 fn minting_of(host: &HostName, stack: &StackName, nodes: NonZeroU32) -> Minting {

@@ -10,6 +10,7 @@ use aegis_domain::{CommitSha, HostName, NodeLabel, RepoPath, StackName, Tombston
 
 use crate::approval::Approval;
 use crate::install::{Joined, Written};
+use crate::tailnet::TailnetCause;
 
 /// How many of something, such as the stacks a commit rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +259,37 @@ pub enum ApprovalEvent {
     },
 }
 
+/// A failure of the controller's calls to Tailscale. The fields are identifiers and closed kinds:
+/// what Tailscale answered is never part of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TailnetEvent {
+    /// Minting a key for the `node` of `stack` on `host` failed.
+    MintFailed {
+        /// The host.
+        host: HostName,
+        /// The stack.
+        stack: StackName,
+        /// The node.
+        node: NodeLabel,
+        /// Why it failed.
+        cause: TailnetCause,
+    },
+    /// Deleting the `node` of `host` failed.
+    PurgeFailed {
+        /// The host.
+        host: HostName,
+        /// The node.
+        node: NodeLabel,
+        /// Why it failed.
+        cause: TailnetCause,
+    },
+    /// Reading what the tailnet approved failed.
+    ApprovalsUnread {
+        /// Why it failed.
+        cause: TailnetCause,
+    },
+}
+
 /// Everything a use case reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -273,6 +305,8 @@ pub enum Event {
     Render(RenderEvent),
     /// From the controller reading what the tailnet approved.
     Approval(ApprovalEvent),
+    /// From the controller's calls to Tailscale.
+    Tailnet(TailnetEvent),
 }
 
 /// Hears what a use case decides.

@@ -8,17 +8,18 @@ use aegis_api::version_1::{
     ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, ProblemKind, SidecarVolume,
 };
 use aegis_application::{
-    EnrollError, Enrolled, Enroller, EnrollmentRequest, Grant, SidecarEnroller, SidecarIdentity,
-    StateVolume, TagError,
+    EnrollError, Enrolled, Enroller, EnrollmentRequest, Grant, Minting, SidecarEnroller,
+    SidecarIdentity, StateVolume, TagError, TailnetCause,
 };
-use aegis_domain::{NodeLabel, StackName, TailnetTag, TailnetTags, ValueError};
+use aegis_domain::{HostName, NodeLabel, StackName, TailnetTag, TailnetTags, ValueError};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
 
+use super::controller::mint_failed;
 use super::extract::{Calling, Sent};
-use super::refusal::{Refusal, malformed};
+use super::refusal::{Refusal, malformed, tailnet_failed};
 use super::server::ServeError;
 use super::{Binding, ClientError};
 use crate::secret_variable::SecretVariable;
@@ -51,13 +52,24 @@ fn refusal_of(error: &EnrollError) -> Refusal {
         EnrollError::Tags(tags) => {
             Refusal::new(StatusCode::FORBIDDEN, ProblemKind::TagNotAllowed, tags)
         }
-        EnrollError::Mint(_) | EnrollError::Tailnet(_) | EnrollError::Controller(_) => {
-            Refusal::new(
-                StatusCode::BAD_GATEWAY,
-                ProblemKind::TailnetFailed,
-                &"Tailscale refused the call or could not be reached",
-            )
+        EnrollError::Mint(failure) | EnrollError::Tailnet(failure) => {
+            tailnet_failed(failure.cause())
         }
+        EnrollError::Controller(_) => tailnet_failed(TailnetCause::Other),
+    }
+}
+
+/// Report a failed enrolment on the controller's log, then refuse it.
+fn failed(host: &HostName, request: &EnrollmentRequest, error: &EnrollError) -> Refusal {
+    if let EnrollError::Mint(failure) = error {
+        mint_failed(host, request, failure.cause());
+    }
+    refusal_of(error)
+}
+
+fn release(binding: &Binding, reserved: Option<&Minting>) {
+    if let Some(minting) = reserved {
+        binding.release(minting);
     }
 }
 
@@ -121,9 +133,10 @@ where
 {
     let host = gated.binding.host_of(&caller.into_inner())?;
     let request = request_of(&sent.into_inner()).map_err(|error| malformed(&error))?;
-    gated.binding.admit_enrollment(&host, &request)?;
+    let reserved = gated.binding.admit_enrollment(&host, &request)?;
     let grant = gated.enroller.enroll(&request).await;
-    let grant = grant.map_err(|error| refusal_of(&error))?;
+    let grant = grant.map_err(|error| failed(&host, &request, &error));
+    let grant = grant.inspect_err(|_| release(&gated.binding, reserved.as_ref()))?;
     Ok(Json(response_of(&grant)))
 }
 
