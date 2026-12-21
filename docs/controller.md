@@ -215,6 +215,17 @@ The report confirms the host only when it is for the target commit. The statuses
 
 `GET /v1/fleet?events=<n>` sets how many recent events each host lists (default `5`, at most `100`, `0` for none).
 
+`GET /v1/events` pages the whole event history, for an operator (an agent is refused with `403` `not_admitted`). It answers `{"events": [...], "next_cursor": "<cursor>" | null}`: the events are the ones of `events` above, newest first across every host, and `next_cursor` is `null` on the last page. Pass it as `?cursor=` to read the next page; a cursor stays valid while new events arrive and old ones are pruned, and it is opaque. The query takes:
+
+| Parameter | Meaning |
+|-----------|---------|
+| `limit` | How many events a page holds, `1` to `200` (default `50`). |
+| `cursor` | The `next_cursor` of the page before. |
+| `host` | Keep the events of this host. A host with no events (or an unknown one) gives an empty page. |
+| `result` | Keep the events with this result: `running`, `failed`, `invalid`, `orphaned`, `purged` or `unanswered`. |
+
+`host` and `result` combine. A `limit` out of range, a `cursor` the route did not give, a `host` that is no host name, a `result` that is no result and a parameter the route does not take are each `400` `malformed_request`. A history that cannot be read answers an empty last page and is logged, as in `GET /v1/fleet`.
+
 An agent reads a smaller `GET /v1/fleet`: the target with only the rejected stacks of its own host, its own host and its own refusals. It never sees `invalid` or `fetch_error` (they are `null`), the other hosts or their refusals.
 
 ## Event history and drift

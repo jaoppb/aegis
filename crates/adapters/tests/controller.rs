@@ -240,7 +240,12 @@ async fn world_over(name: &str, calls: Arc<Mutex<Vec<String>>>, agent: BaseUrl) 
     let address = AgentAddress::new(HostName::new("h").unwrap(), agent);
     let hub = Hub::new(&[address]).unwrap();
     let url = serve(hub.routes().layer(Extension(agent_of("h")))).await;
-    let operator_url = serve(hub.routes().layer(Extension(Caller::Operator))).await;
+    let operator_url = serve(
+        hub.routes()
+            .merge(hub.event_routes())
+            .layer(Extension(Caller::Operator)),
+    )
+    .await;
     World {
         root,
         calls,
@@ -781,5 +786,99 @@ fn a_stack_that_failed_at_the_target_commit_is_drift() {
         let status = wait_for_events(&world, 1).await;
         let wanted = Drifted::new("h", DriftReason::NotRunning).of_stack("hosts/h/web");
         assert_eq!(status.drift(), [wanted]);
+    });
+}
+
+/// `GET /v1/events` with `query`, as the operator.
+#[cfg(test)]
+async fn events_page(world: &World, query: &str) -> reqwest::Response {
+    let url = format!("{}/v1/events{query}", world.operator_url);
+    reqwest::Client::new().get(url).send().await.unwrap()
+}
+
+#[cfg(test)]
+async fn page_of(world: &World, query: &str) -> aegis_api::version_1::EventPage {
+    let answer = events_page(world, query).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    answer.json().await.unwrap()
+}
+
+#[cfg(test)]
+async fn three_events(name: &str) -> World {
+    let world = world(name).await;
+    world.commit(&GOOD).await;
+    for done in 1..=3 {
+        world.hub.tick(&world.poller()).await;
+        wait_for_events(&world, done).await;
+        let note = format!("note {done}");
+        world.commit(&[("hosts/h/web/note", note.as_str())]).await;
+    }
+    world
+}
+
+/// The commits of `events`, which hold still while `seconds_ago` moves between two reads.
+#[cfg(test)]
+fn commits_of(events: &[aegis_api::version_1::EventStatus]) -> Vec<Option<&str>> {
+    events.iter().map(|event| event.commit()).collect()
+}
+
+#[test]
+fn the_event_pages_follow_the_cursor_until_the_history_ends() {
+    runtime().block_on(async {
+        let world = three_events("paging").await;
+        let first = page_of(&world, "?limit=2").await;
+        assert_eq!(first.events().len(), 2);
+        let cursor = first.next_cursor().unwrap();
+        let second = page_of(&world, &format!("?limit=2&cursor={cursor}")).await;
+        assert_eq!(second.events().len(), 1);
+        assert_eq!(second.next_cursor(), None);
+        let whole = page_of(&world, "").await;
+        let joined = [first.events(), second.events()].concat();
+        assert_eq!(commits_of(whole.events()), commits_of(&joined));
+    });
+}
+
+#[test]
+fn the_event_filters_keep_one_host_and_one_result() {
+    runtime().block_on(async {
+        let world = three_events("filters").await;
+        assert_eq!(page_of(&world, "?host=h").await.events().len(), 3);
+        assert_eq!(page_of(&world, "?host=other").await.events(), []);
+        assert_eq!(page_of(&world, "?result=running").await.events().len(), 3);
+        assert_eq!(page_of(&world, "?result=failed").await.events(), []);
+    });
+}
+
+#[cfg(test)]
+async fn assert_malformed(world: &World, query: &str) {
+    let answer = events_page(world, query).await;
+    assert_eq!(answer.status(), StatusCode::BAD_REQUEST, "{query}");
+    let problem: aegis_api::version_1::Problem = answer.json().await.unwrap();
+    let kind = aegis_api::version_1::ProblemKind::MalformedRequest;
+    assert_eq!(problem.kind(), kind, "{query}");
+}
+
+#[cfg(test)]
+async fn assert_all_malformed(world: &World, queries: &[&str]) {
+    for query in queries {
+        assert_malformed(world, query).await;
+    }
+}
+
+#[test]
+fn a_bad_event_parameter_is_a_malformed_request_problem() {
+    runtime().block_on(async {
+        let world = world("badquery").await;
+        let bad = [
+            "?limit=0",
+            "?limit=201",
+            "?limit=x",
+            "?cursor=zz",
+            "?cursor=",
+            "?host=A%20b",
+            "?result=nope",
+            "?stack=web",
+        ];
+        assert_all_malformed(&world, &bad).await;
     });
 }

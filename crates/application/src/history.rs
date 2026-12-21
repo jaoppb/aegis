@@ -230,6 +230,148 @@ pub enum HistoryError {
     Unavailable,
 }
 
+/// Where in the history a page stops: the place of the oldest entry it shows. A page asked for
+/// `before` a place starts with the entry just older than it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place(u64);
+
+impl Place {
+    /// The place numbered `number`.
+    #[must_use]
+    pub const fn new(number: u64) -> Self {
+        Self(number)
+    }
+
+    /// The number of the place.
+    #[must_use]
+    pub const fn number(self) -> u64 {
+        self.0
+    }
+}
+
+/// Which entries a read keeps: those of one host and those that ended one way, or all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sieve {
+    host: Option<HostName>,
+    ending: Option<Ending>,
+}
+
+impl Sieve {
+    /// A sieve that keeps everything.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            host: None,
+            ending: None,
+        }
+    }
+
+    /// Keep only the entries of `host`.
+    #[must_use]
+    pub fn of_host(self, host: HostName) -> Self {
+        Self {
+            host: Some(host),
+            ..self
+        }
+    }
+
+    /// Keep only the entries that ended `ending`.
+    #[must_use]
+    pub fn ended(self, ending: Ending) -> Self {
+        Self {
+            ending: Some(ending),
+            ..self
+        }
+    }
+
+    /// The host kept, when one is.
+    #[must_use]
+    pub const fn host(&self) -> Option<&HostName> {
+        self.host.as_ref()
+    }
+
+    /// The ending kept, when one is.
+    #[must_use]
+    pub const fn ending(&self) -> Option<Ending> {
+        self.ending
+    }
+}
+
+/// A page of the history asked for: the entries through `sieve`, up to `limit`, older than
+/// `before` when it is given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leaf {
+    sieve: Sieve,
+    before: Option<Place>,
+    limit: Count,
+}
+
+impl Leaf {
+    /// The newest `limit` entries through `sieve`.
+    #[must_use]
+    pub const fn first(sieve: Sieve, limit: Count) -> Self {
+        Self {
+            sieve,
+            before: None,
+            limit,
+        }
+    }
+
+    /// The same page, but of the entries older than `place`.
+    #[must_use]
+    pub fn before(self, place: Place) -> Self {
+        Self {
+            before: Some(place),
+            ..self
+        }
+    }
+
+    /// The sieve.
+    #[must_use]
+    pub const fn sieve(&self) -> &Sieve {
+        &self.sieve
+    }
+
+    /// The place the page starts after, when it is not the first.
+    #[must_use]
+    pub const fn start(&self) -> Option<Place> {
+        self.before
+    }
+
+    /// The most entries the page holds.
+    #[must_use]
+    pub const fn limit(&self) -> Count {
+        self.limit
+    }
+}
+
+/// A page of the history, newest first, and where the next one starts when there is one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Page {
+    entries: Entries,
+    next: Option<Place>,
+}
+
+impl Page {
+    /// The `entries` of a page, and the place the next page continues from.
+    #[must_use]
+    pub const fn new(entries: Entries, next: Option<Place>) -> Self {
+        Self { entries, next }
+    }
+
+    /// The entries.
+    #[must_use]
+    pub const fn entries(&self) -> &Entries {
+        &self.entries
+    }
+
+    /// The place the next page continues from, nothing for the last page.
+    #[must_use]
+    pub const fn next(&self) -> Option<Place> {
+        self.next
+    }
+}
+
 /// Keeps the history of the fleet.
 pub trait Chronicle {
     /// Keep `entries`, forgetting a host's oldest beyond what the store holds.
@@ -249,6 +391,13 @@ pub trait Chronicle {
         host: Option<&HostName>,
         limit: Count,
     ) -> impl Future<Output = Result<Entries, HistoryError>> + Send;
+
+    /// The page `leaf` asks for, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryError`] when the store fails.
+    fn page(&self, leaf: &Leaf) -> impl Future<Output = Result<Page, HistoryError>> + Send;
 }
 
 #[cfg(test)]

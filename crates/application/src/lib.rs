@@ -94,7 +94,10 @@ pub use handoff::{
     Containers, HEALTHY_STREAK, Health, Hosting, ImageReference, Images, PROBE_ATTEMPTS,
     PROBE_INTERVAL, ServiceImage, Upgrade, Upgraded, await_healthy,
 };
-pub use history::{Chronicle, Ending, Entries, Entry, Happening, HistoryError, Timing, Took};
+pub use history::{
+    Chronicle, Ending, Entries, Entry, Happening, HistoryError, Leaf, Page, Place, Sieve, Timing,
+    Took,
+};
 pub use install::{
     ACCOUNT_NAME, AccountPolicy, AgeRecipient, AgentAccount, AgentEndpoint, AgentEndpoints,
     AgentUrl, CONTAINER_HOME, CREATE_COMMAND, ControllerChoice, ControllerSetup, ControllerUrl,

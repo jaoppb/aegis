@@ -9,7 +9,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use aegis_application::{
-    Chronicle, Count, Ending, Entries, Entry, Happening, HistoryError, Timing, Took,
+    Chronicle, Count, Ending, Entries, Entry, Happening, HistoryError, Leaf, Page, Place, Timing,
+    Took,
 };
 use aegis_domain::{CommitSha, HostName, Moment, RepoPath};
 use rusqlite::{Connection, Row, params};
@@ -31,6 +32,10 @@ const PRUNE: &str = "DELETE FROM events WHERE host = ?1 AND id NOT IN \
 const RECENT: &str = "SELECT host, commit_sha, stack, ending, at_seconds, took_milliseconds \
     FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY host ORDER BY id DESC) AS place \
     FROM events WHERE (?1 IS NULL OR host = ?1)) WHERE place <= ?2 ORDER BY host, place";
+
+const PAGE: &str = "SELECT host, commit_sha, stack, ending, at_seconds, took_milliseconds, id \
+    FROM events WHERE (?1 IS NULL OR host = ?1) AND (?2 IS NULL OR ending = ?2) \
+    AND (?3 IS NULL OR id < ?3) ORDER BY id DESC LIMIT ?4";
 
 /// The history, kept by `SQLite`.
 #[derive(Debug, Clone)]
@@ -138,6 +143,60 @@ fn select(
     Ok(Entries::new(read.into_iter().flatten().collect()))
 }
 
+/// What a page reads: the sieve as `SQLite` takes it, the id the page goes before, and how many
+/// rows to read (one more than the page holds, to know whether another page follows).
+struct Reading {
+    host: Option<String>,
+    ending: Option<&'static str>,
+    before: Option<i64>,
+    rows: i64,
+}
+
+impl Reading {
+    fn from_leaf(leaf: &Leaf) -> Self {
+        let sieve = leaf.sieve();
+        Self {
+            host: sieve.host().map(|name| name.as_str().to_owned()),
+            ending: sieve.ending().map(Ending::word),
+            before: leaf.start().map(|place| signed(place.number())),
+            rows: i64::try_from(leaf.limit().get().saturating_add(1)).unwrap_or(i64::MAX),
+        }
+    }
+}
+
+/// A row of the history and the number it is kept under.
+struct Numbered {
+    number: u64,
+    entry: Option<Entry>,
+}
+
+fn numbered(row: &Row<'_>) -> Result<Numbered, rusqlite::Error> {
+    let number = u64::try_from(row.get::<_, i64>(6)?).unwrap_or(0);
+    Ok(Numbered {
+        number,
+        entry: entry_of(row),
+    })
+}
+
+fn leaf_of(
+    connection: &Connection,
+    reading: &Reading,
+    limit: usize,
+) -> Result<Page, rusqlite::Error> {
+    let mut statement = connection.prepare(PAGE)?;
+    let parameters = params![reading.host, reading.ending, reading.before, reading.rows];
+    let rows = statement.query_map(parameters, numbered)?;
+    let mut read = rows.collect::<Result<Vec<_>, _>>()?;
+    let more = read.len() > limit;
+    read.truncate(limit);
+    let next = read
+        .last()
+        .filter(|_| more)
+        .map(|last| Place::new(last.number));
+    let entries = read.into_iter().filter_map(|row| row.entry).collect();
+    Ok(Page::new(Entries::new(entries), next))
+}
+
 impl Chronicle for SqliteChronicle {
     async fn append(&self, entries: &Entries) -> Result<(), HistoryError> {
         let entries = entries.clone();
@@ -149,6 +208,13 @@ impl Chronicle for SqliteChronicle {
         let host = host.map(|name| name.as_str().to_owned());
         let limit = i64::try_from(limit.get()).unwrap_or(i64::MAX);
         self.run(move |connection| select(connection, host.as_deref(), limit))
+            .await
+    }
+
+    async fn page(&self, leaf: &Leaf) -> Result<Page, HistoryError> {
+        let reading = Reading::from_leaf(leaf);
+        let limit = leaf.limit().get();
+        self.run(move |connection| leaf_of(connection, &reading, limit))
             .await
     }
 }
