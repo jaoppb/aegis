@@ -3,9 +3,10 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aegis_api::version_1::{EventResult, EventStatus, StackState, StatusReport};
+use aegis_api::version_1::{EventPage, EventResult, EventStatus, StackState, StatusReport};
 use aegis_application::{
-    Answer, Chronicle, Count, Ending, Entries, Entry, Happening, HistoryError, Timing, Took,
+    Answer, Chronicle, Count, Ending, Entries, Entry, Happening, HistoryError, Leaf, Page, Place,
+    Timing, Took,
 };
 use aegis_domain::{HostName, Moment, RepoPath};
 
@@ -107,4 +108,35 @@ pub(super) async fn shown(
 fn unreadable(_cause: HistoryError) -> Vec<EventStatus> {
     tracing::warn!("the event history could not be read");
     Vec::new()
+}
+
+/// The page of the history `leaf` asks for, as the wire shows it. A history that cannot be read
+/// shows an empty last page, and is logged without a cause.
+pub(super) async fn paged(chronicle: &SqliteChronicle, leaf: &Leaf) -> EventPage {
+    let moment = now();
+    match chronicle.page(leaf).await {
+        Ok(page) => page_status(&page, moment),
+        Err(cause) => {
+            drop(unreadable(cause));
+            EventPage::new(Vec::new(), None)
+        }
+    }
+}
+
+fn page_status(page: &Page, moment: Moment) -> EventPage {
+    let each = page.entries().iter();
+    let events = each.map(|entry| event_status(entry, moment)).collect();
+    EventPage::new(events, page.next().map(cursor_of))
+}
+
+/// The cursor that continues after `place`: its number in hexadecimal.
+fn cursor_of(place: Place) -> String {
+    format!("{:x}", place.number())
+}
+
+/// The place a cursor stands for, nothing for a text that is no cursor.
+pub(super) fn place_of(cursor: &str) -> Option<Place> {
+    let digits = !cursor.is_empty() && cursor.chars().all(|digit| digit.is_ascii_hexdigit());
+    let number = u64::from_str_radix(cursor, 16).ok()?;
+    digits.then_some(Place::new(number))
 }
