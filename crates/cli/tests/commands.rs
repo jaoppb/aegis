@@ -469,12 +469,8 @@ fn man_without_a_directory_exits_two() {
 
 #[cfg(test)]
 fn held_back() -> MarkerListing {
-    let marker = MarkerStatus::new(
-        "aegis-web",
-        "abcdef1",
-        MarkerKind::Rollback,
-        MarkerCause::Unhealthy,
-    );
+    let marker = MarkerStatus::new("aegis-web", "abcdef1", MarkerKind::Rollback)
+        .because(MarkerCause::Unhealthy);
     MarkerListing::new(vec![marker])
 }
 

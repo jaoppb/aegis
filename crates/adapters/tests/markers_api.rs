@@ -20,8 +20,10 @@ use axum::Router;
 use tokio::net::TcpListener;
 
 /// Who calls the controller: a person with a login.
+#[cfg(test)]
 struct Person(&'static str);
 
+#[cfg(test)]
 impl WhoIs for Person {
     fn identify(
         &self,
@@ -33,8 +35,10 @@ impl WhoIs for Person {
     }
 }
 
+#[cfg(test)]
 struct Closed;
 
+#[cfg(test)]
 impl SidecarEnroller for Closed {
     fn enroll(
         &self,
@@ -44,21 +48,25 @@ impl SidecarEnroller for Closed {
     }
 }
 
+#[cfg(test)]
 struct World {
     state: PathBuf,
     operator: ApiClient,
     agent: ApiClient,
 }
 
+#[cfg(test)]
 fn project(stack: &str) -> ProjectName {
     ProjectName::for_stack(&StackName::new(stack).unwrap()).unwrap()
 }
 
+#[cfg(test)]
 fn marker(stack: &str) -> Marker {
     let commit = CommitSha::new("abcdef1").unwrap();
     Marker::new(project(stack), commit, Kind::Rollback).because(Cause::Unhealthy)
 }
 
+#[cfg(test)]
 async fn serve(router: Router) -> BaseUrl {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = BaseUrl::new(format!("http://{}", listener.local_addr().unwrap()));
@@ -66,6 +74,7 @@ async fn serve(router: Router) -> BaseUrl {
     base
 }
 
+#[cfg(test)]
 fn poller(root: &Path) -> Arc<Poller<aegis_adapters::GitFollower>> {
     let work = root.join("work");
     let remote = aegis_adapters::Remote::new(root.to_str().unwrap(), "trunk").unwrap();
@@ -74,6 +83,15 @@ fn poller(root: &Path) -> Arc<Poller<aegis_adapters::GitFollower>> {
     Arc::new(Poller::new(git, repository))
 }
 
+#[cfg(test)]
+async fn serve_controller(callers: Operated<Person>, routes: Routes) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(serve_controller_for(listener, callers, routes));
+    url
+}
+
+#[cfg(test)]
 async fn world(name: &str, login: &'static str) -> World {
     let root =
         std::env::temp_dir().join(format!("aegis-markers-api-{}-{name}", std::process::id()));
@@ -91,9 +109,7 @@ async fn world(name: &str, login: &'static str) -> World {
     let operators = Logins::parse_list("ada@example.com").unwrap();
     let callers = Operated::new(Person(login), operators);
     let routes: Routes = hub.grouped(enroll_routes(Closed, hub.binding()), poller(&root));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(serve_controller_for(listener, callers, routes));
+    let url = serve_controller(callers, routes).await;
     World {
         state,
         operator: ApiClient::new(BaseUrl::new(url)).unwrap(),
@@ -101,6 +117,7 @@ async fn world(name: &str, login: &'static str) -> World {
     }
 }
 
+#[cfg(test)]
 fn kind_of(error: &ClientError) -> ProblemKind {
     match error {
         ClientError::Refused(problem) => problem.kind(),
@@ -108,6 +125,7 @@ fn kind_of(error: &ClientError) -> ProblemKind {
     }
 }
 
+#[cfg(test)]
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -142,7 +160,7 @@ fn an_operator_clears_a_marker_through_the_controller() {
             .unwrap();
         assert!(!world.state.join("aegis-web.toml").exists());
         let listing = world.operator.host_markers(&box_host).await.unwrap();
-        assert!(listing.markers().is_empty());
+        assert_eq!(listing.markers(), []);
     });
 }
 

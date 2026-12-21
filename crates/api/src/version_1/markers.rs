@@ -87,20 +87,26 @@ pub struct MarkerStatus {
 }
 
 impl MarkerStatus {
-    /// The marker of `project`: `commit` was rolled back by `kind` because of `cause`.
+    /// The marker of `project`: `commit` was rolled back by `kind`, for no recorded cause.
     #[must_use]
     pub fn new<Project: Into<String>, Commit: Into<String>>(
         project: Project,
         commit: Commit,
         kind: MarkerKind,
-        cause: MarkerCause,
     ) -> Self {
         Self {
             project: project.into(),
             commit: commit.into(),
             kind,
-            cause,
+            cause: MarkerCause::Unspecified,
         }
+    }
+
+    /// The same marker, rolled back because of `cause`.
+    #[must_use]
+    pub const fn because(mut self, cause: MarkerCause) -> Self {
+        self.cause = cause;
+        self
     }
 
     /// The project the commit was rolled back for, such as `aegis-web`.

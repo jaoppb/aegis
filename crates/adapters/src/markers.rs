@@ -187,12 +187,12 @@ impl From<MarkerCause> for Cause {
 
 impl From<&Marker> for MarkerStatus {
     fn from(marker: &Marker) -> Self {
-        Self::new(
+        let status = Self::new(
             marker.project.as_str(),
             marker.commit.as_str(),
             marker.kind.into(),
-            marker.cause.into(),
-        )
+        );
+        status.because(marker.cause.into())
     }
 }
 

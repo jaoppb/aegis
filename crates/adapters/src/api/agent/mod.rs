@@ -531,6 +531,14 @@ fn start_duties(agent: &Arc<Agent<Recovering>>, settings: &Settings) {
     tokio::spawn(keep_tending(Arc::clone(agent)));
 }
 
+/// Every route of a full agent: the reconcile, the restores and the markers.
+fn routes_of(agent: Arc<Agent<Recovering>>, settings: &Settings) -> Router {
+    let restore = settings.restore(Arc::clone(&agent.turn));
+    agent_routes(agent)
+        .merge(restoring::routes(restore))
+        .merge(marking::routes(settings.disk.markers.clone()))
+}
+
 async fn run(settings: Settings) -> Result<(), ServeError> {
     let address = settings.listen.socket();
     let listener = TcpListener::bind(address)
@@ -547,11 +555,7 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
         upkeep: Some(settings.upkeep()?),
     });
     start_duties(&agent, &settings);
-    let restore = settings.restore(Arc::clone(&agent.turn));
-    let markers = marking::routes(settings.disk.markers.clone());
-    let routes = agent_routes(agent)
-        .merge(restoring::routes(restore))
-        .merge(markers);
+    let routes = routes_of(agent, &settings);
     tokio::select! {
         done = serve_agent(listener, TailscaleWhois::new(), routes) => done,
         lost = tailnet_lost() => Err(lost),
