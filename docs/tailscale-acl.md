@@ -99,5 +99,5 @@ A mint that Tailscale refuses does not use up the stack's allowance (`AEGIS_MINT
 `GET /v1/health` answers `{"version":"v1","role":"agent"}` (or `controller`) to an allowed caller. Run the check from a node that carries the other side's tag (the controller node for an agent); an untagged machine gets `403` (on a controller, an operator's untagged node is answered too), and `503` means the whois lookup failed (the `tailscale` CLI is missing or the daemon is not reachable):
 
 ```sh
-curl http://100.64.0.7:7480/v1/health
+curl https://jao-server-aegis-agent.tailnet.ts.net:7480/v1/health
 ```
