@@ -6,12 +6,13 @@ use std::path::PathBuf;
 use aegis::exit::Exit;
 use aegis::run;
 use aegis_api::version_1::{
-    Agent, Confirmation, ControllerStatus, FLEET_PATH, HostStatus, HostSync, SYNCS_PATH,
+    Agent, Confirmation, ControllerStatus, FLEET_PATH, HOST_MARKER_PATH, HOST_MARKERS_PATH,
+    HostStatus, HostSync, MarkerCause, MarkerKind, MarkerListing, MarkerStatus, SYNCS_PATH,
     ServiceUpdate, StackState, StackStatus, StatusReport, SyncResponse, TargetStatus, UPDATES_PATH,
     UpdateKind, UpdateOutcome, UpdateSite, UpdatesStatus,
 };
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 
 /// The URL of a local port that stays bound, never listens and so refuses every connection: a
@@ -464,4 +465,88 @@ fn man_without_a_directory_exits_two() {
     let output = run(&words("man"));
     assert_eq!(output.exit(), Exit::Failed);
     assert!(output.err().contains("--dir"));
+}
+
+#[cfg(test)]
+fn held_back() -> MarkerListing {
+    let marker = MarkerStatus::new("aegis-web", "abcdef1", MarkerKind::Rollback)
+        .because(MarkerCause::Unhealthy);
+    MarkerListing::new(vec![marker])
+}
+
+#[cfg(test)]
+fn controller_holding_back() -> String {
+    let status = status_of(StackState::Running);
+    let routes = Router::new()
+        .route(FLEET_PATH, get(move || async move { Json(status) }))
+        .route(HOST_MARKERS_PATH, get(|| async { Json(held_back()) }))
+        .route(
+            HOST_MARKER_PATH,
+            delete(|| async { StatusCode::NO_CONTENT }),
+        );
+    serve(routes)
+}
+
+#[test]
+fn status_shows_the_markers_of_a_host_and_exits_one() {
+    let url = controller_holding_back();
+    let output = run(&words(&format!("status --controller {url}")));
+    assert_eq!(output.exit(), Exit::Found);
+    assert!(
+        output.out().contains(
+            "markers\n  h  aegis-web  rollback  abcdef1  the new containers were not healthy"
+        ),
+        "{}",
+        output.out()
+    );
+}
+
+#[test]
+fn status_shows_no_markers_section_when_no_host_holds_a_commit_back() {
+    let routes = Router::new()
+        .route(
+            FLEET_PATH,
+            get(|| async { Json(status_of(StackState::Running)) }),
+        )
+        .route(
+            HOST_MARKERS_PATH,
+            get(|| async { Json(MarkerListing::new(Vec::new())) }),
+        );
+    let output = run(&words(&format!("status --controller {}", serve(routes))));
+    assert_eq!(output.exit(), Exit::Clean);
+    assert!(!output.out().contains("markers"), "{}", output.out());
+}
+
+#[test]
+fn status_says_a_host_whose_markers_cannot_be_read_and_stays_clean() {
+    let url = controller_with(StackState::Running);
+    let output = run(&words(&format!("status --controller {url}")));
+    assert_eq!(output.exit(), Exit::Clean);
+    assert!(
+        output.out().contains("h: markers unavailable"),
+        "{}",
+        output.out()
+    );
+}
+
+#[test]
+fn markers_with_a_host_lists_the_markers_through_the_controller() {
+    let url = controller_holding_back();
+    let output = run(&words(&format!("markers --host h --controller {url}")));
+    assert_eq!(output.exit(), Exit::Found);
+    assert!(
+        output.out().contains("aegis-web  rollback  abcdef1"),
+        "{}",
+        output.out()
+    );
+}
+
+#[test]
+fn markers_clear_with_a_host_clears_the_marker_through_the_controller() {
+    let url = controller_holding_back();
+    let output = run(&words(&format!(
+        "markers --host h --clear web --controller {url}"
+    )));
+    assert_eq!(output.exit(), Exit::Clean, "{}", output.err());
+    assert!(output.out().contains("aegis-web"), "{}", output.out());
 }

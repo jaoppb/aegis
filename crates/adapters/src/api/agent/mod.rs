@@ -23,6 +23,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tracing::Instrument;
 
+mod marking;
 mod startup;
 
 pub use startup::reconcile_at_start;
@@ -136,6 +137,12 @@ pub fn restore_routes(host: HostName, repository: Repository, docker: DockerBack
     let turn = Arc::new(Mutex::new(()));
     let restorer = restoring::restorer(host.clone(), repository, docker);
     restoring::routes(restoring::Restore::new(host, restorer, turn))
+}
+
+/// The marker routes of an agent that keeps its markers in `markers`: the commits it rolled back,
+/// and the way to clear one, for the controller to relay.
+pub fn marker_routes(markers: Markers) -> Router {
+    marking::routes(markers)
 }
 
 fn agent_routes<Run>(agent: Arc<Agent<Run>>) -> Router
@@ -524,6 +531,14 @@ fn start_duties(agent: &Arc<Agent<Recovering>>, settings: &Settings) {
     tokio::spawn(keep_tending(Arc::clone(agent)));
 }
 
+/// Every route of a full agent: the reconcile, the restores and the markers.
+fn routes_of(agent: Arc<Agent<Recovering>>, settings: &Settings) -> Router {
+    let restore = settings.restore(Arc::clone(&agent.turn));
+    agent_routes(agent)
+        .merge(restoring::routes(restore))
+        .merge(marking::routes(settings.disk.markers.clone()))
+}
+
 async fn run(settings: Settings) -> Result<(), ServeError> {
     let address = settings.listen.socket();
     let listener = TcpListener::bind(address)
@@ -540,8 +555,7 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
         upkeep: Some(settings.upkeep()?),
     });
     start_duties(&agent, &settings);
-    let restore = settings.restore(Arc::clone(&agent.turn));
-    let routes = agent_routes(agent).merge(restoring::routes(restore));
+    let routes = routes_of(agent, &settings);
     tokio::select! {
         done = serve_agent(listener, TailscaleWhois::new(), routes) => done,
         lost = tailnet_lost() => Err(lost),

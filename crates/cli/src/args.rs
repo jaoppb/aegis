@@ -210,9 +210,15 @@ const RESTORE: Spec = Spec {
 
 /// The flags of `aegis markers`.
 const MARKERS: Spec = Spec {
-    about: "List the commits this host's agent rolled back, or clear one",
+    about: "List the commits an agent rolled back, or clear one",
     switches: &[],
     valued: &[
+        CONTROLLER,
+        Opt::valued(
+            "--host",
+            "NAME",
+            "ask the controller for this host's agent instead of reading this host's state",
+        ),
         Opt::valued(
             "--state",
             "DIR",

@@ -27,6 +27,13 @@ pub enum ProblemKind {
     NotAdmitted,
     /// The caller could not be identified, because the whois lookup failed (`503`).
     IdentityUnavailable,
+    /// An operator's request names a `Host` that is not the controller's own name or address
+    /// (`421`).
+    Misdirected,
+    /// An operator's `POST`, `PUT` or `DELETE` comes from a page of another origin (`403`).
+    ForeignOrigin,
+    /// The controller could not read its own names, so it cannot check a `Host` (`503`).
+    OwnNameUnavailable,
     /// The caller is the agent of no host, or of another host than the request names (`403`).
     WrongHost,
     /// The body, path, query or a header is not what the route takes (`400`, `415`, `422`).
@@ -73,6 +80,8 @@ pub enum ProblemKind {
     NoSuchVolume,
     /// The volume has no such archive (`404`).
     NoSuchArchive,
+    /// The project has no marker to clear (`404`).
+    NoSuchMarker,
     /// The agent serves another host than the request names (`404`).
     OtherHost,
     /// The agent is busy with a reconcile, a backup or a restore (`409`, with `Retry-After`).

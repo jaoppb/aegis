@@ -48,7 +48,7 @@ pub enum Failure {
 }
 
 /// A readable account of a failed call, with what to do about the usual causes.
-fn describe(error: &ClientError) -> String {
+pub(crate) fn describe(error: &ClientError) -> String {
     match error {
         ClientError::Refused(problem) => refused(problem),
         ClientError::Transport(cause) if cause.is_timeout() => {
@@ -68,12 +68,17 @@ fn describe(error: &ClientError) -> String {
 const NOT_ADMITTED: &str = "the controller refused this machine: your Tailscale login must be \
 listed in AEGIS_OPERATORS on the controller";
 
+/// What to do about a controller that does not answer to the name this machine dials.
+const MISDIRECTED: &str = "the controller does not answer to the name in --controller: use its \
+MagicDNS full or short name, or its tailnet IPv4 or IPv6 address";
+
 /// What a refusal of the controller means to an operator: what to do when the caller is not
 /// admitted, else the detail the controller gave. A controller older than 0.4.0 gives none, and
 /// its status is read for the usual cause.
 fn refused(problem: &Problem) -> String {
     match problem.kind() {
         ProblemKind::NotAdmitted => NOT_ADMITTED.to_owned(),
+        ProblemKind::Misdirected => MISDIRECTED.to_owned(),
         ProblemKind::Unknown if problem.detail().is_empty() => refusal(problem.status()),
         _ => format!("the controller answered {problem}"),
     }
@@ -107,12 +112,12 @@ fn controller_at(flags: &Flags, fallback: Option<String>) -> Result<BaseUrl, Usa
     Ok(BaseUrl::new(url.as_str()))
 }
 
-fn client(flags: &Flags) -> Result<ApiClient, Failure> {
+pub(crate) fn client(flags: &Flags) -> Result<ApiClient, Failure> {
     let base = controller_at(flags, std::env::var(CONTROLLER_VAR).ok())?;
     ApiClient::new(base).map_err(Failure::Controller)
 }
 
-fn block_on<Done>(call: impl Future<Output = Done>) -> Result<Done, Failure> {
+pub(crate) fn block_on<Done>(call: impl Future<Output = Done>) -> Result<Done, Failure> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build();
@@ -158,7 +163,7 @@ pub fn status(flags: &Flags) -> Result<Rendered, Failure> {
     let events = events_shown(flags)?;
     let status = block_on(controller.controller_status_with(events))?;
     let status = status.map_err(Failure::Controller)?;
-    Ok(aegis_adapters::operator::status(&status))
+    crate::markers::status(&controller, &status)
 }
 
 /// How many recent events `status` shows per host: `--events`, or [`DEFAULT_EVENTS`].
@@ -233,24 +238,22 @@ pub fn sync(flags: &Flags) -> Result<Rendered, Failure> {
 /// Where `aegis install` puts the agent's state directory, when `--state` does not say.
 const DEFAULT_STATE: &str = "/var/lib/aegis/state";
 
-/// `aegis markers [--state DIR] [--clear STACK]`: list the commits the agent
-/// rolled back, or forget the one of a stack.
+/// `aegis markers [--state DIR | --host NAME] [--clear STACK]`: list the commits the agent
+/// rolled back, or forget the one of a stack, on this host or on `--host` through the controller.
 ///
 /// # Errors
 ///
 /// Returns a [`Failure`] for an invalid `--clear` or when the async runtime cannot start.
 pub fn markers(flags: &Flags) -> Result<Rendered, Failure> {
+    if let Some(host) = host_of(flags)? {
+        return crate::markers::remote(flags, &host);
+    }
     let state = flags.value("--state").unwrap_or(DEFAULT_STATE);
     let held = Markers::new(state);
     let Some(stack) = flags.value("--clear") else {
         return Ok(operator::markers(&block_on(held.list())?));
     };
-    let project = aegis_domain::StackName::new(stack)
-        .and_then(|name| aegis_domain::ProjectName::for_stack(&name))
-        .map_err(|cause| UsageError::Invalid {
-            flag: "--clear",
-            cause,
-        })?;
+    let project = crate::markers::project_of(stack)?;
     block_on(held.clear(&project))?;
     Ok(operator::cleared(&project))
 }
@@ -350,6 +353,13 @@ pub fn restore(flags: &Flags) -> Result<Rendered, Failure> {
 mod tests {
     use super::*;
     use crate::args::{Invocation, parse};
+
+    #[test]
+    fn a_misdirected_refusal_names_the_forms_the_controller_answers_to() {
+        let problem = Problem::new(421, "Misdirected Request", ProblemKind::Misdirected);
+        let text = refused(&problem);
+        assert!(text.contains("MagicDNS") && text.contains("IPv4") && text.contains("IPv6"));
+    }
 
     #[test]
     fn status_shows_five_events_per_host_unless_events_says_otherwise() {

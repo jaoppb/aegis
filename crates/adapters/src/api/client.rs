@@ -2,10 +2,10 @@
 
 use aegis_api::version_1::{
     ArchiveListing, ControllerStatus, ENROLLMENTS_PATH, EVENTS_QUERY, EnrollRequest,
-    EnrollResponse, FLEET_PATH, HEALTH_PATH, Health, MAX_REPLY_BYTES, NODE_GONE, Problem,
-    ProblemKind, RECONCILIATIONS_PATH, ReconcileRequest, Restoration, SYNCS_PATH, StatusReport,
-    SyncRequest, SyncResponse, UPDATES_PATH, UpdatesStatus, WAIT_HEADER, host_status_path,
-    host_syncs_path, node_path,
+    EnrollResponse, FLEET_PATH, HEALTH_PATH, Health, MARKERS_PATH, MAX_REPLY_BYTES, MarkerListing,
+    NODE_GONE, Problem, ProblemKind, RECONCILIATIONS_PATH, ReconcileRequest, Restoration,
+    SYNCS_PATH, StatusReport, SyncRequest, SyncResponse, UPDATES_PATH, UpdatesStatus, WAIT_HEADER,
+    host_marker_path, host_markers_path, host_status_path, host_syncs_path, marker_path, node_path,
 };
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use reqwest::{Response, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use aegis_domain::{HostName, NodeLabel};
+use aegis_domain::{HostName, NodeLabel, ProjectName};
 
 use super::volume_route::VolumeRoute;
 use crate::http::BaseUrl;
@@ -106,6 +106,58 @@ impl ApiClient {
         let path = format!("{FLEET_PATH}?{EVENTS_QUERY}={events}");
         let response = BaseUrl::send(self.http.get(self.base.join(&path))).await?;
         Ok(explained(response).await?.json().await?)
+    }
+
+    /// Ask an agent for the commits it rolled back and will not try again.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`ApiClient::health`].
+    pub async fn markers(&self) -> Result<MarkerListing, ClientError> {
+        let response = BaseUrl::send(self.http.get(self.base.join(MARKERS_PATH))).await?;
+        Ok(explained(response).await?.json().await?)
+    }
+
+    /// Tell an agent to forget the marker of `project`.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`ApiClient::health`]; the agent answers `404` for a project without a marker.
+    pub async fn clear_marker(&self, project: &ProjectName) -> Result<(), ClientError> {
+        let url = self.base.join(&marker_path(project.as_str()));
+        explained(BaseUrl::send(self.http.delete(url)).await?)
+            .await
+            .map(drop)
+    }
+
+    /// Ask the controller for the markers of the agent of `host`.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`ApiClient::health`]; the controller answers `404` for a host without an
+    /// agent and `502` when the agent cannot be reached.
+    pub async fn host_markers(&self, host: &HostName) -> Result<MarkerListing, ClientError> {
+        let url = self.base.join(&host_markers_path(host.as_str()));
+        let response = BaseUrl::send(self.http.get(url)).await?;
+        Ok(explained(response).await?.json().await?)
+    }
+
+    /// Ask the controller to clear the marker of `project` on `host`.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`ApiClient::host_markers`], and `404` for a project without a marker.
+    pub async fn clear_host_marker(
+        &self,
+        host: &HostName,
+        project: &ProjectName,
+    ) -> Result<(), ClientError> {
+        let url = self
+            .base
+            .join(&host_marker_path(host.as_str(), project.as_str()));
+        explained(BaseUrl::send(self.http.delete(url)).await?)
+            .await
+            .map(drop)
     }
 
     /// Ask the controller what its last look at the registries found.

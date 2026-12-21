@@ -3,6 +3,9 @@
 
 #![cfg(test)]
 
+#[path = "names/mod.rs"]
+pub mod names;
+
 use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -146,7 +149,11 @@ async fn world(name: &str) -> World {
     let hub = Hub::new(&[start_agent(&reported).await]).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let operators = Operated::new(Ada, Logins::parse_list("ada@example.com").unwrap());
+    let operators = Operated::new(
+        Ada,
+        Logins::parse_list("ada@example.com").unwrap(),
+        names::Loopback,
+    );
     let routes = hub.grouped(Router::new(), poller(&root));
     tokio::spawn(serve_controller_for(listener, operators, routes));
     World {

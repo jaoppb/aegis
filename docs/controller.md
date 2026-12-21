@@ -21,6 +21,8 @@ The API is resource-oriented: resources are plural nouns, no path has a verb, an
 | `GET /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives` | operator |
 | `GET /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives/{archive}` | operator |
 | `POST /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/restorations` | operator |
+| `GET /v1/hosts/{host}/markers` | operator |
+| `DELETE /v1/hosts/{host}/markers/{project}` | operator |
 
 The bodies, headers and status codes of every route are in the [OpenAPI document](openapi/controller-v1.json) (OpenAPI 3.1, `docs/openapi/controller-v1.json`), which is generated from the code with `just openapi` and is the one source for them: a test fails when the file is stale, and each route is tagged `operator`, `agent` or `webhook` after its caller. The agent's own API is not in it.
 
@@ -46,6 +48,9 @@ Every error the controller and the agent answer is an [RFC 9457](https://www.rfc
 |--------|--------|---------|
 | `not_admitted` | `403` | The caller's role is not admitted on the route. |
 | `identity_unavailable` | `503` | The whois lookup failed, so the caller could not be identified. |
+| `misdirected` | `421` | An operator's `Host` is not the controller's own name or address ([Browser requests](#browser-requests)). |
+| `foreign_origin` | `403` | An operator's `POST`, `PUT` or `DELETE` carries an `Origin` that is not the controller. |
+| `own_name_unavailable` | `503` | The controller could not read its own names to check the `Host`; the next request reads again. |
 | `wrong_host` | `403` | The caller is the agent of no host of `AEGIS_AGENTS`, or of another host than the path names. |
 | `malformed_request` | `400`, `415`, `422` | The body, the path, a name in them or a header is not what the route takes. |
 | `too_large` | `413` | The body is over the route's limit. |
@@ -69,6 +74,7 @@ Every error the controller and the agent answer is an [RFC 9457](https://www.rfc
 | `checkout_failed` | `502` | The agent's checkout could not move to the commit ([agent.md](agent.md)). |
 | `no_such_volume` | `404` | The stack does not declare that volume under `[backup]` ([backups.md](backups.md)). |
 | `no_such_archive` | `404` | The volume has no such archive. |
+| `no_such_marker` | `404` | The project has no marker to clear. |
 | `other_host` | `404` | The agent serves another host than the path names. |
 | `busy` | `409` | The agent is busy with a reconcile, a backup or a restore; `Retry-After` says when to ask again. |
 | `safety_kept` | `409` | The safety volume of an earlier restore is still there. |
@@ -83,6 +89,17 @@ The restore routes of the controller pass on the `kind` and the `detail` the age
 - A 0.3.x `aegis` or agent that meets a 0.4.0 server prints the JSON of the problem as the reason of a failed restore, and reads every other refusal by its status as before.
 - A 0.4.0 `aegis` or agent that meets a 0.3.x server reads its plain text as the `detail` of an `unknown` problem, and reads an empty body by its status.
 - Deleting a node that is already gone answers `204` instead of a `404` that said `no such node`. An agent of either version reads both as done.
+
+## Browser requests
+
+A browser on an operator's device is an operator by its Tailscale identity alone, so a web page the operator visits could reach the controller through DNS rebinding or a cross-site request. For operator callers only (a tagged agent is never checked, whatever name it dials), the controller checks, in this order:
+
+1. **`Host`.** It must be the controller's own `MagicDNS` full name, its first label, or one of its tailnet addresses (IPv6 in brackets), compared without the port, in lower case and without one trailing dot. The controller reads them with `tailscale status --json --peers=false` when first needed, reuses them for a minute and reads again after a failure. An absent, unparsable or other `Host` is answered `421` (`misdirected`); a failed reading is `503` (`own_name_unavailable`). A node without a `MagicDNS` name is known by its addresses alone.
+2. **`Origin`.** On `POST`, `PUT` and `DELETE`, an `Origin` header must be `http://` or `https://` followed by that `Host`; any other, `Origin: null` included, is `403` (`foreign_origin`). A request without `Origin` passes, as the CLI sends none.
+
+The `detail` of the three refusals is a fixed text: it never repeats the `Host` received or the names accepted. There is no override: an operator who dials a custom DNS name for the controller gets `421` and must dial the full or short `MagicDNS` name, or a tailnet address.
+
+**Upgrading to 0.4.0.** An `aegis` or a browser that reaches the controller under a custom DNS name (a CNAME, a reverse proxy name) stops working: dial a name listed above, in `--controller` or `AEGIS_CONTROLLER`.
 
 ## Configuration
 
@@ -256,6 +273,16 @@ Callable only by an operator; an agent gets `403`. It answers, for one stack of 
 **What is never in the answer.** Every value of an `environment` entry (map and list form) and of a `build.args` entry in a compose text is replaced by `<redacted>`, except a bare reference to a variable (`${NAME}`, `$NAME`); the text is written out again from the parsed YAML, so comments and layout are lost, and a file that is not YAML is not shown. The override carries the `${AEGIS_TS_AUTHKEY_<NODE>}` placeholder, never a minted key, and nothing is read from the host, so no decrypted value is ever in reach. The tailnet name is the real one when the controller can read it with its Tailscale credentials (`source` is `tailscale`); otherwise the override is rendered with the placeholder `tailnet.ts.net` and `source` is `placeholder`, and the route does not fail over it.
 
 The statuses are in the [OpenAPI document](openapi/controller-v1.json): `200` for a stack the target declares, rejects or the host reported (an orphaned stack included), `404` with `no_such_host` or `no_such_stack`, `409` with `not_ready` before a commit has loaded.
+
+## `GET /v1/hosts/{host}/markers` and `DELETE /v1/hosts/{host}/markers/{project}`
+
+Callable only by an operator ([cli.md](cli.md#aegis-markers)). The controller carries the call to the agent of `{host}` and relays the answer, keeping nothing ([agent.md](agent.md#markers-api)). `GET` answers `200` with the commits the agent rolled back and will not try again, by project:
+
+```json
+{"markers": [{"project": "aegis-web", "commit": "3fe0623", "kind": "rollback", "cause": "unhealthy"}]}
+```
+
+`kind` is `rollback` or `handoff` and `cause` is `unhealthy`, `deploy_failed`, `restore_failed` or `unspecified`; neither holds error text. `DELETE` forgets the marker of `{project}` (an Aegis project name such as `aegis-web`) and answers `204`, so the agent tries its commit again at the next reconcile. Statuses: `400` for a name that is not a host or an Aegis project, `404` when the controller has no agent for the host (`no_such_host`) or the project has no marker (`no_such_marker`), `502` when the agent cannot be reached or fails (`agent_failed`); the full list is in the [OpenAPI document](openapi/controller-v1.json). `aegis status` reads the list of every host with an agent.
 
 ## Sidecar restarts
 

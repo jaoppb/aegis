@@ -3,6 +3,7 @@
 mod diff;
 mod enroll;
 mod health;
+mod markers;
 mod nodes;
 mod problem;
 mod reconcile;
@@ -19,6 +20,10 @@ pub use diff::{
 };
 pub use enroll::{ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, SidecarVolume};
 pub use health::{HEALTH_PATH, Health, Role, VERSION};
+pub use markers::{
+    HOST_MARKER_PATH, HOST_MARKERS_PATH, MARKER_PATH, MARKERS_PATH, MarkerCause, MarkerKind,
+    MarkerListing, MarkerStatus, host_marker_path, host_markers_path, marker_path,
+};
 pub use nodes::{NODE_GONE, NODE_PATH, node_path};
 pub use problem::{PROBLEM_JSON, Problem, ProblemKind};
 pub use reconcile::{

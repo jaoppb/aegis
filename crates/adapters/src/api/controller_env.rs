@@ -29,6 +29,7 @@ use crate::{
     FsRepo, GitFollower, GitPublisher, GithubForge, GithubRepo, OciRegistry, SerdeStackParser,
     SopsCheck, TailscaleWhois,
 };
+use crate::{Remembered, TailscaleStatus};
 
 const REPO_URL_VAR: &str = "AEGIS_REPO_URL";
 const REPO_BRANCH_VAR: &str = "AEGIS_REPO_BRANCH";
@@ -551,6 +552,16 @@ fn read_tailscale(hub: &Hub, desks: &EnrollDesks) {
     hub.read_tailnet(desks.tailnet_reader());
 }
 
+/// Who may call the controller as an operator, and the names an operator must dial it by.
+fn operated(settings: &Settings) -> Operated<TailscaleWhois> {
+    let names = Remembered::new(TailscaleStatus::new());
+    Operated::new(
+        TailscaleWhois::new(),
+        settings.watch.operators.clone(),
+        names,
+    )
+}
+
 async fn serve(settings: Settings) -> Result<(), ServeError> {
     let Ready {
         listener,
@@ -560,13 +571,9 @@ async fn serve(settings: Settings) -> Result<(), ServeError> {
     } = prepare(&settings).await?;
     let poller = settings.poller();
     read_tailscale(&hub, &settings.serving.enroll);
+    let operated = operated(&settings);
     let routes = routes_for(settings.serving.enroll, &hub, &poller);
-    let operators = settings.watch.operators.clone();
-    let served = serve_controller_for(
-        listener,
-        Operated::new(TailscaleWhois::new(), operators),
-        routes,
-    );
+    let served = serve_controller_for(listener, operated, routes);
     let checks = looking.watch(&hub, settings.serving.update_check);
     let beside = beside(checks, hear(&hub, heard, settings.remote.branch()));
     tokio::select! {
