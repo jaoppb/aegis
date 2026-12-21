@@ -8,7 +8,7 @@ pkgdesc='GitOps for Docker Compose stacks: the CLI, the host agent and the contr
 arch=(x86_64 aarch64)
 url='https://github.com/jaoppb/aegis'
 license=(Apache-2.0)
-makedepends=(cargo git)
+makedepends=(cargo git nodejs pnpm)
 options=(!lto)
 source=("git+$url.git")
 sha256sums=('SKIP')
@@ -22,6 +22,8 @@ prepare() {
   cd aegis
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+  # The dashboard's dependencies, fetched here because build() runs without network.
+  pnpm --dir web install --frozen-lockfile
 }
 
 build() {
@@ -34,6 +36,8 @@ build() {
   target/release/aegis completions zsh > gen/_aegis
   target/release/aegis completions fish > gen/aegis.fish
   target/release/aegis man --dir gen/man1
+  # The dashboard's files, which the controller serves from AEGIS_WEB_DIR (web/dist).
+  pnpm --dir web build
 }
 
 package_aegis-git() {
@@ -78,6 +82,9 @@ package_aegis-controller-git() {
   install -Dm644 contrib/systemd/aegis-controller.service contrib/systemd/aegis-controller-native.service \
     -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 contrib/systemd/controller.env.example -t "$pkgdir/usr/share/doc/$pkgname"
+  # The dashboard, at the AEGIS_WEB_DIR the native unit sets.
+  install -d "$pkgdir/usr/share/aegis"
+  cp -r web/dist "$pkgdir/usr/share/aegis/web"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
   # The native unit runs as the user aegis-controller (the Tailscale operator, for `tailscale cert`) with its own StateDirectory.
   printf 'u aegis-controller - "Aegis controller" /var/lib/aegis-controller\n' |

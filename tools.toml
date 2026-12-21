@@ -129,5 +129,5 @@ floating = true
 [release.package]
 name = "aegis"
 binaries = ["result-aegis/bin/aegis", "result-aegis-controller/bin/aegis-controller", "result-aegis-agent/bin/aegis-agent"]
-extra = ["LICENSE", "README.md", { from = "result-aegis/share", to = "share" }]
+extra = ["LICENSE", "README.md", { from = "result-aegis/share", to = "share" }, { from = "result-aegis-web/share/aegis/web", to = "share/aegis/web" }]
 static = true

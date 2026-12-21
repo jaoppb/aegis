@@ -13,6 +13,10 @@ ExecStart=/usr/bin/aegis-controller
 LoadCredential=aegis-ts-client-id:/etc/aegis/credentials/aegis-ts-client-id
 LoadCredential=aegis-ts-client-secret:/etc/aegis/credentials/aegis-ts-client-secret
 Environment=AEGIS_TS_CLIENT_ID_FILE=%d/aegis-ts-client-id AEGIS_TS_CLIENT_SECRET_FILE=%d/aegis-ts-client-secret
+# The dashboard's files, which the package installs. EnvironmentFile= overrides Environment=, so
+# AEGIS_WEB_DIR= (empty) in controller.env turns the dashboard off; without the files the controller
+# starts without it.
+Environment=AEGIS_WEB_DIR=/usr/share/aegis/web
 Restart=on-failure
 RestartSec=5s
 
