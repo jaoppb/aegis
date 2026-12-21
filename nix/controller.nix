@@ -83,7 +83,7 @@ in
       agents = lib.mkOption {
         type = lib.types.attrsOf lib.types.str;
         default = { };
-        example = { jao-server = "http://100.64.0.7:7480"; };
+        example = { jao-server = "https://jao-server.tailnet.ts.net:7480"; };
         description = "`AEGIS_AGENTS`: the agent URL of each host.";
       };
       tailscaleClientId = mkSetting lib.types.str "`AEGIS_TS_CLIENT_ID`: the Tailscale OAuth client id. The secret (`AEGIS_TS_CLIENT_SECRET`) belongs in `environmentFile`.";

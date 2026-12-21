@@ -2,6 +2,7 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.aegis-agent;
+  controller = config.services.aegis-controller;
   helpers = import ./lib.nix { inherit lib; };
   inherit (helpers) mkSetting renderEnvironment;
 
@@ -29,7 +30,7 @@ in
     user = lib.mkOption {
       type = lib.types.str;
       default = "aegis";
-      description = "The user the agent runs as (native mode). `aegis` is created, in the `docker` group; any other user must exist and be able to use the Docker socket.";
+      description = "The user the agent runs as (native mode). `aegis` is created, in the `docker` group, and made the Tailscale operator when `services.tailscale` is enabled, since `tailscale cert` is allowed only to root and the operator; any other user must exist, be able to use the Docker socket and be the operator. A host that also runs the native controller needs both services under one user (Tailscale has one operator per node).";
     };
     group = lib.mkOption {
       type = lib.types.str;
@@ -77,6 +78,11 @@ in
           message = "services.aegis-agent.settings.listen, host and controller are required.";
         }
         {
+          # Tailscale has one operator per node, and `tailscale cert` is allowed only to root and the operator.
+          assertion = !(cfg.mode == "native" && controller.enable && controller.mode == "native") || cfg.user == controller.user;
+          message = "services.aegis-agent and services.aegis-controller both run natively, but Tailscale has one operator per node and `tailscale cert` (their TLS certificate) is allowed only to the operator: set services.aegis-controller.user = \"${cfg.user}\" (or services.aegis-agent.user to the controller's user) so both run as one user.";
+        }
+        {
           assertion = cfg.mode != "container" || config.virtualisation.oci-containers.backend == "docker";
           message = "services.aegis-agent.mode = \"container\" needs virtualisation.oci-containers.backend = \"docker\".";
         }
@@ -100,6 +106,8 @@ in
         };
       };
       users.groups = lib.mkIf (cfg.group == "aegis") { aegis = { }; };
+      # The agent runs `tailscale cert` for its TLS certificate, which only root and the operator may.
+      services.tailscale.extraSetFlags = lib.mkIf config.services.tailscale.enable [ "--operator=${cfg.user}" ];
 
       systemd.services.aegis-agent = {
         description = "Aegis agent";
