@@ -816,6 +816,12 @@ async fn three_events(name: &str) -> World {
     world
 }
 
+/// The commits of `events`, which hold still while `seconds_ago` moves between two reads.
+#[cfg(test)]
+fn commits_of(events: &[aegis_api::version_1::EventStatus]) -> Vec<Option<&str>> {
+    events.iter().map(|event| event.commit()).collect()
+}
+
 #[test]
 fn the_event_pages_follow_the_cursor_until_the_history_ends() {
     runtime().block_on(async {
@@ -828,7 +834,7 @@ fn the_event_pages_follow_the_cursor_until_the_history_ends() {
         assert_eq!(second.next_cursor(), None);
         let whole = page_of(&world, "").await;
         let joined = [first.events(), second.events()].concat();
-        assert_eq!(whole.events(), joined);
+        assert_eq!(commits_of(whole.events()), commits_of(&joined));
     });
 }
 
