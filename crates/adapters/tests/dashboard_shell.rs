@@ -10,7 +10,7 @@ use aegis_domain::{Login, Logins, PeerIdentity, TailnetTag, TailnetTags};
 use axum::Router;
 use axum::routing::get;
 use reqwest::header::HeaderMap;
-use reqwest::{Client, Method, StatusCode};
+use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -133,10 +133,23 @@ async fn with_shell(identity: PeerIdentity) -> Served {
 
 #[cfg(test)]
 impl Served {
-    /// Send `method` to `path` under the `host` header.
-    async fn send(&self, method: Method, path: &str, host: &str) -> Answer {
-        let url = format!("http://{}{path}", self.address);
-        let request = self.client.request(method, url).header("host", host);
+    /// Send `method` to `path` under the controller's own name.
+    async fn send(&self, method: Method, path: &str) -> Answer {
+        let request = self.client.request(method, self.url(path));
+        self.answer(request.header("host", OWN_NAME)).await
+    }
+
+    /// `GET` `path` under the `host` header.
+    async fn get_under(&self, path: &str, host: &str) -> Answer {
+        let request = self.client.get(self.url(path));
+        self.answer(request.header("host", host)).await
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.address)
+    }
+
+    async fn answer(&self, request: RequestBuilder) -> Answer {
         let answer = request.send().await.unwrap();
         let status = answer.status();
         let headers = answer.headers().clone();
@@ -149,7 +162,7 @@ impl Served {
     }
 
     async fn get(&self, path: &str) -> Answer {
-        self.send(Method::GET, path, OWN_NAME).await
+        self.send(Method::GET, path).await
     }
 
     /// The status of a `GET` of `path` sent as it is, so no client normalizes it first.
@@ -163,6 +176,31 @@ impl Served {
         let status = answer.split(' ').nth(1).unwrap();
         status.parse().unwrap()
     }
+}
+
+#[cfg(test)]
+/// The statuses of `GET /` and `GET /v1/probe` for a peer that is `identity`.
+async fn shell_and_probe(identity: PeerIdentity) -> [StatusCode; 2] {
+    let served = with_shell(identity).await;
+    [
+        served.get("/").await.status,
+        served.get("/v1/probe").await.status,
+    ]
+}
+
+#[cfg(test)]
+/// The status and media type each of `paths` is answered with under `method`.
+async fn media_of(served: &Served, method: Method, paths: &[&str]) -> Vec<String> {
+    let mut answers = Vec::new();
+    for path in paths {
+        let answer = served.send(method.clone(), path).await;
+        answers.push(format!(
+            "{} {}",
+            answer.status.as_u16(),
+            answer.header("content-type")
+        ));
+    }
+    answers
 }
 
 #[test]
@@ -185,15 +223,13 @@ fn an_operator_gets_the_index_with_the_headers_of_the_shell() {
 #[test]
 fn any_peer_gets_the_shell_before_the_role_and_host_checks() {
     block_on(async {
-        for identity in [stranger(), agent()] {
-            let served = with_shell(identity).await;
-            assert_eq!(served.get("/").await.status, StatusCode::OK);
-            assert_eq!(served.get("/v1/probe").await.status, StatusCode::FORBIDDEN);
-        }
+        let refused = [StatusCode::OK, StatusCode::FORBIDDEN];
+        assert_eq!(shell_and_probe(stranger()).await, refused);
+        assert_eq!(shell_and_probe(agent()).await, refused);
         let served = with_shell(operator()).await;
-        let foreign = served.send(Method::GET, "/", "evil.example").await;
+        let foreign = served.get_under("/", "evil.example").await;
         assert_eq!(foreign.status, StatusCode::OK);
-        let probe = served.send(Method::GET, "/v1/probe", "evil.example").await;
+        let probe = served.get_under("/v1/probe", "evil.example").await;
         assert_eq!(probe.status, StatusCode::MISDIRECTED_REQUEST);
     });
 }
@@ -214,9 +250,9 @@ fn an_asset_is_served_with_its_type_and_cached_for_good() {
         );
         let opaque = served.get("/assets/data.xyz").await;
         assert_eq!(opaque.header("content-type"), "application/octet-stream");
-        let head = served.send(Method::HEAD, "/assets/app.js", OWN_NAME).await;
+        let head = served.send(Method::HEAD, "/assets/app.js").await;
         assert_eq!(head.status, StatusCode::OK);
-        assert!(head.body.is_empty());
+        assert_eq!(head.body, "");
     });
 }
 
@@ -245,17 +281,19 @@ fn a_missing_asset_is_a_problem_not_found() {
 fn every_client_route_serves_the_index_dots_included() {
     block_on(async {
         let served = with_shell(operator()).await;
-        for path in [
+        let paths = [
             "/hosts",
             "/hosts/node.lan",
             "/hosts/node.lan/stacks/my.app",
             "/events",
             "/sync",
-        ] {
-            let page = served.get(path).await;
-            assert_eq!(page.status, StatusCode::OK, "{path}");
-            assert_eq!(page.header("content-type"), "text/html; charset=utf-8");
-        }
+        ];
+        let media = media_of(&served, Method::GET, &paths).await;
+        assert!(
+            media
+                .iter()
+                .all(|each| each == "200 text/html; charset=utf-8")
+        );
     });
 }
 
@@ -274,11 +312,12 @@ fn a_path_that_climbs_or_is_empty_is_not_found() {
 fn another_method_on_the_shell_is_a_problem_method_not_allowed() {
     block_on(async {
         let served = with_shell(operator()).await;
-        for path in ["/", "/placeholder.css", "/assets/app.js"] {
-            let answer = served.send(Method::POST, path, OWN_NAME).await;
-            assert_eq!(answer.status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
-            assert_eq!(answer.kind(), ProblemKind::MethodNotAllowed);
-        }
+        let paths = ["/", "/placeholder.css", "/assets/app.js"];
+        let media = media_of(&served, Method::POST, &paths).await;
+        let refused = format!("405 {PROBLEM_JSON}");
+        assert!(media.iter().all(|each| *each == refused));
+        let answer = served.send(Method::POST, "/").await;
+        assert_eq!(answer.kind(), ProblemKind::MethodNotAllowed);
     });
 }
 
@@ -290,7 +329,7 @@ fn an_unknown_v1_path_keeps_its_answer_beside_the_shell() {
         assert_eq!(unknown.status, StatusCode::NOT_FOUND);
         assert_eq!(unknown.kind(), ProblemKind::NoSuchRoute);
         let operator = with_shell(operator()).await;
-        let posted = operator.send(Method::POST, "/v1/x", OWN_NAME).await;
+        let posted = operator.send(Method::POST, "/v1/x").await;
         assert_eq!(posted.status, StatusCode::NOT_FOUND);
         assert_eq!(posted.kind(), ProblemKind::NoSuchRoute);
         let either = operator.get("/v1/either").await;
