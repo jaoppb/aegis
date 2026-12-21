@@ -391,11 +391,12 @@ fn agent_document(
     Ok(format!("{head}{}", volumes(host.account())))
 }
 
-/// The `AEGIS_AGENTS` list: the agent install installs on this host, reached by its tailnet
-/// name, then the ones of other hosts.
+/// The `AEGIS_AGENTS` list: the agent install installs on this host, reached by its full `MagicDNS`
+/// name (the controller's tailnet), then the ones of other hosts.
 fn agents_of(plan: &InstallPlan, setup: &ControllerSetup) -> Result<String, ValueError> {
     let agent = node_of(plan, &StackName::new("agent")?)?;
-    let url = AgentUrl::new(format!("http://{agent}:{PORT}"))?;
+    let tailnet = plan.sources().controller().tailnet()?;
+    let url = AgentUrl::new(format!("https://{agent}.{tailnet}:{PORT}"))?;
     let local = AgentEndpoint::new(plan.host().clone(), url);
     let others = setup.agents().into_iter();
     let entries = std::iter::once(&local)

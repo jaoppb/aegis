@@ -488,7 +488,7 @@ mod tests {
     #[test]
     fn agents_of_other_hosts_are_listed_with_their_urls() {
         let line = format!(
-            "{REQUIRED} --with-controller --enroll-tags tag:app --agents h2=http://h2-agent:7480"
+            "{REQUIRED} --with-controller --enroll-tags tag:app --agents h2=https://h2-agent.tailnet.ts.net:7480"
         );
         let plan = plan(&flags(&line), &oauth()).unwrap();
         let setup = match plan.controller() {
@@ -500,13 +500,13 @@ mod tests {
             .iter()
             .map(aegis_application::AgentEndpoint::entry)
             .collect();
-        assert_eq!(entries, ["h2=http://h2-agent:7480"]);
+        assert_eq!(entries, ["h2=https://h2-agent.tailnet.ts.net:7480"]);
     }
 
     #[test]
     fn an_agent_url_with_credentials_is_refused() {
         let line = format!(
-            "{REQUIRED} --with-controller --enroll-tags tag:app --agents h2=http://user:pw@h2:7480"
+            "{REQUIRED} --with-controller --enroll-tags tag:app --agents h2=https://user:pw@h2:7480"
         );
         let error = plan(&flags(&line), &oauth()).unwrap_err();
         assert!(matches!(
