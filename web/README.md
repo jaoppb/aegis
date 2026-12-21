@@ -1,0 +1,30 @@
+# The Aegis dashboard
+
+The web app the controller serves at `/` from `AEGIS_WEB_DIR` ([docs/controller.md](../docs/controller.md#dashboard)). It is a Preact 11 app built by Vite 8, with no Babel and no Preact preset: JSX goes through Vite's oxc transform (#349). It is styled with Tailwind v4 on the tokens of the Figma design ([DESIGN.md](../DESIGN.md)) and checked by TypeScript 7, the strict Biome profile and Vitest. The decisions are in #32.
+
+## Commands
+
+From the repository root, in the devShell:
+
+| Command | What it does |
+|---------|--------------|
+| `just web-check` | `pnpm install`, `biome ci`, `tsc --noEmit`, the tokens check, `vitest run` and `vite build` (part of `just check`) |
+| `just web-nix-check` | Builds `.#aegis-web`, the files the packages ship (part of `just check`) |
+| `pnpm --dir web dev` | The Vite dev server; a change reloads the page (no component hot reload) |
+| `pnpm --dir web build` | Writes `web/dist`, the directory `AEGIS_WEB_DIR` names |
+| `just api-types` | Writes `src/api/v1.d.ts` from `docs/openapi/controller-v1.json` |
+
+`just web-nix-check` fails after a change to `pnpm-lock.yaml` until the pnpm hash in `flake.nix` is refreshed; the recipe's comment in the `justfile` says how. pnpm refuses a package published less than a day ago (`minimumReleaseAge`), so pin a version older than that.
+
+## Tokens
+
+Figma is the source of truth. `tokens/figma-variables.json` is a snapshot of the local variable collections of the Figma file: `Color` with its `Dark` and `Light` modes, `Spacing`, `Radius` and `Type size`. `pnpm --dir web tokens` generates `src/styles/tokens.css` from it:
+
+- one custom property per colour, named after its variable (`bg/canvas` is `--bg-canvas`), dark by default and light under `prefers-color-scheme: light` or `data-theme="light"`;
+- the Tailwind theme, so `bg-bg-canvas`, `text-text-primary`, `p-4` (`space/4`), `rounded-md` (`radius/md`) and `text-body` (`type/body`) are the Figma values.
+
+To take a design change: change Figma first, read the collections again through the Figma MCP (`use_figma`, reading `figma.variables.getLocalVariableCollectionsAsync()` with every mode's value), write them into the snapshot, then run `pnpm --dir web tokens`. The `variable defs` tool of the MCP is not enough, because it lists only the variables a frame binds. The tests fail when `tokens.css` is stale or when the snapshot disagrees with DESIGN.md, which is then regenerated from Figma too.
+
+## API types
+
+`src/api/v1.d.ts` comes from `openapi-typescript`, which needs TypeScript's JS compiler API. TypeScript 7 has none, so the generator is its own pnpm project, `tools/api-types`, on the side-by-side `@typescript/typescript6` package with its own lockfile (#360). `just api-types-check` fails when the committed file is not what it writes. When `openapi-typescript` supports TypeScript 7, delete `tools/api-types` and move the generator back here.
