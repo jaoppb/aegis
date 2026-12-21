@@ -8,8 +8,9 @@ use aegis_api::version_1::{
     ProblemKind, RECONCILIATIONS_PATH, ReconcileRequest, Role, StatusReport,
 };
 use aegis_application::{
-    Backups, Duty, OrphanSweep, Purge, Reconcile, ReconcileError, ReconcilePorts, Reconciler,
-    Recovery, Remover, Repository, SecretStore, ServiceChecked, WhoIs,
+    Backups, Duty, OrphanSweep, Probe, Purge, Reconcile, ReconcileError, ReconcilePorts,
+    Reconciler, RecordingCompose, Recovery, Remover, Repository, SecretStore, ServiceChecked,
+    WhoIs,
 };
 use aegis_domain::{
     Capabilities, Capability, Ceiling, CommitSha, Device, Devices, Grant, HostName, HostPath,
@@ -35,16 +36,17 @@ use super::server::{
     Guard, LISTEN_VAR, ListenAddress, Routes, ServeError, listen_from, serve_routes, tailnet_lost,
 };
 use super::upkeep::Upkeep;
+use super::watching::{DEFAULT_INTERVAL, Looking, Watch};
 use super::wire::status_report;
 use super::{ApiClient, ControllerDesk};
 use crate::http::BaseUrl;
 use crate::logging::Tracing;
 use crate::{
-    ApplyingCompose, DecryptingCompose, DockerBackup, DockerCompose, DockerContainers,
-    DockerHosting, DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe, FsRepo, FsVault,
-    GitCheckout, Guarded, HandingOffCompose, HostValues, Markers, RejoiningCompose,
-    RollingBackCompose, SecretPorts, SerdeStackParser, SidecarCompose, SidecarPorts, SopsCheck,
-    SopsDecrypt, SystemCalendar, TailscaleWhois, TmpfsStore,
+    ApplyingCompose, DecryptingCompose, DockerBackup, DockerCensus, DockerCompose,
+    DockerContainers, DockerHosting, DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe,
+    FingerprintFiles, FsRepo, FsVault, GitCheckout, Guarded, HandingOffCompose, HostValues,
+    Markers, RejoiningCompose, RollingBackCompose, SecretPorts, SerdeStackParser, SidecarCompose,
+    SidecarPorts, SopsCheck, SopsDecrypt, SystemCalendar, TailscaleWhois, TmpfsStore,
 };
 
 /// The reserved stack whose deploys are rolled back when they leave it unhealthy.
@@ -56,24 +58,29 @@ const CONTROLLER_STACK: &str = "controller";
 /// exited with an error fails, naming the service. The agent's own stack
 /// is handed to a detached helper instead of being recreated in the middle of a reconcile, and the
 /// controller's stack is rolled back to its previous images when a deploy leaves it unhealthy. The
-/// commit of each reserved stack that deploys is recorded.
+/// commit of each reserved stack that deploys is recorded, and so is the configuration hash of each
+/// service a deploy leaves, for the probe that looks for drift between reconciles.
 type Compose = HandingOffCompose<
-    ApplyingCompose<
-        RollingBackCompose<
-            ServiceChecked<
-                RejoiningCompose<
-                    SidecarCompose<
-                        DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
-                        DockerStateProbe,
-                        ControllerDesk,
-                        TmpfsStore,
+    RecordingCompose<
+        ApplyingCompose<
+            RollingBackCompose<
+                ServiceChecked<
+                    RejoiningCompose<
+                        SidecarCompose<
+                            DecryptingCompose<DockerCompose, SopsDecrypt, TmpfsStore>,
+                            DockerStateProbe,
+                            ControllerDesk,
+                            TmpfsStore,
+                        >,
+                        DockerRejoin,
                     >,
-                    DockerRejoin,
+                    DockerContainers,
                 >,
                 DockerContainers,
             >,
-            DockerContainers,
         >,
+        DockerCensus,
+        FingerprintFiles,
     >,
     DockerHosting,
 >;
@@ -101,6 +108,9 @@ const ALLOW_CAPS_VAR: &str = "AEGIS_ALLOW_CAPS";
 const CONTAINER_VAR: &str = "HOSTNAME";
 /// The image the volumes are copied in, which needs `sh`, `tar` and `age`.
 const BACKUP_IMAGE_VAR: &str = "AEGIS_BACKUP_IMAGE";
+/// How often the agent probes Docker for stacks changed outside Aegis: a whole number of seconds,
+/// and `0` turns the probe off.
+const DRIFT_INTERVAL_VAR: &str = "AEGIS_DRIFT_INTERVAL";
 /// How often the agent looks for backups that are due.
 const BACKUP_TICK: std::time::Duration = std::time::Duration::from_mins(1);
 
@@ -259,7 +269,13 @@ struct Settings {
     listen: ListenAddress,
     hosting: Hosting,
     disk: Disk,
+    reporting: Reporting,
+}
+
+/// Where the agent reports to, and how often it probes Docker between reconciles.
+struct Reporting {
     controller: BaseUrl,
+    drift: Option<std::time::Duration>,
 }
 
 /// Where the agent keeps its files: the checkout it deploys from and its markers.
@@ -295,6 +311,18 @@ fn reserved_from(variable: Option<&str>) -> Result<ReservedStacks, ServeError> {
         .map(|name| StackName::new(name).map_err(|error| invalid(RESERVED_VAR, &error)))
         .collect::<Result<Vec<_>, _>>()
         .map(ReservedStacks::new)
+}
+
+/// The probe interval of `AEGIS_DRIFT_INTERVAL`: whole seconds, `0` for none; unset means a minute.
+fn drift_interval_from(variable: Option<&str>) -> Result<Option<std::time::Duration>, ServeError> {
+    let Some(text) = variable.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(Some(DEFAULT_INTERVAL));
+    };
+    let seconds: u64 = text
+        .parse()
+        .map_err(|_| invalid(DRIFT_INTERVAL_VAR, &"must be a whole number of seconds"))?;
+    let interval = std::time::Duration::from_secs(seconds);
+    Ok((!interval.is_zero()).then_some(interval))
 }
 
 /// The comma-separated entries of a list variable; unset or empty means none.
@@ -360,7 +388,10 @@ impl Settings {
                 checkout,
                 markers: Markers::new(state),
             },
-            controller: BaseUrl::new(required(CONTROLLER_VAR)?),
+            reporting: Reporting {
+                controller: BaseUrl::new(required(CONTROLLER_VAR)?),
+                drift: drift_interval_from(std::env::var(DRIFT_INTERVAL_VAR).ok().as_deref())?,
+            },
         })
     }
 
@@ -369,7 +400,7 @@ impl Settings {
         let docker =
             DockerCompose::new(self.checkout()).with_host_values(self.hosting.values.clone());
         let decrypting = DecryptingCompose::new(docker, secrets, self.checkout());
-        let desk = ControllerDesk::new(ApiClient::new(self.controller.clone())?);
+        let desk = ControllerDesk::new(ApiClient::new(self.reporting.controller.clone())?);
         let ports = SidecarPorts::new(
             DockerStateProbe::default(),
             desk,
@@ -386,8 +417,9 @@ impl Settings {
         let rolling =
             RollingBackCompose::new(checked, DockerContainers::new(self.checkout()), guarded);
         let applying = ApplyingCompose::new(rolling, markers.clone(), self.reserved_projects());
+        let recording = RecordingCompose::new(applying, self.probe());
         let host = DockerHosting::new(self.checkout()).with_state(markers.state());
-        Ok(HandingOffCompose::new(applying, host, markers))
+        Ok(HandingOffCompose::new(recording, host, markers))
     }
 
     fn removal(&self) -> Result<Removal, ServeError> {
@@ -395,7 +427,7 @@ impl Settings {
         let directory = self.checkout().join("hosts").join(host.as_str());
         let own = std::env::var(CONTAINER_VAR).unwrap_or_default();
         let projects = DockerProjects::new(directory).excluding(&own);
-        let desk = ControllerDesk::new(ApiClient::new(self.controller.clone())?);
+        let desk = ControllerDesk::new(ApiClient::new(self.reporting.controller.clone())?);
         let docker =
             DockerCompose::new(self.checkout()).with_host_values(self.hosting.values.clone());
         let sweep = OrphanSweep::new(host, projects, docker.clone());
@@ -415,6 +447,13 @@ impl Settings {
         .with_ceiling(self.hosting.ceiling.clone())
     }
 
+    /// The probe of Docker: containers from the daemon, the hashes the last deploy left from the
+    /// state directory.
+    fn probe(&self) -> Looking {
+        let files = FingerprintFiles::new(self.disk.markers.state());
+        Probe::new(DockerCensus::default(), files)
+    }
+
     /// The backup duty: it reads the checkout like the reconciler and keeps archives out of it.
     fn upkeep(&self) -> Result<Upkeep, ServeError> {
         let image = std::env::var(BACKUP_IMAGE_VAR).ok();
@@ -424,7 +463,8 @@ impl Settings {
         let checkout = HostPath::new(self.checkout().to_string_lossy())
             .map_err(|error| invalid(CHECKOUT_VAR, &error))?;
         let duty = Duty::new(self.hosting.host.clone(), backups, self.repository());
-        Ok(Upkeep::new(duty.keeping_out_of(checkout)))
+        let watch = Watch::new(self.hosting.host.clone(), self.repository(), self.probe());
+        Ok(Upkeep::new(duty.keeping_out_of(checkout)).watching(watch))
     }
 
     /// The restore routes: they read the checkout like the backup duty and use the same image.
@@ -492,6 +532,30 @@ where
     }
 }
 
+/// Every `period`, look at the live containers of the stacks of the last reconcile and push the
+/// report again when a stack differs from what the commit declares differently than before.
+async fn keep_watching<Run>(agent: Arc<Agent<Run>>, period: std::time::Duration)
+where
+    Run: Send + Sync + 'static,
+{
+    loop {
+        tokio::time::sleep(period).await;
+        watch_once(&agent).await;
+    }
+}
+
+async fn watch_once<Run: Send + Sync>(agent: &Agent<Run>) {
+    let Some(upkeep) = &agent.upkeep else {
+        return;
+    };
+    let turn = agent.turn.lock().await;
+    let changed = upkeep.look().await;
+    drop(turn);
+    if let Some(report) = changed {
+        agent.controller.report_status(&report).await.ok();
+    }
+}
+
 async fn tend_once<Run: Send + Sync>(agent: &Agent<Run>) {
     let Some(upkeep) = &agent.upkeep else {
         return;
@@ -522,8 +586,11 @@ async fn reconcile_when_started(agent: Arc<Agent<Recovering>>, checkout: PathBuf
     startup::announce(agent, commit).await;
 }
 
-/// Start the background duties: the reconcile at start-up, and the backups.
+/// Start the background duties: the reconcile at start-up, the backups and the drift probe.
 fn start_duties(agent: &Arc<Agent<Recovering>>, settings: &Settings) {
+    if let Some(period) = settings.reporting.drift {
+        tokio::spawn(keep_watching(Arc::clone(agent), period));
+    }
     tokio::spawn(reconcile_when_started(
         Arc::clone(agent),
         settings.checkout().to_path_buf(),
@@ -544,7 +611,7 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
     let listener = TcpListener::bind(address)
         .await
         .map_err(|cause| ServeError::Bind { address, cause })?;
-    let controller = ApiClient::new(settings.controller.clone())?;
+    let controller = ApiClient::new(settings.reporting.controller.clone())?;
     let swept = TmpfsStore::from_environment().sweep().await;
     let leftovers = swept.map_err(ServeError::Sweep)?;
     warn_of_leftovers(&leftovers);

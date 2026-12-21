@@ -1664,7 +1664,8 @@
         "description": "Why a host or stack runs something other than the target commit says.",
         "enum": [
           "behind",
-          "not_running"
+          "not_running",
+          "diverged"
         ]
       },
       "Drifted": {
@@ -1680,6 +1681,12 @@
           },
           "reason": {
             "$ref": "#/components/schemas/DriftReason"
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceDrift"
+            }
           },
           "stack": {
             "type": [
@@ -2295,6 +2302,32 @@
           "agent"
         ]
       },
+      "ServiceDrift": {
+        "type": "object",
+        "description": "A service whose live containers differ from what the commit declares, found by the agent's\nprobe of Docker between reconciles.",
+        "required": [
+          "service",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ServiceDriftKind"
+          },
+          "service": {
+            "type": "string"
+          }
+        }
+      },
+      "ServiceDriftKind": {
+        "type": "string",
+        "description": "How the live containers of a service differ from what the commit declares.",
+        "enum": [
+          "missing",
+          "stopped",
+          "extra",
+          "changed"
+        ]
+      },
       "ServiceUpdate": {
         "type": "object",
         "description": "What the controller found for one service.",
@@ -2407,6 +2440,12 @@
           },
           "directory": {
             "type": "string"
+          },
+          "drift": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceDrift"
+            }
           },
           "state": {
             "$ref": "#/components/schemas/StackState"

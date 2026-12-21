@@ -10,6 +10,7 @@ pub mod certs;
 pub mod clock;
 mod commit_files;
 pub mod deploy;
+pub mod drift;
 pub mod edit;
 pub mod enroll;
 pub mod events;
@@ -69,6 +70,10 @@ pub use commit_files::CommitFiles;
 pub use deploy::{
     BuiltServices, Checkout, ComposeError, ComposeRunner, DeployRequest, Environment, ExtraFiles,
     Extras, GitError, Target, Upstream,
+};
+pub use drift::{
+    Census, ConfigHash, Container, Declarations, Declared, Difference, Divergence, Divergences,
+    Fingerprint, Fingerprinting, Fingerprints, Inventory, Probe, RecordingCompose, compare,
 };
 pub use edit::{EditError, ImageEdit};
 pub use enroll::{

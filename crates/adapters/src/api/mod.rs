@@ -16,6 +16,7 @@ mod server;
 mod upkeep;
 mod volume_address;
 mod volume_route;
+mod watching;
 mod wire;
 
 pub use agent::{
