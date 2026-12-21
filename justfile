@@ -28,9 +28,9 @@ fmt-check:
 lint:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-# Run the test suite.
+# Run the test suite with TMPDIR on a fresh directory; the run fails when a test leaves an aegis-* entry in it (scripts/test-tmpdir.sh).
 test:
-    cargo nextest run --workspace --all-features --no-tests=pass
+    scripts/test-tmpdir.sh cargo nextest run --workspace --all-features --no-tests=pass
 
 # Regenerate docs/openapi/controller-v1.json from the code (the drift test fails while it is stale).
 openapi:
