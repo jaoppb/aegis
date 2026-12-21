@@ -10,7 +10,7 @@ use std::time::Duration;
 use aegis_application::{
     Allowance, BranchName, BumpPorts, Bumper, MintLimits, Poller, Repository, UpdateScan,
 };
-use aegis_domain::{HostName, Logins, Secret};
+use aegis_domain::{HostName, Logins, Secret, ValueError};
 use tokio::net::TcpListener;
 
 use super::agent::{invalid, required};
@@ -18,14 +18,14 @@ use super::controller::{AgentAddress, Hub, Upkeep};
 use super::enroll::{EnrollDesks, enroll_desks_from_env};
 use super::server::{
     LISTEN_VAR, ListenAddress, Operated, Routes, ServeError, listen_from, serve_controller_for,
-    tailnet_lost,
+    tailnet_lost, tls_for,
 };
 use crate::SecretVariable;
 use crate::git::{GitCheckout, Remote};
 use crate::http::BaseUrl;
 use crate::logging::Tracing;
 use crate::sqlite_history::SqliteChronicle;
-use crate::tls::{Served, TailscaleCertificates, TlsListener, TlsServing};
+use crate::tls::{Served, TlsListener, TlsServing};
 use crate::{
     FsRepo, GitFollower, GitPublisher, GithubForge, GithubRepo, OciRegistry, SerdeStackParser,
     SopsCheck, TailscaleWhois,
@@ -204,7 +204,11 @@ fn agent_from(entry: &str) -> Result<AgentAddress, ServeError> {
     carries_credentials.then_some(()).map_or(Ok(()), |()| {
         Err(invalid(AGENTS_VAR, &"URLs carry no credentials"))
     })?;
-    Ok(AgentAddress::new(host, BaseUrl::new(url.trim())))
+    let base = BaseUrl::new(url.trim());
+    if !base.is_protected() {
+        return Err(invalid(AGENTS_VAR, &ValueError::AgentNotHttps));
+    }
+    Ok(AgentAddress::new(host, base))
 }
 
 /// `AEGIS_POLL_SECS`, or the default; shorter than the minimum is refused.
@@ -514,12 +518,6 @@ async fn prepare(settings: &Settings) -> Result<Ready, ServeError> {
     })
 }
 
-/// The node's tailnet certificate; the controller does not start without it.
-async fn tls_for() -> Result<TlsServing, ServeError> {
-    let certificates = TailscaleCertificates::new();
-    Ok(TlsServing::start(&TailscaleStatus::new(), certificates).await?)
-}
-
 async fn bind(listen: ListenAddress) -> Result<TcpListener, ServeError> {
     let address = listen.socket();
     let listener = TcpListener::bind(address).await;
@@ -695,8 +693,10 @@ mod tests {
 
     #[test]
     fn agents_are_comma_separated_host_url_pairs() {
-        let agents =
-            agents_from(Some("a=http://100.64.0.1:7480, b=http://100.64.0.2:7480,")).unwrap();
+        let agents = agents_from(Some(
+            "a=https://a.tail1234.ts.net:7480, b=http://127.0.0.1:7480,",
+        ))
+        .unwrap();
         assert_eq!(agents.len(), 2);
         assert_eq!(agents_from(None).unwrap(), []);
         assert!(matches!(
@@ -707,6 +707,19 @@ mod tests {
             agents_from(Some("../x=http://h")),
             Err(ServeError::Invalid { .. })
         ));
+    }
+
+    #[test]
+    fn a_plain_http_agent_is_refused_unless_it_is_on_loopback() {
+        let refused = agents_from(Some("a=http://100.64.0.1:7480"));
+        assert!(matches!(
+            refused,
+            Err(ServeError::Invalid {
+                variable: "AEGIS_AGENTS",
+                ..
+            })
+        ));
+        assert!(agents_from(Some("a=http://localhost:7480")).is_ok());
     }
 
     #[test]

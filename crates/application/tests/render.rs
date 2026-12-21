@@ -226,6 +226,29 @@ mod cases {
     }
 
     #[test]
+    fn the_controller_lists_its_local_agent_by_its_full_name_in_the_tailnet_of_its_own_url() {
+        let host = Host::default();
+        rendered(&host, &plan(with_controller()), None).unwrap();
+        let texts = host.texts.lock().unwrap().clone();
+        let agent = "jao-server=https://jao-server-aegis-agent.tailnet.ts.net:7480";
+        assert!(texts.iter().any(|text| text.contains(agent)), "{texts:?}");
+    }
+
+    #[test]
+    fn a_controller_url_without_a_tailnet_name_cannot_name_the_agents() {
+        let host = Host::default();
+        let sources = Sources::new(
+            RepoUrl::new("git@github.com:me/infra.git").unwrap(),
+            ControllerUrl::new("https://c:7480").unwrap(),
+            HostPath::new("/var/lib/aegis/repo").unwrap(),
+        );
+        let name = HostName::new("jao-server").unwrap();
+        let bare = InstallPlan::new(name, sources, ImageTag::new("0.3.0").unwrap());
+        let refused = rendered(&host, &bare.with_controller(with_controller()), None);
+        assert!(refused.is_err());
+    }
+
+    #[test]
     fn a_render_that_changes_nothing_says_so_and_keeps_the_record() {
         let host = Host {
             outcome: Some(Written::Unchanged),

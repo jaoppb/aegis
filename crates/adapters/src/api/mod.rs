@@ -21,7 +21,7 @@ mod wire;
 
 pub use agent::{
     marker_routes, reconcile_at_start, reconcile_routes, restore_routes, serve_agent,
-    serve_agent_from_env,
+    serve_agent_for, serve_agent_from_env,
 };
 pub use client::{ApiClient, ClientError, Upload};
 pub use controller::{AgentAddress, Binding, Hub, Upkeep, controller_document};

@@ -15,9 +15,9 @@ pub enum TlsError {
     /// `tailscale cert` could not be run.
     #[error("cannot run tailscale cert: {0}")]
     Unavailable(Reason),
-    /// `tailscaled` refused the certificate to the user the controller runs as.
+    /// `tailscaled` refused the certificate to the user the controller or agent runs as.
     #[error(
-        "tailscale cert was denied: the user the controller runs as must be root or the Tailscale operator (tailscale set --operator=<user>), see docs/controller.md"
+        "tailscale cert was denied: the user the controller or agent runs as must be root or the Tailscale operator (tailscale set --operator=<user>), see docs/controller.md and docs/agent.md"
     )]
     Denied,
     /// `tailscale cert` failed, usually because HTTPS certificates are not enabled for the tailnet.

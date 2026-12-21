@@ -16,7 +16,7 @@ let
             listen = "100.64.0.2:7480";
             repoUrl = "https://github.com/me/infra.git";
             enrollTags = [ "tag:app" ];
-            agents.jao-server = "http://100.64.0.7:7480";
+            agents.jao-server = "https://jao-server-aegis-agent.tailnet.ts.net:7480";
           };
           environmentFile = "/run/secrets/aegis-controller.env";
           tailscaleClientIdFile = "/run/secrets/aegis-ts-client-id";
@@ -36,11 +36,51 @@ let
     ];
   };
   config = system.config;
+
+  # Both services natively, as different users: Tailscale has one operator per node, so this is refused.
+  both = { agentUser, controllerUser }: (nixpkgs.lib.nixosSystem {
+    inherit (pkgs.stdenv.hostPlatform) system;
+    modules = [
+      module
+      {
+        boot.loader.grub.enable = false;
+        fileSystems."/" = { device = "none"; fsType = "tmpfs"; };
+        system.stateVersion = "25.05";
+        services.tailscale.enable = true;
+        services.aegis-controller = {
+          enable = true;
+          user = controllerUser;
+          settings = {
+            listen = "100.64.0.2:7480";
+            repoUrl = "https://github.com/me/infra.git";
+            enrollTags = [ "tag:app" ];
+          };
+          tailscaleClientIdFile = "/run/secrets/aegis-ts-client-id";
+          tailscaleClientSecretFile = "/run/secrets/aegis-ts-client-secret";
+        };
+        services.aegis-agent = {
+          enable = true;
+          user = agentUser;
+          settings = {
+            listen = "100.64.0.7:7480";
+            host = "jao-server";
+            controller = "https://ctl.tailnet.ts.net:7480";
+          };
+        };
+      }
+    ];
+  }).config;
+  refused = c: builtins.any (a: !a.assertion) c.assertions;
+  split = both { agentUser = "aegis"; controllerUser = "aegis-controller"; };
+  shared = both { agentUser = "aegis"; controllerUser = "aegis"; };
 in
+assert refused split;
+assert !(refused shared);
+assert builtins.elem "--operator=aegis" shared.services.tailscale.extraSetFlags;
 assert config.systemd.services.aegis-controller.serviceConfig.User == "aegis-controller";
 assert config.users.users.aegis-controller.isSystemUser;
 assert builtins.elem "--operator=aegis-controller" config.services.tailscale.extraSetFlags;
-assert config.systemd.services.aegis-controller.environment.AEGIS_AGENTS == "jao-server=http://100.64.0.7:7480";
+assert config.systemd.services.aegis-controller.environment.AEGIS_AGENTS == "jao-server=https://jao-server-aegis-agent.tailnet.ts.net:7480";
 assert config.systemd.services.aegis-controller.serviceConfig.LoadCredential == [
   "aegis-ts-client-id:/run/secrets/aegis-ts-client-id"
   "aegis-ts-client-secret:/run/secrets/aegis-ts-client-secret"

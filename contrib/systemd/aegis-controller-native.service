@@ -19,6 +19,8 @@ RestartSec=5s
 # The controller keeps no state: it needs a disposable checkout and the tailscale socket. It runs as a
 # fixed user so `tailscale set --operator=aegis-controller` can name it: `tailscale cert`, which the
 # controller runs for its TLS certificate, is allowed only to root and to the Tailscale operator.
+# Tailscale has one operator per node: on a host that also runs the native agent, set User= and Group=
+# to the agent's (`aegis`) in a drop-in, and make that user the operator.
 User=aegis-controller
 Group=aegis-controller
 StateDirectory=aegis-controller

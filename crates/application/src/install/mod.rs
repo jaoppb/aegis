@@ -155,10 +155,12 @@ fn validate_controller_url(value: &str) -> Result<(), ValueError> {
     validate_url_text(value)
 }
 
-/// A URL of an agent: `http` or `https`, since agents serve plain `http` until they get TLS.
+/// A URL of an agent: `https`, since agents serve TLS with the tailnet certificate of their full
+/// `MagicDNS` name and a plain request only gets a redirect. `http` is accepted for a loopback
+/// host only, which a port forward or a test uses.
 fn validate_agent_url(value: &str) -> Result<(), ValueError> {
-    if !(value.starts_with("http://") || value.starts_with("https://")) {
-        return Err(ValueError::BadScheme);
+    if !value.starts_with("https://") && !is_loopback_http(value) {
+        return Err(ValueError::AgentNotHttps);
     }
     validate_url_text(value)
 }
@@ -207,6 +209,33 @@ text_value!(
     AgentUrl,
     validate_agent_url
 );
+
+/// The tailnet domain (`<tailnet>.ts.net`) of a `https://<node>.<tailnet>.ts.net[:port][/path]`
+/// URL.
+fn tailnet_of(url: &str) -> Result<&str, ValueError> {
+    let rest = url.strip_prefix("https://").ok_or(ValueError::NoTailnet)?;
+    let end = rest.find([':', '/']).unwrap_or(rest.len());
+    let host = rest.get(..end).unwrap_or_default();
+    let (node, tailnet) = host.split_once('.').ok_or(ValueError::NoTailnet)?;
+    let named = tailnet
+        .strip_suffix(".ts.net")
+        .is_some_and(|name| !name.is_empty());
+    (!node.is_empty() && named)
+        .then_some(tailnet)
+        .ok_or(ValueError::NoTailnet)
+}
+
+impl ControllerUrl {
+    /// The tailnet domain, such as `tail1234.ts.net`, that the full `MagicDNS` name of this URL
+    /// belongs to: every node of the tailnet, the agents included, is named under it.
+    ///
+    /// # Errors
+    ///
+    /// [`ValueError::NoTailnet`] when the host is not a `<node>.<tailnet>.ts.net` name.
+    pub fn tailnet(&self) -> Result<&str, ValueError> {
+        tailnet_of(&self.0)
+    }
+}
 
 impl fmt::Debug for AgentUrl {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

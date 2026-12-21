@@ -566,7 +566,8 @@ mod cases {
         assert!(compose.contains("AEGIS_ENROLL_TAGS: \"tag:app\""));
         assert!(compose.contains("AEGIS_REPO_URL: \"git@github.com:me/infra.git\""));
         assert!(compose.contains("AEGIS_WORKDIR: \"/var/lib/aegis/work/repo\""));
-        let agents = "AEGIS_AGENTS: \"jao-server=http://jao-server-aegis-agent:7480\"";
+        let agents =
+            "AEGIS_AGENTS: \"jao-server=https://jao-server-aegis-agent.tailnet.ts.net:7480\"";
         assert!(compose.contains(agents), "{compose}");
         assert!(compose.contains("env_file:"));
         assert!(compose.contains("controller.env"));
@@ -653,7 +654,10 @@ mod cases {
     #[test]
     fn the_other_agents_follow_the_local_one() {
         let (files, runner) = (Files::default(), Runner::default());
-        let others = AgentEndpoints::parse_list("h2=http://h2-agent:7480,h3=https://h3:9").unwrap();
+        let others = AgentEndpoints::parse_list(
+            "h2=https://h2-agent.tailnet.ts.net:7480,h3=https://h3.tailnet.ts.net:9",
+        )
+        .unwrap();
         let setup = match install() {
             ControllerChoice::Install(setup) => setup,
             ControllerChoice::Skip => panic!("install() installs the controller"),
@@ -661,15 +665,15 @@ mod cases {
         let choice = ControllerChoice::Install(setup.with_agents(others));
         run(&files, &runner, Scenario::new(Some(AUTH_KEY), choice));
         let compose = files.text_of("aegis/controller/compose.yaml");
-        let expected = "AEGIS_AGENTS: \"jao-server=http://jao-server-aegis-agent:7480,h2=http://h2-agent:7480,h3=https://h3:9\"";
+        let expected = "AEGIS_AGENTS: \"jao-server=https://jao-server-aegis-agent.tailnet.ts.net:7480,h2=https://h2-agent.tailnet.ts.net:7480,h3=https://h3.tailnet.ts.net:9\"";
         assert!(compose.contains(expected), "{compose}");
     }
 
     #[test]
     fn an_agent_url_cannot_carry_credentials_or_break_the_list() {
-        assert!(AgentEndpoints::parse_list("h=http://user:pw@h:1").is_err());
-        assert!(AgentEndpoints::parse_list("h=http://token@h:1").is_err());
-        let at_signs = ["h=http://h/path@x", "h=http://h?x@y", "h=http://h#@x"];
+        assert!(AgentEndpoints::parse_list("h=https://user:pw@h:1").is_err());
+        assert!(AgentEndpoints::parse_list("h=https://token@h:1").is_err());
+        let at_signs = ["h=https://h/path@x", "h=https://h?x@y", "h=https://h#@x"];
         let accepted = at_signs
             .iter()
             .filter(|list| AgentEndpoints::parse_list(list).is_ok());
@@ -679,11 +683,11 @@ mod cases {
     #[test]
     fn an_agent_list_needs_a_host_and_a_url_in_every_item() {
         assert!(AgentEndpoints::parse_list("h=").is_err());
-        assert!(AgentEndpoints::parse_list("=http://h").is_err());
-        assert!(AgentEndpoints::parse_list("h=http://h:1,").is_ok());
+        assert!(AgentEndpoints::parse_list("=https://h").is_err());
+        assert!(AgentEndpoints::parse_list("h=https://h:1,").is_ok());
         assert!(AgentEndpoints::parse_list("h=ftp://h").is_err());
         assert!(AgentEndpoints::parse_list("no-equals").is_err());
-        assert!(AgentEndpoints::parse_list("bad/host=http://h").is_err());
+        assert!(AgentEndpoints::parse_list("bad/host=https://h").is_err());
         assert!(
             AgentEndpoints::parse_list(" , ")
                 .unwrap()

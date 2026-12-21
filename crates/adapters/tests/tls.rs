@@ -8,10 +8,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use aegis_adapters::api::serve_agent_for;
 use aegis_adapters::tls::{TailscaleCertificates, TlsError, TlsListener, TlsServing};
 use aegis_application::{
-    Execute, Exit, OwnName, OwnNameSource, OwnNames, OwnNamesError, Printed, ProcessOutput,
-    ProcessRequest, Reason,
+    Execute, Exit, OwnName, OwnNameSource, OwnNames, OwnNamesError, PeerAddress, Printed,
+    ProcessOutput, ProcessRequest, Reason, WhoIs, WhoIsError,
 };
 use axum::Router;
 use axum::extract::ConnectInfo;
@@ -276,4 +277,37 @@ fn block_on<Work: Future>(work: Work) -> Work::Output {
         .build()
         .unwrap();
     runtime.block_on(work)
+}
+
+/// A whois that knows every peer as the controller.
+#[cfg(test)]
+struct Controller;
+
+#[cfg(test)]
+impl WhoIs for Controller {
+    fn identify(
+        &self,
+        _peer: &PeerAddress,
+    ) -> impl Future<Output = Result<aegis_domain::PeerIdentity, WhoIsError>> + Send {
+        let tag = aegis_domain::TailnetTag::new("tag:aegis-controller").unwrap();
+        let tags = std::iter::once(tag).collect::<aegis_domain::TailnetTags>();
+        ready(Ok(aegis_domain::PeerIdentity::new(tags)))
+    }
+}
+
+#[test]
+fn the_agent_api_is_served_over_tls_and_a_plain_request_is_redirected() {
+    block_on(async {
+        let tls = serving(Pairs::new(vec![NODE], 0)).await.unwrap();
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = tcp.local_addr().unwrap();
+        let listener = TlsListener::new(tcp, tls.config().unwrap(), tls.name()).unwrap();
+        let served = serve_agent_for(listener.served(), Controller, Router::new());
+        tokio::spawn(served);
+        let (_, answer) = get_over_tls(address, "/v1/health").await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains("\"role\":\"agent\""), "{answer}");
+        let plain = get_plain(address, "GET /v1/health HTTP/1.1\r\n\r\n").await;
+        assert!(plain.starts_with("HTTP/1.1 308"), "{plain}");
+    });
 }

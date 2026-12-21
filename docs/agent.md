@@ -8,7 +8,7 @@ The agent reads its configuration from the environment and exits at start-up whe
 
 | Variable | Required | Meaning |
 |----------|----------|---------|
-| `AEGIS_LISTEN` | yes | Socket address to listen on, normally the node's tailnet address (see [tailscale-acl.md](tailscale-acl.md)). |
+| `AEGIS_LISTEN` | yes | Socket address to listen on, normally the node's tailnet address (see [tailscale-acl.md](tailscale-acl.md)). It serves TLS only, see [HTTPS](#https). |
 | `AEGIS_HOST` | yes | The host this agent deploys: the directory name under `hosts/`. |
 | `AEGIS_CHECKOUT` | yes | Absolute path of a git working tree of the repository, cloned beforehand with an `origin` remote. |
 | `AEGIS_STATE` | yes | Absolute path of the agent's state directory, which holds the [rollback markers](#rollback-markers). It must be writable by the agent and outside the checkout. `aegis install` sets it to `/var/lib/aegis/state`. |
@@ -25,6 +25,16 @@ AEGIS_LISTEN=100.64.0.7:7480 AEGIS_HOST=jao-server AEGIS_CHECKOUT=/var/lib/aegis
 ```
 
 The images carry a minimal user database (root, home `/var/lib/aegis/home`), which OpenSSH needs to start. `aegis install` runs the agent as the host's dedicated `aegis` user (`user: <uid>:<gid>`, `group_add` of the Docker socket's group) and mounts a `passwd` and `group` that name that uid over the image's, see [install.md](install.md#the-aegis-user). The checkout must already exist: the agent runs `git fetch origin` and `git checkout --detach <commit>` in it, so the user the agent runs as needs read access to the remote (an SSH agent socket in `SSH_AUTH_SOCK` or a credential helper reachable from `HOME`) and write access to the directory. git never prompts, so SSH host keys must already be trusted: mount a `HOME` (in the image, `/var/lib/aegis/home`) holding `.ssh/known_hosts` (`aegis install --ssh-key-dir` renders that mount), or use an HTTPS remote with a credential helper. git inherits only `PATH`, `HOME`, `XDG_CONFIG_HOME`, `SSH_AUTH_SOCK`, `SSL_CERT_FILE` and `GIT_SSL_CAINFO`. In a container, the checkout path is a mounted volume owned by the agent's user (`aegis` under bootstrap), or git refuses it as a "dubious ownership" repository. `aegis install` refuses an existing checkout owned by another user and says how to fix it, or fixes it with `--chown` (see `docs/install.md`).
+
+## HTTPS
+
+The agent serves its API (`AEGIS_LISTEN`) over TLS with the node's own `ts.net` certificate; there is no plain `http` mode. It gets and renews the certificate exactly like the controller ([controller.md](controller.md#https)): at start it reads its full `MagicDNS` name and runs `tailscale cert`, every twelve hours it asks again and presents the new one with no restart (a failed renewal keeps the old one, is retried hourly and is logged as `certificate_renewal_failed` only), and a plain `http` request to the port gets `308` to `https://<full name>:<port><path>`, built from the node's own name. Without a certificate the agent does not start: it exits with a fixed message and never repeats what `tailscale` printed.
+
+- **Names.** The certificate is for the node's full `MagicDNS` name only, so the controller dials `https://<host>-aegis-agent.<tailnet>.ts.net:7480` (`AEGIS_AGENTS`, which `aegis install` renders from the tailnet of its `--controller` URL), not the tailnet address, and verifies it against the public roots. The controller refuses an `AEGIS_AGENTS` entry on `http`, except for a loopback host.
+- **Permission.** `tailscale cert` is allowed only to root and the Tailscale operator. `aegis install` runs the agent container as `aegis` beside a sidecar started with `--operator=aegis` and the same `passwd`, so it needs nothing more; the `aegis-agent.service` container unit runs as root; the native unit (`aegis-agent-native.service`, the Arch `aegis-agent` package, the NixOS module in native mode) runs as `aegis`, which you make the operator once with `tailscale set --operator=aegis` (the NixOS module does it when `services.tailscale` is enabled). **Tailscale has one operator per node**, so a host that runs the native controller and the native agent runs both as one user: give the controller unit `User=aegis` and `Group=aegis` in a drop-in (NixOS: `services.aegis-controller.user = "aegis"`, which the module asserts). Denied, the agent does not start and exits with `cannot serve over TLS: tailscale cert was denied: the user the controller or agent runs as must be root or the Tailscale operator (tailscale set --operator=<user>), see docs/controller.md and docs/agent.md`.
+- **Docker.** The agent calls the `tailscale` CLI in its image (or on its `PATH`, natively) against the sidecar's socket, which `aegis install` mounts at `/var/run/tailscale`.
+
+**Upgrading to 0.4.0.** Upgrade the controller, the agents and `aegis` together: a 0.3.x agent serves plain `http`, which the 0.4.0 controller no longer dials, and a 0.4.0 agent is not reachable by a 0.3.x controller. On every host re-run `aegis install` (with `--controller https://<host>-aegis-controller.<tailnet>.ts.net:7480`, and `--agents` entries as `https` full-name URLs), which re-renders the sidecar with `--operator=aegis` and the controller's `AEGIS_AGENTS` with `https` agent URLs. HTTPS certificates must be enabled for the tailnet. A host on the native unit runs `tailscale set --operator=aegis` and restarts the agent. An old `install.toml` record with a plain `http` agent makes `aegis render` refuse it, so re-run `aegis install` first ([render.md](render.md)).
 
 ## Docker
 
@@ -75,7 +85,7 @@ Callable only by a node tagged `tag:aegis-controller` (see the ACL snippet in [t
 
 ```sh
 curl -X POST -H 'content-type: application/json' -d '{"commit":"3fe0623"}' \
-  http://100.64.0.7:7480/v1/reconciliations
+  https://jao-server-aegis-agent.tailnet.ts.net:7480/v1/reconciliations
 ```
 
 The answer is the status report: the host, the commit and one entry per stack with its state (`running`, `failed`, `invalid`, `orphaned` or `purged`) and details (the failure, the violations of an invalid stack, which is never deployed, or what a removal kept):

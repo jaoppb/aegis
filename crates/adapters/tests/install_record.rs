@@ -34,7 +34,8 @@ fn controller() -> ControllerChoice {
     let credentials =
         aegis_domain::Secret::new("AEGIS_TS_CLIENT_SECRET=tskey-client-oauth-secret\n");
     let tags = TailnetTags::parse_list("tag:app,tag:db").unwrap();
-    let agents = AgentEndpoints::parse_list("other=http://other-aegis-agent:7480").unwrap();
+    let agents =
+        AgentEndpoints::parse_list("other=https://other-aegis-agent.tailnet.ts.net:7480").unwrap();
     let operators = Logins::parse_list("ada@example.com").unwrap();
     let setup = ControllerSetup::new(credentials, tags)
         .with_agents(agents)
