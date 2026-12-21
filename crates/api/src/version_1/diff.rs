@@ -7,10 +7,11 @@ use utoipa::ToSchema;
 
 use super::reconcile::StackState;
 
-/// The path of the diff of one stack of one host: `GET` answers a [`StackDiff`]. Statuses: `200`
-/// for a stack the target declares or the host reported, `404` for a host or a stack the
-/// controller does not know (`no_such_host`, `no_such_stack`) and `409` when no commit has
-/// loaded yet (`not_ready`).
+/// The path of the diff of one stack of one host: `GET` answers a [`StackDiff`].
+///
+/// Statuses: `200` for a stack the target declares or the host reported, `404` for a host or a
+/// stack the controller does not know (`no_such_host`, `no_such_stack`) and `409` when no commit
+/// has loaded yet (`not_ready`).
 pub const STACK_DIFF_PATH: &str = "/v1/hosts/{host}/stacks/{stack}/diff";
 
 /// The path of the diff of `stack` of `host`, directory names under `hosts/`.
@@ -128,7 +129,7 @@ pub struct ComposeText {
 impl ComposeText {
     /// The redacted `text`.
     #[must_use]
-    pub fn of<Text: Into<String>>(text: Text) -> Self {
+    pub fn shown<Text: Into<String>>(text: Text) -> Self {
         Self {
             text: Some(text.into()),
             missing: None,
@@ -227,26 +228,36 @@ impl NodeOverride {
     }
 }
 
+/// Where the tailnet name of a rendering comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TailnetSource {
+    /// The controller read the name from Tailscale.
+    Tailscale,
+    /// The controller could not learn the name, so a placeholder stands in.
+    Placeholder,
+}
+
 /// The overrides of a stack and the tailnet name they were rendered with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct DiffOverrides {
     tailnet: String,
-    known: bool,
+    source: TailnetSource,
     nodes: Vec<NodeOverride>,
 }
 
 impl DiffOverrides {
-    /// The override of each of `nodes`, rendered with `tailnet`, which is the real name when
-    /// `known` and a placeholder when the controller could not learn it.
+    /// The override of each of `nodes`, rendered with `tailnet`, which `source` says where it
+    /// comes from.
     #[must_use]
     pub fn new<Tailnet: Into<String>>(
         tailnet: Tailnet,
-        known: bool,
+        source: TailnetSource,
         nodes: Vec<NodeOverride>,
     ) -> Self {
         Self {
             tailnet: tailnet.into(),
-            known,
+            source,
             nodes,
         }
     }
@@ -257,10 +268,10 @@ impl DiffOverrides {
         &self.tailnet
     }
 
-    /// Whether the tailnet name is the real one.
+    /// Where the tailnet name comes from.
     #[must_use]
-    pub const fn known(&self) -> bool {
-        self.known
+    pub const fn source(&self) -> TailnetSource {
+        self.source
     }
 
     /// The override of each node.
@@ -270,29 +281,52 @@ impl DiffOverrides {
     }
 }
 
-/// One stack of one host: the target against the last report, and the override Aegis renders.
+/// The compose texts of a stack and the overrides Aegis renders for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct StackDiff {
-    commits: DiffCommits,
-    difference: Difference,
+pub struct DiffContents {
     composes: DiffComposes,
     overrides: DiffOverrides,
 }
 
-impl StackDiff {
-    /// The diff made of its four parts.
+impl DiffContents {
+    /// The `composes` and the `overrides`.
     #[must_use]
-    pub const fn new(
-        commits: DiffCommits,
-        difference: Difference,
-        composes: DiffComposes,
-        overrides: DiffOverrides,
-    ) -> Self {
+    pub const fn new(composes: DiffComposes, overrides: DiffOverrides) -> Self {
+        Self {
+            composes,
+            overrides,
+        }
+    }
+
+    /// The compose texts.
+    #[must_use]
+    pub const fn composes(&self) -> &DiffComposes {
+        &self.composes
+    }
+
+    /// The rendered overrides.
+    #[must_use]
+    pub const fn overrides(&self) -> &DiffOverrides {
+        &self.overrides
+    }
+}
+
+/// One stack of one host: the target against the last report, and what to read beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct StackDiff {
+    commits: DiffCommits,
+    difference: Difference,
+    contents: DiffContents,
+}
+
+impl StackDiff {
+    /// The diff made of its three parts.
+    #[must_use]
+    pub const fn new(commits: DiffCommits, difference: Difference, contents: DiffContents) -> Self {
         Self {
             commits,
             difference,
-            composes,
-            overrides,
+            contents,
         }
     }
 
@@ -308,16 +342,10 @@ impl StackDiff {
         &self.difference
     }
 
-    /// The compose texts.
+    /// The compose texts and the overrides.
     #[must_use]
-    pub const fn composes(&self) -> &DiffComposes {
-        &self.composes
-    }
-
-    /// The rendered overrides.
-    #[must_use]
-    pub const fn overrides(&self) -> &DiffOverrides {
-        &self.overrides
+    pub const fn contents(&self) -> &DiffContents {
+        &self.contents
     }
 }
 
@@ -337,8 +365,8 @@ mod tests {
     fn a_diff_with_an_unknown_member_still_reads() {
         let text = r#"{"commits":{"target":"abc1234","reported":null,"later":1},
             "difference":{"kind":"same","reported":null,"details":[]},
-            "composes":{"desired":{"text":"a","missing":null},"running":{"text":null,"missing":"x"}},
-            "overrides":{"tailnet":"t.ts.net","known":true,"nodes":[]},"extra":true}"#;
+            "contents":{"composes":{"desired":{"text":"a","missing":null},"running":{"text":null,"missing":"x"}},
+            "overrides":{"tailnet":"t.ts.net","source":"tailscale","nodes":[]}},"extra":true}"#;
         let read: StackDiff = serde_json::from_str(text).unwrap();
         assert_eq!(read.difference().kind(), DifferenceKind::Same);
     }

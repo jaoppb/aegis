@@ -224,6 +224,11 @@ impl EnrollDesks {
         aegis_application::Approvals::new(self.api.clone())
     }
 
+    /// The Tailscale client that names the tailnet.
+    pub(super) fn tailnet_reader(&self) -> TailscaleApi {
+        self.api.clone()
+    }
+
     /// The `POST /v1/enrollments` and `DELETE /v1/nodes/{hostname}` routes, which check each
     /// request with `binding`.
     pub(super) fn routes(self, binding: &Binding) -> Router {

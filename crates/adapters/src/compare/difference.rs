@@ -4,11 +4,13 @@
 use aegis_api::version_1::{DifferenceKind, StackState as Reported, StackStatus};
 use aegis_domain::StackState;
 
-/// How `reported` differs from `wanted`: [`DifferenceKind::Same`] when the host runs an active
+/// How `reported` differs from `wanted`.
+///
+/// It is [`DifferenceKind::Same`] when the host runs an active
 /// stack or has purged a purged one, [`DifferenceKind::NotDeployed`] or
 /// [`DifferenceKind::PurgePending`] when it reported nothing, and [`DifferenceKind::Unexpected`]
 /// for any other state.
-pub(crate) fn classify(wanted: StackState, reported: Option<&StackStatus>) -> DifferenceKind {
+pub fn classify(wanted: StackState, reported: Option<&StackStatus>) -> DifferenceKind {
     let state = reported.map(StackStatus::state);
     match (wanted, state) {
         (StackState::Active, Some(Reported::Running))

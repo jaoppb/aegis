@@ -381,18 +381,20 @@ impl<Run: Execute> CommitFiles for GitFollower<Run> {
     async fn file_at(&self, commit: &CommitSha, path: &RepoPath) -> Result<String, Reason> {
         let object = format!("{}:{}", commit.as_str(), path.as_str());
         let git = &self.checkout;
-        let output = git
-            .runner
-            .execute(&git.request(&["cat-file", "blob", &object]), GIT_TIMEOUT)
-            .await?;
+        let request = git.request(&["cat-file", "blob", &object]);
+        let output = git.runner.execute(&request, GIT_TIMEOUT).await?;
         cli::succeeded(&output, "git")?;
-        let too_big = output.stdout().len() > MAX_FILE_BYTES;
-        if too_big {
-            return Err(Reason::new(&"the file is too large"));
-        }
-        String::from_utf8(output.stdout().to_vec())
-            .map_err(|_| Reason::new(&"the file is not UTF-8 text"))
+        text_of(&output)
     }
+}
+
+/// The UTF-8 text a git command printed, when it is not too large to show.
+fn text_of(output: &ProcessOutput) -> Result<String, Reason> {
+    let bytes = output.stdout();
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(Reason::new(&"the file is too large"));
+    }
+    String::from_utf8(bytes.to_vec()).map_err(|_| Reason::new(&"the file is not UTF-8 text"))
 }
 
 #[cfg(test)]

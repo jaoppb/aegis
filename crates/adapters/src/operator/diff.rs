@@ -9,7 +9,7 @@ use aegis_api::version_1::{
 use aegis_application::{Exposure, KeyUse, Outcome, SidecarSpec, TaggedNode};
 use aegis_domain::{Host, Stack, StackState, TailnetName, ValueError};
 
-use crate::stack_difference::classify;
+use crate::compare::classify;
 
 use super::page::{Page, Rendered};
 use super::stacks::{is_problem, word};

@@ -545,6 +545,12 @@ fn routes_for(desks: EnrollDesks, hub: &Hub, poller: &Arc<Poller<GitFollower, Tr
     hub.grouped(enroll, Arc::clone(poller))
 }
 
+/// Let the hub read the approvals and the tailnet name with the Tailscale client of `desks`.
+fn read_tailscale(hub: &Hub, desks: &EnrollDesks) {
+    hub.read_approvals(desks.approvals());
+    hub.read_tailnet(desks.tailnet_reader());
+}
+
 async fn serve(settings: Settings) -> Result<(), ServeError> {
     let Ready {
         listener,
@@ -553,7 +559,7 @@ async fn serve(settings: Settings) -> Result<(), ServeError> {
         hub,
     } = prepare(&settings).await?;
     let poller = settings.poller();
-    hub.read_approvals(settings.serving.enroll.approvals());
+    read_tailscale(&hub, &settings.serving.enroll);
     let routes = routes_for(settings.serving.enroll, &hub, &poller);
     let operators = settings.watch.operators.clone();
     let served = serve_controller_for(

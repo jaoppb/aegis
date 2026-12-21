@@ -47,6 +47,8 @@ pub enum ProblemKind {
     RepositoryUnreachable,
     /// The controller has no agent for the host (`404`).
     NoSuchHost,
+    /// Neither the target commit nor the host's report has the stack (`404`).
+    NoSuchStack,
     /// Too many keys were minted in the window (`429`).
     RateLimited,
     /// The desired state does not place that node on the host (`403`).

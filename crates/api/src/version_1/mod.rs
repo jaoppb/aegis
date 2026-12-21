@@ -13,8 +13,9 @@ mod updates;
 mod webhook;
 
 pub use diff::{
-    ComposeText, DiffCommits, DiffComposes, DiffOverrides, Difference, DifferenceKind,
-    NodeOverride, REDACTED, STACK_DIFF_PATH, StackDiff, stack_diff_path,
+    ComposeText, DiffCommits, DiffComposes, DiffContents, DiffOverrides, Difference,
+    DifferenceKind, NodeOverride, REDACTED, STACK_DIFF_PATH, StackDiff, TailnetSource,
+    stack_diff_path,
 };
 pub use enroll::{ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, SidecarVolume};
 pub use health::{HEALTH_PATH, Health, Role, VERSION};
