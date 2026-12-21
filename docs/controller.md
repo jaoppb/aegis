@@ -47,6 +47,9 @@ Every error the controller and the agent answer is an [RFC 9457](https://www.rfc
 |--------|--------|---------|
 | `not_admitted` | `403` | The caller's role is not admitted on the route. |
 | `identity_unavailable` | `503` | The whois lookup failed, so the caller could not be identified. |
+| `misdirected` | `421` | An operator's `Host` is not the controller's own name or address ([Browser requests](#browser-requests)). |
+| `foreign_origin` | `403` | An operator's `POST`, `PUT` or `DELETE` carries an `Origin` that is not the controller. |
+| `own_name_unavailable` | `503` | The controller could not read its own names to check the `Host`; the next request reads again. |
 | `wrong_host` | `403` | The caller is the agent of no host of `AEGIS_AGENTS`, or of another host than the path names. |
 | `malformed_request` | `400`, `415`, `422` | The body, the path, a name in them or a header is not what the route takes. |
 | `too_large` | `413` | The body is over the route's limit. |
@@ -84,6 +87,17 @@ The restore routes of the controller pass on the `kind` and the `detail` the age
 - A 0.3.x `aegis` or agent that meets a 0.4.0 server prints the JSON of the problem as the reason of a failed restore, and reads every other refusal by its status as before.
 - A 0.4.0 `aegis` or agent that meets a 0.3.x server reads its plain text as the `detail` of an `unknown` problem, and reads an empty body by its status.
 - Deleting a node that is already gone answers `204` instead of a `404` that said `no such node`. An agent of either version reads both as done.
+
+## Browser requests
+
+A browser on an operator's device is an operator by its Tailscale identity alone, so a web page the operator visits could reach the controller through DNS rebinding or a cross-site request. For operator callers only (a tagged agent is never checked, whatever name it dials), the controller checks, in this order:
+
+1. **`Host`.** It must be the controller's own `MagicDNS` full name, its first label, or one of its tailnet addresses (IPv6 in brackets), compared without the port, in lower case and without one trailing dot. The controller reads them with `tailscale status --json --peers=false` when first needed, reuses them for a minute and reads again after a failure. An absent, unparsable or other `Host` is answered `421` (`misdirected`); a failed reading is `503` (`own_name_unavailable`). A node without a `MagicDNS` name is known by its addresses alone.
+2. **`Origin`.** On `POST`, `PUT` and `DELETE`, an `Origin` header must be `http://` or `https://` followed by that `Host`; any other, `Origin: null` included, is `403` (`foreign_origin`). A request without `Origin` passes, as the CLI sends none.
+
+The `detail` of the three refusals is a fixed text: it never repeats the `Host` received or the names accepted. There is no override: an operator who dials a custom DNS name for the controller gets `421` and must dial the full or short `MagicDNS` name, or a tailnet address.
+
+**Upgrading to 0.4.0.** An `aegis` or a browser that reaches the controller under a custom DNS name (a CNAME, a reverse proxy name) stops working: dial a name listed above, in `--controller` or `AEGIS_CONTROLLER`.
 
 ## Configuration
 

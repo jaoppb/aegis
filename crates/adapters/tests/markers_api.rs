@@ -1,6 +1,9 @@
 //! The markers through the API on real sockets: the agent's routes, and the controller's
 //! operator-guarded relay to them, driven by the client the CLI uses.
 
+#[path = "names/mod.rs"]
+pub mod names;
+
 use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -107,7 +110,7 @@ async fn world(name: &str, login: &'static str) -> World {
     )])
     .unwrap();
     let operators = Logins::parse_list("ada@example.com").unwrap();
-    let callers = Operated::new(Person(login), operators);
+    let callers = Operated::new(Person(login), operators, names::Loopback);
     let routes: Routes = hub.grouped(enroll_routes(Closed, hub.binding()), poller(&root));
     let url = serve_controller(callers, routes).await;
     World {

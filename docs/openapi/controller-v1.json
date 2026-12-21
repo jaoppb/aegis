@@ -122,7 +122,17 @@
             }
           },
           "403": {
-            "description": "The caller is neither an agent nor an operator (`not_admitted`).",
+            "description": "The caller is neither an agent nor an operator (`not_admitted`), or an operator's unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "An operator's `Host` is not a name or address of the controller (`misdirected`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -132,7 +142,7 @@
             }
           },
           "503": {
-            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check an operator's `Host` (`own_name_unavailable`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -164,7 +174,17 @@
             }
           },
           "403": {
-            "description": "The caller is neither an agent nor an operator (`not_admitted`).",
+            "description": "The caller is neither an agent nor an operator (`not_admitted`), or an operator's unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "An operator's `Host` is not a name or address of the controller (`misdirected`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -174,7 +194,7 @@
             }
           },
           "503": {
-            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check an operator's `Host` (`own_name_unavailable`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -225,7 +245,7 @@
             }
           },
           "403": {
-            "description": "The caller is not an operator (`not_admitted`).",
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -236,6 +256,16 @@
           },
           "404": {
             "description": "The host, volume, archive or marker the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`, `no_such_marker`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -255,7 +285,7 @@
             }
           },
           "503": {
-            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -308,7 +338,7 @@
             }
           },
           "403": {
-            "description": "The caller is not an operator (`not_admitted`).",
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -319,6 +349,16 @@
           },
           "404": {
             "description": "The host, volume, archive or marker the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`, `no_such_marker`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -338,7 +378,7 @@
             }
           },
           "503": {
-            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -407,7 +447,7 @@
             }
           },
           "403": {
-            "description": "The caller is not an operator (`not_admitted`).",
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -436,6 +476,16 @@
               }
             }
           },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "502": {
             "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
             "content": {
@@ -447,7 +497,7 @@
             }
           },
           "503": {
-            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -530,7 +580,7 @@
             }
           },
           "403": {
-            "description": "The caller is not an operator (`not_admitted`).",
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -559,6 +609,16 @@
               }
             }
           },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "502": {
             "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
             "content": {
@@ -570,7 +630,7 @@
             }
           },
           "503": {
-            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -668,7 +728,7 @@
             }
           },
           "403": {
-            "description": "The caller is not an operator (`not_admitted`).",
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -697,6 +757,16 @@
               }
             }
           },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "502": {
             "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
             "content": {
@@ -708,7 +778,7 @@
             }
           },
           "503": {
-            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -843,7 +913,7 @@
             }
           },
           "403": {
-            "description": "The caller is not an operator (`not_admitted`).",
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -872,6 +942,16 @@
               }
             }
           },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "502": {
             "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
             "content": {
@@ -883,7 +963,7 @@
             }
           },
           "503": {
-            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1007,7 +1087,7 @@
             }
           },
           "403": {
-            "description": "The caller is not an operator (`not_admitted`).",
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1018,6 +1098,16 @@
           },
           "409": {
             "description": "The request conflicts with the state of the controller or the agent (`not_ready`, `commit_unreadable`, `ambiguous_node`, `busy`, `safety_kept`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1037,7 +1127,7 @@
             }
           },
           "503": {
-            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1067,7 +1157,17 @@
             }
           },
           "403": {
-            "description": "The caller is not an operator (`not_admitted`).",
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1077,7 +1177,7 @@
             }
           },
           "503": {
-            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`).",
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1824,6 +1924,9 @@
         "x-extensible-enum": [
           "not_admitted",
           "identity_unavailable",
+          "misdirected",
+          "foreign_origin",
+          "own_name_unavailable",
           "wrong_host",
           "malformed_request",
           "too_large",

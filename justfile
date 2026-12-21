@@ -36,6 +36,21 @@ test:
 openapi:
     cargo nextest run -p aegis-gitops-adapters --all-features --run-ignored only -E 'binary(openapi) and test(write_the_document)'
 
+# Write web/src/api/v1.d.ts, the TypeScript types of the controller API, from docs/openapi/controller-v1.json (needs network the first time, for `pnpm install`). After a rebase that changed the document, run `just openapi` first.
+api-types:
+    pnpm --dir web install --frozen-lockfile
+    pnpm --dir web exec openapi-typescript ../docs/openapi/controller-v1.json --output src/api/v1.d.ts
+
+# Fail when web/src/api/v1.d.ts is not what `just api-types` writes from the document (needs network for `pnpm install`; run `just api-types` to fix).
+api-types-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pnpm --dir web install --frozen-lockfile
+    out=$(mktemp)
+    trap 'rm -f "$out"' EXIT
+    pnpm --dir web exec openapi-typescript ../docs/openapi/controller-v1.json --output "$out"
+    diff -u web/src/api/v1.d.ts "$out" || { echo "web/src/api/v1.d.ts is stale: run 'just api-types' and commit it" >&2; exit 1; }
+
 # Run the tests that need a Docker daemon: the agent's self-upgrade against real containers (ignored by `just test`).
 docker-test:
     cargo nextest run -p aegis-gitops-adapters --all-features --run-ignored only -E 'binary(docker_upgrade)'
@@ -122,7 +137,7 @@ images-ssh-check:
     cargo nextest run -p aegis-gitops-adapters --test image_ssh --run-ignored only
 
 # Run every check: `check-offline` plus the audits that need network.
-check: check-offline actions-check deny-advisories images-check release-check publish-check
+check: check-offline actions-check deny-advisories images-check release-check publish-check api-types-check
 
 # Audit the live GitHub repository settings, labels and milestones against tools.toml.
 repo-check:

@@ -45,8 +45,9 @@ macro_rules! problems {
 problems! {
     /// What the check of the operator routes answers.
     OperatorCalls:
-        ("403", "The caller is not an operator (`not_admitted`)."),
-        ("503", "The whois lookup failed, so the caller is unknown (`identity_unavailable`)."),
+        ("403", "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`)."),
+        ("421", "The `Host` is not a name or address of the controller (`misdirected`)."),
+        ("503", "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`)."),
 }
 
 problems! {
@@ -59,8 +60,9 @@ problems! {
 problems! {
     /// What the check of the routes of an agent or an operator answers.
     AnyCalls:
-        ("403", "The caller is neither an agent nor an operator (`not_admitted`)."),
-        ("503", "The whois lookup failed, so the caller is unknown (`identity_unavailable`)."),
+        ("403", "The caller is neither an agent nor an operator (`not_admitted`), or an operator's unsafe request carries an `Origin` that is not the controller (`foreign_origin`)."),
+        ("421", "An operator's `Host` is not a name or address of the controller (`misdirected`)."),
+        ("503", "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check an operator's `Host` (`own_name_unavailable`)."),
 }
 
 problems! {

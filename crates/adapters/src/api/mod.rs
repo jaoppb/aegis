@@ -2,6 +2,7 @@
 //! reqwest client that calls it. The wire types live in `aegis-api`.
 
 mod agent;
+mod browser;
 mod client;
 mod controller;
 mod controller_env;
