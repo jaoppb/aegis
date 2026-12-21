@@ -58,7 +58,7 @@ the process list:
 export AEGIS_TS_CLIENT_ID=...
 export AEGIS_TS_CLIENT_SECRET=...
 aegis install --repo https://github.com/me/infra.git --host jao-server \
-  --controller http://jao-server-aegis-controller:7480 \
+  --controller https://jao-server-aegis-controller.tailnet.ts.net:7480 \
   --with-controller --enroll-tags tag:app
 ```
 
@@ -66,7 +66,7 @@ aegis install --repo https://github.com/me/infra.git --host jao-server \
 |------|---------|---------|
 | `--repo` | The git remote of the Aegis repository. | required |
 | `--host` | The host's name: the directory under `hosts/`. | required |
-| `--controller` | The URL the agent reports to. | required |
+| `--controller` | The URL the agent reports to: `https` and the controller's full `MagicDNS` name ([controller.md](controller.md#https)); `http` is refused. | required |
 | `--with-controller` | Also install the controller on this host. | agent only |
 | `--agents` | With `--with-controller`: the agents of other hosts, comma-separated `host=url` pairs (`AEGIS_AGENTS` of the controller). The agent installed here is always listed first, at `http://<host>-aegis-agent:7480`. No credentials in a URL. | this host only |
 | `--enroll-tags` | With `--with-controller`: the ACL tags a stack's node may carry, comma-separated (`AEGIS_ENROLL_TAGS` of the controller). Never an Aegis role tag. | required with the controller |

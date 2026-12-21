@@ -12,7 +12,7 @@ The agent reads its configuration from the environment and exits at start-up whe
 | `AEGIS_HOST` | yes | The host this agent deploys: the directory name under `hosts/`. |
 | `AEGIS_CHECKOUT` | yes | Absolute path of a git working tree of the repository, cloned beforehand with an `origin` remote. |
 | `AEGIS_STATE` | yes | Absolute path of the agent's state directory, which holds the [rollback markers](#rollback-markers). It must be writable by the agent and outside the checkout. `aegis install` sets it to `/var/lib/aegis/state`. |
-| `AEGIS_CONTROLLER` | yes | Base URL of the controller API, such as `http://100.64.0.2:7480`. |
+| `AEGIS_CONTROLLER` | yes | Base URL of the controller API: `https` and the controller's full `MagicDNS` name, such as `https://ctl.tailnet.ts.net:7480` ([controller.md](controller.md#https)). An `http` URL is refused at start, except for a loopback host. |
 | `AEGIS_BACKUP_IMAGE` | no | The image the scheduled backups of volumes are copied in; it needs `sh`, `tar` and `age` ([backups.md](backups.md)). Without it a stack that declares `[backup]` reports a failed backup. |
 | `AEGIS_LOG`, `AEGIS_LOG_FORMAT` | no | The log level (default `info`) and format (`human` or `json`), see [logging.md](logging.md). |
 | `AEGIS_ALLOW_DEVICES`, `AEGIS_ALLOW_CAPS` | no | Comma-separated devices (`/dev/dri:/dev/dri`, exactly as compose writes them) and capabilities (`SYS_NICE`) the stacks of this host may declare under `[privileges.<service>]` in `aegis.toml`. Empty by default, so a stack that declares one is rejected until the operator lists it; the agent exits at start-up on an entry that is not valid. See [migrating-from-compose.md](migrating-from-compose.md#devices-and-capabilities). |
@@ -20,7 +20,7 @@ The agent reads its configuration from the environment and exits at start-up whe
 
 ```sh
 AEGIS_LISTEN=100.64.0.7:7480 AEGIS_HOST=jao-server AEGIS_CHECKOUT=/var/lib/aegis/repo AEGIS_STATE=/var/lib/aegis/state \
-  AEGIS_CONTROLLER=http://100.64.0.2:7480 aegis-agent
+  AEGIS_CONTROLLER=https://ctl.tailnet.ts.net:7480 aegis-agent
 ```
 
 The images carry a minimal user database (root, home `/var/lib/aegis/home`), which OpenSSH needs to start. `aegis install` runs the agent as the host's dedicated `aegis` user (`user: <uid>:<gid>`, `group_add` of the Docker socket's group) and mounts a `passwd` and `group` that name that uid over the image's, see [install.md](install.md#the-aegis-user). The checkout must already exist: the agent runs `git fetch origin` and `git checkout --detach <commit>` in it, so the user the agent runs as needs read access to the remote (an SSH agent socket in `SSH_AUTH_SOCK` or a credential helper reachable from `HOME`) and write access to the directory. git never prompts, so SSH host keys must already be trusted: mount a `HOME` (in the image, `/var/lib/aegis/home`) holding `.ssh/known_hosts` (`aegis install --ssh-key-dir` renders that mount), or use an HTTPS remote with a credential helper. git inherits only `PATH`, `HOME`, `XDG_CONFIG_HOME`, `SSH_AUTH_SOCK`, `SSL_CERT_FILE` and `GIT_SSL_CAINFO`. In a container, the checkout path is a mounted volume owned by the agent's user (`aegis` under bootstrap), or git refuses it as a "dubious ownership" repository. `aegis install` refuses an existing checkout owned by another user and says how to fix it, or fixes it with `--chown` (see `docs/install.md`).

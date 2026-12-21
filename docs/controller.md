@@ -99,11 +99,22 @@ The `detail` of the three refusals is a fixed text: it never repeats the `Host` 
 
 **Upgrading to 0.4.0.** An `aegis` or a browser that reaches the controller under a custom DNS name (a CNAME, a reverse proxy name) stops working: dial a name listed above, in `--controller` or `AEGIS_CONTROLLER`.
 
+## HTTPS
+
+The controller serves its API (`AEGIS_LISTEN`) over TLS with the node's own `ts.net` certificate; there is no plain `http` mode. The webhook listener (`AEGIS_WEBHOOK_LISTEN`) stays plain `http`: GitHub reaches it from outside the tailnet and signs every request ([webhooks.md](webhooks.md)).
+
+- **Certificate.** At start the controller reads its full `MagicDNS` name (`tailscale status --json --peers=false`) and runs `tailscale cert --cert-file - --key-file - <name>`, which prints the certificate and key on its standard output, so the key never touches the disk. HTTPS certificates must be enabled for the tailnet (the admin console, DNS page), the node needs a `MagicDNS` name, and the user the controller runs as must be allowed to ask `tailscaled` for certificates (root or a Tailscale operator). Without a certificate the controller does not start: it exits with a fixed message and never repeats what `tailscale` printed.
+- **Renewal.** Every twelve hours the controller asks again (`tailscaled` issues a new certificate only when the one it holds nears its end) and presents the new one from the next handshake on, with no restart. A failed renewal keeps serving the certificate it has, is retried every hour and is logged as `certificate_renewal_failed` only.
+- **Redirect.** A connection to `AEGIS_LISTEN` that does not start with a TLS handshake is answered `308` with `Location: https://<full name>:<port><path>`, so a browser that types `http://` reaches the dashboard. The target is the node's own full name, never the `Host` the request carried, so it cannot lead anywhere else. A client that does not follow redirects (`aegis`, the agent) sees the `308` and fails.
+- **Names.** The certificate is for the full `MagicDNS` name only, so a client must dial `https://<host>.<tailnet>.ts.net:7480`: the short name and the tailnet addresses still pass the [Host check](#browser-requests) but fail the certificate check. `aegis`, the agents and `aegis install` take an `https` controller URL and refuse `http` (only a loopback host such as `http://127.0.0.1:7480` is allowed, for a port forward).
+
+**Upgrading to 0.4.0.** Upgrade the controller, the agents and `aegis` together, and point every client at the controller's `https` full-name URL: `--controller` or `AEGIS_CONTROLLER` for `aegis`, `AEGIS_CONTROLLER` for each agent (`aegis install --controller https://...`, then re-run `aegis install` on every host, which re-renders the compose files). An agent or `aegis` still on `http://` is refused at start (the agent) or by the command (`aegis`), and a 0.3.x agent cannot reach a 0.4.0 controller. The controller's calls to the agents (`AEGIS_AGENTS`) stay plain `http` until the agent API gets TLS too (#342).
+
 ## Configuration
 
 | Variable | Required | Meaning |
 |----------|----------|---------|
-| `AEGIS_LISTEN` | yes | The socket address to serve on, normally the tailnet address, such as `100.64.0.7:7480`. |
+| `AEGIS_LISTEN` | yes | The socket address to serve on, normally the tailnet address, such as `100.64.0.7:7480`. The port serves TLS with the node's `ts.net` certificate and answers a plain `http` request with a redirect ([HTTPS](#https)). |
 | `AEGIS_REPO_URL` | yes | The repository to follow. A URL with credentials (`https://token@host/...`, or a password in any URL) is refused. |
 | `AEGIS_STATE_DIR` | no | An absolute path, without `..`, for the controller's own state: the event history `events.db` (`SQLite`, see [Event history and drift](#event-history-and-drift)). It is created when missing, and the user the controller runs as must own it (a native unit gets `StateDirectory=aegis-controller`). Unset or empty keeps the history in memory, lost when the controller restarts. |
 | `AEGIS_WORKDIR` | yes | An absolute path for the disposable checkout. It is rebuilt when missing or damaged (including a checkout a failed `git init` left half-made, because the marker is written before `git init`), and everything in it that the commit does not hold is deleted, so give it a directory of its own: a non-empty directory, or a git repository the controller did not create (it marks its own with `.git/aegis-managed`), is refused. Git refuses a repository whose top belongs to another user, so when the directory exists and another uid owns it (the root-owned `/var/lib/aegis/work` of the images), the controller uses its `repo` subdirectory instead; bootstrap sets `/var/lib/aegis/work/repo`. |
@@ -246,7 +257,7 @@ Callable only by an operator ([cli.md](cli.md)); an agent gets `403`. A sync fet
 
 ```sh
 curl -X POST -H 'content-type: application/json' -d '{"stack":"web"}' \
-  http://100.64.0.2:7480/v1/hosts/jao-server/syncs
+  https://ctl.tailnet.ts.net:7480/v1/hosts/jao-server/syncs
 ```
 
 ```json

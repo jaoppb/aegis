@@ -28,7 +28,7 @@ let
           settings = {
             listen = "100.64.0.7:7480";
             host = "jao-server";
-            controller = "http://100.64.0.2:7480";
+            controller = "https://ctl.tailnet.ts.net:7480";
           };
         };
       }
