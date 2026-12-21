@@ -170,7 +170,7 @@ override of hosts/jao-server/web (the tailnet name is a placeholder):
       ...
 ```
 
-The comparison is against the last report of each agent, so it is as fresh as the last reconcile; run `aegis sync` first for a current answer. The override is what Aegis renders for each node of a stack ([exposure.md](exposure.md)): the auth key is the `${AEGIS_TS_AUTHKEY_<HOSTNAME>}` placeholder and the tailnet name is a placeholder, because only the controller knows the real ones.
+The comparison is against the last report of each agent, so it is as fresh as the last reconcile; run `aegis sync` first for a current answer. The override is what Aegis renders for each node of a stack ([exposure.md](exposure.md)): the auth key is the `${AEGIS_TS_AUTHKEY_<HOSTNAME>}` placeholder and the tailnet name is a placeholder, because only the controller knows the real ones. The dashboard reads the same comparison, with the compose texts of the target and of the commit the host reported, from `GET /v1/hosts/{host}/stacks/{stack}/diff` ([controller.md](controller.md#get-v1hostshoststacksstackdiff)).
 
 ## `aegis sync [--host <name>] [--stack <name>]`
 
