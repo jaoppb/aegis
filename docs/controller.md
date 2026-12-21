@@ -216,10 +216,13 @@ The controller records what the agents did. Every reconcile of a whole host that
 
 The history is a `SQLite` database: `events.db` in `AEGIS_STATE_DIR`, or memory when it is unset (lost when the controller restarts, nothing else is). Each host keeps its newest 1000 events, and older ones are deleted as new ones come in. It is the only state the controller keeps: the view of the fleet stays derived from git and the agents' reports, so there is nothing to back up for recovery. A history that cannot be opened stops the controller at start when `AEGIS_STATE_DIR` is set; one that fails later is logged and shows no events.
 
-`drift` is derived from the last report of each host, so it also tells what the controller knows and no more: a host whose last report is for another commit than the target is `behind`, and a stack of a host that reports the target commit but is `failed` or `invalid` is `not_running`. The stacks the target rejects are listed on their own and are not drift. A change made to Docker by hand shows up only when the next reconcile reports it. `aegis status` lists drift as a finding and the events as information ([cli.md](cli.md#aegis-status)).
+`drift` is derived from the last report of each host, so it also tells what the controller knows and no more: a host whose last report is for another commit than the target is `behind`, and a stack of a host that reports the target commit but is `failed` or `invalid` is `not_running`. The stacks the target rejects are listed on their own and are not drift. A stack the agent's [drift probe](agent.md#drift-probe) found different from what the commit declares (a service `missing`, `stopped`, `extra` or `changed`) is `diverged`, with the `services` that differ; the probe runs between reconciles, so a change made to Docker by hand shows within `AEGIS_DRIFT_INTERVAL` (a minute by default), and a host whose agent is older than 0.4.0 or has the probe off shows it only when the next reconcile reports it. `aegis status` lists drift as a finding and the events as information ([cli.md](cli.md#aegis-status)).
 
 ```json
-"drift": [{"host": "jao-server", "stack": "hosts/jao-server/web", "reason": "not_running"}]
+"drift": [
+  {"host": "jao-server", "stack": "hosts/jao-server/web", "reason": "not_running"},
+  {"host": "jao-server", "stack": "hosts/jao-server/db", "reason": "diverged", "services": [{"service": "redis", "kind": "stopped"}]}
+]
 ```
 
 ## `GET /v1/updates`

@@ -5,6 +5,7 @@ use aegis_api::version_1::StatusReport;
 use aegis_application::{Duty, Failures, Round, StackBackups};
 use tokio::sync::Mutex;
 
+use super::watching::Watch;
 use super::wire::with_backups;
 use crate::{DockerBackup, FsVault, SystemCalendar};
 
@@ -23,6 +24,7 @@ struct Memory {
 pub(super) struct Upkeep {
     duty: Tending,
     memory: Mutex<Memory>,
+    watch: Option<Watch>,
 }
 
 impl Upkeep {
@@ -30,6 +32,23 @@ impl Upkeep {
         Self {
             duty,
             memory: Mutex::new(Memory::default()),
+            watch: None,
+        }
+    }
+
+    /// The same upkeep that also probes Docker for stacks changed outside Aegis.
+    pub(super) fn watching(self, watch: Watch) -> Self {
+        Self {
+            watch: Some(watch),
+            ..self
+        }
+    }
+
+    /// `report` with what the last probe found.
+    async fn drifted(&self, report: StatusReport) -> StatusReport {
+        match &self.watch {
+            Some(watch) => watch.apply(report).await,
+            None => report,
         }
     }
 
@@ -38,7 +57,25 @@ impl Upkeep {
         let mut memory = self.memory.lock().await;
         let annotated = with_backups(&report, &memory.backups);
         memory.report = Some(report);
-        annotated
+        drop(memory);
+        self.drifted(annotated).await
+    }
+
+    /// One probe of Docker. The report to push, when what it found changed since the probe before
+    /// and a reconcile has reported.
+    pub(super) async fn look(&self) -> Option<StatusReport> {
+        let watch = self.watch.as_ref()?;
+        let current = self.current().await?;
+        let changed = watch.look(&current).await;
+        let pushed = watch.apply(current).await;
+        changed.then_some(pushed)
+    }
+
+    /// The last report of a reconcile, with the standing of the backups now.
+    async fn current(&self) -> Option<StatusReport> {
+        let memory = self.memory.lock().await;
+        let report = memory.report.as_ref()?;
+        Some(with_backups(report, &memory.backups))
     }
 
     /// One round of the duty. The report to push, when the standing of a backup changed since the
@@ -57,23 +94,40 @@ impl Upkeep {
         let shown = memory.report.as_ref().filter(|_| changed);
         let pushed = shown.map(|report| with_backups(report, &memory.backups));
         drop(memory);
-        pushed
+        match pushed {
+            Some(report) => Some(self.drifted(report).await),
+            None => None,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use aegis_api::version_1::{StackState, StackStatus};
-    use aegis_application::{Backups, Repository};
+    use aegis_api::version_1::{ServiceDrift, ServiceDriftKind, StackState, StackStatus};
+    use aegis_application::{Backups, Probe, Repository};
     use aegis_domain::{HostName, HostPath};
 
     use super::*;
-    use crate::{FsRepo, HostValues, SerdeStackParser, SopsCheck};
+    use crate::tokio_runtime::TokioRunner;
+    use crate::{DockerCensus, FingerprintFiles, FsRepo, HostValues, SerdeStackParser, SopsCheck};
 
     const COMPOSE: &str = "services:\n  app:\n    image: busybox:1\n    volumes:\n      - data:/data\nvolumes:\n  data: {}\n";
 
     /// A checkout with one stack that backs `data` up with a Docker that is not there.
     async fn upkeep(name: &str) -> Upkeep {
+        upkeep_probing(name, "/nonexistent/aegis-docker").await
+    }
+
+    fn repository_of(root: &std::path::Path) -> Repository {
+        Repository::new(
+            FsRepo::new(root.join("checkout")),
+            SerdeStackParser::new(HostValues::none()),
+            SopsCheck,
+        )
+    }
+
+    /// The same upkeep whose drift probe runs `docker`.
+    async fn upkeep_probing(name: &str, program: &str) -> Upkeep {
         let root = std::env::temp_dir().join(format!("aegis-upkeep-{}-{name}", std::process::id()));
         tokio::fs::remove_dir_all(&root).await.ok();
         let stack = root.join("checkout/hosts/box/vault");
@@ -87,16 +141,29 @@ mod tests {
         tokio::fs::write(stack.join("aegis.toml"), policy)
             .await
             .unwrap();
-        let repository = Repository::new(
-            FsRepo::new(root.join("checkout")),
-            SerdeStackParser::new(HostValues::none()),
-            SopsCheck,
-        );
+        let repository = repository_of(&root);
         let docker = DockerBackup::with_program("/nonexistent/aegis-docker").with_image("img");
         let backups = Backups::new(docker, FsVault, SystemCalendar);
         let checkout = HostPath::new(root.join("checkout").display().to_string()).unwrap();
         let duty = Duty::new(HostName::new("box").unwrap(), backups, repository);
-        Upkeep::new(duty.keeping_out_of(checkout))
+        let census = DockerCensus::with_runner(program, TokioRunner::default());
+        let probe = Probe::new(census, FingerprintFiles::new(root.join("state")));
+        let watch = Watch::new(HostName::new("box").unwrap(), repository_of(&root), probe);
+        Upkeep::new(duty.keeping_out_of(checkout)).watching(watch)
+    }
+
+    /// A `docker` that lists one container of `app` in `state` and exits.
+    async fn fake_docker(name: &str, state: &str) -> String {
+        let path =
+            std::env::temp_dir().join(format!("aegis-fake-docker-{}-{name}", std::process::id()));
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n  ps) echo abc123;;\n  inspect) echo 'app|busybox:1|{state}|137|h1';;\nesac\n"
+        );
+        tokio::fs::write(&path, script).await.unwrap();
+        let mut mode = tokio::fs::metadata(&path).await.unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
+        tokio::fs::set_permissions(&path, mode).await.unwrap();
+        path.display().to_string()
     }
 
     fn reported() -> StatusReport {
@@ -136,6 +203,61 @@ mod tests {
         kept.annotate(reported()).await;
         assert!(kept.tend().await.is_some());
         assert!(kept.tend().await.is_none());
+    }
+
+    async fn probed_upkeep(name: &str, state: &str) -> Upkeep {
+        let docker = fake_docker(name, state).await;
+        let kept = upkeep_probing(name, &docker).await;
+        kept.annotate(reported()).await;
+        kept
+    }
+
+    async fn pushes_a_stopped_container() {
+        let kept = probed_upkeep("stopped", "exited").await;
+        let pushed = kept.look().await.unwrap();
+        assert_eq!(pushed.stacks()[0].drift(), stopped());
+    }
+
+    async fn pushes_it_once() {
+        let kept = probed_upkeep("once", "exited").await;
+        kept.look().await.unwrap();
+        assert!(kept.look().await.is_none());
+    }
+
+    async fn carries_it_into_the_next_reconcile_report() {
+        let kept = probed_upkeep("carried-drift", "exited").await;
+        kept.look().await.unwrap();
+        let later = kept.annotate(reported()).await;
+        assert_eq!(later.stacks()[0].drift(), stopped());
+    }
+
+    fn stopped() -> Vec<ServiceDrift> {
+        vec![ServiceDrift::new("app", ServiceDriftKind::Stopped)]
+    }
+
+    async fn finds_nothing_in_a_running_container() {
+        let kept = probed_upkeep("running", "running").await;
+        assert!(kept.look().await.is_none());
+    }
+
+    #[test]
+    fn a_stack_stopped_outside_aegis_is_pushed_as_drift() {
+        runtime().block_on(pushes_a_stopped_container());
+    }
+
+    #[test]
+    fn the_same_drift_is_pushed_once() {
+        runtime().block_on(pushes_it_once());
+    }
+
+    #[test]
+    fn a_later_reconcile_report_keeps_the_drift_found_between_reconciles() {
+        runtime().block_on(carries_it_into_the_next_reconcile_report());
+    }
+
+    #[test]
+    fn a_running_stack_is_not_pushed() {
+        runtime().block_on(finds_nothing_in_a_running_container());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::reconcile::{StackStatus, StatusReport};
+use super::reconcile::{ServiceDrift, StackStatus, StatusReport};
 
 /// The path of the fleet resource, served by the controller: `GET` answers with a
 /// [`ControllerStatus`](super::ControllerStatus), the whole fleet for an operator and the caller's
@@ -385,6 +385,9 @@ pub enum DriftReason {
     Behind,
     /// The stack is `failed` or `invalid` in the host's last report.
     NotRunning,
+    /// The agent's probe found containers of the stack that differ from what the commit
+    /// declares; `services` says which.
+    Diverged,
 }
 
 /// A host or a stack of it whose last report differs from what git says.
@@ -393,6 +396,8 @@ pub struct Drifted {
     host: String,
     stack: Option<String>,
     reason: DriftReason,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    services: Vec<ServiceDrift>,
 }
 
 impl Drifted {
@@ -403,7 +408,20 @@ impl Drifted {
             host: host.into(),
             stack: None,
             reason,
+            services: Vec::new(),
         }
+    }
+
+    /// The same drift, with the `services` that differ.
+    #[must_use]
+    pub fn with_services(self, services: Vec<ServiceDrift>) -> Self {
+        Self { services, ..self }
+    }
+
+    /// The services whose containers differ, for a [`DriftReason::Diverged`] stack.
+    #[must_use]
+    pub fn services(&self) -> &[ServiceDrift] {
+        &self.services
     }
 
     /// The same drift, of `stack` alone.

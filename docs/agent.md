@@ -13,6 +13,7 @@ The agent reads its configuration from the environment and exits at start-up whe
 | `AEGIS_CHECKOUT` | yes | Absolute path of a git working tree of the repository, cloned beforehand with an `origin` remote. |
 | `AEGIS_STATE` | yes | Absolute path of the agent's state directory, which holds the [rollback markers](#rollback-markers). It must be writable by the agent and outside the checkout. `aegis install` sets it to `/var/lib/aegis/state`. |
 | `AEGIS_CONTROLLER` | yes | Base URL of the controller API: `https` and the controller's full `MagicDNS` name, such as `https://ctl.tailnet.ts.net:7480` ([controller.md](controller.md#https)). An `http` URL is refused at start, except for a loopback host. |
+| `AEGIS_DRIFT_INTERVAL` | no | How often the agent probes Docker for stacks changed outside Aegis, a whole number of seconds (default `60`; `0` turns the probe off), see [Drift probe](#drift-probe). |
 | `AEGIS_BACKUP_IMAGE` | no | The image the scheduled backups of volumes are copied in; it needs `sh`, `tar` and `age` ([backups.md](backups.md)). Without it a stack that declares `[backup]` reports a failed backup. |
 | `AEGIS_LOG`, `AEGIS_LOG_FORMAT` | no | The log level (default `info`) and format (`human` or `json`), see [logging.md](logging.md). |
 | `AEGIS_ALLOW_DEVICES`, `AEGIS_ALLOW_CAPS` | no | Comma-separated devices (`/dev/dri:/dev/dri`, exactly as compose writes them) and capabilities (`SYS_NICE`) the stacks of this host may declare under `[privileges.<service>]` in `aegis.toml`. Empty by default, so a stack that declares one is rejected until the operator lists it; the agent exits at start-up on an entry that is not valid. See [migrating-from-compose.md](migrating-from-compose.md#devices-and-capabilities). |
@@ -129,6 +130,19 @@ The agent serves its markers to the controller, which relays them to an operator
 |-------|---------|
 | `GET /v1/markers` | `200` with `{"markers": [{"project", "commit", "kind", "cause"}]}`, by project; an empty list when nothing is held back. |
 | `DELETE /v1/markers/{project}` | `204` once the marker is forgotten, so the agent tries its commit again at the next reconcile; `400` when `{project}` is not an Aegis project name; `404` with `kind` `no_such_marker` when the project has no marker. The commit the project was applied at stays. |
+
+## Drift probe
+
+Between reconciles the agent looks at Docker every `AEGIS_DRIFT_INTERVAL` seconds (default 60, `0` turns it off), so a container stopped, removed or changed by hand shows without waiting for the next reconcile. It probes each stack its last reconcile reported `running`, with one `docker ps` and one `docker inspect` per stack (30 seconds each at most), only while no reconcile, backup or restore holds the agent's turn, and compares the project's containers with the services the stack's `compose.yaml` declares. A service is reported as:
+
+| Kind | Meaning |
+|------|---------|
+| `missing` | The service was deployed and has no container now. A service never deployed (a `profiles` service, or a deploy by an agent older than 0.4.0) counts only when the project has no container at all. |
+| `stopped` | A container of the service is `created`, `dead`, `restarting`, `paused` or exited with an error. A job that exited with code 0 is not drift. |
+| `extra` | A container of the project belongs to no declared service. |
+| `changed` | The container runs another image than the `image:` the file names (a name with a `$` variable is not compared), or its Compose `config-hash` label is not the one the last deploy left. |
+
+The hash of each service is recorded after every successful deploy in `<project>.hashes` in `AEGIS_STATE` (a hash only, never a value), so nothing is decrypted at probe time. A stack that was never deployed by this agent has no hash and is checked for the other kinds only. The agent reports and never repairs: a stack that differs is brought back by the next reconcile (`aegis sync`). It pushes a new report to the controller only when what the probe found changes. Findings hold the service name and the kind, never what Docker printed. When Docker cannot be asked, the stack keeps its last finding. The status report carries them as `drift` on each stack (`[{"service": "db", "kind": "stopped"}]`), and the controller turns them into `diverged` drift ([controller.md](controller.md#event-history-and-drift)).
 
 ## Sidecar restarts
 

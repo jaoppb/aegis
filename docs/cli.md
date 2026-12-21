@@ -138,6 +138,7 @@ After the hosts come the drift, one finding per host or stack whose last report 
 
 ```text
 drift hosts/jao-server/web on jao-server: is not running the target
+drift hosts/jao-server/db on jao-server: differs from the target: service redis is stopped
 events
   jao-server hosts/jao-server/web failed at 3fe0623 in 5200ms, 40s ago
   jao-server no report: unanswered, 100s ago
