@@ -86,6 +86,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/hosts/{host}/stacks/{stack}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["diff_stack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives": {
         parameters: {
             query?: never;
@@ -263,6 +279,14 @@ export interface components {
          */
         BumpKind: "proposed" | "merging" | "merged" | "commit_failed";
         /**
+         * @description A compose text, with every `environment` and `build.args` value replaced by [`REDACTED`], or
+         *     why there is none.
+         */
+        ComposeText: {
+            missing?: string | null;
+            text?: string | null;
+        };
+        /**
          * @description Whether a host reported the target commit. On the wire it is the string `"confirmed"` or
          *     `"pending"`, or `{"failing": "<reason>"}`.
          */
@@ -294,6 +318,41 @@ export interface components {
             /** Format: int64 */
             seconds_ago: number;
         };
+        /** @description The commit the controller wants and the commit the host last reported. */
+        DiffCommits: {
+            reported?: string | null;
+            target: string;
+        };
+        /**
+         * @description The compose file of the target commit and the one of the commit the host last reported, which
+         *     is what git says the host applied.
+         */
+        DiffComposes: {
+            desired: components["schemas"]["ComposeText"];
+            running: components["schemas"]["ComposeText"];
+        };
+        /** @description The compose texts of a stack and the overrides Aegis renders for it. */
+        DiffContents: {
+            composes: components["schemas"]["DiffComposes"];
+            overrides: components["schemas"]["DiffOverrides"];
+        };
+        /** @description The overrides of a stack and the tailnet name they were rendered with. */
+        DiffOverrides: {
+            nodes: components["schemas"]["NodeOverride"][];
+            source: components["schemas"]["TailnetSource"];
+            tailnet: string;
+        };
+        /** @description The state of the comparison of one stack, with what the agent said about it. */
+        Difference: {
+            details: string[];
+            kind: components["schemas"]["DifferenceKind"];
+            reported?: components["schemas"]["StackState"] | null;
+        };
+        /**
+         * @description How a stack's report differs from what the target says it should be.
+         * @enum {string}
+         */
+        DifferenceKind: "same" | "not_deployed" | "purge_pending" | "unexpected" | "undeclared" | "rejected" | "no_report";
         /**
          * @description Why a host or stack runs something other than the target commit says.
          * @enum {string}
@@ -401,6 +460,12 @@ export interface components {
             commit: string;
             kind: components["schemas"]["MarkerKind"];
             project: string;
+        };
+        /** @description The override of one tailnet node of the stack. */
+        NodeOverride: {
+            caddyfile?: string | null;
+            compose: string;
+            node: string;
         };
         /**
          * @description Whether a volume holds data.
@@ -513,6 +578,12 @@ export interface components {
             kind: components["schemas"]["BumpKind"];
             stack: string;
         };
+        /** @description One stack of one host: the target against the last report, and what to read beside it. */
+        StackDiff: {
+            commits: components["schemas"]["DiffCommits"];
+            contents: components["schemas"]["DiffContents"];
+            difference: components["schemas"]["Difference"];
+        };
         /**
          * @description What happened to a stack.
          * @enum {string}
@@ -544,6 +615,11 @@ export interface components {
         SyncResponse: {
             hosts: components["schemas"]["HostSync"][];
         };
+        /**
+         * @description Where the tailnet name of a rendering comes from.
+         * @enum {string}
+         */
+        TailnetSource: "tailscale" | "placeholder";
         /** @description The commit the hosts should be at, and the stacks it holds that no agent will deploy. */
         TargetStatus: {
             commit: string;
@@ -890,6 +966,85 @@ export interface operations {
             };
             /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    diff_stack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The host of the stack. */
+                host: string;
+                /** @description The stack. */
+                stack: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the target declares for the stack against what its host last reported, with the compose texts (their `environment` and `build.args` values removed) and the override Aegis renders. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StackDiff"];
+                };
+            };
+            /** @description The request is not what the route takes (`malformed_request`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The host, volume, archive or marker the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`, `no_such_marker`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request conflicts with the state of the controller or the agent (`not_ready`, `commit_unreadable`, `ambiguous_node`, `busy`, `safety_kept`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The `Host` is not a name or address of the controller (`misdirected`). */
+            421: {
                 headers: {
                     [name: string]: unknown;
                 };

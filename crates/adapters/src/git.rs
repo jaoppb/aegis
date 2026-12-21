@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aegis_application::{
-    Checkout, Execute, GitError, ProcessOutput, ProcessRequest, Program, Reason, Surroundings,
-    Upstream,
+    Checkout, CommitFiles, Execute, GitError, ProcessOutput, ProcessRequest, Program, Reason,
+    Surroundings, Upstream,
 };
-use aegis_domain::CommitSha;
+use aegis_domain::{CommitSha, RepoPath};
 
 use crate::cli;
 use crate::tokio_runtime::TokioRunner;
@@ -372,6 +372,29 @@ impl<Run: Execute> Upstream for GitFollower<Run> {
         git.step(&["clean", "--quiet", "-ffdx"]).await?;
         Ok(commit)
     }
+}
+
+/// The most bytes of a file read at a past commit, as the checkout reader allows.
+const MAX_FILE_BYTES: usize = 1024 * 1024;
+
+impl<Run: Execute> CommitFiles for GitFollower<Run> {
+    async fn file_at(&self, commit: &CommitSha, path: &RepoPath) -> Result<String, Reason> {
+        let object = format!("{}:{}", commit.as_str(), path.as_str());
+        let git = &self.checkout;
+        let request = git.request(&["cat-file", "blob", &object]);
+        let output = git.runner.execute(&request, GIT_TIMEOUT).await?;
+        cli::succeeded(&output, "git")?;
+        text_of(&output)
+    }
+}
+
+/// The UTF-8 text a git command printed, when it is not too large to show.
+fn text_of(output: &ProcessOutput) -> Result<String, Reason> {
+    let bytes = output.stdout();
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(Reason::new(&"the file is too large"));
+    }
+    String::from_utf8(bytes.to_vec()).map_err(|_| Reason::new(&"the file is not UTF-8 text"))
 }
 
 #[cfg(test)]

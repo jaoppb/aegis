@@ -7,6 +7,7 @@
 
 mod approvals;
 mod binding;
+mod diff;
 mod document;
 mod drift;
 mod history;
@@ -41,8 +42,8 @@ use aegis_api::version_1::{
     TargetStatus,
 };
 use aegis_application::{
-    Answer, Approvals, CallFailure, Caller, Confirmed, Entries, FailureKind, Fleet, Forge, Goal,
-    Invalid, MintLimits, Notice, Observe, Publisher, Registry, UpdateScan,
+    Answer, Approvals, CallFailure, Caller, CommitFiles, Confirmed, Entries, FailureKind, Fleet,
+    Forge, Goal, Invalid, MintLimits, Notice, Observe, Publisher, Registry, UpdateScan,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, RepoPath, Secret};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, RawQuery, State};
@@ -132,6 +133,7 @@ struct Memory {
 struct Observed {
     looked: Mutex<Option<Looked>>,
     approving: approvals::Approving,
+    tailnet: diff::Tailnet,
 }
 
 impl std::fmt::Debug for Shared {
@@ -536,6 +538,12 @@ impl Hub {
         self.shared.memory.observed.approving.set_reader(reader);
     }
 
+    /// Read the name of the tailnet with `reader`, for the override of `GET
+    /// /v1/hosts/{host}/stacks/{stack}/diff`. Without it the override shows a placeholder name.
+    pub fn read_tailnet(&self, reader: TailscaleApi) {
+        self.shared.memory.observed.tailnet.read_with(reader);
+    }
+
     /// How the routes of the sidecar enrolment and of the node deletion bind a request to the
     /// agent that makes it.
     #[must_use]
@@ -576,13 +584,14 @@ impl Hub {
     /// operator alone.
     pub fn grouped<Obs>(&self, agents: Router, poller: Arc<Obs>) -> Routes
     where
-        Obs: Observe + Send + Sync + 'static,
+        Obs: Observe + CommitFiles + Send + Sync + 'static,
     {
         Routes::default()
             .tagged(self.report_routes().merge(agents))
             .either(self.read_routes())
             .operators(
-                self.sync_routes(poller)
+                self.diff_routes(Arc::clone(&poller))
+                    .merge(self.sync_routes(poller))
                     .merge(self.update_routes())
                     .merge(self.restore_routes())
                     .merge(self.marker_routes()),
@@ -598,6 +607,16 @@ impl Hub {
         Obs: Observe + Send + Sync + 'static,
     {
         sync::routes(Arc::clone(&self.syncer), Arc::clone(&self.shared), poller)
+    }
+
+    /// `GET /v1/hosts/{host}/stacks/{stack}/diff`, which compares the target with the last report
+    /// of the host, reading the compose file of the reported commit from `files`. It is to be
+    /// served behind the operator check.
+    pub fn diff_routes<Files>(&self, files: Arc<Files>) -> Router
+    where
+        Files: CommitFiles + Send + Sync + 'static,
+    {
+        diff::routes(Arc::clone(&self.shared), files)
     }
 
     /// The restore routes, which carry an operator's calls to the agent of the host: the archives

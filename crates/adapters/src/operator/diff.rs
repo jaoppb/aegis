@@ -3,10 +3,13 @@
 use std::collections::BTreeSet;
 
 use aegis_api::version_1::{
-    ControllerStatus, HostStatus, StackState as Reported, StackStatus, StatusReport, TargetStatus,
+    ControllerStatus, DifferenceKind, HostStatus, StackState as Reported, StackStatus,
+    StatusReport, TargetStatus,
 };
 use aegis_application::{Exposure, KeyUse, Outcome, SidecarSpec, TaggedNode};
 use aegis_domain::{Host, Stack, StackState, TailnetName, ValueError};
+
+use crate::compare::classify;
 
 use super::page::{Page, Rendered};
 use super::stacks::{is_problem, word};
@@ -174,18 +177,19 @@ fn compare(page: &mut Page, declared: &Declared<'_>) {
 
 /// How the host's report differs from what the repository says the stack should be, if it does.
 fn difference(wanted: StackState, reported: Option<&StackStatus>) -> Option<String> {
-    let state = reported.map(StackStatus::state);
-    match (wanted, state) {
-        (StackState::Active, Some(Reported::Running))
-        | (StackState::Purged, Some(Reported::Purged)) => None,
-        (StackState::Active, None) => Some("not deployed".to_owned()),
-        (StackState::Purged, None) => Some("purge pending".to_owned()),
-        (StackState::Active, Some(other)) => Some(mismatch("running", other)),
-        (StackState::Purged, Some(other)) => Some(mismatch("purged", other)),
+    match classify(wanted, reported) {
+        DifferenceKind::NotDeployed => Some("not deployed".to_owned()),
+        DifferenceKind::PurgePending => Some("purge pending".to_owned()),
+        DifferenceKind::Unexpected => reported.map(|each| mismatch(wanted, each.state())),
+        _ => None,
     }
 }
 
-fn mismatch(expected: &str, reported: Reported) -> String {
+fn mismatch(wanted: StackState, reported: Reported) -> String {
+    let expected = match wanted {
+        StackState::Active => "running",
+        StackState::Purged => "purged",
+    };
     format!("expected {expected}, the host reports {}", word(reported))
 }
 

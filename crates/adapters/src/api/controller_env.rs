@@ -576,6 +576,12 @@ fn routes_for(desks: EnrollDesks, hub: &Hub, poller: &Arc<Poller<GitFollower, Tr
     hub.grouped(enroll, Arc::clone(poller))
 }
 
+/// Let the hub read the approvals and the tailnet name with the Tailscale client of `desks`.
+fn read_tailscale(hub: &Hub, desks: &EnrollDesks) {
+    hub.read_approvals(desks.approvals());
+    hub.read_tailnet(desks.tailnet_reader());
+}
+
 /// Who may call the controller as an operator, and the names an operator must dial it by.
 fn operated(settings: &Settings) -> Operated<TailscaleWhois> {
     let names = Remembered::new(TailscaleStatus::new());
@@ -594,7 +600,7 @@ async fn serve(settings: Settings) -> Result<(), ServeError> {
         hub,
     } = prepare(&settings).await?;
     let poller = settings.poller();
-    hub.read_approvals(settings.serving.enroll.approvals());
+    read_tailscale(&hub, &settings.serving.enroll);
     let operated = operated(&settings);
     let routes = routes_for(settings.serving.enroll, &hub, &poller);
     let served = serve_controller_for(listener, operated, routes);

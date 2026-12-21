@@ -2,6 +2,7 @@
 
 use aegis_domain::{RepoPath, Violation, Violations};
 
+use crate::commit_files::CommitFiles;
 use crate::deploy::Upstream;
 use crate::events::{Count, Event, Events, LookEvent, Quiet};
 use std::future::Future;
@@ -27,6 +28,26 @@ impl<Looker: Observe + Send + Sync> Observe for std::sync::Arc<Looker> {
 impl<Up: Upstream + Sync, Recorder: Events + Sync> Observe for Poller<Up, Recorder> {
     fn observe(&self) -> impl Future<Output = Observation> + Send {
         Self::observe(self)
+    }
+}
+
+impl<Looker: CommitFiles + Send + Sync> CommitFiles for std::sync::Arc<Looker> {
+    fn file_at(
+        &self,
+        commit: &CommitSha,
+        path: &RepoPath,
+    ) -> impl Future<Output = Result<String, Reason>> + Send {
+        (**self).file_at(commit, path)
+    }
+}
+
+impl<Up: CommitFiles + Sync, Recorder: Sync> CommitFiles for Poller<Up, Recorder> {
+    fn file_at(
+        &self,
+        commit: &CommitSha,
+        path: &RepoPath,
+    ) -> impl Future<Output = Result<String, Reason>> + Send {
+        self.upstream.file_at(commit, path)
     }
 }
 
