@@ -1,6 +1,9 @@
 //! The sync routes and the operator check on a real socket: a real git origin, the polling
 //! adapters and a fake agent that records what it is asked.
 
+#[path = "names/mod.rs"]
+pub mod names;
+
 use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -256,7 +259,7 @@ async fn world_with(setup: &Setup<'_>, agents: &[Behaviour]) -> World {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let logins = Logins::parse_list(setup.operators).unwrap();
-    let callers = Operated::new(Peer(setup.caller), logins);
+    let callers = Operated::new(Peer(setup.caller), logins, names::Loopback);
     let routes = hub.grouped(agent_routes(hub.binding()), poller(&root));
     tokio::spawn(serve_controller_for(listener, callers, routes));
     let client = ApiClient::new(BaseUrl::new(url)).unwrap();
