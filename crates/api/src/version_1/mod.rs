@@ -28,8 +28,8 @@ pub use nodes::{NODE_GONE, NODE_PATH, node_path};
 pub use problem::{PROBLEM_JSON, Problem, ProblemKind};
 pub use reconcile::{
     BackupStatus, HOST_STATUS_PATH, MAX_REPLY_BYTES, Punctuality, RECONCILIATIONS_PATH,
-    ReconcileRequest, ServiceDrift, ServiceDriftKind, StackState, StackStatus, Standing,
-    StatusReport, host_status_path,
+    ReconcileRequest, ServiceDrift, ServiceDriftKind, StackState, StackStatus, StatusReport,
+    host_status_path,
 };
 pub use restore::{
     ARCHIVE_PATH, ARCHIVES_PATH, ArchiveListing, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, Occupancy,

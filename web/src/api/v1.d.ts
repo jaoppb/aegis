@@ -604,18 +604,12 @@ export interface components {
          */
         StackState: "running" | "failed" | "invalid" | "orphaned" | "purged";
         /** @description The result for one stack. */
-        StackStatus: components["schemas"]["Standing"] & {
+        StackStatus: {
+            backup?: components["schemas"]["BackupStatus"] | null;
             details: string[];
             directory: string;
-            state: components["schemas"]["StackState"];
-        };
-        /**
-         * @description What an agent knows of a stack between reconciles: how its backups stand and which of its
-         *     services differ from the commit. Both are left out of the JSON when there is nothing to say.
-         */
-        Standing: {
-            backup?: components["schemas"]["BackupStatus"] | null;
             drift?: components["schemas"]["ServiceDrift"][];
+            state: components["schemas"]["StackState"];
         };
         /**
          * @description The body of `PUT /v1/hosts/{host}/status` and of the reconcile answer: what one host did with

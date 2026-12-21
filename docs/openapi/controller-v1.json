@@ -2414,38 +2414,13 @@
         ]
       },
       "StackStatus": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/Standing"
-          },
-          {
-            "type": "object",
-            "required": [
-              "directory",
-              "state",
-              "details"
-            ],
-            "properties": {
-              "details": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "directory": {
-                "type": "string"
-              },
-              "state": {
-                "$ref": "#/components/schemas/StackState"
-              }
-            }
-          }
-        ],
-        "description": "The result for one stack."
-      },
-      "Standing": {
         "type": "object",
-        "description": "What an agent knows of a stack between reconciles: how its backups stand and which of its\nservices differ from the commit. Both are left out of the JSON when there is nothing to say.",
+        "description": "The result for one stack.",
+        "required": [
+          "directory",
+          "state",
+          "details"
+        ],
         "properties": {
           "backup": {
             "oneOf": [
@@ -2457,11 +2432,23 @@
               }
             ]
           },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "directory": {
+            "type": "string"
+          },
           "drift": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ServiceDrift"
             }
+          },
+          "state": {
+            "$ref": "#/components/schemas/StackState"
           }
         }
       },

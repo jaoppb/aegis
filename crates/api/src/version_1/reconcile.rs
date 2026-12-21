@@ -1,7 +1,9 @@
 //! The reconcile request the controller sends an agent, and the status report that comes back.
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::openapi::schema::{ArrayBuilder, ObjectBuilder, OneOfBuilder, Schema, Type};
+use utoipa::openapi::{Ref, RefOr};
+use utoipa::{PartialSchema, ToSchema};
 
 /// The path of the reconcile endpoint, served by agents.
 pub const RECONCILIATIONS_PATH: &str = "/v1/reconciliations";
@@ -187,7 +189,7 @@ impl ServiceDrift {
 }
 
 /// The result for one stack.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StackStatus {
     directory: String,
     state: StackState,
@@ -197,13 +199,51 @@ pub struct StackStatus {
 }
 
 /// What an agent knows of a stack between reconciles: how its backups stand and which of its
-/// services differ from the commit. Both are left out of the JSON when there is nothing to say.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct Standing {
+/// services differ from the commit. Both are left out of the JSON when there is nothing to say,
+/// and they sit beside the other fields of [`StackStatus`] on the wire.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Standing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     backup: Option<BackupStatus>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     drift: Vec<ServiceDrift>,
+}
+
+/// The schema is written by hand because the fields of `Standing` are flat in the JSON, which the
+/// derive cannot say without an `allOf` that changes what clients generate.
+impl PartialSchema for StackStatus {
+    fn schema() -> RefOr<Schema> {
+        let text = || ObjectBuilder::new().schema_type(Type::String);
+        let strings = ArrayBuilder::new().items(text());
+        let optional = |name: &str| {
+            let one = Ref::from_schema_name(name);
+            OneOfBuilder::new()
+                .item(one)
+                .item(ObjectBuilder::new().schema_type(Type::Null))
+        };
+        let drift = ArrayBuilder::new().items(Ref::from_schema_name("ServiceDrift"));
+        let object = ObjectBuilder::new()
+            .description(Some("The result for one stack."))
+            .property("directory", text())
+            .property("state", Ref::from_schema_name("StackState"))
+            .property("details", strings)
+            .property("backup", optional("BackupStatus"))
+            .property("drift", drift)
+            .required("directory")
+            .required("state")
+            .required("details");
+        object.into()
+    }
+}
+
+impl ToSchema for StackStatus {
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        schemas.push((BackupStatus::name().into(), BackupStatus::schema()));
+        BackupStatus::schemas(schemas);
+        schemas.push((StackState::name().into(), StackState::schema()));
+        schemas.push((ServiceDrift::name().into(), ServiceDrift::schema()));
+        ServiceDrift::schemas(schemas);
+    }
 }
 
 impl StackStatus {
