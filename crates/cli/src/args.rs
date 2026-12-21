@@ -786,9 +786,9 @@ mod tests {
     #[test]
     fn validate_and_diff_take_an_optional_path() {
         assert_eq!(flags_of("validate ./repo").path(), Some("./repo"));
-        let diff = flags_of("diff ./repo --controller http://c:7480");
+        let diff = flags_of("diff ./repo --controller https://c:7480");
         assert_eq!(diff.path(), Some("./repo"));
-        assert_eq!(diff.value("--controller"), Some("http://c:7480"));
+        assert_eq!(diff.value("--controller"), Some("https://c:7480"));
         assert_eq!(flags_of("validate").path(), None);
     }
 
@@ -807,14 +807,14 @@ mod tests {
 
     #[test]
     fn updates_takes_a_controller_and_no_path() {
-        let flags = flags_of("updates --controller http://c:7480");
-        assert_eq!(flags.value("--controller"), Some("http://c:7480"));
+        let flags = flags_of("updates --controller https://c:7480");
+        assert_eq!(flags.value("--controller"), Some("https://c:7480"));
         assert!(refusal("updates ./repo").contains("./repo"));
     }
 
     #[test]
     fn a_flag_of_another_command_is_refused_by_validate() {
-        assert!(refusal("validate --controller http://c").contains("--controller"));
+        assert!(refusal("validate --controller https://c").contains("--controller"));
     }
 
     #[test]

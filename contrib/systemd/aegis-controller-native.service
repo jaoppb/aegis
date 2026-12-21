@@ -16,8 +16,11 @@ Environment=AEGIS_TS_CLIENT_ID_FILE=%d/aegis-ts-client-id AEGIS_TS_CLIENT_SECRET
 Restart=on-failure
 RestartSec=5s
 
-# The controller keeps no state: it needs a disposable checkout and the tailscale socket.
-DynamicUser=yes
+# The controller keeps no state: it needs a disposable checkout and the tailscale socket. It runs as a
+# fixed user so `tailscale set --operator=aegis-controller` can name it: `tailscale cert`, which the
+# controller runs for its TLS certificate, is allowed only to root and to the Tailscale operator.
+User=aegis-controller
+Group=aegis-controller
 StateDirectory=aegis-controller
 Environment=HOME=/var/lib/aegis-controller
 ReadOnlyPaths=/var/run/tailscale

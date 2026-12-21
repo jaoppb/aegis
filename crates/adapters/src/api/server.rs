@@ -15,11 +15,13 @@ use aegis_application::{
     AccessError, Admit, Authorizer, Caller, LinkWatch, OwnNameSource, PeerAddress, WhoIs,
 };
 use aegis_domain::{AegisRole, Logins, PeerIdentity, ValueError};
+use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::Response;
 use axum::routing::get;
+use axum::serve::{IncomingStream, Listener};
 use axum::{Json, Router};
 use tokio::net::TcpListener;
 
@@ -74,6 +76,9 @@ pub enum ServeError {
         /// What is wrong with it.
         cause: String,
     },
+    /// The tailnet certificate of the node could not be had or used.
+    #[error("cannot serve over TLS: {0}")]
+    Tls(#[from] crate::tls::TlsError),
     /// The client for the controller could not be built.
     #[error("cannot build the controller client: {0}")]
     Client(#[from] super::ClientError),
@@ -368,12 +373,14 @@ impl<Lookup> Operated<Lookup> {
 /// # Errors
 ///
 /// The same as [`serve`].
-pub async fn serve_controller_for<Lookup>(
-    listener: TcpListener,
+pub async fn serve_controller_for<Serving, Lookup>(
+    listener: Serving,
     callers: Operated<Lookup>,
     routes: Routes,
 ) -> Result<(), ServeError>
 where
+    Serving: Listener<Addr = SocketAddr>,
+    for<'conn> SocketAddr: Connected<IncomingStream<'conn, Serving>>,
     Lookup: WhoIs + Send + Sync + 'static,
 {
     let guard = Guard::new(Role::Controller, callers.whois);
@@ -422,12 +429,14 @@ impl<Lookup> Guard<Lookup> {
 /// # Errors
 ///
 /// The same as [`serve`].
-pub(super) async fn serve_routes<Lookup>(
-    listener: TcpListener,
+pub(super) async fn serve_routes<Serving, Lookup>(
+    listener: Serving,
     guard: Guard<Lookup>,
     routes: Routes,
 ) -> Result<(), ServeError>
 where
+    Serving: Listener<Addr = SocketAddr>,
+    for<'conn> SocketAddr: Connected<IncomingStream<'conn, Serving>>,
     Lookup: WhoIs + Send + Sync + 'static,
 {
     let authorizer = Authorizer::for_server(guard.whois, role_of(guard.role))?;

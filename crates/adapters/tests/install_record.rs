@@ -21,7 +21,7 @@ fn scratch(name: &str) -> PathBuf {
 fn plan(controller: ControllerChoice) -> InstallPlan {
     let sources = Sources::new(
         RepoUrl::new("git@github.com:me/infra.git").unwrap(),
-        ControllerUrl::new("http://jao-server-aegis-controller:7480").unwrap(),
+        ControllerUrl::new("https://jao-server-aegis-controller.tailnet.ts.net:7480").unwrap(),
         HostPath::new("/var/lib/aegis/repo").unwrap(),
     )
     .with_ssh_key_dir(HostPath::new("/var/lib/aegis/ssh").unwrap());
@@ -69,7 +69,7 @@ fn refused(name: &str, text: &str) -> RecordError {
 
 #[cfg(test)]
 const VALID: &str = "version = 1\n[install]\nhost = \"h\"\nimage_tag = \"0.3.0\"\n[source]\nrepo = \"git@host:r.git\"\n\
-                     controller = \"http://c:7480\"\ncheckout = \"/c\"\n";
+                     controller = \"https://c:7480\"\ncheckout = \"/c\"\n";
 
 #[cfg(test)]
 mod cases {

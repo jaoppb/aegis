@@ -21,6 +21,7 @@ struct Host {
     missing: Vec<&'static str>,
     no_account: Option<InstallError>,
     written: Mutex<Vec<(String, Existing)>>,
+    texts: Mutex<Vec<String>>,
     outcome: Option<Written>,
     saved: Mutex<Vec<InstallRecord>>,
 }
@@ -56,6 +57,10 @@ impl HostFiles for &Host {
     ) -> impl Future<Output = Result<Written, InstallError>> + Send {
         let path = file.path().to_string();
         self.written.lock().unwrap().push((path, existing));
+        self.texts
+            .lock()
+            .unwrap()
+            .push(file.text().as_str().to_owned());
         ready(Ok(self.outcome.unwrap_or(Written::Changed)))
     }
 }
@@ -130,7 +135,7 @@ impl InstallRecords for &Host {
 fn plan(controller: ControllerChoice) -> InstallPlan {
     let sources = Sources::new(
         RepoUrl::new("git@github.com:me/infra.git").unwrap(),
-        ControllerUrl::new("http://jao-server-aegis-controller:7480").unwrap(),
+        ControllerUrl::new("https://jao-server-aegis-controller.tailnet.ts.net:7480").unwrap(),
         HostPath::new("/var/lib/aegis/repo").unwrap(),
     );
     let host = HostName::new("jao-server").unwrap();
@@ -206,6 +211,18 @@ mod cases {
         assert!(written.iter().all(|file| file.1 == Existing::Replace));
         assert_eq!(report.record(), &RecordState::Created);
         assert_eq!(host.saved.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn each_sidecar_makes_the_aegis_user_its_operator_and_knows_that_user() {
+        let host = Host::default();
+        rendered(&host, &plan(with_controller()), None).unwrap();
+        let texts = host.texts.lock().unwrap().clone();
+        let operator = "TS_EXTRA_ARGS: \"--operator=aegis\"";
+        assert_eq!(texts.len(), 2);
+        assert!(texts.iter().all(|text| text.contains(operator)));
+        let both = |text: &String| text.matches("source: passwd").count() == 2;
+        assert!(texts.iter().all(both));
     }
 
     #[test]

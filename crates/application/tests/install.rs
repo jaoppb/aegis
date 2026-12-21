@@ -267,7 +267,7 @@ fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
 fn plan(controller: ControllerChoice) -> InstallPlan {
     let sources = Sources::new(
         RepoUrl::new("git@github.com:me/infra.git").unwrap(),
-        ControllerUrl::new("http://jao-server-aegis-controller:7480").unwrap(),
+        ControllerUrl::new("https://jao-server-aegis-controller.tailnet.ts.net:7480").unwrap(),
         HostPath::new("/var/lib/aegis/repo").unwrap(),
     );
     let plan = InstallPlan::new(
@@ -720,14 +720,15 @@ mod cases {
     }
 
     #[test]
-    fn a_controller_url_is_http_without_quotes_or_interpolation() {
-        assert!(ControllerUrl::new("http://controller:7480").is_ok());
+    fn a_controller_url_is_https_without_quotes_or_interpolation() {
+        assert!(ControllerUrl::new("https://controller:7480").is_ok());
+        assert!(ControllerUrl::new("http://controller:7480").is_err());
         assert_eq!(
             ControllerUrl::new("ftp://controller").unwrap_err(),
-            aegis_domain::ValueError::BadScheme
+            aegis_domain::ValueError::NotHttps
         );
-        assert!(ControllerUrl::new("http://a\"b").is_err());
-        assert!(ControllerUrl::new("http://a/$HOME").is_err());
+        assert!(ControllerUrl::new("https://a\"b").is_err());
+        assert!(ControllerUrl::new("https://a/$HOME").is_err());
     }
 
     #[test]

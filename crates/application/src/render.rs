@@ -6,8 +6,8 @@ use aegis_domain::{
 };
 
 use crate::install::{
-    AgentAccount, AgentEndpoint, AgentUrl, ControllerChoice, ControllerSetup, Existing, FileText,
-    HostIdentity, ImageTag, InstallPlan, Sources,
+    ACCOUNT_NAME, AgentAccount, AgentEndpoint, AgentUrl, ControllerChoice, ControllerSetup,
+    Existing, FileText, HostIdentity, ImageTag, InstallPlan, Sources,
 };
 use crate::sidecar::{
     KEY_VARIABLE, STATE_DIRECTORY, STATE_VOLUME, SidecarImages, sidecar_privileges,
@@ -47,6 +47,7 @@ const SIDECAR: &str = r#"  tailscale:
       TS_ACCEPT_DNS: "true"
       TS_STATE_DIR: "@@STATE_DIRECTORY@@"
       TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TS_EXTRA_ARGS: "--operator=@@OPERATOR@@"
     healthcheck:
       test:
         - CMD-SHELL
@@ -57,6 +58,11 @@ const SIDECAR: &str = r#"  tailscale:
     volumes:
       - "@@STATE_VOLUME@@:@@STATE_DIRECTORY@@"
       - "socket:/var/run/tailscale"
+    configs:
+      - source: passwd
+        target: /etc/passwd
+      - source: group
+        target: /etc/group
 "#;
 
 const AGENT: &str = r#"  agent:
@@ -327,6 +333,7 @@ fn sidecar(node: &HostName, images: &SidecarImages) -> String {
         .with("TAILSCALE", images.tailscale())
         .with("NODE", node.as_str())
         .with("KEY", KEY_VARIABLE)
+        .with("OPERATOR", ACCOUNT_NAME)
         .with("STATE_DIRECTORY", STATE_DIRECTORY)
         .with("STATE_VOLUME", STATE_VOLUME)
         .with_fragment("PRIVILEGES", &sidecar_privileges());

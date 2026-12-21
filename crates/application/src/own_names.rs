@@ -36,6 +36,21 @@ impl OwnName {
         (!bare.is_empty()).then(|| Self(bare.to_owned()))
     }
 
+    /// The name as text: lower case, without a trailing dot.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether this is a DNS name with a domain, rather than a short label or an address.
+    fn is_domain(&self) -> bool {
+        let numeric = self
+            .0
+            .chars()
+            .all(|part| part.is_ascii_digit() || part == '.');
+        self.0.contains('.') && !self.0.contains(':') && !numeric
+    }
+
     /// The name a `Host` header carries: the port dropped, an IPv6 address read out of its
     /// brackets. `None` for a header that holds no name.
     #[must_use]
@@ -65,6 +80,13 @@ impl OwnNames {
         let label = full.and_then(|name| name.split('.').next());
         let names = full.into_iter().chain(label).chain(addresses);
         Self(names.filter_map(OwnName::new).collect())
+    }
+
+    /// The full `MagicDNS` name, the one a `ts.net` certificate is issued for. `None` when
+    /// `MagicDNS` is off.
+    #[must_use]
+    pub fn full_name(&self) -> Option<OwnName> {
+        self.0.iter().find(|name| name.is_domain()).cloned()
     }
 
     /// Whether the `Host` header `header` names the controller.
@@ -120,6 +142,18 @@ mod tests {
             "[fd7a:115c:a1e0::7]",
         ];
         assert!(all_accepted(&node(), &hosts));
+    }
+
+    #[test]
+    fn the_full_name_is_the_one_with_a_domain() {
+        let full = node().full_name().map(|name| name.as_str().to_owned());
+        assert_eq!(full.as_deref(), Some("ctl.tail1234.ts.net"));
+    }
+
+    #[test]
+    fn a_node_without_magic_dns_has_no_full_name() {
+        let names = OwnNames::of_node(None, ["100.64.0.7", "fd7a:115c:a1e0::7"]);
+        assert_eq!(names.full_name(), None);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use aegis_application::{
 };
 use aegis_domain::{
     Capabilities, Capability, Ceiling, CommitSha, Device, Devices, Grant, HostName, HostPath,
-    HostPaths, ProjectName, Report, ReservedStacks, StackName,
+    HostPaths, ProjectName, Report, ReservedStacks, StackName, ValueError,
 };
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -296,6 +296,17 @@ pub(super) fn required(name: &'static str) -> Result<String, ServeError> {
     std::env::var(name).map_err(|_| ServeError::Missing(name))
 }
 
+/// The controller `AEGIS_CONTROLLER` names. It must be `https` with the controller's full name,
+/// since the controller serves TLS only (`http` to a loopback host is allowed, as for any secret).
+fn https_controller(value: &str) -> Result<BaseUrl, ServeError> {
+    let base = BaseUrl::new(value.trim());
+    if !base.is_protected() {
+        let cause = ValueError::NotHttps;
+        return Err(invalid(CONTROLLER_VAR, &cause));
+    }
+    Ok(base)
+}
+
 pub(super) fn invalid(variable: &'static str, cause: &impl std::fmt::Display) -> ServeError {
     ServeError::Invalid {
         variable,
@@ -389,7 +400,7 @@ impl Settings {
                 markers: Markers::new(state),
             },
             reporting: Reporting {
-                controller: BaseUrl::new(required(CONTROLLER_VAR)?),
+                controller: https_controller(&required(CONTROLLER_VAR)?)?,
                 drift: drift_interval_from(std::env::var(DRIFT_INTERVAL_VAR).ok().as_deref())?,
             },
         })

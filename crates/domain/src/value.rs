@@ -42,6 +42,11 @@ pub enum ValueError {
     /// A URL has a scheme the value does not accept.
     #[error("URL must start with http:// or https://")]
     BadScheme,
+    /// A controller URL is not `https`: the controller serves TLS only.
+    #[error(
+        "the controller URL must be https:// and name the controller's full MagicDNS name, such as https://ctl.tailnet.ts.net:7480"
+    )]
+    NotHttps,
     /// A URL carries credentials, which would end up in a process list or a git config.
     #[error("URL must not carry credentials; use an SSH key or a credential helper")]
     EmbeddedPassword,

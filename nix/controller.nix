@@ -34,14 +34,14 @@ in
 {
   options.services.aegis-controller = helpers.commonOptions { role = "controller"; inherit pkgs; } // {
     user = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "The user the controller runs as (native mode). `null` runs it as a systemd `DynamicUser`; a named user must exist.";
+      type = lib.types.str;
+      default = "aegis-controller";
+      description = "The user the controller runs as (native mode). `aegis-controller` is created, and made the Tailscale operator when `services.tailscale` is enabled, since `tailscale cert` is allowed only to root and the operator; any other user must exist and be the operator.";
     };
     group = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "The group the controller runs as (native mode), with `user`.";
+      type = lib.types.str;
+      default = "aegis-controller";
+      description = "The group the controller runs as (native mode).";
     };
     stateDirectory = lib.mkOption {
       type = lib.types.str;
@@ -111,6 +111,16 @@ in
     }
 
     (lib.mkIf (cfg.mode == "native") {
+      users.users = lib.mkIf (cfg.user == "aegis-controller") {
+        aegis-controller = {
+          isSystemUser = true;
+          group = cfg.group;
+        };
+      };
+      users.groups = lib.mkIf (cfg.group == "aegis-controller") { aegis-controller = { }; };
+      # The controller runs `tailscale cert` for its TLS certificate, which only root and the operator may.
+      services.tailscale.extraSetFlags = lib.mkIf config.services.tailscale.enable [ "--operator=${cfg.user}" ];
+
       systemd.services.aegis-controller = {
         description = "Aegis controller";
         documentation = [ "https://github.com/jaoppb/aegis/blob/main/docs/nixos.md" ];
@@ -125,10 +135,8 @@ in
         # The controller keeps no state: it needs a disposable checkout and the tailscale socket.
         serviceConfig = helpers.sandbox // {
           ExecStart = lib.getExe' cfg.package "aegis-controller";
-          DynamicUser = cfg.user == null;
-          User = lib.mkIf (cfg.user != null) cfg.user;
-          Group = lib.mkIf (cfg.group != null) cfg.group;
-          PrivateUsers = cfg.user == null;
+          User = cfg.user;
+          Group = cfg.group;
           StateDirectory = cfg.stateDirectory;
           ReadOnlyPaths = [ "-/var/run/tailscale" ];
           EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
