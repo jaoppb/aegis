@@ -1664,7 +1664,8 @@
         "description": "Why a host or stack runs something other than the target commit says.",
         "enum": [
           "behind",
-          "not_running"
+          "not_running",
+          "diverged"
         ]
       },
       "Drifted": {
@@ -1680,6 +1681,12 @@
           },
           "reason": {
             "$ref": "#/components/schemas/DriftReason"
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceDrift"
+            }
           },
           "stack": {
             "type": [
@@ -2295,6 +2302,32 @@
           "agent"
         ]
       },
+      "ServiceDrift": {
+        "type": "object",
+        "description": "A service whose live containers differ from what the commit declares, found by the agent's\nprobe of Docker between reconciles.",
+        "required": [
+          "service",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ServiceDriftKind"
+          },
+          "service": {
+            "type": "string"
+          }
+        }
+      },
+      "ServiceDriftKind": {
+        "type": "string",
+        "description": "How the live containers of a service differ from what the commit declares.",
+        "enum": [
+          "missing",
+          "stopped",
+          "extra",
+          "changed"
+        ]
+      },
       "ServiceUpdate": {
         "type": "object",
         "description": "What the controller found for one service.",
@@ -2381,13 +2414,38 @@
         ]
       },
       "StackStatus": {
-        "type": "object",
-        "description": "The result for one stack.",
-        "required": [
-          "directory",
-          "state",
-          "details"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Standing"
+          },
+          {
+            "type": "object",
+            "required": [
+              "directory",
+              "state",
+              "details"
+            ],
+            "properties": {
+              "details": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "directory": {
+                "type": "string"
+              },
+              "state": {
+                "$ref": "#/components/schemas/StackState"
+              }
+            }
+          }
         ],
+        "description": "The result for one stack."
+      },
+      "Standing": {
+        "type": "object",
+        "description": "What an agent knows of a stack between reconciles: how its backups stand and which of its\nservices differ from the commit. Both are left out of the JSON when there is nothing to say.",
         "properties": {
           "backup": {
             "oneOf": [
@@ -2399,17 +2457,11 @@
               }
             ]
           },
-          "details": {
+          "drift": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/ServiceDrift"
             }
-          },
-          "directory": {
-            "type": "string"
-          },
-          "state": {
-            "$ref": "#/components/schemas/StackState"
           }
         }
       },

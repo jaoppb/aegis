@@ -141,14 +141,69 @@ impl BackupStatus {
     }
 }
 
+/// How the live containers of a service differ from what the commit declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceDriftKind {
+    /// The compose file declares the service and no container of it exists.
+    Missing,
+    /// A container of the service exists and does not run.
+    Stopped,
+    /// A container of the project belongs to no service the compose file declares.
+    Extra,
+    /// The container runs another image, or another configuration, than the last deploy made.
+    Changed,
+}
+
+/// A service whose live containers differ from what the commit declares, found by the agent's
+/// probe of Docker between reconciles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ServiceDrift {
+    service: String,
+    kind: ServiceDriftKind,
+}
+
+impl ServiceDrift {
+    /// The `service` differs, as `kind` says. It is a service name, never Docker output.
+    #[must_use]
+    pub fn new<Service: Into<String>>(service: Service, kind: ServiceDriftKind) -> Self {
+        Self {
+            service: service.into(),
+            kind,
+        }
+    }
+
+    /// The service.
+    #[must_use]
+    pub fn service(&self) -> &str {
+        &self.service
+    }
+
+    /// How it differs.
+    #[must_use]
+    pub const fn kind(&self) -> ServiceDriftKind {
+        self.kind
+    }
+}
+
 /// The result for one stack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct StackStatus {
     directory: String,
     state: StackState,
     details: Vec<String>,
+    #[serde(flatten)]
+    standing: Standing,
+}
+
+/// What an agent knows of a stack between reconciles: how its backups stand and which of its
+/// services differ from the commit. Both are left out of the JSON when there is nothing to say.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Standing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     backup: Option<BackupStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    drift: Vec<ServiceDrift>,
 }
 
 impl StackStatus {
@@ -164,23 +219,41 @@ impl StackStatus {
             directory: directory.into(),
             state,
             details,
-            backup: None,
+            standing: Standing::default(),
         }
+    }
+
+    /// The same status whose live containers differ from the commit as `drift` says.
+    #[must_use]
+    pub fn with_drift(self, drift: Vec<ServiceDrift>) -> Self {
+        let standing = Standing {
+            drift,
+            ..self.standing
+        };
+        Self { standing, ..self }
+    }
+
+    /// The services the agent's last probe found different from what the commit declares; empty
+    /// when none, and for an older agent.
+    #[must_use]
+    pub fn drift(&self) -> &[ServiceDrift] {
+        &self.standing.drift
     }
 
     /// The same status with how the stack's scheduled `backup` stands.
     #[must_use]
     pub fn with_backup(self, backup: BackupStatus) -> Self {
-        Self {
+        let standing = Standing {
             backup: Some(backup),
-            ..self
-        }
+            ..self.standing
+        };
+        Self { standing, ..self }
     }
 
     /// How the scheduled backups of the stack stand, when it declares any.
     #[must_use]
     pub const fn backup(&self) -> Option<&BackupStatus> {
-        self.backup.as_ref()
+        self.standing.backup.as_ref()
     }
 
     /// The stack directory, such as `hosts/jao-server/pihole`.
@@ -227,6 +300,12 @@ impl StatusReport {
             stacks,
             took_ms: None,
         }
+    }
+
+    /// The same report with `stacks` in place of its own.
+    #[must_use]
+    pub fn with_stacks(self, stacks: Vec<StackStatus>) -> Self {
+        Self { stacks, ..self }
     }
 
     /// The same report, made by a reconcile that took `took_ms` milliseconds.

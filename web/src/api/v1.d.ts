@@ -357,11 +357,12 @@ export interface components {
          * @description Why a host or stack runs something other than the target commit says.
          * @enum {string}
          */
-        DriftReason: "behind" | "not_running";
+        DriftReason: "behind" | "not_running" | "diverged";
         /** @description A host or a stack of it whose last report differs from what git says. */
         Drifted: {
             host: string;
             reason: components["schemas"]["DriftReason"];
+            services?: components["schemas"]["ServiceDrift"][];
             stack?: string | null;
         };
         /** @description The body of `POST /v1/enrollments`. */
@@ -560,6 +561,19 @@ export interface components {
          * @enum {string}
          */
         Role: "controller" | "agent";
+        /**
+         * @description A service whose live containers differ from what the commit declares, found by the agent's
+         *     probe of Docker between reconciles.
+         */
+        ServiceDrift: {
+            kind: components["schemas"]["ServiceDriftKind"];
+            service: string;
+        };
+        /**
+         * @description How the live containers of a service differ from what the commit declares.
+         * @enum {string}
+         */
+        ServiceDriftKind: "missing" | "stopped" | "extra" | "changed";
         /** @description What the controller found for one service. */
         ServiceUpdate: {
             image?: string | null;
@@ -590,11 +604,18 @@ export interface components {
          */
         StackState: "running" | "failed" | "invalid" | "orphaned" | "purged";
         /** @description The result for one stack. */
-        StackStatus: {
-            backup?: components["schemas"]["BackupStatus"] | null;
+        StackStatus: components["schemas"]["Standing"] & {
             details: string[];
             directory: string;
             state: components["schemas"]["StackState"];
+        };
+        /**
+         * @description What an agent knows of a stack between reconciles: how its backups stand and which of its
+         *     services differ from the commit. Both are left out of the JSON when there is nothing to say.
+         */
+        Standing: {
+            backup?: components["schemas"]["BackupStatus"] | null;
+            drift?: components["schemas"]["ServiceDrift"][];
         };
         /**
          * @description The body of `PUT /v1/hosts/{host}/status` and of the reconcile answer: what one host did with
