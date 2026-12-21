@@ -11,3 +11,4 @@ lefthook-local.yml
 
 # SPDD canvases (local working files)
 spdd/prompt/
+node_modules/
