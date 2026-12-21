@@ -92,7 +92,7 @@ problems! {
 problems! {
     /// A call the controller made for the request failed.
     BadGateway:
-        ("502", "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`)."),
+        ("502", "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_tag_denied`, `tailnet_scope_missing`, `tailnet_credentials_rejected`, `tailnet_rate_limited`, `tailnet_unavailable`, `tailnet_failed`, `agent_failed`)."),
 }
 
 problems! {

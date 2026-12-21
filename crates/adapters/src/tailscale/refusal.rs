@@ -1,6 +1,6 @@
 //! The reason Aegis reports for a request Tailscale refused.
 
-use aegis_application::Reason;
+use aegis_application::{Reason, TailnetCause, TailnetError};
 use reqwest::StatusCode;
 
 use super::credentials::ClientSecret;
@@ -14,6 +14,20 @@ const WITHHELD: &str = "(message withheld: it may hold a secret)";
 
 /// What marks a Tailscale key, whether an auth key or an OAuth client secret.
 const KEY_PREFIX: &str = "tskey-";
+
+/// Which call of the API a refusal answers: the exchange of the credentials for a token, or the
+/// call the token was for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Step {
+    /// The OAuth client-credentials exchange.
+    Token,
+    /// Any other call.
+    Call,
+}
+
+/// The wording of a `403` that says the OAuth client may not use a tag. It is read only to choose
+/// the kind, and the message is dropped.
+const TAG_MARKER: &str = "tag";
 
 /// A refused request: its status, and the secret that must never reach an error.
 pub(super) struct Refusal<'secret> {
@@ -34,6 +48,43 @@ impl<'secret> Refusal<'secret> {
             || Reason::new(&self.status),
             |message| self.described(&message),
         )
+    }
+
+    /// The error for the refusal at `step`: a closed cause chosen by the status (and, for a `403`,
+    /// by whether the message talks of a tag), or the bounded message when the status fits no
+    /// cause. The text is never kept in a classified error.
+    pub(super) fn error(&self, step: Step, body: &[u8]) -> TailnetError {
+        match self.cause(step, body) {
+            Some(cause) => TailnetError::Refused(cause),
+            None => TailnetError::Rejected(self.reason(body)),
+        }
+    }
+
+    fn cause(&self, step: Step, body: &[u8]) -> Option<TailnetCause> {
+        let status = self.status;
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return Some(TailnetCause::RateLimited);
+        }
+        if status.is_server_error() {
+            return Some(TailnetCause::Unavailable);
+        }
+        match (step, status) {
+            (Step::Token, status) if status.is_client_error() => {
+                Some(TailnetCause::CredentialsRejected)
+            }
+            (Step::Call, StatusCode::UNAUTHORIZED) => Some(TailnetCause::CredentialsRejected),
+            (Step::Call, StatusCode::FORBIDDEN) => Some(self.forbidden(body)),
+            _ => None,
+        }
+    }
+
+    fn forbidden(&self, body: &[u8]) -> TailnetCause {
+        let reply = serde_json::from_slice::<ErrorReply>(body).ok();
+        let message = reply.and_then(ErrorReply::into_message).unwrap_or_default();
+        if message.to_lowercase().contains(TAG_MARKER) {
+            return TailnetCause::TagDenied;
+        }
+        TailnetCause::ScopeMissing
     }
 
     fn described(&self, message: &str) -> Reason {

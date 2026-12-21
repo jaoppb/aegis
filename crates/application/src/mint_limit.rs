@@ -165,7 +165,9 @@ impl Minting {
 
 /// A limit was reached: which one, and how long until a key may be minted again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("too many keys minted {scope}")]
+#[error(
+    "Aegis's own limit on minted keys is reached, not Tailscale's: too many keys minted {scope}"
+)]
 pub struct Exceeded {
     scope: Scope,
     retry_after: Duration,
@@ -234,7 +236,8 @@ impl MintLimiter {
     }
 
     /// Count a key for `minting` at `now`, unless a limit is reached. The key is counted before
-    /// it is minted, so a mint that fails still counts and a failing controller is not hammered.
+    /// it is minted, so concurrent requests cannot overshoot; a mint that fails at Tailscale is
+    /// taken back with [`Self::release`].
     ///
     /// # Errors
     ///
@@ -246,6 +249,20 @@ impl MintLimiter {
         reached.map_or(Ok(()), |limit| Err(limit.exceeded(window, now)))?;
         self.log.0.push(Minted { minting, seen: now });
         Ok(())
+    }
+
+    /// Take back the newest key counted for `minting`: the mint it was reserved for failed at
+    /// Tailscale, so it must not use up the allowance of the retry. A key that was not counted is
+    /// left alone.
+    pub fn release(&mut self, minting: &Minting) {
+        let counted = self
+            .log
+            .0
+            .iter()
+            .rposition(|minted| minted.minting == *minting);
+        if let Some(index) = counted {
+            self.log.0.remove(index);
+        }
     }
 
     fn reached(&self, minting: &Minting) -> Option<Reached> {

@@ -9,7 +9,7 @@ mod cases {
     use aegis_adapters::tailscale::{ClientId, ClientSecret, OAuthCredentials, TailscaleApi};
     use aegis_application::{
         DeviceId, DeviceRef, EnrollError, Enrolled, Enrollment, KeyMinter, NodeRemover,
-        StateVolume, TailnetError,
+        StateVolume, TailnetCause, TailnetError,
     };
     use aegis_domain::{HostName, TailnetTag, TailnetTags};
     use axum::extract::{Path, State};
@@ -31,6 +31,8 @@ mod cases {
         Normal,
         /// Every call except the token exchange answers this status.
         Status(StatusCode),
+        /// Every call except the token exchange answers this status with this body.
+        StatusWith(StatusCode, Value),
         /// Every call except the token exchange answers 400 with this body.
         Refuse(Value),
         /// Every call except the token exchange answers 400 with this plain text.
@@ -83,6 +85,7 @@ mod cases {
         match (&fake.behavior, authorized(headers)) {
             (_, false) => StatusCode::UNAUTHORIZED.into_response(),
             (Behavior::Status(code), _) => (*code, Json(json!({}))).into_response(),
+            (Behavior::StatusWith(code, body), _) => (*code, Json(body.clone())).into_response(),
             (Behavior::Refuse(body), _) => refusal(body),
             (Behavior::RefuseText(text), _) => plain_refusal(text),
             (Behavior::Malformed, _) => Json(wrong).into_response(),
@@ -277,7 +280,10 @@ mod cases {
         let runtime = runtime();
         let harness = runtime.block_on(harness_with(Behavior::Normal, "wrong-secret"));
         let error = runtime.block_on(harness.api.mint(&app_tags())).unwrap_err();
-        assert!(matches!(error, TailnetError::Rejected(_)));
+        assert_eq!(
+            error,
+            TailnetError::Refused(TailnetCause::CredentialsRejected)
+        );
         assert!(!error.to_string().contains("wrong-secret"));
         assert!(!format!("{:?}", harness.api).contains("wrong-secret"));
     }
@@ -301,9 +307,65 @@ mod cases {
         let minted = runtime.block_on(harness.api.mint(&app_tags()));
         let by_id = runtime.block_on(harness.api.remove(&by_id("111")));
         let named = runtime.block_on(harness.api.remove(&by_hostname("solo")));
-        assert!(matches!(minted, Err(TailnetError::Rejected(_))));
-        assert!(matches!(by_id, Err(TailnetError::Rejected(_))));
-        assert!(matches!(named, Err(TailnetError::Rejected(_))));
+        let scope = Err(TailnetError::Refused(TailnetCause::ScopeMissing));
+        assert_eq!(minted.map(drop), scope);
+        assert_eq!(by_id, scope);
+        assert_eq!(named, scope);
+    }
+
+    fn cause_of(status: StatusCode, body: Value) -> TailnetCause {
+        let runtime = runtime();
+        let harness = runtime.block_on(harness_with(
+            Behavior::StatusWith(status, body),
+            CLIENT_SECRET,
+        ));
+        let error = runtime.block_on(harness.api.mint(&app_tags())).unwrap_err();
+        assert!(!error.to_string().contains("secret-detail"), "{error}");
+        error.cause()
+    }
+
+    #[test]
+    fn a_forbidden_mint_that_names_a_tag_is_a_tag_the_client_may_not_use() {
+        let message = "requested tags [tag:proxy] are invalid or not permitted: secret-detail";
+        let cause = cause_of(StatusCode::FORBIDDEN, json!({ "message": message }));
+        assert_eq!(cause, TailnetCause::TagDenied);
+    }
+
+    #[test]
+    fn a_forbidden_mint_that_names_no_tag_is_a_missing_scope() {
+        let body = json!({ "message": "calling actor does not have enough permissions" });
+        assert_eq!(
+            cause_of(StatusCode::FORBIDDEN, body),
+            TailnetCause::ScopeMissing
+        );
+    }
+
+    #[test]
+    fn an_unauthorized_call_is_rejected_credentials() {
+        let body = json!({ "message": "secret-detail" });
+        let cause = cause_of(StatusCode::UNAUTHORIZED, body);
+        assert_eq!(cause, TailnetCause::CredentialsRejected);
+    }
+
+    #[test]
+    fn a_throttled_call_is_a_rate_limit_of_tailscale() {
+        let cause = cause_of(StatusCode::TOO_MANY_REQUESTS, json!({}));
+        assert_eq!(cause, TailnetCause::RateLimited);
+    }
+
+    #[test]
+    fn a_failing_tailscale_is_unavailable() {
+        let cause = cause_of(
+            StatusCode::BAD_GATEWAY,
+            json!({ "message": "secret-detail" }),
+        );
+        assert_eq!(cause, TailnetCause::Unavailable);
+    }
+
+    #[test]
+    fn a_refusal_that_fits_no_cause_is_other_and_keeps_its_bounded_message() {
+        let cause = cause_of(StatusCode::CONFLICT, json!({}));
+        assert_eq!(cause, TailnetCause::Other);
     }
 
     fn refusal_of(body: Value) -> String {
@@ -323,12 +385,13 @@ mod cases {
     }
 
     #[test]
-    fn a_refusal_of_the_token_exchange_reports_the_message_too() {
+    fn a_refusal_of_the_token_exchange_is_rejected_credentials_without_its_message() {
         let runtime = runtime();
         let body = json!({ "message": "invalid client" });
         let harness = runtime.block_on(harness_with(Behavior::RefuseToken(body), CLIENT_SECRET));
         let error = runtime.block_on(harness.api.mint(&app_tags())).unwrap_err();
-        assert!(error.to_string().contains("invalid client"), "{error}");
+        assert_eq!(error.cause(), TailnetCause::CredentialsRejected);
+        assert!(!error.to_string().contains("invalid client"), "{error}");
     }
 
     #[test]
@@ -389,13 +452,12 @@ mod cases {
     }
 
     #[test]
-    fn a_message_that_echoes_a_secret_without_a_key_prefix_is_withheld() {
+    fn a_token_refusal_that_echoes_a_secret_without_a_key_prefix_leaks_nothing() {
         let runtime = runtime();
         let body = json!({ "message": "bad plainsecret here" });
         let harness = runtime.block_on(harness_with(Behavior::RefuseToken(body), "plainsecret"));
         let error = runtime.block_on(harness.api.mint(&app_tags())).unwrap_err();
         assert!(!error.to_string().contains("plainsecret"), "{error}");
-        assert!(error.to_string().contains("withheld"), "{error}");
     }
 
     #[test]

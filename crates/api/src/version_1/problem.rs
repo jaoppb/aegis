@@ -66,8 +66,19 @@ pub enum ProblemKind {
     NotPurged,
     /// Several nodes share the hostname, so none was deleted (`409`).
     AmbiguousNode,
-    /// Tailscale refused the call or could not be reached (`502`).
+    /// Tailscale refused the call for a reason that fits none of the closed `tailnet_*` kinds
+    /// (`502`).
     TailnetFailed,
+    /// The OAuth client may not put the tag on a node: check `tagOwners` (`502`).
+    TailnetTagDenied,
+    /// The OAuth client lacks a scope the call needs (`502`).
+    TailnetScopeMissing,
+    /// Tailscale rejected the OAuth credentials, or they expired (`502`).
+    TailnetCredentialsRejected,
+    /// Tailscale's own rate limit was reached (`502`).
+    TailnetRateLimited,
+    /// Tailscale could not be reached or failed (`502`).
+    TailnetUnavailable,
     /// A call the controller relayed to an agent failed (`502`).
     AgentFailed,
     /// The agent's checkout could not move to the commit (`502`).

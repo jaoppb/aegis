@@ -9,7 +9,7 @@ pub mod world;
 use std::future::{Future, ready};
 use std::num::NonZeroU32;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use aegis_adapters::BaseUrl;
 use aegis_adapters::api::{AgentAddress, ApiClient, ClientError, Hub, enroll_routes, node_routes};
@@ -20,7 +20,7 @@ use aegis_api::version_1::{
 };
 use aegis_application::{
     Allowance, AuthKey, Caller, EnrollError, Enrolled, EnrollmentRequest, Grant, MintLimits,
-    SidecarEnroller,
+    SidecarEnroller, TailnetCause, TailnetError,
 };
 use aegis_domain::{HostName, PeerIdentity, TailnetName, TailnetTag, TailnetTags};
 use axum::{Extension, Router};
@@ -128,7 +128,7 @@ fn agent_of(node: &str) -> Caller {
 
 /// An enrolment desk that mints a key and counts how often it did.
 #[cfg(test)]
-struct Minting(Arc<AtomicUsize>);
+struct Minting(Arc<AtomicUsize>, Arc<AtomicBool>);
 
 #[cfg(test)]
 impl SidecarEnroller for Minting {
@@ -137,6 +137,10 @@ impl SidecarEnroller for Minting {
         _request: &EnrollmentRequest,
     ) -> impl Future<Output = Result<Grant, EnrollError>> + Send {
         self.0.fetch_add(1, Ordering::SeqCst);
+        if self.1.load(Ordering::SeqCst) {
+            let refused = TailnetError::Refused(TailnetCause::TagDenied);
+            return ready(Err(EnrollError::Mint(refused)));
+        }
         let tailnet = TailnetName::new("taildfab0.ts.net").unwrap();
         let key = Enrolled::Minted(AuthKey::new("tskey-minted"));
         ready(Ok(Grant::new(tailnet, key)))
@@ -153,6 +157,7 @@ struct World {
     stranger: String,
     operator: String,
     minted: Arc<AtomicUsize>,
+    refusing: Arc<AtomicBool>,
 }
 
 #[cfg(test)]
@@ -208,13 +213,14 @@ async fn unloaded_world() -> World {
 #[cfg(test)]
 async fn world_over(hub: Hub) -> World {
     let minted = Arc::new(AtomicUsize::new(0));
+    let refusing = Arc::new(AtomicBool::new(false));
     let credentials = OAuthCredentials::new(ClientId::new("id"), ClientSecret::new("secret"));
     let dead = BaseUrl::new(world::refused::url());
     let tags = TailnetTags::new(vec![TailnetTag::new("tag:app").unwrap()]);
     let api = TailscaleApi::with_base(dead, credentials)
         .unwrap()
         .for_stack_nodes(tags);
-    let desk = enroll_routes(Minting(minted.clone()), hub.binding());
+    let desk = enroll_routes(Minting(minted.clone(), refusing.clone()), hub.binding());
     let routes = hub
         .routes()
         .merge(desk)
@@ -226,6 +232,7 @@ async fn world_over(hub: Hub) -> World {
         stranger: serve_as(&routes, agent_of("stranger")).await,
         operator: serve_as(&routes, Caller::Operator).await,
         minted,
+        refusing,
     }
 }
 
@@ -468,6 +475,25 @@ fn refusals_are_listed_in_the_status_for_the_host_and_for_operators() {
         assert_eq!(refused.reason(), RefusalReason::WrongTags);
         assert_eq!(refused.times().count(), 2);
         assert_eq!(status_at(&world.agent).await.refusals(), seen.refusals());
+    });
+}
+
+#[test]
+fn a_mint_tailscale_refused_says_why_and_does_not_use_up_the_allowance() {
+    runtime().block_on(async {
+        let limits = MintLimits::new(allowance(2), allowance(5), allowance(10));
+        let world = world_within("refused-mint", limits).await;
+        world.refusing.store(true, Ordering::SeqCst);
+        for _ in 0..3 {
+            let refused = enroll_at(&world.agent, &vaultwarden()).await;
+            assert_eq!(refused.status(), StatusCode::BAD_GATEWAY);
+            let problem: Problem = refused.json().await.unwrap();
+            assert_eq!(problem.kind(), ProblemKind::TailnetTagDenied);
+            assert!(problem.detail().contains("docs/tailscale-acl.md"));
+        }
+        world.refusing.store(false, Ordering::SeqCst);
+        let fixed = enroll_at(&world.agent, &vaultwarden()).await;
+        assert_eq!(fixed.status(), StatusCode::OK);
     });
 }
 
@@ -825,7 +851,7 @@ fn a_refused_node_deletion_says_why_in_a_problem() {
         assert_eq!(kind_of(stranger).await, ProblemKind::WrongHost);
         let unreachable = delete_node(&world.agent, "vault").await;
         assert_eq!(unreachable.status(), StatusCode::BAD_GATEWAY);
-        assert_eq!(kind_of(unreachable).await, ProblemKind::TailnetFailed);
+        assert_eq!(kind_of(unreachable).await, ProblemKind::TailnetUnavailable);
     });
 }
 

@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use aegis_api::version_1::{ApprovalKind, ControllerStatus, PendingApproval};
 use aegis_application::{
-    Approval, ApprovalEvent, Approvals, Event, Events, Goal, TailnetError, Waiting, Waitings,
+    Approval, ApprovalEvent, Approvals, Event, Events, Goal, TailnetCause, TailnetError,
+    TailnetEvent, Waiting, Waitings,
 };
 use aegis_domain::HostName;
 
@@ -40,11 +41,15 @@ struct Taken {
 }
 
 const fn unread_because(error: &TailnetError) -> &'static str {
-    match error {
-        TailnetError::Rejected(_) => {
+    match error.cause() {
+        TailnetCause::ScopeMissing | TailnetCause::TagDenied => {
             "tailscale refused the request: does the OAuth client have the devices scope?"
         }
-        _ => "the tailscale API could not be read",
+        TailnetCause::CredentialsRejected => {
+            "tailscale rejected the OAuth credentials of the controller"
+        }
+        TailnetCause::RateLimited => "tailscale's rate limit was reached",
+        TailnetCause::Unavailable | TailnetCause::Other => "the tailscale API could not be read",
     }
 }
 
@@ -105,7 +110,12 @@ impl Shared {
     async fn reread(&self, reader: &Reader, goal: &Goal) -> Reading {
         let read = reader.waiting(goal.outcome().state()).await;
         let reading = read.map_or_else(
-            |error| Reading::Unread(unread_because(&error)),
+            |error| {
+                Tracing.record(&Event::Tailnet(TailnetEvent::ApprovalsUnread {
+                    cause: error.cause(),
+                }));
+                Reading::Unread(unread_because(&error))
+            },
             Reading::Waiting,
         );
         let fresh = self.remembered().keep(&reading);
