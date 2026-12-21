@@ -4,7 +4,7 @@ use std::fmt::Display;
 use std::time::Duration;
 
 use aegis_api::version_1::{PROBLEM_JSON, Problem, ProblemKind};
-use aegis_application::{Exceeded, Misplaced, TagError};
+use aegis_application::{Exceeded, Misplaced, TagError, TailnetCause};
 use aegis_domain::ValueError;
 use axum::http::header::{CONTENT_TYPE, RETRY_AFTER};
 use axum::http::{HeaderValue, StatusCode};
@@ -105,6 +105,44 @@ pub(super) fn own_name_unavailable() -> Refusal {
         ProblemKind::OwnNameUnavailable,
         &detail,
     )
+}
+
+const fn tailnet_kind(cause: TailnetCause) -> ProblemKind {
+    match cause {
+        TailnetCause::TagDenied => ProblemKind::TailnetTagDenied,
+        TailnetCause::ScopeMissing => ProblemKind::TailnetScopeMissing,
+        TailnetCause::CredentialsRejected => ProblemKind::TailnetCredentialsRejected,
+        TailnetCause::RateLimited => ProblemKind::TailnetRateLimited,
+        TailnetCause::Unavailable => ProblemKind::TailnetUnavailable,
+        TailnetCause::Other => ProblemKind::TailnetFailed,
+    }
+}
+
+/// The fixed sentence of a failed call to Tailscale: what to check and where. What Tailscale
+/// answered is never part of it.
+const fn tailnet_sentence(cause: TailnetCause) -> &'static str {
+    match cause {
+        TailnetCause::TagDenied => {
+            "Tailscale refused: the OAuth client may not use that tag, see tagOwners in docs/tailscale-acl.md"
+        }
+        TailnetCause::ScopeMissing => {
+            "Tailscale refused: the OAuth client lacks a scope the call needs, see docs/tailscale-acl.md"
+        }
+        TailnetCause::CredentialsRejected => {
+            "Tailscale rejected the OAuth credentials of the controller, see docs/tailscale-acl.md"
+        }
+        TailnetCause::RateLimited => {
+            "Tailscale's own rate limit was reached, not Aegis's; retry later"
+        }
+        TailnetCause::Unavailable => "Tailscale could not be reached or failed",
+        TailnetCause::Other => "Tailscale refused the call or could not be reached",
+    }
+}
+
+/// A call to Tailscale failed for `cause`: a `502` of the closed kind that names it.
+pub(super) fn tailnet_failed(cause: TailnetCause) -> Refusal {
+    let detail = tailnet_sentence(cause);
+    Refusal::new(StatusCode::BAD_GATEWAY, tailnet_kind(cause), &detail)
 }
 
 /// A fault of the server, described by the fixed text `detail`.

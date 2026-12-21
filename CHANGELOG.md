@@ -24,6 +24,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Changed
 
+- A failed mint, node deletion or approval read says why in a closed kind instead of a bare `502 tailnet_failed`: `tailnet_tag_denied`, `tailnet_scope_missing`, `tailnet_credentials_rejected`, `tailnet_rate_limited` or `tailnet_unavailable` (`tailnet_failed` stays for any other cause), with a fixed text that points to `docs/tailscale-acl.md`, and a `warn` log with the host, stack, node and cause, never what Tailscale answered; a mint Tailscale refused no longer uses up the stack's `AEGIS_MINT_PER_STACK` allowance, and the `429` says it is Aegis's own limit. A 0.3.x client reads the new kinds as `unknown` (#312, #343)
 - Error bodies no longer hold what `tailscale`, `git` or `docker` printed: a failed mint, node deletion, fetch, checkout or restore answers a fixed text with its `kind` (#31, #333)
 - `DELETE /v1/nodes/{hostname}` answers `204` for a node that is already gone, instead of a `404` that said `no such node`; an agent of either version reads both as done (#31, #333)
 - The answers of the API (`GET /v1/updates`, the enrolment answer, the restore answers) ignore fields they do not know, so a later release can add one; request bodies still reject them (#31, #333)

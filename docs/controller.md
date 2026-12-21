@@ -68,7 +68,12 @@ Every error the controller and the agent answer is an [RFC 9457](https://www.rfc
 | `tag_not_allowed` | `403` | A tag is reserved for Aegis or is not in `AEGIS_ENROLL_TAGS`. |
 | `not_purged` | `403` | The desired state does not let the host delete that node. |
 | `ambiguous_node` | `409` | Several tailnet nodes share the hostname, so none was deleted. |
-| `tailnet_failed` | `502` | Tailscale refused the call or could not be reached. |
+| `tailnet_tag_denied` | `502` | The OAuth client may not put the tag on a node: its `tagOwners` entry does not name the client ([tailscale-acl.md](tailscale-acl.md#troubleshooting-a-failed-mint)). |
+| `tailnet_scope_missing` | `502` | Tailscale refused the call (`403`) and the OAuth client lacks a scope it needs. |
+| `tailnet_credentials_rejected` | `502` | Tailscale rejected the OAuth credentials of the controller, or they expired. |
+| `tailnet_rate_limited` | `502` | Tailscale's own rate limit was reached; Aegis's key limit is `rate_limited`. |
+| `tailnet_unavailable` | `502` | Tailscale could not be reached or answered with a server error. |
+| `tailnet_failed` | `502` | Tailscale refused the call for a reason that fits none of the kinds above. |
 | `agent_failed` | `502` | A call the controller relayed to an agent failed. |
 | `signature_invalid` | `401` | The signature of a webhook is missing or wrong ([webhooks.md](webhooks.md)). |
 | `checkout_failed` | `502` | The agent's checkout could not move to the commit ([agent.md](agent.md)). |
@@ -79,6 +84,8 @@ Every error the controller and the agent answer is an [RFC 9457](https://www.rfc
 | `busy` | `409` | The agent is busy with a reconcile, a backup or a restore; `Retry-After` says when to ask again. |
 | `safety_kept` | `409` | The safety volume of an earlier restore is still there. |
 | `restore_failed` | `500` | The restore could not run. |
+
+The `tailnet_*` kinds come from the mint of a sidecar key, the deletion of a node and the read of the approved routes. The kind is picked from the HTTP status of Tailscale's answer (and, for a `403`, from whether its message names a tag), and the `detail` is a fixed sentence: what Tailscale answered is not in the body, the log or the status. The controller logs each failure at `warn` with the host, stack, node and the cause. A mint Tailscale refused is not counted against `AEGIS_MINT_PER_STACK`, so the retry after the fix is not turned away.
 
 The restore routes of the controller pass on the `kind` and the `detail` the agent answered for a `400`, `404` or `409`.
 
@@ -192,7 +199,7 @@ The report confirms the host only when it is for the target commit. The statuses
 - `confirmation` is `"confirmed"` (the host reported the target commit), `"pending"`, or `{"failing": "<reason>"}` (the last call to its agent failed).
 - `report` is the last report of the host, for any commit.
 - `drift` lists what differs from git, see [Event history and drift](#event-history-and-drift); `events` lists the newest recorded events, newest first within each host. A status without either field (from an older controller) reads as having none.
-- `refusals` lists the requests for a node the controller refused, one entry per host, stack and `reason` with how many times (`count`) and how long ago the last one was (`seconds_ago`), at most 10 per host and 50 in all, forgotten when the controller restarts. `stack` is `null` for `not_purged`, and for a request that named a stack the host does not have. A `reason` is `rate_limited` (too many keys, see [exposure.md](exposure.md)), `not_placed` (the desired state does not place that stack, or a node of that hostname, on the host), `wrong_tags` (the tags are not the node's effective tags: its own `tags`, else the stack's) or `not_purged` (a node delete the desired state does not allow: no purged stack of the host declares a node of that hostname, or another stack, a reserved `aegis/` stack or a rejected stack still holds the name). A status without the field (from an older controller) reads as having none.
+- `refusals` lists the requests for a node the controller refused, one entry per host, stack and `reason` with how many times (`count`) and how long ago the last one was (`seconds_ago`), at most 10 per host and 50 in all, forgotten when the controller restarts. `stack` is `null` for `not_purged`, and for a request that named a stack the host does not have. A `reason` is `rate_limited` (too many keys, Aegis's own limit and not Tailscale's, see [exposure.md](exposure.md)), `not_placed` (the desired state does not place that stack, or a node of that hostname, on the host), `wrong_tags` (the tags are not the node's effective tags: its own `tags`, else the stack's) or `not_purged` (a node delete the desired state does not allow: no purged stack of the host declares a node of that hostname, or another stack, a reserved `aegis/` stack or a rejected stack still holds the name). A status without the field (from an older controller) reads as having none.
 - `pending_approvals` lists the nodes of the repository that advertise subnet routes (`routes`) or an exit node (`exit_node`) the tailnet has not approved (`host`, `stack`, `node`, `kind`); `approvals_unread` says why the tailnet could not be read (`null` otherwise). The controller reads them from the Tailscale API with its OAuth client when `GET /v1/fleet` is served, reuses a reading for a minute and logs a `warn` event when a node starts to wait ([tailscale-acl.md](tailscale-acl.md#exit-nodes-and-subnet-routes)). An agent sees only its own host's. A status without either field (from an older controller) reads as having none.
 
 `GET /v1/fleet?events=<n>` sets how many recent events each host lists (default `5`, at most `100`, `0` for none).

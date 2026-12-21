@@ -77,7 +77,7 @@ pub use enroll::{
 };
 pub use events::{
     ApprovalEvent, Count, Event, Events, FailureKind, InstallEvent, LookEvent, PurgeKind, Quiet,
-    ReconcileEvent, RecordKind, RenderEvent, SkipKind, SweepSkip, SyncEvent,
+    ReconcileEvent, RecordKind, RenderEvent, SkipKind, SweepSkip, SyncEvent, TailnetEvent,
 };
 pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order, Unsyncable};
@@ -144,7 +144,7 @@ pub use syncer::{
 };
 pub use tailnet::{
     AuthKey, DeviceId, DeviceRef, EnrollError, Enrolled, Enrollment, KeyMinter, NodeRemover,
-    StateVolume, TagError, TailnetError,
+    StateVolume, TagError, TailnetCause, TailnetError,
 };
 pub use updates::{Finding, Findings, Registry, RegistryError, Site, UpdateScan, Verdict};
 pub use validate::{EncryptionCheck, validate_desired_state};

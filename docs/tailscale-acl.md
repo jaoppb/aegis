@@ -79,6 +79,21 @@ AEGIS_LISTEN=100.64.0.7:7480 aegis-agent
 
 Bind to the node's tailnet address, not `0.0.0.0` (the containers `aegis install` installs are the exception described above; whois still guards them); nothing checks the address, so a wildcard or LAN address exposes the plain-HTTP port beyond the tailnet. The transport is plain HTTP inside the WireGuard tunnel, and a peer outside the tailnet is not a tailnet node, so whois finds no match and it gets `403`. Do not share an Aegis node with another tailnet. The `tailscale` CLI must be on the `PATH` and the Tailscale daemon must be running on the host.
 
+## Troubleshooting a failed mint
+
+When the controller cannot mint a sidecar key, `aegis sync` shows the cause in the failure text, the controller logs it at `warn` (`tailscale refused to mint a key`, with `host`, `stack`, `node` and `cause`), and the refusal carries one of these kinds. Tailscale's own answer is never shown or logged.
+
+| Kind (`cause`) | What it means | What to do |
+|----------------|---------------|------------|
+| `tailnet_tag_denied` (`TagDenied`) | The OAuth client may not put the tag on a node. | In the ACL, make the tag's `tagOwners` entry name the owner the client uses (for example `tag:aegis-controller`), and check the tag is in `AEGIS_ENROLL_TAGS`. |
+| `tailnet_scope_missing` (`ScopeMissing`) | Tailscale answered `403` for something other than a tag. | Give the OAuth client the `auth_keys` scope (and `devices:core` for node deletion and the approval read). |
+| `tailnet_credentials_rejected` (`CredentialsRejected`) | The client id or secret is wrong, revoked or expired. | Create a new OAuth client and update `AEGIS_TS_CLIENT_ID` and `AEGIS_TS_CLIENT_SECRET`. |
+| `tailnet_rate_limited` (`RateLimited`) | Tailscale's own limit. | Wait and retry. Aegis's own limit is `rate_limited` (`429`, `Retry-After`). |
+| `tailnet_unavailable` (`Unavailable`) | Tailscale could not be reached or failed. | Check the controller's network and Tailscale's status, then retry. |
+| `tailnet_failed` (`Other`) | A refusal that fits none of the above. | Check the controller's configuration; none of Tailscale's text is kept. |
+
+A mint that Tailscale refuses does not use up the stack's allowance (`AEGIS_MINT_PER_STACK`), so the retry after the fix is not answered with `429`. The same kinds answer a failed node deletion, and a failed read of the approved routes is logged with its cause and shown in `aegis status`.
+
 ## Checking it
 
 `GET /v1/health` answers `{"version":"v1","role":"agent"}` (or `controller`) to an allowed caller. Run the check from a node that carries the other side's tag (the controller node for an agent); an untagged machine gets `403` (on a controller, an operator's untagged node is answered too), and `503` means the whois lookup failed (the `tailscale` CLI is missing or the daemon is not reachable):

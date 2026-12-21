@@ -14,8 +14,9 @@ use axum::http::StatusCode;
 use axum::routing::delete;
 
 use super::Binding;
+use super::controller::purge_failed;
 use super::extract::{Calling, Named};
-use super::refusal::{Refusal, malformed};
+use super::refusal::{Refusal, malformed, tailnet_failed};
 use crate::tailscale::StackNodes;
 
 /// What the deletion handler works with: what deletes the node, and how a request is bound to its
@@ -47,13 +48,18 @@ fn unsettled(error: &TailnetError) -> Result<StatusCode, Refusal> {
             ProblemKind::AmbiguousNode,
             &"the hostname matches several nodes, so none was deleted",
         )),
-        TailnetError::InsecureBase | TailnetError::Rejected(_) | TailnetError::Unavailable(_) => {
-            Err(Refusal::new(
-                StatusCode::BAD_GATEWAY,
-                ProblemKind::TailnetFailed,
-                &"Tailscale refused the call or could not be reached",
-            ))
-        }
+        TailnetError::InsecureBase
+        | TailnetError::Refused(_)
+        | TailnetError::Rejected(_)
+        | TailnetError::Unavailable(_) => Err(tailnet_failed(error.cause())),
+    }
+}
+
+/// Say on the controller's log why a removal failed, when Tailscale was the cause.
+fn report(host: &HostName, label: &NodeLabel, error: &TailnetError) {
+    match error {
+        TailnetError::NoSuchDevice | TailnetError::AmbiguousHostname => {}
+        failure => purge_failed(host, label, failure.cause()),
     }
 }
 
@@ -86,6 +92,8 @@ pub(super) async fn remove(
     removal.binding.admit_deletion(&host, &label)?;
     let device = device_of(&label)?;
     let outcome = removal.remover.remove(&device).await;
+    let failure = outcome.as_ref().err();
+    failure.inspect(|error| report(&host, &label, error));
     outcome.map_or_else(|error| unsettled(&error), |()| Ok(StatusCode::NO_CONTENT))
 }
 
@@ -104,7 +112,7 @@ mod tests {
     fn hides(failure: &TailnetError) -> bool {
         let refusal = unsettled(failure).unwrap_err();
         let problem = refusal.problem();
-        let failed = problem.kind() == ProblemKind::TailnetFailed && problem.status() == 502;
+        let failed = problem.kind() != ProblemKind::AmbiguousNode && problem.status() == 502;
         failed && !problem.detail().contains("tskey")
     }
 

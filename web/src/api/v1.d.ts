@@ -713,7 +713,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
+            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_tag_denied`, `tailnet_scope_missing`, `tailnet_credentials_rejected`, `tailnet_rate_limited`, `tailnet_unavailable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -887,7 +887,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
+            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_tag_denied`, `tailnet_scope_missing`, `tailnet_credentials_rejected`, `tailnet_rate_limited`, `tailnet_unavailable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -964,7 +964,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
+            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_tag_denied`, `tailnet_scope_missing`, `tailnet_credentials_rejected`, `tailnet_rate_limited`, `tailnet_unavailable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -1133,7 +1133,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
+            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_tag_denied`, `tailnet_scope_missing`, `tailnet_credentials_rejected`, `tailnet_rate_limited`, `tailnet_unavailable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -1225,7 +1225,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
+            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_tag_denied`, `tailnet_scope_missing`, `tailnet_credentials_rejected`, `tailnet_rate_limited`, `tailnet_unavailable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -1322,7 +1322,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
+            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_tag_denied`, `tailnet_scope_missing`, `tailnet_credentials_rejected`, `tailnet_rate_limited`, `tailnet_unavailable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -1473,7 +1473,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
+            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_tag_denied`, `tailnet_scope_missing`, `tailnet_credentials_rejected`, `tailnet_rate_limited`, `tailnet_unavailable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -1539,7 +1539,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
+            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_tag_denied`, `tailnet_scope_missing`, `tailnet_credentials_rejected`, `tailnet_rate_limited`, `tailnet_unavailable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -1617,7 +1617,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
+            /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_tag_denied`, `tailnet_scope_missing`, `tailnet_credentials_rejected`, `tailnet_rate_limited`, `tailnet_unavailable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
                     [name: string]: unknown;
