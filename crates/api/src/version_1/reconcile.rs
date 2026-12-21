@@ -215,25 +215,27 @@ impl PartialSchema for StackStatus {
     fn schema() -> RefOr<Schema> {
         let text = || ObjectBuilder::new().schema_type(Type::String);
         let strings = ArrayBuilder::new().items(text());
-        let optional = |name: &str| {
-            let one = Ref::from_schema_name(name);
-            OneOfBuilder::new()
-                .item(one)
-                .item(ObjectBuilder::new().schema_type(Type::Null))
-        };
         let drift = ArrayBuilder::new().items(Ref::from_schema_name("ServiceDrift"));
         let object = ObjectBuilder::new()
             .description(Some("The result for one stack."))
             .property("directory", text())
             .property("state", Ref::from_schema_name("StackState"))
             .property("details", strings)
-            .property("backup", optional("BackupStatus"))
+            .property("backup", nullable("BackupStatus"))
             .property("drift", drift)
             .required("directory")
             .required("state")
             .required("details");
         object.into()
     }
+}
+
+/// A reference to the schema `name`, or null.
+fn nullable(name: &str) -> OneOfBuilder {
+    let null = ObjectBuilder::new().schema_type(Type::Null);
+    OneOfBuilder::new()
+        .item(Ref::from_schema_name(name))
+        .item(null)
 }
 
 impl ToSchema for StackStatus {
