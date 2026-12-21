@@ -3,6 +3,9 @@
 //! `docker` that plays its containers with the real `sh` and `tar`. Archives are encrypted with
 //! the `age` crate and decrypted by the pipeline of the command.
 
+#[path = "names/mod.rs"]
+pub mod names;
+
 use std::future::{Future, ready};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -284,7 +287,7 @@ async fn start_agent(root: &Path, recipient: &str) -> Hub {
 #[cfg(test)]
 async fn start_controller(hub: &Hub, root: &Path, login: &'static str) -> ApiClient {
     let operators = Logins::parse_list("ada@example.com").unwrap();
-    let callers = Operated::new(Person(login), operators);
+    let callers = Operated::new(Person(login), operators, names::Loopback);
     let agents = enroll_routes(Closed, hub.binding());
     let routes: Routes = hub.grouped(agents, poller(root));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

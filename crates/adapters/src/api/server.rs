@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aegis_api::version_1::{HEALTH_PATH, Health, ProblemKind, Role};
-use aegis_application::{AccessError, Admit, Authorizer, LinkWatch, PeerAddress, WhoIs};
+use aegis_application::{
+    AccessError, Admit, Authorizer, Caller, LinkWatch, OwnNameSource, PeerAddress, WhoIs,
+};
 use aegis_domain::{AegisRole, Logins, PeerIdentity, ValueError};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
@@ -21,6 +23,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use tokio::net::TcpListener;
 
+use super::browser::{Names, check};
 use super::refusal::{Refusal, internal, method_not_allowed, no_such_route, not_admitted};
 
 /// The environment variable that names the address to listen on, normally a tailnet address.
@@ -175,6 +178,7 @@ pub(super) async fn health(State(role): State<Role>) -> Json<Health> {
 struct Door<Lookup> {
     gate: Gate<Lookup>,
     admit: Admit,
+    names: Names,
 }
 
 impl<Lookup> Clone for Door<Lookup> {
@@ -182,6 +186,7 @@ impl<Lookup> Clone for Door<Lookup> {
         Self {
             gate: Arc::clone(&self.gate),
             admit: self.admit,
+            names: self.names.clone(),
         }
     }
 }
@@ -202,6 +207,10 @@ where
         .admits(known, door.admit)
         .map_err(|error| refusal_of(&error))?;
     let caller = door.gate.caller_of(known);
+    if caller == Caller::Operator {
+        let own = door.names.read().await?;
+        check(&own, &request)?;
+    }
     request.extensions_mut().insert(caller);
     Ok(next.run(request).await)
 }
@@ -250,14 +259,10 @@ impl From<Router> for Routes {
     }
 }
 
-fn guarded<Lookup>(routes: Router, gate: &Gate<Lookup>, admit_who: Admit) -> Router
+fn guarded<Lookup>(routes: Router, door: Door<Lookup>) -> Router
 where
     Lookup: WhoIs + Send + Sync + 'static,
 {
-    let door = Door {
-        gate: Arc::clone(gate),
-        admit: admit_who,
-    };
     let answered = routes.method_not_allowed_fallback(|| async { method_not_allowed() });
     answered.layer(from_fn_with_state(door, admit::<Lookup>))
 }
@@ -267,22 +272,27 @@ where
 /// answered behind the check of that route, and a path no route has behind the check that admits
 /// either caller, so a peer that is admitted nowhere gets the guard's refusal on every path and
 /// learns nothing about which routes exist.
-fn router<Lookup>(role: Role, authorizer: Authorizer<Lookup>, routes: Routes) -> Router
+fn router<Lookup>(face: &Face, authorizer: Authorizer<Lookup>, routes: Routes) -> Router
 where
     Lookup: WhoIs + Send + Sync + 'static,
 {
     let gate = Arc::new(authorizer);
+    let role = face.role;
+    let door = |admit| Door {
+        gate: Arc::clone(&gate),
+        admit,
+        names: face.names.clone(),
+    };
     let health = Router::new()
         .route(HEALTH_PATH, get(health))
         .with_state(role);
     let open = routes.either.merge(health);
     let guarded_routes = [
-        guarded(routes.tagged, &gate, Admit::Tagged),
-        guarded(routes.operators, &gate, Admit::Operator),
+        guarded(routes.tagged, door(Admit::Tagged)),
+        guarded(routes.operators, door(Admit::Operator)),
         guarded(
             open.fallback(|| async { no_such_route() }),
-            &gate,
-            Admit::Either,
+            door(Admit::Either),
         ),
     ];
     let merged = guarded_routes
@@ -333,14 +343,22 @@ where
 pub struct Operated<Lookup> {
     whois: Lookup,
     operators: Logins,
+    names: Names,
 }
 
 impl<Lookup> Operated<Lookup> {
-    /// Resolve peers with `whois` and admit the people `operators`. With no operators, none is
-    /// admitted.
+    /// Resolve peers with `whois` and admit the people `operators`, whose requests must carry a
+    /// `Host` that `names` reads (see [`OwnNameSource`]). With no operators, none is admitted.
     #[must_use]
-    pub const fn new(whois: Lookup, operators: Logins) -> Self {
-        Self { whois, operators }
+    pub fn new<Source>(whois: Lookup, operators: Logins, names: Source) -> Self
+    where
+        Source: OwnNameSource + Send + Sync + 'static,
+    {
+        Self {
+            whois,
+            operators,
+            names: Names::reading(names),
+        }
     }
 }
 
@@ -358,7 +376,8 @@ pub async fn serve_controller_for<Lookup>(
 where
     Lookup: WhoIs + Send + Sync + 'static,
 {
-    let guard = Guard::new(Role::Controller, callers.whois).with_operators(callers.operators);
+    let guard = Guard::new(Role::Controller, callers.whois);
+    let guard = guard.with_operators(callers.operators, callers.names);
     serve_routes(listener, guard, routes).await
 }
 
@@ -367,6 +386,13 @@ pub(super) struct Guard<Lookup> {
     role: Role,
     whois: Lookup,
     operators: Logins,
+    names: Names,
+}
+
+/// What a server presents: its side of the API and where it reads its own names.
+struct Face {
+    role: Role,
+    names: Names,
 }
 
 impl<Lookup> Guard<Lookup> {
@@ -376,12 +402,18 @@ impl<Lookup> Guard<Lookup> {
             role,
             whois,
             operators: Logins::default(),
+            names: Names::none(),
         }
     }
 
-    /// The same guard, which also admits `operators` on the routes that allow them.
-    fn with_operators(self, operators: Logins) -> Self {
-        Self { operators, ..self }
+    /// The same guard, which also admits `operators` on the routes that allow them, as long as
+    /// their `Host` is a name `names` reads.
+    fn with_operators(self, operators: Logins, names: Names) -> Self {
+        Self {
+            operators,
+            names,
+            ..self
+        }
     }
 }
 
@@ -400,8 +432,12 @@ where
 {
     let authorizer = Authorizer::for_server(guard.whois, role_of(guard.role))?;
     let authorizer = authorizer.with_operators(guard.operators);
+    let face = Face {
+        role: guard.role,
+        names: guard.names,
+    };
     let service =
-        router(guard.role, authorizer, routes).into_make_service_with_connect_info::<SocketAddr>();
+        router(&face, authorizer, routes).into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, service)
         .await
         .map_err(ServeError::Serve)

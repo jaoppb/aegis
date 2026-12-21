@@ -1,6 +1,9 @@
 //! Several hosts from one repository on a real socket: each host has a fake agent, the controller
 //! polls them and an operator reads the fleet.
 
+#[path = "names/mod.rs"]
+pub mod names;
+
 use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -295,7 +298,7 @@ async fn operator_of(hub: &Hub, root: &Path) -> ApiClient {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let logins = Logins::parse_list("ada@example.com").unwrap();
     let routes = hub.grouped(Router::new(), Arc::new(poller_for(root, "work-sync")));
-    let callers = Operated::new(Operator, logins);
+    let callers = Operated::new(Operator, logins, names::Loopback);
     tokio::spawn(serve_controller_for(listener, callers, routes));
     ApiClient::new(BaseUrl::new(url)).unwrap()
 }

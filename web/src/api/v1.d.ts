@@ -625,7 +625,7 @@ export interface operations {
                     "application/json": components["schemas"]["ControllerStatus"];
                 };
             };
-            /** @description The caller is neither an agent nor an operator (`not_admitted`). */
+            /** @description The caller is neither an agent nor an operator (`not_admitted`), or an operator's unsafe request carries an `Origin` that is not the controller (`foreign_origin`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -634,7 +634,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`). */
+            /** @description An operator's `Host` is not a name or address of the controller (`misdirected`). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check an operator's `Host` (`own_name_unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -663,7 +672,7 @@ export interface operations {
                     "application/json": components["schemas"]["Health"];
                 };
             };
-            /** @description The caller is neither an agent nor an operator (`not_admitted`). */
+            /** @description The caller is neither an agent nor an operator (`not_admitted`), or an operator's unsafe request carries an `Origin` that is not the controller (`foreign_origin`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -672,7 +681,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`). */
+            /** @description An operator's `Host` is not a name or address of the controller (`misdirected`). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check an operator's `Host` (`own_name_unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -717,7 +735,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The caller is not an operator (`not_admitted`). */
+            /** @description The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -744,6 +762,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The `Host` is not a name or address of the controller (`misdirected`). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
@@ -753,7 +780,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`). */
+            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -800,7 +827,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The caller is not an operator (`not_admitted`). */
+            /** @description The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -827,6 +854,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The `Host` is not a name or address of the controller (`misdirected`). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
@@ -836,7 +872,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`). */
+            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -888,7 +924,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The caller is not an operator (`not_admitted`). */
+            /** @description The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -915,6 +951,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The `Host` is not a name or address of the controller (`misdirected`). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
@@ -924,7 +969,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`). */
+            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1030,7 +1075,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The caller is not an operator (`not_admitted`). */
+            /** @description The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1057,6 +1102,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The `Host` is not a name or address of the controller (`misdirected`). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
@@ -1066,7 +1120,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`). */
+            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1174,7 +1228,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The caller is not an operator (`not_admitted`). */
+            /** @description The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1192,6 +1246,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The `Host` is not a name or address of the controller (`misdirected`). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`). */
             502: {
                 headers: {
@@ -1201,7 +1264,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`). */
+            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1230,7 +1293,7 @@ export interface operations {
                     "application/json": components["schemas"]["UpdatesStatus"];
                 };
             };
-            /** @description The caller is not an operator (`not_admitted`). */
+            /** @description The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1239,7 +1302,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`). */
+            /** @description The `Host` is not a name or address of the controller (`misdirected`). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -80,6 +80,33 @@ pub(super) fn not_admitted() -> Refusal {
     Refusal::new(StatusCode::FORBIDDEN, ProblemKind::NotAdmitted, &detail)
 }
 
+/// An operator's request names a `Host` that is not the controller's own. The detail never repeats
+/// the received `Host` nor the accepted names.
+pub(super) fn misdirected() -> Refusal {
+    let detail = "the Host of the request is not a name of this controller";
+    Refusal::new(
+        StatusCode::MISDIRECTED_REQUEST,
+        ProblemKind::Misdirected,
+        &detail,
+    )
+}
+
+/// An operator's unsafe request that a page of another origin made.
+pub(super) fn foreign_origin() -> Refusal {
+    let detail = "the Origin of the request is not this controller";
+    Refusal::new(StatusCode::FORBIDDEN, ProblemKind::ForeignOrigin, &detail)
+}
+
+/// The controller could not read its own names, so it cannot tell a foreign `Host`.
+pub(super) fn own_name_unavailable() -> Refusal {
+    let detail = "the controller cannot read its own names to check the Host";
+    Refusal::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        ProblemKind::OwnNameUnavailable,
+        &detail,
+    )
+}
+
 /// A fault of the server, described by the fixed text `detail`.
 pub(super) fn internal(detail: &'static str) -> Refusal {
     Refusal::new(

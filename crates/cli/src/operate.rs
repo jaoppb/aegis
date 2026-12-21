@@ -68,12 +68,17 @@ fn describe(error: &ClientError) -> String {
 const NOT_ADMITTED: &str = "the controller refused this machine: your Tailscale login must be \
 listed in AEGIS_OPERATORS on the controller";
 
+/// What to do about a controller that does not answer to the name this machine dials.
+const MISDIRECTED: &str = "the controller does not answer to the name in --controller: use its \
+MagicDNS full or short name, or its tailnet IPv4 or IPv6 address";
+
 /// What a refusal of the controller means to an operator: what to do when the caller is not
 /// admitted, else the detail the controller gave. A controller older than 0.4.0 gives none, and
 /// its status is read for the usual cause.
 fn refused(problem: &Problem) -> String {
     match problem.kind() {
         ProblemKind::NotAdmitted => NOT_ADMITTED.to_owned(),
+        ProblemKind::Misdirected => MISDIRECTED.to_owned(),
         ProblemKind::Unknown if problem.detail().is_empty() => refusal(problem.status()),
         _ => format!("the controller answered {problem}"),
     }
@@ -350,6 +355,13 @@ pub fn restore(flags: &Flags) -> Result<Rendered, Failure> {
 mod tests {
     use super::*;
     use crate::args::{Invocation, parse};
+
+    #[test]
+    fn a_misdirected_refusal_names_the_forms_the_controller_answers_to() {
+        let problem = Problem::new(421, "Misdirected Request", ProblemKind::Misdirected);
+        let text = refused(&problem);
+        assert!(text.contains("MagicDNS") && text.contains("IPv4") && text.contains("IPv6"));
+    }
 
     #[test]
     fn status_shows_five_events_per_host_unless_events_says_otherwise() {
