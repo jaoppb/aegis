@@ -25,6 +25,7 @@ use crate::git::{GitCheckout, Remote};
 use crate::http::BaseUrl;
 use crate::logging::Tracing;
 use crate::sqlite_history::SqliteChronicle;
+use crate::tls::{Served, TailscaleCertificates, TlsListener, TlsServing};
 use crate::{
     FsRepo, GitFollower, GitPublisher, GithubForge, GithubRepo, OciRegistry, SerdeStackParser,
     SopsCheck, TailscaleWhois,
@@ -474,16 +475,25 @@ struct Heard {
     secret: Secret,
 }
 
+/// The listener of the API and the certificate it serves.
+struct Secured {
+    listener: Served,
+    tls: TlsServing,
+}
+
 /// What the controller needs before it serves: the sockets and what looks at the registries.
 struct Ready {
-    listener: TcpListener,
+    secured: Secured,
     heard: Option<Heard>,
     looking: Looking,
     hub: Hub,
 }
 
 async fn prepare(settings: &Settings) -> Result<Ready, ServeError> {
-    let listener = bind(settings.serving.listening.listen).await?;
+    let tcp = bind(settings.serving.listening.listen).await?;
+    let tls = tls_for().await?;
+    let config = tls.config()?;
+    let listener = TlsListener::new(tcp, config, tls.name()).map_err(ServeError::Serve)?;
     let heard = match &settings.serving.listening.webhook {
         Some(hooking) => Some(Heard {
             listener: bind(hooking.listen).await?,
@@ -494,11 +504,20 @@ async fn prepare(settings: &Settings) -> Result<Ready, ServeError> {
     let looking = settings.looking().await?;
     let hub = hub_for(settings).await?;
     Ok(Ready {
-        listener,
+        secured: Secured {
+            listener: listener.served(),
+            tls,
+        },
         heard,
         looking,
         hub,
     })
+}
+
+/// The node's tailnet certificate; the controller does not start without it.
+async fn tls_for() -> Result<TlsServing, ServeError> {
+    let certificates = TailscaleCertificates::new();
+    Ok(TlsServing::start(&TailscaleStatus::new(), certificates).await?)
 }
 
 async fn bind(listen: ListenAddress) -> Result<TcpListener, ServeError> {
@@ -518,6 +537,17 @@ async fn hear(hub: &Hub, heard: Option<Heard>, branch: &str) -> Result<(), Serve
         .map_err(ServeError::Serve)
 }
 
+/// The registry checks and the certificate renewals, which never end.
+async fn checking_and_renewing(
+    checks: impl Future<Output = Infallible>,
+    tls: &TlsServing,
+) -> Infallible {
+    tokio::select! {
+        never = checks => never,
+        never = tls.keep_fresh() => never,
+    }
+}
+
 /// The registry checks and the webhook listener, which run until one of them fails.
 async fn beside(
     checks: impl Future<Output = Infallible>,
@@ -530,7 +560,7 @@ async fn beside(
 }
 
 async fn run(settings: Settings) -> Result<(), ServeError> {
-    serve(settings.below_foreign_owners().await).await
+    Box::pin(serve(settings.below_foreign_owners().await)).await
 }
 
 /// The hub of the agents of `settings`, with the event history opened where they say.
@@ -558,7 +588,7 @@ fn operated(settings: &Settings) -> Operated<TailscaleWhois> {
 
 async fn serve(settings: Settings) -> Result<(), ServeError> {
     let Ready {
-        listener,
+        secured: Secured { listener, tls },
         heard,
         looking,
         hub,
@@ -569,6 +599,7 @@ async fn serve(settings: Settings) -> Result<(), ServeError> {
     let routes = routes_for(settings.serving.enroll, &hub, &poller);
     let served = serve_controller_for(listener, operated, routes);
     let checks = looking.watch(&hub, settings.serving.update_check);
+    let checks = checking_and_renewing(checks, &tls);
     let beside = beside(checks, hear(&hub, heard, settings.remote.branch()));
     tokio::select! {
         done = served => done,

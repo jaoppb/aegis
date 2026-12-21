@@ -41,6 +41,7 @@ pub mod sops;
 mod sops_decrypt;
 mod sqlite_history;
 pub mod tailscale;
+pub mod tls;
 mod tmpfs_store;
 mod tokio_runtime;
 mod whois;
