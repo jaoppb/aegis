@@ -31,7 +31,7 @@ pub(super) fn routes(shared: Arc<Shared>) -> Router {
 }
 
 /// The client of the agent of `host`, when the controller has one.
-fn agent_of<'shared>(
+pub(super) fn agent_of<'shared>(
     shared: &'shared Shared,
     host: &HostName,
 ) -> Result<&'shared ApiClient, Refusal> {
@@ -55,7 +55,7 @@ fn words(error: &ClientError) -> &'static str {
 
 /// What the agent refused, passed on with its kind and detail when it is something the operator
 /// can act on; anything else is a failure of the agent, not of the request.
-fn relayed(error: ClientError) -> Refusal {
+pub(super) fn relayed(error: ClientError) -> Refusal {
     match error {
         ClientError::Refused(problem) if ACTIONABLE.contains(&problem.status()) => {
             Refusal::relayed(problem)

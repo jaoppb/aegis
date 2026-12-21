@@ -78,7 +78,7 @@ problems! {
 problems! {
     /// Something the request names does not exist.
     NotFound:
-        ("404", "The host, volume or archive the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`)."),
+        ("404", "The host, volume, archive or marker the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`, `no_such_marker`)."),
 }
 
 problems! {

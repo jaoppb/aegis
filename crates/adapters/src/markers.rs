@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use aegis_api::version_1::{MarkerCause, MarkerKind, MarkerStatus};
 use aegis_domain::{CommitSha, ProjectName};
 use serde::{Deserialize, Serialize};
 
@@ -141,6 +142,68 @@ impl Marker {
     #[must_use]
     pub const fn cause(&self) -> Cause {
         self.cause
+    }
+}
+
+impl From<Kind> for MarkerKind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Rollback => Self::Rollback,
+            Kind::Handoff => Self::Handoff,
+        }
+    }
+}
+
+impl From<MarkerKind> for Kind {
+    fn from(kind: MarkerKind) -> Self {
+        match kind {
+            MarkerKind::Rollback => Self::Rollback,
+            MarkerKind::Handoff => Self::Handoff,
+        }
+    }
+}
+
+impl From<Cause> for MarkerCause {
+    fn from(cause: Cause) -> Self {
+        match cause {
+            Cause::Unhealthy => Self::Unhealthy,
+            Cause::DeployFailed => Self::DeployFailed,
+            Cause::RestoreFailed => Self::RestoreFailed,
+            Cause::Unspecified => Self::Unspecified,
+        }
+    }
+}
+
+impl From<MarkerCause> for Cause {
+    fn from(cause: MarkerCause) -> Self {
+        match cause {
+            MarkerCause::Unhealthy => Self::Unhealthy,
+            MarkerCause::DeployFailed => Self::DeployFailed,
+            MarkerCause::RestoreFailed => Self::RestoreFailed,
+            MarkerCause::Unspecified => Self::Unspecified,
+        }
+    }
+}
+
+impl From<&Marker> for MarkerStatus {
+    fn from(marker: &Marker) -> Self {
+        Self::new(
+            marker.project.as_str(),
+            marker.commit.as_str(),
+            marker.kind.into(),
+            marker.cause.into(),
+        )
+    }
+}
+
+impl Marker {
+    /// The marker a wire `status` describes, or `None` when its project or commit is not valid.
+    #[must_use]
+    pub fn from_status(status: &MarkerStatus) -> Option<Self> {
+        let project = ProjectName::parse(status.project())?;
+        let commit = CommitSha::new(status.commit()).ok()?;
+        let marker = Self::new(project, commit, status.kind().into());
+        Some(marker.because(status.cause().into()))
     }
 }
 

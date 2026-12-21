@@ -10,6 +10,7 @@ mod binding;
 mod document;
 mod drift;
 mod history;
+mod markers;
 mod orchestration;
 mod restore;
 mod sync;
@@ -583,7 +584,8 @@ impl Hub {
             .operators(
                 self.sync_routes(poller)
                     .merge(self.update_routes())
-                    .merge(self.restore_routes()),
+                    .merge(self.restore_routes())
+                    .merge(self.marker_routes()),
             )
     }
 
@@ -604,6 +606,13 @@ impl Hub {
     /// with [`aegis_api::version_1::ARCHIVES_PATH`] and its neighbours.
     pub fn restore_routes(&self) -> Router {
         restore::routes(Arc::clone(&self.shared))
+    }
+
+    /// The marker routes, which carry an operator's calls to the agent of the host: the commits it
+    /// rolled back, and the clearing of one. They are to be served behind the operator check; the
+    /// answers are listed with [`aegis_api::version_1::HOST_MARKERS_PATH`] and its neighbour.
+    pub fn marker_routes(&self) -> Router {
+        markers::routes(Arc::clone(&self.shared))
     }
 
     /// `GET /v1/updates`, which answers the [`aegis_api::version_1::UpdatesStatus`] of the last

@@ -48,7 +48,7 @@ pub enum Failure {
 }
 
 /// A readable account of a failed call, with what to do about the usual causes.
-fn describe(error: &ClientError) -> String {
+pub(crate) fn describe(error: &ClientError) -> String {
     match error {
         ClientError::Refused(problem) => refused(problem),
         ClientError::Transport(cause) if cause.is_timeout() => {
@@ -107,12 +107,12 @@ fn controller_at(flags: &Flags, fallback: Option<String>) -> Result<BaseUrl, Usa
     Ok(BaseUrl::new(url.as_str()))
 }
 
-fn client(flags: &Flags) -> Result<ApiClient, Failure> {
+pub(crate) fn client(flags: &Flags) -> Result<ApiClient, Failure> {
     let base = controller_at(flags, std::env::var(CONTROLLER_VAR).ok())?;
     ApiClient::new(base).map_err(Failure::Controller)
 }
 
-fn block_on<Done>(call: impl Future<Output = Done>) -> Result<Done, Failure> {
+pub(crate) fn block_on<Done>(call: impl Future<Output = Done>) -> Result<Done, Failure> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build();
@@ -158,7 +158,7 @@ pub fn status(flags: &Flags) -> Result<Rendered, Failure> {
     let events = events_shown(flags)?;
     let status = block_on(controller.controller_status_with(events))?;
     let status = status.map_err(Failure::Controller)?;
-    Ok(aegis_adapters::operator::status(&status))
+    crate::markers::status(&controller, &status)
 }
 
 /// How many recent events `status` shows per host: `--events`, or [`DEFAULT_EVENTS`].
@@ -233,24 +233,22 @@ pub fn sync(flags: &Flags) -> Result<Rendered, Failure> {
 /// Where `aegis install` puts the agent's state directory, when `--state` does not say.
 const DEFAULT_STATE: &str = "/var/lib/aegis/state";
 
-/// `aegis markers [--state DIR] [--clear STACK]`: list the commits the agent
-/// rolled back, or forget the one of a stack.
+/// `aegis markers [--state DIR | --host NAME] [--clear STACK]`: list the commits the agent
+/// rolled back, or forget the one of a stack, on this host or on `--host` through the controller.
 ///
 /// # Errors
 ///
 /// Returns a [`Failure`] for an invalid `--clear` or when the async runtime cannot start.
 pub fn markers(flags: &Flags) -> Result<Rendered, Failure> {
+    if let Some(host) = host_of(flags)? {
+        return crate::markers::remote(flags, &host);
+    }
     let state = flags.value("--state").unwrap_or(DEFAULT_STATE);
     let held = Markers::new(state);
     let Some(stack) = flags.value("--clear") else {
         return Ok(operator::markers(&block_on(held.list())?));
     };
-    let project = aegis_domain::StackName::new(stack)
-        .and_then(|name| aegis_domain::ProjectName::for_stack(&name))
-        .map_err(|cause| UsageError::Invalid {
-            flag: "--clear",
-            cause,
-        })?;
+    let project = crate::markers::project_of(stack)?;
     block_on(held.clear(&project))?;
     Ok(operator::cleared(&project))
 }

@@ -5,6 +5,7 @@ use aegis_api::version_1::{
 };
 
 use super::history;
+use super::markers::{self, HostMarkers};
 use super::page::{Page, Rendered};
 use super::stacks::report_lines;
 
@@ -15,6 +16,13 @@ use super::stacks::report_lines;
 /// purged) is not.
 #[must_use]
 pub fn status(status: &ControllerStatus) -> Rendered {
+    status_with_markers(status, &[])
+}
+
+/// [`status`] with a markers section: what each host's agent holds back, which is a finding, and
+/// the hosts whose markers could not be read, which is information.
+#[must_use]
+pub fn status_with_markers(status: &ControllerStatus, held: &[HostMarkers]) -> Rendered {
     let mut page = Page::default();
     target(&mut page, status);
     problems(&mut page, status);
@@ -25,6 +33,7 @@ pub fn status(status: &ControllerStatus) -> Rendered {
     history::drift(&mut page, status);
     history::approvals(&mut page, status);
     history::events(&mut page, status);
+    markers::section(&mut page, held);
     page.finish()
 }
 

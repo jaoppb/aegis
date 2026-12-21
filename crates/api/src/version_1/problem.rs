@@ -71,6 +71,8 @@ pub enum ProblemKind {
     NoSuchVolume,
     /// The volume has no such archive (`404`).
     NoSuchArchive,
+    /// The project has no marker to clear (`404`).
+    NoSuchMarker,
     /// The agent serves another host than the request names (`404`).
     OtherHost,
     /// The agent is busy with a reconcile, a backup or a restore (`409`, with `Retry-After`).
