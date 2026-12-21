@@ -16,7 +16,8 @@ use aegis_adapters::{BaseUrl, FsRepo, GitFollower, Remote, SerdeStackParser, Sop
 use aegis_api::version_1::{
     Agent as Wire, Confirmation, ControllerStatus, DriftReason, Drifted, EnrollRequest,
     EventResult, HEALTH_PATH, Health, HostStatus, RECONCILIATIONS_PATH, ReconcileRequest, Role,
-    SidecarVolume, StackState, StackStatus, StatusReport, host_status_path,
+    ServiceDrift, ServiceDriftKind, SidecarVolume, StackState, StackStatus, StatusReport,
+    host_status_path,
 };
 use aegis_application::{
     Caller, EnrollError, EnrollmentRequest, Grant, PeerAddress, Poller, Reason, Repository,
@@ -745,6 +746,25 @@ fn the_events_query_limits_how_many_each_host_shows() {
         let client = ApiClient::new(BaseUrl::new(&world.operator_url)).unwrap();
         let none = client.controller_status_with(0).await.unwrap();
         assert_eq!(none.events(), []);
+    });
+}
+
+#[test]
+fn a_stack_the_agent_found_changed_between_reconciles_is_drift_with_its_services() {
+    runtime().block_on(async {
+        let world = world("probed").await;
+        let commit = world.commit(&GOOD).await;
+        world.hub.tick(&world.poller()).await;
+        world.confirmed("h").await;
+        assert_eq!(world.status().await.drift(), []);
+        let found = vec![ServiceDrift::new("db", ServiceDriftKind::Stopped)];
+        let stack = StackStatus::new("hosts/h/web", StackState::Running, Vec::new());
+        let report = StatusReport::new("h", commit.as_str(), vec![stack.with_drift(found.clone())]);
+        assert_eq!(post_report(&world, &report).await, StatusCode::NO_CONTENT);
+        let wanted = Drifted::new("h", DriftReason::Diverged)
+            .of_stack("hosts/h/web")
+            .with_services(found);
+        assert_eq!(world.status().await.drift(), [wanted]);
     });
 }
 

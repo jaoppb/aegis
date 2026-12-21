@@ -1,7 +1,8 @@
 //! The drift and the recent events of `aegis status`.
 
 use aegis_api::version_1::{
-    ApprovalKind, ControllerStatus, DriftReason, Drifted, EventResult, EventStatus, PendingApproval,
+    ApprovalKind, ControllerStatus, DriftReason, Drifted, EventResult, EventStatus,
+    PendingApproval, ServiceDrift, ServiceDriftKind,
 };
 
 use super::page::Page;
@@ -15,14 +16,30 @@ pub(super) fn drift(page: &mut Page, status: &ControllerStatus) {
 
 fn drift_line(drifted: &Drifted) -> String {
     let reason = match drifted.reason() {
-        DriftReason::Behind => "runs another commit than the target",
-        DriftReason::NotRunning => "is not running the target",
+        DriftReason::Behind => "runs another commit than the target".to_owned(),
+        DriftReason::NotRunning => "is not running the target".to_owned(),
+        DriftReason::Diverged => diverged(drifted.services()),
     };
     let host = drifted.host();
     drifted.stack().map_or_else(
         || format!("drift {host}: {reason}"),
         |stack| format!("drift {stack} on {host}: {reason}"),
     )
+}
+
+/// What the agent's probe found: each service and how it differs.
+fn diverged(services: &[ServiceDrift]) -> String {
+    let each = services.iter().map(|drift| {
+        let how = match drift.kind() {
+            ServiceDriftKind::Missing => "is missing",
+            ServiceDriftKind::Stopped => "is stopped",
+            ServiceDriftKind::Extra => "is not declared",
+            ServiceDriftKind::Changed => "was changed outside Aegis",
+        };
+        format!("service {} {how}", drift.service())
+    });
+    let listed: Vec<String> = each.collect();
+    format!("differs from the target: {}", listed.join(", "))
 }
 
 /// The nodes that advertise something the tailnet has not approved, each a finding, and why the
@@ -95,6 +112,23 @@ mod tests {
         events(&mut page, status);
         let done = page.finish();
         (done.text().to_owned(), done.finding())
+    }
+
+    #[test]
+    fn a_stack_whose_services_were_changed_outside_aegis_names_them() {
+        let services = vec![
+            ServiceDrift::new("db", ServiceDriftKind::Stopped),
+            ServiceDrift::new("cache", ServiceDriftKind::Missing),
+        ];
+        let found = Drifted::new("box", DriftReason::Diverged)
+            .of_stack("hosts/box/web")
+            .with_services(services);
+        let status = ControllerStatus::new(None, Vec::new()).with_drift(vec![found]);
+        let (text, finding) = rendered(&status);
+        assert!(text.contains(
+            "drift hosts/box/web on box: differs from the target: service db is stopped, service cache is missing"
+        ));
+        assert_eq!(finding, Finding::Found);
     }
 
     #[test]

@@ -1,9 +1,9 @@
 //! Drift: where the last report of a host differs from the commit git says it should run.
 //!
 //! It is derived from the reports the agents made, so a change made to Docker by hand shows only
-//! once the next reconcile reports it.
+//! once the next reconcile reports it, or once the agent's probe of Docker pushes a report.
 
-use aegis_api::version_1::{DriftReason, Drifted, StackState, StatusReport};
+use aegis_api::version_1::{DriftReason, Drifted, StackState, StackStatus, StatusReport};
 
 /// What `report` says differs from `target`: the whole host when it reported another commit, or
 /// each stack that failed or is invalid at the target commit. The stacks the target rejected are
@@ -16,11 +16,23 @@ pub(super) fn drift_of(report: &StatusReport, target: Option<&str>) -> Vec<Drift
     if report.commit() != target {
         return vec![Drifted::new(host, DriftReason::Behind)];
     }
-    let stacks = report.stacks().iter();
-    let broken = stacks.filter(|stack| is_broken(stack.state()));
-    let found =
-        broken.map(|stack| Drifted::new(host, DriftReason::NotRunning).of_stack(stack.directory()));
-    found.collect()
+    report
+        .stacks()
+        .iter()
+        .filter_map(|stack| stack_drift(host, stack))
+        .collect()
+}
+
+/// The drift of one stack: it failed or is invalid, or the agent's probe found services that
+/// differ from what the commit declares.
+fn stack_drift(host: &str, stack: &StackStatus) -> Option<Drifted> {
+    let drifted = |reason| Drifted::new(host, reason).of_stack(stack.directory());
+    if is_broken(stack.state()) {
+        return Some(drifted(DriftReason::NotRunning));
+    }
+    let services = stack.drift();
+    let found = (!services.is_empty()).then(|| drifted(DriftReason::Diverged));
+    found.map(|each| each.with_services(services.to_vec()))
 }
 
 const fn is_broken(state: StackState) -> bool {
@@ -29,7 +41,7 @@ const fn is_broken(state: StackState) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use aegis_api::version_1::StackStatus;
+    use aegis_api::version_1::{ServiceDrift, ServiceDriftKind};
 
     use super::*;
 
@@ -59,6 +71,20 @@ mod tests {
             Drifted::new("box", DriftReason::NotRunning).of_stack("hosts/box/bad"),
         ];
         assert_eq!(found, wanted);
+    }
+
+    #[test]
+    fn a_running_stack_whose_probe_found_services_changed_is_diverged() {
+        let found = vec![ServiceDrift::new("db", ServiceDriftKind::Stopped)];
+        let stacks = vec![
+            stack("hosts/box/web", StackState::Running).with_drift(found.clone()),
+            stack("hosts/box/db", StackState::Running),
+        ];
+        let report = StatusReport::new("box", "2222222", stacks);
+        let wanted = Drifted::new("box", DriftReason::Diverged)
+            .of_stack("hosts/box/web")
+            .with_services(found);
+        assert_eq!(drift_of(&report, Some("2222222")), vec![wanted]);
     }
 
     #[test]
