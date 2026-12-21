@@ -1,5 +1,6 @@
 //! Version 1 of the controller-agent API, served under the `/v1` path prefix.
 
+mod diff;
 mod enroll;
 mod health;
 mod nodes;
@@ -11,6 +12,10 @@ mod sync;
 mod updates;
 mod webhook;
 
+pub use diff::{
+    ComposeText, DiffCommits, DiffComposes, DiffOverrides, Difference, DifferenceKind,
+    NodeOverride, REDACTED, STACK_DIFF_PATH, StackDiff, stack_diff_path,
+};
 pub use enroll::{ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, SidecarVolume};
 pub use health::{HEALTH_PATH, Health, Role, VERSION};
 pub use nodes::{NODE_GONE, NODE_PATH, node_path};

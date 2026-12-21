@@ -39,6 +39,7 @@ pub mod sidecar_guard;
 pub mod sops;
 mod sops_decrypt;
 mod sqlite_history;
+mod stack_difference;
 pub mod tailscale;
 mod tmpfs_store;
 mod tokio_runtime;
