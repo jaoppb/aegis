@@ -17,8 +17,9 @@ use aegis_application::{
 use aegis_domain::{AegisRole, Logins, PeerIdentity, ValueError};
 use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::StatusCode;
-use axum::middleware::{Next, from_fn_with_state};
+use axum::http::header::X_CONTENT_TYPE_OPTIONS;
+use axum::http::{HeaderValue, StatusCode};
+use axum::middleware::{Next, from_fn_with_state, map_response};
 use axum::response::Response;
 use axum::routing::get;
 use axum::serve::{IncomingStream, Listener};
@@ -27,6 +28,7 @@ use tokio::net::TcpListener;
 
 use super::browser::{Names, check};
 use super::refusal::{Refusal, internal, method_not_allowed, no_such_route, not_admitted};
+use super::shell::{Shell, router_of};
 use crate::TailscaleStatus;
 use crate::tls::{TailscaleCertificates, TlsServing};
 
@@ -229,6 +231,7 @@ pub struct Routes {
     tagged: Router,
     operators: Router,
     either: Router,
+    shell: Router,
 }
 
 impl Routes {
@@ -255,6 +258,18 @@ impl Routes {
     pub fn either(self, routes: Router) -> Self {
         Self {
             either: self.either.merge(routes),
+            ..self
+        }
+    }
+}
+
+impl Routes {
+    /// The dashboard `shell`, served to any peer that reaches the server: its files hold no
+    /// data, and the app learns from `/v1` whether the caller is admitted.
+    #[must_use]
+    pub fn shell(self, shell: Shell) -> Self {
+        Self {
+            shell: router_of(shell),
             ..self
         }
     }
@@ -304,8 +319,24 @@ where
     ];
     let merged = guarded_routes
         .into_iter()
-        .fold(Router::new(), |all, group| all.merge(group));
-    merged.layer(from_fn_with_state(gate, identify::<Lookup>))
+        .fold(routes.shell, |all, group| all.merge(group));
+    let identified = merged.layer(from_fn_with_state(gate, identify::<Lookup>));
+    hardened(identified, role)
+}
+
+/// The routes of a controller, whose every answer tells a browser not to guess its media type:
+/// the controller serves the dashboard on the same origin as its API. An agent's are unchanged.
+fn hardened(routes: Router, role: Role) -> Router {
+    match role {
+        Role::Agent => routes,
+        Role::Controller => routes.layer(map_response(|mut response: Response| async move {
+            let nosniff = HeaderValue::from_static("nosniff");
+            response
+                .headers_mut()
+                .insert(X_CONTENT_TYPE_OPTIONS, nosniff);
+            response
+        })),
+    }
 }
 
 /// Serve the API of a server with `role` on `listener` until it fails. Peers are resolved with

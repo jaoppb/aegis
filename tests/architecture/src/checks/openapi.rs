@@ -21,8 +21,13 @@ use crate::workspace::{SourceFile, Workspace, is_test_module};
 const ROUTES_ROOT: &str = "crates/adapters/src/api";
 /// Where the path constants are declared.
 const PATHS_ROOT: &str = "crates/api/src";
-/// What the agent serves on its own, which the document does not describe.
-const UNDOCUMENTED: [&str; 2] = ["crates/adapters/src/api/agent/", "restoring.rs"];
+/// What the document does not describe: what the agent serves on its own, and the dashboard shell,
+/// the static files of the web app, which are no part of `/v1`.
+const UNDOCUMENTED: [&str; 3] = [
+    "crates/adapters/src/api/agent/",
+    "restoring.rs",
+    "crates/adapters/src/api/shell/",
+];
 /// The methods a route registers.
 const METHODS: [&str; 5] = ["get", "put", "post", "delete", "patch"];
 

@@ -20,6 +20,7 @@ use super::server::{
     LISTEN_VAR, ListenAddress, Operated, Routes, ServeError, listen_from, serve_controller_for,
     tailnet_lost, tls_for,
 };
+use super::shell::{Shell, ShellError};
 use crate::SecretVariable;
 use crate::git::{GitCheckout, Remote};
 use crate::http::BaseUrl;
@@ -38,6 +39,8 @@ const WORKDIR_VAR: &str = "AEGIS_WORKDIR";
 /// The file of the event history in `AEGIS_STATE_DIR`.
 const HISTORY_FILE: &str = "events.db";
 const STATE_DIR_VAR: &str = "AEGIS_STATE_DIR";
+/// The directory of the dashboard's files, which the controller serves at `/`.
+const WEB_DIR_VAR: &str = "AEGIS_WEB_DIR";
 const POLL_VAR: &str = "AEGIS_POLL_SECS";
 const AGENTS_VAR: &str = "AEGIS_AGENTS";
 const OPERATORS_VAR: &str = "AEGIS_OPERATORS";
@@ -83,11 +86,12 @@ struct Settings {
     watch: Watch,
 }
 
-/// The directories of the controller: the disposable checkout, and the one place that keeps its
-/// event history when there is one.
+/// The directories of the controller: the disposable checkout, the one place that keeps its
+/// event history when there is one, and the dashboard's files when it serves them.
 struct Folders {
     work: PathBuf,
     state: Option<PathBuf>,
+    web: Option<PathBuf>,
 }
 
 /// Where the controller listens and the Tailscale side of the `POST /v1/enrollments` and
@@ -303,7 +307,39 @@ fn folders_from_env() -> Result<Folders, ServeError> {
     Ok(Folders {
         work: workdir_from(&required(WORKDIR_VAR)?)?,
         state: state_from(std::env::var(STATE_DIR_VAR).ok().as_deref())?,
+        web: web_from(std::env::var(WEB_DIR_VAR).ok().as_deref()),
     })
+}
+
+/// `AEGIS_WEB_DIR`, the dashboard's files: unset or empty serves no dashboard. Any other value is
+/// kept as it is, and one that cannot be served turns the dashboard off at start rather than
+/// stopping the controller (see [`shell_in`]).
+fn web_from(variable: Option<&str>) -> Option<PathBuf> {
+    variable
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The dashboard shell in `web`, or none when it is off. A directory that cannot be served turns
+/// the dashboard off with one warning that names its closed kind, never the path or what it holds:
+/// a fault of the dashboard never stops the reconciles.
+async fn shell_in(web: Option<&Path>) -> Option<Shell> {
+    let loaded = Shell::load(web?).await;
+    let warn = |error: &ShellError| {
+        tracing::warn!(
+            kind = error.kind(),
+            "the dashboard is off: {WEB_DIR_VAR} is unusable"
+        );
+    };
+    loaded.inspect_err(warn).ok()
+}
+
+/// The `routes`, with the dashboard `shell` when there is one.
+fn with_shell(routes: Routes, shell: Option<Shell>) -> Routes {
+    match shell {
+        Some(shell) => routes.shell(shell),
+        None => routes,
+    }
 }
 
 impl Settings {
@@ -479,10 +515,11 @@ struct Heard {
     secret: Secret,
 }
 
-/// The listener of the API and the certificate it serves.
+/// The listener of the API, the certificate it serves and the dashboard it serves beside the API.
 struct Secured {
     listener: Served,
     tls: TlsServing,
+    shell: Option<Shell>,
 }
 
 /// What the controller needs before it serves: the sockets and what looks at the registries.
@@ -511,6 +548,7 @@ async fn prepare(settings: &Settings) -> Result<Ready, ServeError> {
         secured: Secured {
             listener: listener.served(),
             tls,
+            shell: shell_in(settings.folders.web.as_deref()).await,
         },
         heard,
         looking,
@@ -592,7 +630,7 @@ fn operated(settings: &Settings) -> Operated<TailscaleWhois> {
 
 async fn serve(settings: Settings) -> Result<(), ServeError> {
     let Ready {
-        secured: Secured { listener, tls },
+        secured,
         heard,
         looking,
         hub,
@@ -600,10 +638,13 @@ async fn serve(settings: Settings) -> Result<(), ServeError> {
     let poller = settings.poller();
     read_tailscale(&hub, &settings.serving.enroll);
     let operated = operated(&settings);
-    let routes = routes_for(settings.serving.enroll, &hub, &poller);
-    let served = serve_controller_for(listener, operated, routes);
+    let routes = with_shell(
+        routes_for(settings.serving.enroll, &hub, &poller),
+        secured.shell,
+    );
+    let served = serve_controller_for(secured.listener, operated, routes);
     let checks = looking.watch(&hub, settings.serving.update_check);
-    let checks = checking_and_renewing(checks, &tls);
+    let checks = checking_and_renewing(checks, &secured.tls);
     let beside = beside(checks, hear(&hub, heard, settings.remote.branch()));
     tokio::select! {
         done = served => done,
@@ -639,6 +680,33 @@ pub fn serve_controller_from_env() -> Result<(), ServeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(future)
+    }
+
+    #[test]
+    fn an_unset_or_empty_web_directory_serves_no_dashboard() {
+        assert_eq!(web_from(None), None);
+        assert_eq!(web_from(Some("")), None);
+        assert_eq!(
+            web_from(Some("/usr/share/aegis/web")),
+            Some(PathBuf::from("/usr/share/aegis/web"))
+        );
+    }
+
+    #[test]
+    fn an_unusable_web_directory_turns_the_dashboard_off_instead_of_stopping() {
+        let relative = web_from(Some("web/dist"));
+        assert!(block_on(shell_in(relative.as_deref())).is_none());
+        let missing = Path::new("/nonexistent/aegis-web");
+        assert!(block_on(shell_in(Some(missing))).is_none());
+        assert!(block_on(shell_in(None)).is_none());
+    }
 
     #[test]
     fn the_poll_interval_defaults_to_a_minute_and_has_a_floor() {
