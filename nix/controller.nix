@@ -48,6 +48,19 @@ in
       default = "aegis-controller";
       description = "The directory under `/var/lib` that holds the disposable checkout; `settings.workdir` lives in it.";
     };
+    dashboard = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Serve the dashboard at `/` (`AEGIS_WEB_DIR`, native mode). The image serves its own copy in container mode; set `extraEnvironment.AEGIS_WEB_DIR = \"\"` to turn that one off.";
+      };
+      package = lib.mkOption {
+        type = lib.types.package;
+        default = pkgs.aegis-web;
+        defaultText = lib.literalExpression "pkgs.aegis-web";
+        description = "The dashboard's files, served from its `share/aegis/web` (native mode).";
+      };
+    };
     tailscaleClientIdFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
@@ -128,7 +141,11 @@ in
         wants = [ "network-online.target" ];
         after = [ "network-online.target" "tailscaled.service" ];
         path = cliPath;
-        environment = environment // {
+        # The dashboard in native mode only: a host store path does not exist inside the container,
+        # whose image sets its own. `extraEnvironment` (in `environment`) may still override it.
+        environment = lib.optionalAttrs cfg.dashboard.enable {
+          AEGIS_WEB_DIR = "${cfg.dashboard.package}/share/aegis/web";
+        } // environment // {
           HOME = "/var/lib/${cfg.stateDirectory}";
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
         };

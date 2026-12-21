@@ -70,6 +70,30 @@ let
       }
     ];
   }).config;
+  # The controller alone, with `overrides` merged into its options.
+  controllerWith = overrides: (nixpkgs.lib.nixosSystem {
+    inherit (pkgs.stdenv.hostPlatform) system;
+    modules = [
+      module
+      {
+        boot.loader.grub.enable = false;
+        fileSystems."/" = { device = "none"; fsType = "tmpfs"; };
+        system.stateVersion = "25.05";
+        virtualisation.oci-containers.backend = "docker";
+        services.aegis-controller = {
+          enable = true;
+          settings = {
+            listen = "100.64.0.2:7480";
+            repoUrl = "https://github.com/me/infra.git";
+            enrollTags = [ "tag:app" ];
+          };
+        } // overrides;
+      }
+    ];
+  }).config;
+  nativeWeb = config.systemd.services.aegis-controller.environment;
+  dashboardOff = (controllerWith { dashboard.enable = false; }).systemd.services.aegis-controller.environment;
+  containerWeb = (controllerWith { mode = "container"; }).virtualisation.oci-containers.containers.aegis-controller.environment;
   refused = c: builtins.any (a: !a.assertion) c.assertions;
   split = both { agentUser = "aegis"; controllerUser = "aegis-controller"; };
   shared = both { agentUser = "aegis"; controllerUser = "aegis"; };
@@ -77,6 +101,9 @@ in
 assert refused split;
 assert !(refused shared);
 assert builtins.elem "--operator=aegis" shared.services.tailscale.extraSetFlags;
+assert nixpkgs.lib.hasSuffix "-aegis-web-${(builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package.version}/share/aegis/web" nativeWeb.AEGIS_WEB_DIR;
+assert !(dashboardOff ? AEGIS_WEB_DIR);
+assert !(containerWeb ? AEGIS_WEB_DIR);
 assert config.systemd.services.aegis-controller.serviceConfig.User == "aegis-controller";
 assert config.users.users.aegis-controller.isSystemUser;
 assert builtins.elem "--operator=aegis-controller" config.services.tailscale.extraSetFlags;

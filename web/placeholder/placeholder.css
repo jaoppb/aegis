@@ -1,0 +1,61 @@
+/* The placeholder page of the dashboard, in the colours of DESIGN.md (Dark, then Light). */
+:root {
+  color-scheme: dark light;
+  --bg-canvas: #0f1115;
+  --bg-surface: #161a21;
+  --border-default: #313947;
+  --text-primary: #e8ebf1;
+  --text-muted: #a6afbd;
+  --accent-text: #a5b0ff;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg-canvas: #f4f5f8;
+    --bg-surface: #ffffff;
+    --border-default: #c9cfdb;
+    --text-primary: #12161d;
+    --text-muted: #4a5363;
+    --accent-text: #2f3aa8;
+  }
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font: 400 14px/1.5 Inter, system-ui, sans-serif;
+}
+
+main {
+  max-width: 32rem;
+  margin: 16px;
+  padding: 32px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+}
+
+.brand {
+  margin: 0 0 8px;
+  color: var(--accent-text);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+h1 {
+  margin: 0 0 16px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+code {
+  font: 400 13px "Roboto Mono", ui-monospace, monospace;
+}

@@ -101,16 +101,62 @@
           aegis-controller = mkBinary "aegis-controller";
           aegis-agent = mkBinary "aegis-agent";
         };
-      # A container image for one daemon: the static binary plus the pinned CLIs. Streamed
-      # (`nix build .#aegis-controller-image && ./result | docker load`), no tarball in the store.
-      image = system: name: binary:
+      # The dashboard's files (`web/`, its `build` script), in `share/aegis/web`: the directory the
+      # controller serves from AEGIS_WEB_DIR. `pnpmDeps` pins the pnpm store of `web/pnpm-lock.yaml`;
+      # `just web-nix-check` fails when a lockfile change leaves its hash stale (the recipe says how to
+      # refresh it).
+      web = system:
         let
           pkgs = pkgsFor system;
+        in
+        pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
+          pname = "aegis-web";
+          version = workspaceVersion;
+          src = pkgs.lib.fileset.toSource {
+            root = ./web;
+            fileset = pkgs.lib.fileset.unions [
+              ./web/package.json
+              ./web/pnpm-lock.yaml
+              ./web/placeholder
+              ./web/scripts
+            ];
+          };
+          nativeBuildInputs = [ pkgs.nodejs pkgs.pnpm pkgs.pnpmConfigHook ];
+          pnpmDeps = pkgs.fetchPnpmDeps {
+            inherit (finalAttrs) pname version src;
+            inherit (pkgs) pnpm;
+            fetcherVersion = 5;
+            hash = "sha256-2IDvXS7uwSrs2Wx57xGXztQ5ae9srI6zDq5Y+0cuP2g=";
+          };
+          buildPhase = ''
+            runHook preBuild
+            pnpm build
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            mkdir -p $out/share/aegis
+            cp -r dist $out/share/aegis/web
+            runHook postInstall
+          '';
+          meta = {
+            description = "Aegis: the dashboard the controller serves";
+            license = pkgs.lib.licenses.asl20;
+          };
+        });
+      # A container image for one daemon: the static binary plus the pinned CLIs, and for the
+      # controller the dashboard's files (`dashboard`, null for the agent), served from their store
+      # path so the image needs no link farm. Streamed
+      # (`nix build .#aegis-controller-image && ./result | docker load`), no tarball in the store.
+      image = system: name: binary: dashboard:
+        let
+          pkgs = pkgsFor system;
+          served = pkgs.lib.optionals (dashboard != null) [ "AEGIS_WEB_DIR=${dashboard}/share/aegis/web" ];
         in
         pkgs.dockerTools.streamLayeredImage {
           inherit name;
           tag = workspaceVersion;
-          contents = [ binary pkgs.cacert ] ++ runtimeClis pkgs;
+          contents = [ binary pkgs.cacert ] ++ runtimeClis pkgs ++ pkgs.lib.optional (dashboard != null) dashboard;
           # sops and compose write temporary files. OpenSSH looks its own uid up before anything
           # else, so the image needs a user database: root, with the HOME the daemons run in.
           # `aegis install` mounts a passwd and group that name the host's `aegis` user over
@@ -129,7 +175,7 @@
             Env = [
               "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
               "HOME=/var/lib/aegis/home"
-            ];
+            ] ++ served;
             Labels = {
               "org.opencontainers.image.source" = "https://github.com/jaoppb/aegis";
               "org.opencontainers.image.licenses" = "Apache-2.0";
@@ -142,10 +188,12 @@
       packages = forAllSystems (system:
         let
           bins = binaries system;
+          aegis-web = web system;
         in
         bins // {
-          aegis-controller-image = image system "aegis-controller" bins.aegis-controller;
-          aegis-agent-image = image system "aegis-agent" bins.aegis-agent;
+          inherit aegis-web;
+          aegis-controller-image = image system "aegis-controller" bins.aegis-controller aegis-web;
+          aegis-agent-image = image system "aegis-agent" bins.aegis-agent null;
           default = bins.aegis;
         }
       );
