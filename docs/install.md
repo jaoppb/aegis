@@ -216,6 +216,8 @@ a re-pushed tag runs on the host.
 
 ## Limits
 
+**The sidecar's operator.** The controller serves TLS with the node's `ts.net` certificate, which it asks `tailscaled` for with `tailscale cert`; only root and the Tailscale operator may. The rendered sidecar runs `tailscaled` with `--operator=aegis` (`TS_EXTRA_ARGS`) and mounts the same `passwd` and `group` as the agent and the controller, so it knows the `aegis` user they run as. An install made before 0.4.0 gets both when you re-run `aegis install`.
+
 **The sidecar's privileges.** The `tailscale` sidecar of the agent and of the controller runs kernel networking, so it has the TUN device (`devices: [/dev/net/tun:/dev/net/tun]`) and `cap_add: [NET_ADMIN]`, the same two values the `expose` sidecar has and nothing else of the privileged kind; see [exposure.md](exposure.md#why-the-sidecar-has-the-tun-device-and-net_admin) for why userspace networking is not used and how they are checked.
 
 **Orphaned children.** The rendered `agent` and `controller` services set `init: true`, so Docker's init is PID 1 and reaps the processes `git`, `docker` or `sops` leave behind (a remote helper or `ssh` that outlives a timed-out `git`). Without it they piled up as defunct processes until `git` could not start and the controller reported `remote unreachable` (#252). An install made by an earlier version gets the init when you re-run `aegis install`, which re-renders the compose files.

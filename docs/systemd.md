@@ -61,7 +61,7 @@ The container units drop every capability, set `no-new-privileges`, mount the ro
 
 The agent's Docker socket is the host's root: anyone who controls the agent controls the host. That is inherent to driving `docker compose`, so the agent's isolation is only as strong as its access to the daemon.
 
-The native units sandbox the process with systemd. The controller runs as a `DynamicUser` with a private `StateDirectory` (`/var/lib/aegis-controller`), which also holds the event history when the env file sets `AEGIS_STATE_DIR=/var/lib/aegis-controller/state` ([controller.md](controller.md#event-history-and-drift)). The agent runs as the user `aegis` in the `docker` group, with its checkout under `/var/lib/aegis` and `XDG_RUNTIME_DIR` at `/run/aegis-agent` for decrypted secrets.
+The native units sandbox the process with systemd. The controller runs as the fixed user `aegis-controller` (created by the Arch packages through `sysusers.d`; elsewhere `useradd --system aegis-controller`), which must be the Tailscale operator, `tailscale set --operator=aegis-controller`, because only root and the operator may run `tailscale cert`, which it does for its TLS certificate ([controller.md](controller.md#https)); the container unit runs as root in the container and needs nothing. It has a private `StateDirectory` (`/var/lib/aegis-controller`), which also holds the event history when the env file sets `AEGIS_STATE_DIR=/var/lib/aegis-controller/state` ([controller.md](controller.md#event-history-and-drift)). The agent runs as the user `aegis` in the `docker` group, with its checkout under `/var/lib/aegis` and `XDG_RUNTIME_DIR` at `/run/aegis-agent` for decrypted secrets.
 
 `systemd-analyze security --offline=true` (systemd 262), recorded for these units:
 

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use aegis_application::{Execute, OwnName, ProcessRequest, Program, Surroundings};
+use aegis_application::{Execute, OwnName, ProcessOutput, ProcessRequest, Program, Surroundings};
 use rustls::sign::CertifiedKey;
 
 use super::TlsError;
@@ -46,6 +46,25 @@ impl<Run> TailscaleCertificates<Run> {
     }
 }
 
+/// The certificate and key a finished `tailscale cert` printed, or why it did not.
+fn certified_in(output: &ProcessOutput) -> Result<CertifiedKey, TlsError> {
+    if output.exit().succeeded() {
+        return certified_from(output.stdout());
+    }
+    Err(refusal_of(output.stderr()))
+}
+
+/// The refusal `stderr` of a failed `tailscale cert` stands for. The text is only looked at, never
+/// kept: `tailscale` can print more than a reason.
+fn refusal_of(stderr: &[u8]) -> TlsError {
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if text.contains("access denied") {
+        TlsError::Denied
+    } else {
+        TlsError::Refused
+    }
+}
+
 impl<Run: Execute> TailscaleCertificates<Run> {
     /// The certificate and key for `name`, valid now.
     ///
@@ -59,8 +78,6 @@ impl<Run: Execute> TailscaleCertificates<Run> {
             request.arguments(["cert", "--cert-file", "-", "--key-file", "-", name.as_str()]);
         let finished = self.runner.execute(&request, CERT_TIMEOUT).await;
         let output = finished.map_err(TlsError::Unavailable)?;
-        let succeeded = output.exit().succeeded();
-        succeeded.then_some(()).ok_or(TlsError::Refused)?;
-        certified_from(output.stdout())
+        certified_in(&output)
     }
 }

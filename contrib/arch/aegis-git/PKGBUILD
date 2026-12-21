@@ -79,7 +79,9 @@ package_aegis-controller-git() {
     -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 contrib/systemd/controller.env.example -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
-  # The native unit runs as a DynamicUser with its own StateDirectory; only the env file and credentials directories are needed.
+  # The native unit runs as the user aegis-controller (the Tailscale operator, for `tailscale cert`) with its own StateDirectory.
+  printf 'u aegis-controller - "Aegis controller" /var/lib/aegis-controller\n' |
+    install -Dm644 /dev/stdin "$pkgdir/usr/lib/sysusers.d/aegis-controller.conf"
   printf 'd /etc/aegis 0755 root root -\nd /etc/aegis/credentials 0700 root root -\n' |
     install -Dm644 /dev/stdin "$pkgdir/usr/lib/tmpfiles.d/aegis-controller.conf"
 }

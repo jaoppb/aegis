@@ -40,6 +40,7 @@ struct Pairs {
     code: i32,
     runs: Arc<AtomicUsize>,
     arguments: Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+    stderr: &'static str,
 }
 
 #[cfg(test)]
@@ -50,7 +51,12 @@ impl Pairs {
             code,
             runs: Arc::default(),
             arguments: Arc::default(),
+            stderr: "never shown",
         }
+    }
+
+    fn printing_on_stderr(self, stderr: &'static str) -> Self {
+        Self { stderr, ..self }
     }
 }
 
@@ -67,7 +73,7 @@ impl Execute for Pairs {
         self.arguments.lock().unwrap().push(given.collect());
         let last = self.printed.len().saturating_sub(1);
         let stdout = self.printed.get(run.min(last)).copied().unwrap_or_default();
-        let stderr = Printed::new(b"never shown".to_vec());
+        let stderr = Printed::new(self.stderr.as_bytes().to_vec());
         ready(Ok(ProcessOutput::new(
             Exit::code(self.code),
             Printed::new(stdout.to_vec()),
@@ -229,6 +235,17 @@ fn no_certificate_at_start_is_a_fixed_refusal_that_never_shows_what_tailscale_pr
         let error = serving(Pairs::new(vec![b"secret"], 1)).await.err().unwrap();
         assert_eq!(error, TlsError::Refused);
         assert!(!error.to_string().contains("secret"));
+    });
+}
+
+#[test]
+fn a_denied_certificate_names_the_operator_fix_and_never_shows_what_tailscale_printed() {
+    block_on(async {
+        let pairs = Pairs::new(vec![b""], 1).printing_on_stderr("500: cert access denied: key");
+        let error = serving(pairs).await.err().unwrap();
+        assert_eq!(error, TlsError::Denied);
+        assert!(error.to_string().contains("--operator"));
+        assert!(!error.to_string().contains("key"));
     });
 }
 
