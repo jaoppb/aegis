@@ -190,6 +190,9 @@
               # Issue workflow and repository config (tools.toml).
               tools.packages.${system}.tools
               jq
+              # `just api-types` generates the TypeScript types of the controller API (web/).
+              nodejs
+              pnpm
               # `systemd-analyze verify` for the units in contrib/systemd (just units-check).
               systemd
               # The adapters' `docker`, `sops` and `tailscale` CLIs come from `runtimeClis`, the
