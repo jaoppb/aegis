@@ -6,13 +6,13 @@
 |---------|----------|
 | `aegis` | the `aegis` CLI, its shell completions and man pages |
 | `aegis-agent` | `aegis-agent`, its two systemd units, `agent.env.example`, the user `aegis` (in the `docker` group) and `/var/lib/aegis` |
-| `aegis-controller` | `aegis-controller`, its two systemd units and `controller.env.example` |
+| `aegis-controller` | `aegis-controller`, its two systemd units, `controller.env.example` and the [dashboard](controller.md#dashboard)'s files in `/usr/share/aegis/web` |
 
 | PKGBUILD | Packages | Source |
 |----------|----------|--------|
 | `contrib/arch/aegis-bin` | `aegis-bin`, `aegis-agent-bin`, `aegis-controller-bin` | the static musl binaries of a release (x86_64 and aarch64) |
-| `contrib/arch/aegis` | `aegis`, `aegis-agent`, `aegis-controller` | the source tarball of a release, built with `cargo` |
-| `contrib/arch/aegis-git` | `aegis-git`, `aegis-agent-git`, `aegis-controller-git` | the head of `main`, built with `cargo` |
+| `contrib/arch/aegis` | `aegis`, `aegis-agent`, `aegis-controller` | the source tarball of a release, built with `cargo` (and the dashboard with `pnpm`) |
+| `contrib/arch/aegis-git` | `aegis-git`, `aegis-agent-git`, `aegis-controller-git` | the head of `main`, built with `cargo` (and the dashboard with `pnpm`) |
 
 The three flavours provide and conflict with each other: install one flavour of a role at a time.
 

@@ -48,6 +48,7 @@ Both roles have the same options under `services.aegis-agent` and `services.aegi
 | `stateDirectory` | Agent: the directory with the checkout and `HOME` (default `/var/lib/aegis`). Controller: the name under `/var/lib` (default `aegis-controller`). |
 | `settings.state` | Agent: `AEGIS_STATE`, the directory for its [rollback markers](agent.md#rollback-markers) (default `/var/lib/aegis/state`, which is `<stateDirectory>/state`). The module creates it, owned by the agent's user. |
 | `ageKeyFile` | Agent: the age key ([sops.md](sops.md)), a path outside the store. systemd loads it as the credential `age-key` (`LoadCredential=`), in both modes. |
+| `dashboard.enable`, `dashboard.package` | Controller, native mode: serve the [dashboard](controller.md#dashboard) at `/` from `dashboard.package` (default `pkgs.aegis-web`, the flake's `aegis-web`), which sets `AEGIS_WEB_DIR` to its `share/aegis/web`. On by default; `false` leaves the variable unset. In container mode the image serves its own copy: set `extraEnvironment.AEGIS_WEB_DIR = ""` to turn it off. |
 | `tailscaleClientIdFile`, `tailscaleClientSecretFile` | Controller: files with the Tailscale OAuth client, outside the store. systemd loads them as the credentials `aegis-ts-client-id` and `aegis-ts-client-secret`, in both modes, and the controller reads them through `AEGIS_TS_CLIENT_ID_FILE` and `AEGIS_TS_CLIENT_SECRET_FILE`. |
 
 The module turns on `virtualisation.docker` for the agent (and for either role in container mode).
