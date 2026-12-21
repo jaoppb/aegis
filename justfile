@@ -41,6 +41,10 @@ api-types:
     pnpm --dir web install --frozen-lockfile
     pnpm --dir web exec openapi-typescript ../docs/openapi/controller-v1.json --output src/api/v1.d.ts
 
+# Build the dashboard's files the way the packages do (`nix build .#aegis-web`, needs network for the pnpm store), so a `web/pnpm-lock.yaml` change that left the Nix dependency hash stale fails here and not in the release. To refresh it, set `hash` of `pnpmDeps` in flake.nix to `lib.fakeHash`, run this recipe and copy the `got:` hash it prints.
+web-nix-check:
+    nix build .#aegis-web --no-link --print-build-logs
+
 # Fail when web/src/api/v1.d.ts is not what `just api-types` writes from the document (needs network for `pnpm install`; run `just api-types` to fix).
 api-types-check:
     #!/usr/bin/env bash
@@ -79,8 +83,12 @@ deny-advisories:
     cargo deny check advisories
 
 # Check the Arch PKGBUILDs declared in tools.toml offline (their lines, bash syntax and `makepkg --printsrcinfo`).
-pkgbuild-check:
+pkgbuild-check: pkgbuild-web-check
     tools release arch check
+
+# Fail when an Arch controller package does not install the dashboard at /usr/share/aegis/web, the AEGIS_WEB_DIR its native unit sets (reads the PKGBUILDs, no network).
+pkgbuild-web-check:
+    scripts/pkgbuild-web-check.sh contrib/arch
 
 # Point the Arch PKGBUILDs at a published release (X.Y.Z) and refresh their checksums (needs network): a step after the release is published.
 arch-update version:
@@ -95,7 +103,7 @@ arch-pr version:
     scripts/open-arch-pr.sh {{version}}
 
 # Run every check that needs no network: format, lint, workflow lint, dependency policy, architecture rules and tests.
-check-offline: fmt-check lint workflows-check units-check deny arch-check test
+check-offline: fmt-check lint workflows-check units-check pkgbuild-web-check deny arch-check test
 
 # Build every release artifact the way release.yml does: the static musl binaries and the controller and agent images (each image is also streamed once), for the host architecture (needs nix, and network for the Nix caches and crate sources).
 build-release:
@@ -116,13 +124,18 @@ build-release:
     # Archive the binaries as release.yml does, so a broken [release.package] fails here.
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
-    for bin in aegis aegis-controller aegis-agent; do
-        nix build ".#${bin}" --out-link "$work/result-${bin}"
+    for package in aegis aegis-controller aegis-agent aegis-web; do
+        nix build ".#${package}" --out-link "$work/result-${package}"
     done
     cp LICENSE README.md tools.toml "$work/"
     version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"$/\1/p}' Cargo.toml)
     (cd "$work" && tools release package "v${version}" "$(uname -m)-unknown-linux-musl" dist)
-    tar -tzf "$work/dist/aegis-v${version}-$(uname -m)-unknown-linux-musl.tar.gz" >/dev/null
+    archive="$work/dist/aegis-v${version}-$(uname -m)-unknown-linux-musl.tar.gz"
+    listing=$(tar -tzf "$archive")
+    # The archive carries the dashboard's files for the controller packages (contrib/arch/aegis-bin).
+    for file in aegis aegis-controller aegis-agent share/aegis/web/index.html share/man/man1/aegis.1.gz; do
+        grep -qE "^[^/]+/${file}$" <<<"$listing" || { echo "the archive lacks $file" >&2; exit 1; }
+    done
 
 # Fail on unpinned or mismatched action references (reads action versions through `gh`, so it needs network).
 actions-check:
@@ -137,7 +150,7 @@ images-ssh-check:
     cargo nextest run -p aegis-gitops-adapters --test image_ssh --run-ignored only
 
 # Run every check: `check-offline` plus the audits that need network.
-check: check-offline actions-check deny-advisories images-check release-check publish-check api-types-check
+check: check-offline actions-check deny-advisories images-check release-check publish-check api-types-check web-nix-check
 
 # Audit the live GitHub repository settings, labels and milestones against tools.toml.
 repo-check:

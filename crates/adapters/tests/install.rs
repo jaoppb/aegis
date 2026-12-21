@@ -577,6 +577,19 @@ mod rendered {
     }
 
     #[test]
+    fn the_controller_stack_leaves_the_dashboard_to_the_image() {
+        let root = scratch("dashboard");
+        install_with(&root, controller(), Clear);
+        let directory = root.join("stacks/aegis/controller");
+        let provided = format!(
+            "{}{}",
+            read(&directory.join("compose.yaml")),
+            read(&directory.join("controller.env"))
+        );
+        assert!(!supplies(&provided, "AEGIS_WEB_DIR"));
+    }
+
+    #[test]
     fn a_second_install_rewrites_nothing() {
         let root = scratch("twice");
         render_to_disk(&root, controller());

@@ -22,6 +22,8 @@ Prefer the container units: they ship the `docker`, `sops` and `tailscale` versi
 
 A unit does not start while its env file is missing.
 
+The controller serves the [dashboard](controller.md#dashboard) at `/` by default: the native unit sets `AEGIS_WEB_DIR=/usr/share/aegis/web`, where the packages install its files, and the image sets its own. Put `AEGIS_WEB_DIR=` (empty) in `controller.env` to turn it off: `EnvironmentFile=` overrides the unit's `Environment=`. Without the files the controller starts without the dashboard and logs a `warn`.
+
 ## Secrets as systemd credentials
 
 The units load every secret with `LoadCredential=`, so no secret is in the unit environment, in `/proc/<pid>/environ` or in `systemctl show`. systemd copies each file into a private, per-unit tmpfs directory (`%d`, `/run/credentials/<unit>`), readable only by the service, and removes it when the unit stops.

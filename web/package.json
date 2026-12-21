@@ -2,7 +2,10 @@
   "name": "aegis-web",
   "private": true,
   "type": "module",
-  "description": "The Aegis dashboard (#32); for now only the generated types of the controller API.",
+  "description": "The Aegis dashboard (#32): for now the generated types of the controller API and a placeholder page.",
+  "scripts": {
+    "build": "node scripts/placeholder.mjs"
+  },
   "devDependencies": {
     "openapi-typescript": "7.13.0",
     "typescript": "5.9.3"

@@ -5,5 +5,5 @@ let
   built = packages.${final.stdenv.hostPlatform.system};
 in
 {
-  inherit (built) aegis aegis-agent aegis-controller aegis-agent-image aegis-controller-image;
+  inherit (built) aegis aegis-agent aegis-controller aegis-web aegis-agent-image aegis-controller-image;
 }

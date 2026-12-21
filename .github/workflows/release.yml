@@ -227,10 +227,10 @@ jobs:
         with:
           github_access_token: ${{ github.token }}
 
-      - name: Build the static binaries
+      - name: Build the static binaries and the dashboard's files
         run: |
-          for bin in aegis aegis-controller aegis-agent; do
-            nix build ".#${bin}" --out-link "result-${bin}"
+          for package in aegis aegis-controller aegis-agent aegis-web; do
+            nix build ".#${package}" --out-link "result-${package}"
           done
 
       - name: Install tools

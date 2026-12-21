@@ -25,6 +25,8 @@ package_aegis-bin() {
   cd "aegis-v$pkgver-$CARCH-unknown-linux-musl"
   install -Dm755 aegis -t "$pkgdir/usr/bin"
   cp -r share "$pkgdir/usr/share"
+  # The dashboard's files belong to the controller package.
+  rm -r "$pkgdir/usr/share/aegis"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
 }
 
@@ -52,6 +54,9 @@ package_aegis-controller-bin() {
   conflicts=(aegis-controller)
   depends=(git tailscale)
   install -Dm755 "aegis-v$pkgver-$CARCH-unknown-linux-musl/aegis-controller" -t "$pkgdir/usr/bin"
+  # The dashboard, at the AEGIS_WEB_DIR the native unit sets.
+  install -d "$pkgdir/usr/share/aegis"
+  cp -r "aegis-v$pkgver-$CARCH-unknown-linux-musl/share/aegis/web" "$pkgdir/usr/share/aegis/web"
   cd "aegis-$pkgver"
   install -Dm644 contrib/systemd/aegis-controller.service contrib/systemd/aegis-controller-native.service \
     -t "$pkgdir/usr/lib/systemd/system"
