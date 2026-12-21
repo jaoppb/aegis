@@ -1,0 +1,10 @@
+{
+  "name": "aegis-api-types",
+  "private": true,
+  "type": "module",
+  "description": "Generates web/src/api/v1.d.ts from docs/openapi/controller-v1.json (just api-types). Its own project because openapi-typescript needs the JS compiler API, which TypeScript 7 (web/) lacks: it runs on the side-by-side TypeScript 6 package (#360).",
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "npm:@typescript/typescript6@6.0.2"
+  }
+}
