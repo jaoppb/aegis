@@ -11,7 +11,7 @@
 | `aegis diff [path] [--host-value NAME=VALUE]...` | Compares the checkout at `path` with what the hosts last reported, and shows the override Aegis renders for each node of each stack. |
 | `aegis sync [--host <name>] [--stack <name>]` | Fetches the repository and makes the agents converge now, instead of at the next poll. |
 | `aegis restore --host <name> --stack <name> --volume <name> [--list] [--archive <time>] [--identity <file>] [--wait-timeout <s>] [--yes]` | Restores a volume from a backup archive, decrypted on this machine, and rolls back when the stack is not healthy on it; `--list` shows the archives ([backups.md](backups.md#restoring-with-aegis-restore)). |
-| `aegis markers [--state <dir>] [--clear <stack>]` | On the agent's host, lists the commits the agent rolled back and will not try again, or with `--clear` forgets the one of a stack ([agent.md](agent.md#rollback-markers)). |
+| `aegis markers [--state <dir> \| --host <name>] [--clear <stack>]` | Lists the commits an agent rolled back and will not try again, or with `--clear` forgets the one of a stack: on the agent's host, or with `--host` through the controller ([agent.md](agent.md#rollback-markers)). |
 | `aegis updates` | Shows the newer image tags and digests the controller found at its last look at the registries ([updates.md](updates.md)). |
 | `aegis completions <bash\|zsh\|fish>` | Writes the completion script of that shell to the standard output. An unknown shell exits `2`. |
 | `aegis man --dir <dir>` | Writes one man page per command into the existing directory `dir`: `aegis.1`, `aegis-sync.1`, and so on. |
@@ -63,7 +63,7 @@ What counts as a finding:
 | Command | `1` when |
 |---------|----------|
 | `validate` | any stack is rejected. `2` when `path` is not a directory with a `hosts/` or `aegis/` directory. |
-| `status` | no commit has loaded, the newest commit cannot be read, the remote cannot be fetched, a host has no agent address, has not confirmed the target commit or has a failing agent, a stack is rejected, `failed` or `invalid`, or a host or stack drifts from the target, or a node advertises routes or an exit node the tailnet has not approved. The recent events and the requests the controller refused are listed and never make it exit `1`. |
+| `status` | no commit has loaded, the newest commit cannot be read, the remote cannot be fetched, a host has no agent address, has not confirmed the target commit or has a failing agent, a stack is rejected, `failed` or `invalid`, or a host or stack drifts from the target, a node advertises routes or an exit node the tailnet has not approved, or a host's agent holds a rolled-back commit (a marker). The recent events and the requests the controller refused are listed and never make it exit `1`. |
 | `diff` | a stack of the checkout is not `running` on its host (or a tombstoned one is not `purged`), a host the checkout declares stacks for has not reported, a host is at another commit than the controller's target, the controller has no target commit yet, an override cannot be rendered, a stack is rejected in the checkout, or a stack still `running`, `failed` or `invalid` on a host is not in the checkout. |
 | `sync` | a host could not be synced, a stack failed or is invalid after the sync, or the sync reached no host. |
 | `updates` | a service or a sidecar pin has a newer tag, a pinned digest that moved, or an image the registry could not answer for, or a stack's bump did not reach git. A controller that has not looked yet, an unpinned image, a manual or built service, a manual or built-in sidecar pin are listed and never make it exit `1`. |
@@ -143,6 +143,14 @@ events
   jao-server no report: unanswered, 100s ago
 ```
 
+After the events come the markers of each host with an agent, one finding per commit the agent rolled back and will not try again, so `status` exits `1` while one stands (clear it with `aegis markers --host <name> --clear <stack>`); a host whose agent cannot be asked is a line of information and never changes the exit code. Nothing is printed when no host holds a commit back:
+
+```text
+markers
+  jao-server  aegis-web  rollback  3fe0623  the new containers were not healthy
+  box: markers unavailable: the controller answered 502 Bad Gateway: the agent is unreachable
+```
+
 `--events <count>` sets how many events each host lists (default `5`, `0` for none, at most `100`). See [controller.md](controller.md#event-history-and-drift) for what is recorded and kept.
 
 ## `aegis diff [path]`
@@ -177,13 +185,15 @@ It exits `2` when the controller has no commit to sync to (`409`) or cannot fetc
 
 ## `aegis markers`
 
-Runs on the host of an agent, with no controller: it reads the state directory of the agent (`--state`, default `/var/lib/aegis/state`) and prints one line per marker with the project, the mechanism, the commit and why it was rolled back. It exits `1` when there is a marker and `0` when none holds a commit back:
+Without `--host` it runs on the host of an agent, with no controller: it reads the state directory of the agent (`--state`, default `/var/lib/aegis/state`) and prints one line per marker with the project, the mechanism, the commit and why it was rolled back. It exits `1` when there is a marker and `0` when none holds a commit back:
 
 ```text
 aegis-controller  rollback  3fe0623  the new containers were not healthy
 ```
 
 `--clear <stack>` deletes the marker of the stack, so the agent tries its commit again at the next reconcile. See [agent.md](agent.md#rollback-markers).
+
+With `--host <name>` (and `--controller`, or `AEGIS_CONTROLLER`) it asks the controller for that host's agent instead, so an operator needs no shell on the host: the same lines, the same exit codes, and `--clear <stack>` clears through `DELETE /v1/hosts/{host}/markers/{project}` ([controller.md](controller.md#get-v1hostshostmarkers-and-delete-v1hostshostmarkersproject)). `--state` is for the local form alone.
 
 ## `aegis updates`
 

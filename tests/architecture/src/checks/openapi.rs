@@ -28,7 +28,7 @@ const METHODS: [&str; 5] = ["get", "put", "post", "delete", "patch"];
 
 /// The tags of the routes a function registers: its file, the function (empty for any) and the
 /// tags, in the order of the document.
-const GROUPS: [(&str, &str, &[&str]); 8] = [
+const GROUPS: [(&str, &str, &[&str]); 9] = [
     ("server.rs", "router", &["agent", "operator"]),
     ("controller/mod.rs", "report_routes", &["agent"]),
     ("controller/mod.rs", "read_routes", &["agent", "operator"]),
@@ -37,6 +37,7 @@ const GROUPS: [(&str, &str, &[&str]); 8] = [
     ("controller/sync.rs", "", &["operator"]),
     ("controller/updates.rs", "", &["operator"]),
     ("controller/restore.rs", "", &["operator"]),
+    ("controller/markers.rs", "", &["operator"]),
 ];
 /// The routes of the webhook listener.
 const WEBHOOK_FILE: &str = "controller/webhook.rs";

@@ -20,6 +20,8 @@ The API is resource-oriented: resources are plural nouns, no path has a verb, an
 | `GET /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives` | operator |
 | `GET /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives/{archive}` | operator |
 | `POST /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/restorations` | operator |
+| `GET /v1/hosts/{host}/markers` | operator |
+| `DELETE /v1/hosts/{host}/markers/{project}` | operator |
 
 The bodies, headers and status codes of every route are in the [OpenAPI document](openapi/controller-v1.json) (OpenAPI 3.1, `docs/openapi/controller-v1.json`), which is generated from the code with `just openapi` and is the one source for them: a test fails when the file is stale, and each route is tagged `operator`, `agent` or `webhook` after its caller. The agent's own API is not in it.
 
@@ -70,6 +72,7 @@ Every error the controller and the agent answer is an [RFC 9457](https://www.rfc
 | `checkout_failed` | `502` | The agent's checkout could not move to the commit ([agent.md](agent.md)). |
 | `no_such_volume` | `404` | The stack does not declare that volume under `[backup]` ([backups.md](backups.md)). |
 | `no_such_archive` | `404` | The volume has no such archive. |
+| `no_such_marker` | `404` | The project has no marker to clear. |
 | `other_host` | `404` | The agent serves another host than the path names. |
 | `busy` | `409` | The agent is busy with a reconcile, a backup or a restore; `Retry-After` says when to ask again. |
 | `safety_kept` | `409` | The safety volume of an earlier restore is still there. |
@@ -253,6 +256,16 @@ curl -X POST -H 'content-type: application/json' -d '{"stack":"web"}' \
 A host that could not be synced has `"report": null` and a `failure` (the agent is unreachable, answered an error, or is already reconciling). A whole-host sync is recorded like a poll reconcile and confirms the host; a sync of one stack is not, because its report covers one stack.
 
 The statuses are in the [OpenAPI document](openapi/controller-v1.json): `404` when the host has no entry in `AEGIS_AGENTS` (`/v1/hosts/{host}/syncs` only), `409` before a commit has loaded or when the newest commit cannot be read, `502` when the repository cannot be fetched.
+
+## `GET /v1/hosts/{host}/markers` and `DELETE /v1/hosts/{host}/markers/{project}`
+
+Callable only by an operator ([cli.md](cli.md#aegis-markers)). The controller carries the call to the agent of `{host}` and relays the answer, keeping nothing ([agent.md](agent.md#markers-api)). `GET` answers `200` with the commits the agent rolled back and will not try again, by project:
+
+```json
+{"markers": [{"project": "aegis-web", "commit": "3fe0623", "kind": "rollback", "cause": "unhealthy"}]}
+```
+
+`kind` is `rollback` or `handoff` and `cause` is `unhealthy`, `deploy_failed`, `restore_failed` or `unspecified`; neither holds error text. `DELETE` forgets the marker of `{project}` (an Aegis project name such as `aegis-web`) and answers `204`, so the agent tries its commit again at the next reconcile. Statuses: `400` for a name that is not a host or an Aegis project, `404` when the controller has no agent for the host (`no_such_host`) or the project has no marker (`no_such_marker`), `502` when the agent cannot be reached or fails (`agent_failed`); the full list is in the [OpenAPI document](openapi/controller-v1.json). `aegis status` reads the list of every host with an agent.
 
 ## Sidecar restarts
 

@@ -206,6 +206,190 @@
         }
       }
     },
+    "/v1/hosts/{host}/markers": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "list_markers",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "path",
+            "description": "The host whose agent holds the markers.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The commits the agent rolled back and will not try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkerListing"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The host, volume, archive or marker the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`, `no_such_marker`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/hosts/{host}/markers/{project}": {
+      "delete": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "clear_marker",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "path",
+            "description": "The host whose agent holds the marker.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "The project, such as `aegis-web`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The marker is cleared; the agent tries its commit again at the next reconcile."
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The host, volume, archive or marker the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`, `no_such_marker`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The repository, Tailscale or an agent could not be reached (`repository_unreachable`, `tailnet_failed`, `agent_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives": {
       "get": {
         "tags": [
@@ -273,7 +457,7 @@
             }
           },
           "404": {
-            "description": "The host, volume or archive the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`).",
+            "description": "The host, volume, archive or marker the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`, `no_such_marker`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -406,7 +590,7 @@
             }
           },
           "404": {
-            "description": "The host, volume or archive the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`).",
+            "description": "The host, volume, archive or marker the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`, `no_such_marker`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -554,7 +738,7 @@
             }
           },
           "404": {
-            "description": "The host, volume or archive the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`).",
+            "description": "The host, volume, archive or marker the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`, `no_such_marker`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -739,7 +923,7 @@
             }
           },
           "404": {
-            "description": "The host, volume or archive the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`).",
+            "description": "The host, volume, archive or marker the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`, `no_such_marker`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1536,6 +1720,63 @@
           }
         }
       },
+      "MarkerCause": {
+        "type": "string",
+        "description": "Why the commit was rolled back.",
+        "enum": [
+          "unhealthy",
+          "deploy_failed",
+          "restore_failed",
+          "unspecified"
+        ]
+      },
+      "MarkerKind": {
+        "type": "string",
+        "description": "Which mechanism rolled the commit back.",
+        "enum": [
+          "rollback",
+          "handoff"
+        ]
+      },
+      "MarkerListing": {
+        "type": "object",
+        "description": "The markers of one host, by project.",
+        "required": [
+          "markers"
+        ],
+        "properties": {
+          "markers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarkerStatus"
+            }
+          }
+        }
+      },
+      "MarkerStatus": {
+        "type": "object",
+        "description": "A commit an agent rolled back for a project, and why.",
+        "required": [
+          "project",
+          "commit",
+          "kind",
+          "cause"
+        ],
+        "properties": {
+          "cause": {
+            "$ref": "#/components/schemas/MarkerCause"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MarkerKind"
+          },
+          "project": {
+            "type": "string"
+          }
+        }
+      },
       "Occupancy": {
         "type": "string",
         "description": "Whether a volume holds data.",
@@ -1708,6 +1949,7 @@
           "signature_invalid",
           "no_such_volume",
           "no_such_archive",
+          "no_such_marker",
           "other_host",
           "busy",
           "safety_kept",

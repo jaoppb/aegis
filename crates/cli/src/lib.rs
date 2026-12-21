@@ -4,6 +4,7 @@ pub mod args;
 pub mod artefacts;
 pub mod exit;
 pub mod install;
+pub mod markers;
 pub mod operate;
 pub mod render;
 

@@ -121,6 +121,15 @@ When the agent rolls a commit back, it writes a marker and does not try that com
 - **Inspect and clear.** On the host, `aegis markers [--state DIR]` lists the markers (exit code `1` when there is one) and `aegis markers --clear <stack>` forgets the marker of a stack, so the agent tries its commit again at the next reconcile ([cli.md](cli.md#aegis-markers)). A marker also clears itself when the stack deploys healthy.
 - **Older agents.** Before 0.3.0 the markers were loose files in the `.git` directory of the checkout (`.git/aegis-handoff-failed`, `.git/aegis-rollback-failed-<project>`, `.git/aegis-rollback-pins-<project>.yaml`). Since 0.4.0 the agent ignores them: it neither reads nor deletes them, and `aegis markers` and `aegis markers --clear` do not touch them either, so a commit an old agent rolled back is tried once more. A stale file is harmless; delete it by hand if you want it gone. There is no migration: upgrade through 0.3.x first when a stack is still held back by one.
 
+### Markers API
+
+The agent serves its markers to the controller, which relays them to an operator ([controller.md](controller.md)). Only the controller's tag reaches these routes (`403` otherwise, `503` when the whois lookup fails), they never wait for a reconcile, and every error is a problem ([controller.md](controller.md#errors)).
+
+| Route | Answers |
+|-------|---------|
+| `GET /v1/markers` | `200` with `{"markers": [{"project", "commit", "kind", "cause"}]}`, by project; an empty list when nothing is held back. |
+| `DELETE /v1/markers/{project}` | `204` once the marker is forgotten, so the agent tries its commit again at the next reconcile; `400` when `{project}` is not an Aegis project name; `404` with `kind` `no_such_marker` when the project has no marker. The commit the project was applied at stays. |
+
 ## Sidecar restarts
 
 The agent shares the network namespace of its tailscale sidecar. It looks every 5 seconds for the `tailscale0` interface (once it has seen it) and exits when it is gone, so its restart policy starts it again on the sidecar's new namespace; see [install.md](install.md#limits).
