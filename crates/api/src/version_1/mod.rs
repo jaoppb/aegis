@@ -2,6 +2,7 @@
 
 mod diff;
 mod enroll;
+mod events;
 mod health;
 mod markers;
 mod nodes;
@@ -19,6 +20,7 @@ pub use diff::{
     stack_diff_path,
 };
 pub use enroll::{ENROLLMENTS_PATH, EnrollRequest, EnrollResponse, SidecarVolume};
+pub use events::{CURSOR_QUERY, EVENTS_PATH, EventPage, HOST_QUERY, LIMIT_QUERY, RESULT_QUERY};
 pub use health::{HEALTH_PATH, Health, Role, VERSION};
 pub use markers::{
     HOST_MARKER_PATH, HOST_MARKERS_PATH, MARKER_PATH, MARKERS_PATH, MarkerCause, MarkerKind,

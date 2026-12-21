@@ -2,7 +2,9 @@
 //! keeps a bounded number.
 
 use aegis_adapters::SqliteChronicle;
-use aegis_application::{Chronicle, Count, Ending, Entries, Entry, Happening, Timing, Took};
+use aegis_application::{
+    Chronicle, Count, Ending, Entries, Entry, Happening, Leaf, Sieve, Timing, Took,
+};
 use aegis_domain::{CommitSha, HostName, Moment, RepoPath};
 
 #[cfg(test)]
@@ -127,5 +129,80 @@ fn a_file_keeps_the_history_across_a_reopen() {
         let read = second.recent(None, Count::new(5)).await.unwrap();
         tokio::fs::remove_dir_all(&directory).await.unwrap();
         assert_eq!(seen(&read), vec![("box".to_owned(), 1)]);
+    });
+}
+
+#[cfg(test)]
+async fn six_entries() -> SqliteChronicle {
+    let chronicle = SqliteChronicle::in_memory().await.unwrap();
+    let all = [
+        ("box", 1),
+        ("other", 2),
+        ("box", 3),
+        ("other", 4),
+        ("box", 5),
+        ("box", 6),
+    ];
+    let entries = all.map(|(name, seconds)| entry(name, seconds));
+    chronicle
+        .append(&Entries::new(entries.to_vec()))
+        .await
+        .unwrap();
+    chronicle
+}
+
+#[cfg(test)]
+fn seconds_of(page: &aegis_application::Page) -> Vec<u64> {
+    let each = page.entries().iter();
+    each.map(|found| found.timing().moment().seconds())
+        .collect()
+}
+
+#[test]
+fn pages_continue_from_the_place_of_the_page_before_until_the_end() {
+    block_on(async {
+        let chronicle = six_entries().await;
+        let mut leaf = Leaf::first(Sieve::new(), Count::new(4));
+        let first = chronicle.page(&leaf).await.unwrap();
+        assert_eq!(seconds_of(&first), [6, 5, 4, 3]);
+        leaf = leaf.before(first.next().unwrap());
+        let last = chronicle.page(&leaf).await.unwrap();
+        assert_eq!(seconds_of(&last), [2, 1]);
+        assert_eq!(last.next(), None);
+    });
+}
+
+#[test]
+fn a_page_with_exactly_the_limit_left_has_no_next_place() {
+    block_on(async {
+        let chronicle = six_entries().await;
+        let page = chronicle
+            .page(&Leaf::first(Sieve::new(), Count::new(6)))
+            .await
+            .unwrap();
+        assert_eq!(page.entries().iter().count(), 6);
+        assert_eq!(page.next(), None);
+    });
+}
+
+#[test]
+fn a_page_keeps_only_the_host_and_ending_of_its_sieve() {
+    block_on(async {
+        let chronicle = six_entries().await;
+        let sieve = Sieve::new().of_host(host("other")).ended(Ending::Running);
+        let page = chronicle
+            .page(&Leaf::first(sieve, Count::new(5)))
+            .await
+            .unwrap();
+        assert_eq!(
+            seen(page.entries()),
+            [("other".to_owned(), 4), ("other".to_owned(), 2)]
+        );
+        let failed = Sieve::new().ended(Ending::Failed);
+        let none = chronicle
+            .page(&Leaf::first(failed, Count::new(5)))
+            .await
+            .unwrap();
+        assert!(none.entries().is_empty());
     });
 }

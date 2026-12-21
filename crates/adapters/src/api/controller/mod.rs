@@ -10,6 +10,7 @@ mod binding;
 mod diff;
 mod document;
 mod drift;
+mod events;
 mod history;
 mod markers;
 mod orchestration;
@@ -595,7 +596,8 @@ impl Hub {
                     .merge(self.sync_routes(poller))
                     .merge(self.update_routes())
                     .merge(self.restore_routes())
-                    .merge(self.marker_routes()),
+                    .merge(self.marker_routes())
+                    .merge(self.event_routes()),
             )
     }
 
@@ -633,6 +635,12 @@ impl Hub {
     /// answers are listed with [`aegis_api::version_1::HOST_MARKERS_PATH`] and its neighbour.
     pub fn marker_routes(&self) -> Router {
         markers::routes(Arc::clone(&self.shared))
+    }
+
+    /// `GET /v1/events`, which answers a page of the event history, newest first. It is to be
+    /// served behind the operator check.
+    pub fn event_routes(&self) -> Router {
+        events::routes(Arc::clone(&self.shared))
     }
 
     /// `GET /v1/updates`, which answers the [`aegis_api::version_1::UpdatesStatus`] of the last
