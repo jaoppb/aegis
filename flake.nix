@@ -101,7 +101,7 @@
           aegis-controller = mkBinary "aegis-controller";
           aegis-agent = mkBinary "aegis-agent";
         };
-      # The dashboard's files (`web/`, its `build` script), in `share/aegis/web`: the directory the
+      # The dashboard's files (`web/`, built by Vite), in `share/aegis/web`: the directory the
       # controller serves from AEGIS_WEB_DIR. `pnpmDeps` pins the pnpm store of `web/pnpm-lock.yaml`;
       # `just web-nix-check` fails when a lockfile change leaves its hash stale (the recipe says how to
       # refresh it).
@@ -117,8 +117,10 @@
             fileset = pkgs.lib.fileset.unions [
               ./web/package.json
               ./web/pnpm-lock.yaml
-              ./web/placeholder
-              ./web/scripts
+              ./web/index.html
+              ./web/tsconfig.json
+              ./web/vite.config.ts
+              ./web/src
             ];
           };
           nativeBuildInputs = [ pkgs.nodejs pkgs.pnpm pkgs.pnpmConfigHook ];
@@ -126,7 +128,7 @@
             inherit (finalAttrs) pname version src;
             inherit (pkgs) pnpm;
             fetcherVersion = 5;
-            hash = "sha256-2IDvXS7uwSrs2Wx57xGXztQ5ae9srI6zDq5Y+0cuP2g=";
+            hash = "sha256-OH+48LD7lrpFNWIQs/yuaytTV5FRTHOETl/vF57mLa8=";
           };
           buildPhase = ''
             runHook preBuild
