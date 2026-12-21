@@ -6,7 +6,7 @@
 
 web
 
-The v0.1.0 interface is a CLI. The web dashboard (a separate TypeScript app) is planned and is the surface this record serves for design work.
+The v0.1.0 interface is a CLI. The web dashboard (a separate TypeScript app, #32) is the surface this record serves for design work: from v0.4.0 the controller serves its files at `/` beside the API when `AEGIS_WEB_DIR` names them (an empty value turns it off), and the app reads everything it shows from `/v1` as an operator.
 
 ## Stack
 
