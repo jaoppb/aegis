@@ -390,6 +390,106 @@
         }
       }
     },
+    "/v1/hosts/{host}/stacks/{stack}/diff": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "operationId": "diff_stack",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "path",
+            "description": "The host of the stack.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stack",
+            "in": "path",
+            "description": "The stack.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the target declares for the stack against what its host last reported, with the compose texts (their `environment` and `build.args` values removed) and the override Aegis renders.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StackDiff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not what the route takes (`malformed_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The host, volume, archive or marker the path names does not exist (`no_such_host`, `no_such_volume`, `no_such_archive`, `no_such_marker`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the state of the controller or the agent (`not_ready`, `commit_unreadable`, `ambiguous_node`, `busy`, `safety_kept`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives": {
       "get": {
         "tags": [
@@ -1342,6 +1442,24 @@
           "commit_failed"
         ]
       },
+      "ComposeText": {
+        "type": "object",
+        "description": "A compose text, with every `environment` and `build.args` value replaced by [`REDACTED`], or\nwhy there is none.",
+        "properties": {
+          "missing": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Confirmation": {
         "oneOf": [
           {
@@ -1425,6 +1543,121 @@
             "minimum": 0
           }
         }
+      },
+      "DiffCommits": {
+        "type": "object",
+        "description": "The commit the controller wants and the commit the host last reported.",
+        "required": [
+          "target"
+        ],
+        "properties": {
+          "reported": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "DiffComposes": {
+        "type": "object",
+        "description": "The compose file of the target commit and the one of the commit the host last reported, which\nis what git says the host applied.",
+        "required": [
+          "desired",
+          "running"
+        ],
+        "properties": {
+          "desired": {
+            "$ref": "#/components/schemas/ComposeText"
+          },
+          "running": {
+            "$ref": "#/components/schemas/ComposeText"
+          }
+        }
+      },
+      "DiffContents": {
+        "type": "object",
+        "description": "The compose texts of a stack and the overrides Aegis renders for it.",
+        "required": [
+          "composes",
+          "overrides"
+        ],
+        "properties": {
+          "composes": {
+            "$ref": "#/components/schemas/DiffComposes"
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/DiffOverrides"
+          }
+        }
+      },
+      "DiffOverrides": {
+        "type": "object",
+        "description": "The overrides of a stack and the tailnet name they were rendered with.",
+        "required": [
+          "tailnet",
+          "source",
+          "nodes"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeOverride"
+            }
+          },
+          "source": {
+            "$ref": "#/components/schemas/TailnetSource"
+          },
+          "tailnet": {
+            "type": "string"
+          }
+        }
+      },
+      "Difference": {
+        "type": "object",
+        "description": "The state of the comparison of one stack, with what the agent said about it.",
+        "required": [
+          "kind",
+          "details"
+        ],
+        "properties": {
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DifferenceKind"
+          },
+          "reported": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StackState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "DifferenceKind": {
+        "type": "string",
+        "description": "How a stack's report differs from what the target says it should be.",
+        "enum": [
+          "same",
+          "not_deployed",
+          "purge_pending",
+          "unexpected",
+          "undeclared",
+          "rejected",
+          "no_report"
+        ]
       },
       "DriftReason": {
         "type": "string",
@@ -1777,6 +2010,28 @@
           }
         }
       },
+      "NodeOverride": {
+        "type": "object",
+        "description": "The override of one tailnet node of the stack.",
+        "required": [
+          "node",
+          "compose"
+        ],
+        "properties": {
+          "caddyfile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "compose": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          }
+        }
+      },
       "Occupancy": {
         "type": "string",
         "description": "Whether a volume holds data.",
@@ -1937,6 +2192,7 @@
           "commit_unreadable",
           "repository_unreachable",
           "no_such_host",
+          "no_such_stack",
           "rate_limited",
           "not_placed",
           "wrong_tags",
@@ -2093,6 +2349,26 @@
           }
         }
       },
+      "StackDiff": {
+        "type": "object",
+        "description": "One stack of one host: the target against the last report, and what to read beside it.",
+        "required": [
+          "commits",
+          "difference",
+          "contents"
+        ],
+        "properties": {
+          "commits": {
+            "$ref": "#/components/schemas/DiffCommits"
+          },
+          "contents": {
+            "$ref": "#/components/schemas/DiffContents"
+          },
+          "difference": {
+            "$ref": "#/components/schemas/Difference"
+          }
+        }
+      },
       "StackState": {
         "type": "string",
         "description": "What happened to a stack.",
@@ -2195,6 +2471,14 @@
             }
           }
         }
+      },
+      "TailnetSource": {
+        "type": "string",
+        "description": "Where the tailnet name of a rendering comes from.",
+        "enum": [
+          "tailscale",
+          "placeholder"
+        ]
       },
       "TargetStatus": {
         "type": "object",

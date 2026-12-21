@@ -17,6 +17,7 @@ The API is resource-oriented: resources are plural nouns, no path has a verb, an
 | `POST /v1/webhooks` | signed (the webhook listener only) |
 | `POST /v1/syncs` | operator |
 | `POST /v1/hosts/{host}/syncs` | operator |
+| `GET /v1/hosts/{host}/stacks/{stack}/diff` | operator |
 | `GET /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives` | operator |
 | `GET /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/archives/{archive}` | operator |
 | `POST /v1/hosts/{host}/stacks/{stack}/volumes/{volume}/restorations` | operator |
@@ -60,6 +61,7 @@ Every error the controller and the agent answer is an [RFC 9457](https://www.rfc
 | `commit_unreadable` | `409` | The newest commit cannot be read. |
 | `repository_unreachable` | `502` | The repository cannot be fetched. |
 | `no_such_host` | `404` | The controller has no agent for the host. |
+| `no_such_stack` | `404` | Neither the target commit nor the host's report has the stack. |
 | `rate_limited` | `429` | Too many sidecar keys were minted in the window ([exposure.md](exposure.md)). |
 | `not_placed` | `403` | The desired state does not place that node on the caller's host. |
 | `wrong_tags` | `403` | The tags asked for are not the node's. |
@@ -263,6 +265,21 @@ curl -X POST -H 'content-type: application/json' -d '{"stack":"web"}' \
 A host that could not be synced has `"report": null` and a `failure` (the agent is unreachable, answered an error, or is already reconciling). A whole-host sync is recorded like a poll reconcile and confirms the host; a sync of one stack is not, because its report covers one stack.
 
 The statuses are in the [OpenAPI document](openapi/controller-v1.json): `404` when the host has no entry in `AEGIS_AGENTS` (`/v1/hosts/{host}/syncs` only), `409` before a commit has loaded or when the newest commit cannot be read, `502` when the repository cannot be fetched.
+
+## `GET /v1/hosts/{host}/stacks/{stack}/diff`
+
+Callable only by an operator; an agent gets `403`. It answers, for one stack of one host, what the target commit declares against what the host last reported, from the controller's own view: nothing is asked of the agent, so it is as fresh as the last reconcile (`POST /v1/hosts/{host}/syncs` first for a current answer). It is the same comparison as `aegis diff` ([cli.md](cli.md#aegis-diff-path)) with the compose texts added.
+
+| Member | What it holds |
+|--------|---------------|
+| `commits` | `target` (the commit every host should be at) and `reported` (the commit the host last reported, `null` before its first report) |
+| `difference` | `kind`: `same`, `not_deployed`, `purge_pending`, `unexpected` (the host reports another state, in `reported`), `undeclared` (on the host, not in the target), `rejected` (the target rejected the stack, `details` say why) or `no_report`; and the `details` lines of the agent |
+| `contents.composes` | `desired` (the `compose.yaml` of the target) and `running` (the `compose.yaml` of the commit the host last reported, read from the controller's git store: what git says the host applied, not what Docker holds). Each is `{"text": ..., "missing": ...}`: the text, or why there is none |
+| `contents.overrides` | `tailnet`, its `source` (`tailscale` or `placeholder`), and a `nodes` list: per tailnet node of an active stack, the override `compose` Aegis renders and its `caddyfile` |
+
+**What is never in the answer.** Every value of an `environment` entry (map and list form) and of a `build.args` entry in a compose text is replaced by `<redacted>`, except a bare reference to a variable (`${NAME}`, `$NAME`); the text is written out again from the parsed YAML, so comments and layout are lost, and a file that is not YAML is not shown. The override carries the `${AEGIS_TS_AUTHKEY_<NODE>}` placeholder, never a minted key, and nothing is read from the host, so no decrypted value is ever in reach. The tailnet name is the real one when the controller can read it with its Tailscale credentials (`source` is `tailscale`); otherwise the override is rendered with the placeholder `tailnet.ts.net` and `source` is `placeholder`, and the route does not fail over it.
+
+The statuses are in the [OpenAPI document](openapi/controller-v1.json): `200` for a stack the target declares, rejects or the host reported (an orphaned stack included), `404` with `no_such_host` or `no_such_stack`, `409` with `not_ready` before a commit has loaded.
 
 ## `GET /v1/hosts/{host}/markers` and `DELETE /v1/hosts/{host}/markers/{project}`
 

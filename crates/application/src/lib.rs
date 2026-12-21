@@ -8,6 +8,7 @@ pub mod backup_duty;
 pub mod bump;
 pub mod certs;
 pub mod clock;
+mod commit_files;
 pub mod deploy;
 pub mod edit;
 pub mod enroll;
@@ -64,6 +65,7 @@ pub use backup::{
 pub use backup_duty::{Duty, Failures, Round, StackBackup, StackBackups};
 pub use bump::{BumpOutcome, BumpPorts, Bumper, Bumps, PinBump, PinBumps, StackBump};
 pub use clock::{Clock, Elapsed};
+pub use commit_files::CommitFiles;
 pub use deploy::{
     BuiltServices, Checkout, ComposeError, ComposeRunner, DeployRequest, Environment, ExtraFiles,
     Extras, GitError, Target, Upstream,

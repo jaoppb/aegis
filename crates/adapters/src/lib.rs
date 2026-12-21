@@ -5,6 +5,7 @@ pub mod allowlist;
 pub mod api;
 mod applying_compose;
 pub mod cli;
+pub mod compare;
 pub mod compose;
 mod decrypting;
 mod docker_backup;
