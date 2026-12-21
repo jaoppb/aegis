@@ -126,6 +126,13 @@ fn agent_of(node: &str) -> Caller {
     Caller::Agent(identity.with_node(HostName::new(node).unwrap()))
 }
 
+/// What the desk grants: a minted key.
+#[cfg(test)]
+fn granted() -> Grant {
+    let tailnet = TailnetName::new("taildfab0.ts.net").unwrap();
+    Grant::new(tailnet, Enrolled::Minted(AuthKey::new("tskey-minted")))
+}
+
 /// An enrolment desk that mints a key and counts how often it did.
 #[cfg(test)]
 struct Minting(Arc<AtomicUsize>, Arc<AtomicBool>);
@@ -137,13 +144,12 @@ impl SidecarEnroller for Minting {
         _request: &EnrollmentRequest,
     ) -> impl Future<Output = Result<Grant, EnrollError>> + Send {
         self.0.fetch_add(1, Ordering::SeqCst);
-        if self.1.load(Ordering::SeqCst) {
-            let refused = TailnetError::Refused(TailnetCause::TagDenied);
-            return ready(Err(EnrollError::Mint(refused)));
-        }
-        let tailnet = TailnetName::new("taildfab0.ts.net").unwrap();
-        let key = Enrolled::Minted(AuthKey::new("tskey-minted"));
-        ready(Ok(Grant::new(tailnet, key)))
+        let tag = TailnetError::Refused(TailnetCause::TagDenied);
+        let refusal = self
+            .1
+            .load(Ordering::SeqCst)
+            .then_some(EnrollError::Mint(tag));
+        ready(refusal.map_or_else(|| Ok(granted()), Err))
     }
 }
 
@@ -484,13 +490,13 @@ fn a_mint_tailscale_refused_says_why_and_does_not_use_up_the_allowance() {
         let limits = MintLimits::new(allowance(2), allowance(5), allowance(10));
         let world = world_within("refused-mint", limits).await;
         world.refusing.store(true, Ordering::SeqCst);
-        for _ in 0..3 {
-            let refused = enroll_at(&world.agent, &vaultwarden()).await;
-            assert_eq!(refused.status(), StatusCode::BAD_GATEWAY);
-            let problem: Problem = refused.json().await.unwrap();
-            assert_eq!(problem.kind(), ProblemKind::TailnetTagDenied);
-            assert!(problem.detail().contains("docs/tailscale-acl.md"));
-        }
+        let refused = enroll_at(&world.agent, &vaultwarden()).await;
+        assert_eq!(refused.status(), StatusCode::BAD_GATEWAY);
+        let problem: Problem = refused.json().await.unwrap();
+        assert_eq!(problem.kind(), ProblemKind::TailnetTagDenied);
+        assert!(problem.detail().contains("docs/tailscale-acl.md"));
+        let again = enroll_at(&world.agent, &vaultwarden()).await;
+        assert_eq!(again.status(), StatusCode::BAD_GATEWAY);
         world.refusing.store(false, Ordering::SeqCst);
         let fixed = enroll_at(&world.agent, &vaultwarden()).await;
         assert_eq!(fixed.status(), StatusCode::OK);

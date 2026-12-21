@@ -50,43 +50,11 @@ impl Binding {
         judged
             .checked
             .map_err(|misplaced| self.misplaced(who, misplaced))?;
+        let minting = minting_of(host, stack, judged.nodes);
         match request.state() {
-            StateVolume::Empty => {
-                let minting = minting_of(host, stack, judged.nodes);
-                self.reserve(who, minting.clone()).map(|()| Some(minting))
-            }
+            StateVolume::Empty => self.reserve(who, minting.clone()).map(|()| Some(minting)),
             StateVolume::Populated => Ok(None),
         }
-    }
-
-    /// Say on the controller's log why the mint for the node of `request` failed: the host, stack,
-    /// node and the closed cause, never what Tailscale answered.
-    pub(in crate::api) fn mint_failed(
-        &self,
-        host: &HostName,
-        request: &EnrollmentRequest,
-        cause: TailnetCause,
-    ) {
-        Tracing.record(&Event::Tailnet(TailnetEvent::MintFailed {
-            host: host.clone(),
-            stack: request.stack().clone(),
-            node: request.node().clone(),
-            cause,
-        }));
-    }
-
-    /// Say why deleting the node `node` of `host` failed.
-    pub(in crate::api) fn purge_failed(
-        &self,
-        host: &HostName,
-        node: &NodeLabel,
-        cause: TailnetCause,
-    ) {
-        Tracing.record(&Event::Tailnet(TailnetEvent::PurgeFailed {
-            host: host.clone(),
-            node: node.clone(),
-            cause,
-        }));
     }
 
     /// Take back the key reserved for `minting`: Tailscale refused the mint, so the failure must
@@ -154,6 +122,30 @@ impl Binding {
     fn note(&self, who: Who<'_>, reason: RefusalReason) {
         self.shared.vigil().refuse(who, reason);
     }
+}
+
+/// Say on the controller's log why the mint for the node of `request` failed: the host, stack,
+/// node and the closed cause, never what Tailscale answered.
+pub(in crate::api) fn mint_failed(
+    host: &HostName,
+    request: &EnrollmentRequest,
+    cause: TailnetCause,
+) {
+    Tracing.record(&Event::Tailnet(TailnetEvent::MintFailed {
+        host: host.clone(),
+        stack: request.stack().clone(),
+        node: request.node().clone(),
+        cause,
+    }));
+}
+
+/// Say on the controller's log why deleting the node `node` of `host` failed.
+pub(in crate::api) fn purge_failed(host: &HostName, node: &NodeLabel, cause: TailnetCause) {
+    Tracing.record(&Event::Tailnet(TailnetEvent::PurgeFailed {
+        host: host.clone(),
+        node: node.clone(),
+        cause,
+    }));
 }
 
 fn minting_of(host: &HostName, stack: &StackName, nodes: NonZeroU32) -> Minting {

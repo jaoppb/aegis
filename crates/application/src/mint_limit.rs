@@ -260,9 +260,7 @@ impl MintLimiter {
             .0
             .iter()
             .rposition(|minted| minted.minting == *minting);
-        if let Some(index) = counted {
-            self.log.0.remove(index);
-        }
+        let _taken = counted.map(|index| self.log.0.remove(index));
     }
 
     fn reached(&self, minting: &Minting) -> Option<Reached> {

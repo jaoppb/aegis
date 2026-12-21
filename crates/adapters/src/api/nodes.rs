@@ -14,6 +14,7 @@ use axum::http::StatusCode;
 use axum::routing::delete;
 
 use super::Binding;
+use super::controller::purge_failed;
 use super::extract::{Calling, Named};
 use super::refusal::{Refusal, malformed, tailnet_failed};
 use crate::tailscale::StackNodes;
@@ -55,10 +56,10 @@ fn unsettled(error: &TailnetError) -> Result<StatusCode, Refusal> {
 }
 
 /// Say on the controller's log why a removal failed, when Tailscale was the cause.
-fn report(binding: &Binding, host: &HostName, label: &NodeLabel, error: &TailnetError) {
+fn report(host: &HostName, label: &NodeLabel, error: &TailnetError) {
     match error {
         TailnetError::NoSuchDevice | TailnetError::AmbiguousHostname => {}
-        failure => binding.purge_failed(host, label, failure.cause()),
+        failure => purge_failed(host, label, failure.cause()),
     }
 }
 
@@ -92,7 +93,7 @@ pub(super) async fn remove(
     let device = device_of(&label)?;
     let outcome = removal.remover.remove(&device).await;
     let failure = outcome.as_ref().err();
-    failure.inspect(|error| report(&removal.binding, &host, &label, error));
+    failure.inspect(|error| report(&host, &label, error));
     outcome.map_or_else(|error| unsettled(&error), |()| Ok(StatusCode::NO_CONTENT))
 }
 

@@ -17,6 +17,7 @@ use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
 
+use super::controller::mint_failed;
 use super::extract::{Calling, Sent};
 use super::refusal::{Refusal, malformed, tailnet_failed};
 use super::server::ServeError;
@@ -59,14 +60,9 @@ fn refusal_of(error: &EnrollError) -> Refusal {
 }
 
 /// Report a failed enrolment on the controller's log, then refuse it.
-fn failed(
-    binding: &Binding,
-    host: &HostName,
-    request: &EnrollmentRequest,
-    error: &EnrollError,
-) -> Refusal {
+fn failed(host: &HostName, request: &EnrollmentRequest, error: &EnrollError) -> Refusal {
     if let EnrollError::Mint(failure) = error {
-        binding.mint_failed(host, request, failure.cause());
+        mint_failed(host, request, failure.cause());
     }
     refusal_of(error)
 }
@@ -139,7 +135,7 @@ where
     let request = request_of(&sent.into_inner()).map_err(|error| malformed(&error))?;
     let reserved = gated.binding.admit_enrollment(&host, &request)?;
     let grant = gated.enroller.enroll(&request).await;
-    let grant = grant.map_err(|error| failed(&gated.binding, &host, &request, &error));
+    let grant = grant.map_err(|error| failed(&host, &request, &error));
     let grant = grant.inspect_err(|_| release(&gated.binding, reserved.as_ref()))?;
     Ok(Json(response_of(&grant)))
 }

@@ -311,10 +311,9 @@ fn an_unreachable_tailscale_is_a_bad_gateway() {
             .send()
             .await
             .unwrap();
-        assert_eq!(answer.status(), StatusCode::BAD_GATEWAY);
-        assert_eq!(
-            problem_of(answer).await.kind(),
-            ProblemKind::TailnetUnavailable
-        );
+        let status = answer.status();
+        let kind = problem_of(answer).await.kind();
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(kind, ProblemKind::TailnetUnavailable);
     });
 }

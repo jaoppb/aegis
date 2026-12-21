@@ -54,37 +54,11 @@ impl<'secret> Refusal<'secret> {
     /// by whether the message talks of a tag), or the bounded message when the status fits no
     /// cause. The text is never kept in a classified error.
     pub(super) fn error(&self, step: Step, body: &[u8]) -> TailnetError {
-        match self.cause(step, body) {
-            Some(cause) => TailnetError::Refused(cause),
-            None => TailnetError::Rejected(self.reason(body)),
-        }
-    }
-
-    fn cause(&self, step: Step, body: &[u8]) -> Option<TailnetCause> {
-        let status = self.status;
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            return Some(TailnetCause::RateLimited);
-        }
-        if status.is_server_error() {
-            return Some(TailnetCause::Unavailable);
-        }
-        match (step, status) {
-            (Step::Token, status) if status.is_client_error() => {
-                Some(TailnetCause::CredentialsRejected)
-            }
-            (Step::Call, StatusCode::UNAUTHORIZED) => Some(TailnetCause::CredentialsRejected),
-            (Step::Call, StatusCode::FORBIDDEN) => Some(self.forbidden(body)),
-            _ => None,
-        }
-    }
-
-    fn forbidden(&self, body: &[u8]) -> TailnetCause {
-        let reply = serde_json::from_slice::<ErrorReply>(body).ok();
-        let message = reply.and_then(ErrorReply::into_message).unwrap_or_default();
-        if message.to_lowercase().contains(TAG_MARKER) {
-            return TailnetCause::TagDenied;
-        }
-        TailnetCause::ScopeMissing
+        let cause = cause_of(step, self.status, body);
+        cause.map_or_else(
+            || TailnetError::Rejected(self.reason(body)),
+            TailnetError::Refused,
+        )
     }
 
     fn described(&self, message: &str) -> Reason {
@@ -96,6 +70,31 @@ impl<'secret> Refusal<'secret> {
         message.to_lowercase().contains(KEY_PREFIX)
             || (!exposed.is_empty() && message.contains(exposed))
     }
+}
+
+fn cause_of(step: Step, status: StatusCode, body: &[u8]) -> Option<TailnetCause> {
+    match (step, status) {
+        (_, StatusCode::TOO_MANY_REQUESTS) => Some(TailnetCause::RateLimited),
+        (_, failing) if failing.is_server_error() => Some(TailnetCause::Unavailable),
+        (Step::Token, refused) if refused.is_client_error() => {
+            Some(TailnetCause::CredentialsRejected)
+        }
+        (Step::Call, StatusCode::UNAUTHORIZED) => Some(TailnetCause::CredentialsRejected),
+        (Step::Call, StatusCode::FORBIDDEN) => Some(forbidden(body)),
+        _ => None,
+    }
+}
+
+/// A `403` is a tag the client may not use when its message names a tag, and a missing scope
+/// otherwise. The message is read to choose and then dropped.
+fn forbidden(body: &[u8]) -> TailnetCause {
+    let reply = serde_json::from_slice::<ErrorReply>(body).ok();
+    let message = reply.and_then(ErrorReply::into_message).unwrap_or_default();
+    let names_tag = message.to_lowercase().contains(TAG_MARKER);
+    if names_tag {
+        return TailnetCause::TagDenied;
+    }
+    TailnetCause::ScopeMissing
 }
 
 /// `message` cut to the limit, with an ellipsis when it was cut, and each unprintable

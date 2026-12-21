@@ -53,6 +53,14 @@ const fn unread_because(error: &TailnetError) -> &'static str {
     }
 }
 
+/// The reading of a tailnet that could not be read, after saying why on the log.
+fn unread(error: &TailnetError) -> Reading {
+    Tracing.record(&Event::Tailnet(TailnetEvent::ApprovalsUnread {
+        cause: error.cause(),
+    }));
+    Reading::Unread(unread_because(error))
+}
+
 impl Remembered {
     fn fresh(&self) -> Option<Reading> {
         let taken = self.last.as_ref()?;
@@ -109,15 +117,7 @@ impl Shared {
     /// Read the tailnet now, remember the reading and announce the nodes that start to wait.
     async fn reread(&self, reader: &Reader, goal: &Goal) -> Reading {
         let read = reader.waiting(goal.outcome().state()).await;
-        let reading = read.map_or_else(
-            |error| {
-                Tracing.record(&Event::Tailnet(TailnetEvent::ApprovalsUnread {
-                    cause: error.cause(),
-                }));
-                Reading::Unread(unread_because(&error))
-            },
-            Reading::Waiting,
-        );
+        let reading = read.map_or_else(|error| unread(&error), Reading::Waiting);
         let fresh = self.remembered().keep(&reading);
         fresh.iter().for_each(announce);
         reading
