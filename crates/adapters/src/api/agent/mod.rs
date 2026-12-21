@@ -17,9 +17,12 @@ use aegis_domain::{
     HostPaths, ProjectName, Report, ReservedStacks, StackName, ValueError,
 };
 use axum::extract::State;
+use axum::extract::connect_info::Connected;
 use axum::http::StatusCode;
 use axum::routing::post;
+use axum::serve::{IncomingStream, Listener};
 use axum::{Json, Router};
+use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tracing::Instrument;
@@ -34,6 +37,7 @@ use super::refusal::{Refusal, internal, malformed};
 use super::restoring;
 use super::server::{
     Guard, LISTEN_VAR, ListenAddress, Routes, ServeError, listen_from, serve_routes, tailnet_lost,
+    tls_for,
 };
 use super::upkeep::Upkeep;
 use super::watching::{DEFAULT_INTERVAL, Looking, Watch};
@@ -41,6 +45,7 @@ use super::wire::status_report;
 use super::{ApiClient, ControllerDesk};
 use crate::http::BaseUrl;
 use crate::logging::Tracing;
+use crate::tls::{Served, TlsListener, TlsServing};
 use crate::{
     ApplyingCompose, DecryptingCompose, DockerBackup, DockerCensus, DockerCompose,
     DockerContainers, DockerHosting, DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe,
@@ -523,6 +528,24 @@ pub async fn serve_agent<Lookup>(
 where
     Lookup: WhoIs + Send + Sync + 'static,
 {
+    serve_agent_for(listener, whois, routes).await
+}
+
+/// [`serve_agent`] on any listener, such as the TLS one of the node's certificate.
+///
+/// # Errors
+///
+/// The same as [`super::serve`].
+pub async fn serve_agent_for<Serving, Lookup>(
+    listener: Serving,
+    whois: Lookup,
+    routes: Router,
+) -> Result<(), ServeError>
+where
+    Serving: Listener<Addr = SocketAddr>,
+    for<'conn> SocketAddr: Connected<IncomingStream<'conn, Serving>>,
+    Lookup: WhoIs + Send + Sync + 'static,
+{
     serve_routes(
         listener,
         Guard::new(Role::Agent, whois),
@@ -617,25 +640,48 @@ fn routes_of(agent: Arc<Agent<Recovering>>, settings: &Settings) -> Router {
         .merge(marking::routes(settings.disk.markers.clone()))
 }
 
-async fn run(settings: Settings) -> Result<(), ServeError> {
-    let address = settings.listen.socket();
-    let listener = TcpListener::bind(address)
+/// The agent's listener and the certificate it serves.
+struct Secured {
+    listener: Served,
+    tls: TlsServing,
+}
+
+/// Bind `AEGIS_LISTEN` and wrap it in TLS with the node's certificate; the agent does not start
+/// without one.
+async fn secure(listen: ListenAddress) -> Result<Secured, ServeError> {
+    let address = listen.socket();
+    let tcp = TcpListener::bind(address)
         .await
         .map_err(|cause| ServeError::Bind { address, cause })?;
+    let tls = tls_for().await?;
+    let secured = TlsListener::new(tcp, tls.config()?, tls.name()).map_err(ServeError::Serve)?;
+    Ok(Secured {
+        listener: secured.served(),
+        tls,
+    })
+}
+
+async fn agent_of(settings: &Settings) -> Result<Arc<Agent<Recovering>>, ServeError> {
     let controller = ApiClient::new(settings.reporting.controller.clone())?;
     let swept = TmpfsStore::from_environment().sweep().await;
     let leftovers = swept.map_err(ServeError::Sweep)?;
     warn_of_leftovers(&leftovers);
-    let agent = Arc::new(Agent {
+    Ok(Arc::new(Agent {
         reconciler: settings.reconciler()?,
         controller,
         turn: Arc::new(Mutex::new(())),
         upkeep: Some(settings.upkeep()?),
-    });
+    }))
+}
+
+async fn run(settings: Settings) -> Result<(), ServeError> {
+    let Secured { listener, tls } = secure(settings.listen).await?;
+    let agent = agent_of(&settings).await?;
     start_duties(&agent, &settings);
     let routes = routes_of(agent, &settings);
     tokio::select! {
-        done = serve_agent(listener, TailscaleWhois::new(), routes) => done,
+        done = serve_agent_for(listener, TailscaleWhois::new(), routes) => done,
+        never = tls.keep_fresh() => match never {},
         lost = tailnet_lost() => Err(lost),
     }
 }

@@ -1,4 +1,4 @@
-//! TLS for the controller: the `ts.net` certificate of the node, kept fresh, and a listener that
+//! TLS for the controller and the agent: the `ts.net` certificate of the node, kept fresh, and a listener that
 //! serves the API over it and sends a plain `http` request to `https`.
 //!
 //! The certificate comes from `tailscale cert`, run through the [`Execute`](aegis_application::Execute)

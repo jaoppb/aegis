@@ -39,14 +39,22 @@ pub enum ValueError {
     /// A value does not start with the prefix its kind needs, such as `age1`.
     #[error("value does not start with the expected prefix")]
     BadPrefix,
-    /// A URL has a scheme the value does not accept.
-    #[error("URL must start with http:// or https://")]
-    BadScheme,
     /// A controller URL is not `https`: the controller serves TLS only.
     #[error(
         "the controller URL must be https:// and name the controller's full MagicDNS name, such as https://ctl.tailnet.ts.net:7480"
     )]
     NotHttps,
+    /// An agent URL is plain `http` to a host that is not the machine itself: agents serve TLS.
+    #[error(
+        "the agent URL must be https:// and name the agent's full MagicDNS name, such as https://host-aegis-agent.tailnet.ts.net:7480"
+    )]
+    AgentNotHttps,
+    /// The controller URL is not a `<node>.<tailnet>.ts.net` name, so the tailnet of the agents
+    /// cannot be told from it.
+    #[error(
+        "the controller URL must be a full MagicDNS name such as https://ctl.tailnet.ts.net:7480, whose tailnet the agents' URLs are built from"
+    )]
+    NoTailnet,
     /// A URL carries credentials, which would end up in a process list or a git config.
     #[error("URL must not carry credentials; use an SSH key or a credential helper")]
     EmbeddedPassword,

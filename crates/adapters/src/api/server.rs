@@ -27,6 +27,8 @@ use tokio::net::TcpListener;
 
 use super::browser::{Names, check};
 use super::refusal::{Refusal, internal, method_not_allowed, no_such_route, not_admitted};
+use crate::TailscaleStatus;
+use crate::tls::{TailscaleCertificates, TlsServing};
 
 /// The environment variable that names the address to listen on, normally a tailnet address.
 pub(super) const LISTEN_VAR: &str = "AEGIS_LISTEN";
@@ -450,6 +452,12 @@ where
     axum::serve(listener, service)
         .await
         .map_err(ServeError::Serve)
+}
+
+/// The node's tailnet certificate; a server does not start without it.
+pub(super) async fn tls_for() -> Result<TlsServing, ServeError> {
+    let certificates = TailscaleCertificates::new();
+    Ok(TlsServing::start(&TailscaleStatus::new(), certificates).await?)
 }
 
 pub(super) fn listen_from(variable: Result<String, VarError>) -> Result<ListenAddress, ServeError> {
