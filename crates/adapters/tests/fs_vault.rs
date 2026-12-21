@@ -1,15 +1,15 @@
 //! The backup folder on a real directory.
 
-use std::path::PathBuf;
-
 use aegis_adapters::{FsVault, SystemCalendar};
 use aegis_application::{Calendar, Vault};
 use aegis_domain::{Archive, HostPath, Moment, VolumeName};
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
-async fn folder(name: &str) -> (PathBuf, HostPath) {
-    let path = std::env::temp_dir().join(format!("aegis-vault-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&path).await.ok();
+fn folder(name: &str) -> (TempRoot, HostPath) {
+    let path = TempRoot::new(&format!("vault-{name}"));
     let host = HostPath::new(path.display().to_string()).unwrap();
     (path, host)
 }
@@ -32,7 +32,7 @@ fn runtime() -> tokio::runtime::Runtime {
 
 #[cfg(test)]
 async fn creates_the_folder() {
-    let (path, host) = folder("create").await;
+    let (path, host) = folder("create");
     let found = FsVault.archives(&host).await.unwrap();
     assert!(found.is_empty());
     let metadata = tokio::fs::metadata(&path).await.unwrap();
@@ -47,7 +47,7 @@ fn a_missing_folder_is_created_for_its_owner_only_and_holds_no_archive() {
 
 #[cfg(test)]
 async fn lists_archives() {
-    let (path, host) = folder("list").await;
+    let (path, host) = folder("list");
     tokio::fs::create_dir_all(&path).await.unwrap();
     tokio::fs::write(path.join("data-10.tar.age"), b"x")
         .await
@@ -68,7 +68,7 @@ fn finished_archives_are_listed_and_everything_else_is_ignored() {
 
 #[cfg(test)]
 async fn clears_partials() {
-    let (path, host) = folder("partial").await;
+    let (path, host) = folder("partial");
     tokio::fs::create_dir_all(&path).await.unwrap();
     let partial = path.join("data-10.tar.age.partial");
     tokio::fs::write(&partial, b"x").await.unwrap();
@@ -83,7 +83,7 @@ fn half_written_files_of_an_earlier_run_are_deleted() {
 
 #[cfg(test)]
 async fn publishes() {
-    let (path, host) = folder("publish").await;
+    let (path, host) = folder("publish");
     tokio::fs::create_dir_all(&path).await.unwrap();
     let wanted = archive("data", 10);
     tokio::fs::write(path.join(wanted.partial_name()), b"x")
@@ -102,7 +102,7 @@ fn publishing_renames_the_partial_file_and_discarding_deletes_the_archive() {
 
 #[cfg(test)]
 async fn forgets_what_is_missing() {
-    let (path, host) = folder("missing").await;
+    let (path, host) = folder("missing");
     tokio::fs::create_dir_all(&path).await.unwrap();
     let absent = archive("data", 99);
     FsVault.abandon(&host, &absent).await.unwrap();

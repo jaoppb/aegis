@@ -30,6 +30,9 @@ use aegis_domain::{HostName, Login, Logins, PeerIdentity, StackName, VolumeName}
 use axum::Router;
 use tokio::net::TcpListener;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
 const FAKE: &str = r#"#!/bin/sh
 echo "$*" >> "$ROOT/log"
@@ -119,7 +122,7 @@ struct Keys {
 
 #[cfg(test)]
 struct World {
-    root: PathBuf,
+    root: TempRoot,
     client: ApiClient,
     keys: Keys,
 }
@@ -299,9 +302,7 @@ async fn start_controller(hub: &Hub, root: &Path, login: &'static str) -> ApiCli
 /// A controller for an agent of host `box`, whose caller has the login `login`.
 #[cfg(test)]
 async fn world(name: &str, login: &'static str) -> World {
-    let root =
-        std::env::temp_dir().join(format!("aegis-restore-api-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+    let root = TempRoot::new(&format!("restore-api-{name}"));
     let volumes = root.join("volumes");
     tokio::fs::create_dir_all(volumes).await.unwrap();
     let (recipient, identity) = keypair();

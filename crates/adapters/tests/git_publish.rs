@@ -10,6 +10,9 @@ use aegis_application::{
 use aegis_domain::{CommitSha, ComposeSource, RepoPath};
 use tokio::process::Command;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
 fn block_on<Output>(future: impl std::future::Future<Output = Output>) -> Output {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -55,7 +58,7 @@ async fn seed(work: &Path, origin: &str) -> String {
 
 #[cfg(test)]
 struct Fixture {
-    root: PathBuf,
+    root: TempRoot,
     origin: PathBuf,
     base: String,
 }
@@ -63,8 +66,7 @@ struct Fixture {
 #[cfg(test)]
 impl Fixture {
     async fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("aegis-pub-{}-{name}", std::process::id()));
-        tokio::fs::remove_dir_all(&root).await.ok();
+        let root = TempRoot::new(&format!("pub-{name}"));
         let origin = root.join("origin.git");
         let work = root.join("work");
         tokio::fs::create_dir_all(&work).await.unwrap();

@@ -3,7 +3,6 @@
 
 use std::fs::{create_dir_all, remove_dir_all, write};
 use std::future::{Future, ready};
-use std::path::PathBuf;
 
 use aegis_adapters::api::{ApiClient, Hub, Upkeep};
 use aegis_adapters::{BaseUrl, FsRepo, SerdeStackParser, SopsCheck};
@@ -15,6 +14,9 @@ use aegis_application::{
 };
 use aegis_domain::{CommitSha, Digest, ImageAddress, TagName, TagNames};
 use tokio::net::TcpListener;
+
+pub mod temp_root;
+use temp_root::TempRoot;
 
 struct Pinned;
 
@@ -83,8 +85,8 @@ impl Forge for Opened {
 }
 
 #[cfg(test)]
-fn checkout(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("aegis-upd-{}-{name}", std::process::id()));
+fn checkout(name: &str) -> TempRoot {
+    let root = TempRoot::new(&format!("upd-{name}"));
     let stack = root.join("hosts/h/web");
     create_dir_all(&stack).unwrap();
     let compose = "services:\n  web:\n    image: nginx:1.27.0\n  job:\n    build: .\n";
@@ -132,8 +134,11 @@ fn before_the_first_look_nothing_is_listed_and_there_is_no_age() {
 fn a_look_lists_the_newer_tag_and_the_built_service() {
     block_on(async {
         let root = checkout("look");
-        let repository =
-            Repository::new(FsRepo::new(&root), SerdeStackParser::offline(), SopsCheck);
+        let repository = Repository::new(
+            FsRepo::new(root.to_path_buf()),
+            SerdeStackParser::offline(),
+            SopsCheck,
+        );
         let hub = Hub::new(&[]).unwrap();
         hub.tick(&Poller::new(Pinned, repository)).await;
         hub.check_updates(&UpdateScan::new(Library)).await;
@@ -159,8 +164,11 @@ fn a_bumping_look_lists_the_pull_request_it_opened_for_the_stack() {
         let root = checkout("bump");
         let policy = "[updates]\npolicy = \"minor\"\ncommit = \"merge\"\n";
         write(root.join("hosts/h/web/aegis.toml"), policy).unwrap();
-        let repository =
-            Repository::new(FsRepo::new(&root), SerdeStackParser::offline(), SopsCheck);
+        let repository = Repository::new(
+            FsRepo::new(root.to_path_buf()),
+            SerdeStackParser::offline(),
+            SopsCheck,
+        );
         let hub = Hub::new(&[]).unwrap();
         hub.tick(&Poller::new(Pinned, repository)).await;
         let ports = BumpPorts::new(Library, Pushed, Opened);
@@ -184,8 +192,11 @@ fn a_detect_only_look_lists_the_pins_their_candidate_and_the_built_in_image() {
         let images = "[images]\ntailscale = \"tailscale/tailscale:v1.27.0\"\n\n[images.updates]\npolicy = \"minor\"\n";
         create_dir_all(root.join("aegis")).unwrap();
         write(root.join("aegis/aegis.toml"), images).unwrap();
-        let repository =
-            Repository::new(FsRepo::new(&root), SerdeStackParser::offline(), SopsCheck);
+        let repository = Repository::new(
+            FsRepo::new(root.to_path_buf()),
+            SerdeStackParser::offline(),
+            SopsCheck,
+        );
         let hub = Hub::new(&[]).unwrap();
         hub.tick(&Poller::new(Pinned, repository)).await;
         hub.check_updates(&UpdateScan::new(Library)).await;

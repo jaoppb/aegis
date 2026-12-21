@@ -130,6 +130,8 @@ severity = "error"
 # generated OpenAPI document with one blocking write, from an ignored test run by `just openapi`.
 # The dashboard shell (`api/shell/files.rs`) is read the same way as the checkout: once, at start,
 # by a synchronous walk the async caller wraps in `spawn_blocking`.
+# The `TempRoot` test guard (`tests/temp_root/mod.rs` of `adapters` and `cli`) removes its scratch
+# path in a `Drop`, which cannot await, with one unlink.
 [rules.no-sync-io]
 exclude_files = [
     "crates/adapters/src/api/restoring.rs",
@@ -138,6 +140,8 @@ exclude_files = [
     "crates/adapters/tests/docker_restore.rs",
     "crates/adapters/tests/openapi.rs",
     "crates/adapters/tests/restore_api.rs",
+    "crates/adapters/tests/temp_root/mod.rs",
+    "crates/cli/tests/temp_root/mod.rs",
     "crates/adapters/src/secret_variable.rs",
     "crates/adapters/src/filesystem.rs",
     "crates/adapters/src/operator/checkout.rs",

@@ -22,6 +22,9 @@ use sha2::Sha256;
 use tokio::net::TcpListener;
 use tokio::process::Command;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
 const SECRET: &str = "s3cret";
 #[cfg(test)]
@@ -70,7 +73,7 @@ async fn serve(routes: Router) -> String {
 
 #[cfg(test)]
 struct World {
-    root: PathBuf,
+    root: TempRoot,
     calls: Calls,
     hub: Hub,
     hook: String,
@@ -79,8 +82,7 @@ struct World {
 #[cfg(test)]
 impl World {
     async fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("aegis-hook-{}-{name}", std::process::id()));
-        tokio::fs::remove_dir_all(&root).await.ok();
+        let root = TempRoot::new(&format!("hook-{name}"));
         tokio::fs::create_dir_all(root.join("origin"))
             .await
             .unwrap();

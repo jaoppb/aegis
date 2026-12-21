@@ -78,6 +78,7 @@ impl SecretVariable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::temp_root::TempRoot;
 
     const SECRET: SecretVariable = SecretVariable::new("AEGIS_X", "AEGIS_X_FILE");
 
@@ -137,10 +138,9 @@ mod tests {
 
     #[test]
     fn a_file_on_disk_gives_its_secret() {
-        let path = std::env::temp_dir().join(format!("aegis-secret-{}", std::process::id()));
+        let path = TempRoot::new("secret");
         std::fs::write(&path, "tskey-client-abc\n").unwrap();
         let secret = SECRET.in_file(path.to_str().unwrap());
-        std::fs::remove_file(&path).unwrap();
         assert_eq!(secret.unwrap(), "tskey-client-abc");
     }
 }

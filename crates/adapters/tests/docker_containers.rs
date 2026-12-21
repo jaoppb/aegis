@@ -11,12 +11,14 @@ use aegis_application::{
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, ServiceName, StackName};
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// A fake `docker` that answers `ps` with one id, `inspect` with `lines`, and logs every call and
 /// the standard input of `compose`.
 #[cfg(test)]
-async fn fake(name: &str, lines: &[&str]) -> (PathBuf, PathBuf) {
-    let root = std::env::temp_dir().join(format!("aegis-boxes-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+async fn fake(name: &str, lines: &[&str]) -> (TempRoot, PathBuf) {
+    let root = TempRoot::new(&format!("boxes-{name}"));
     tokio::fs::create_dir_all(root.join("stack")).await.unwrap();
     let inspected = root.join("inspect");
     tokio::fs::write(&inspected, lines.join("\n"))

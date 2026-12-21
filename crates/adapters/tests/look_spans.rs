@@ -13,6 +13,9 @@ use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// The names of the spans each event happened under, innermost first.
 #[cfg(test)]
 #[derive(Clone, Default)]
@@ -42,7 +45,7 @@ impl Upstream for Remote {
 
 #[cfg(test)]
 async fn tick() {
-    let root = std::env::temp_dir().join(format!("aegis-look-spans-{}", std::process::id()));
+    let root = TempRoot::new("look-spans");
     let compose = root.join("hosts/host/web/compose.yaml");
     tokio::fs::create_dir_all(compose.parent().unwrap())
         .await
@@ -51,7 +54,7 @@ async fn tick() {
         .await
         .unwrap();
     let source = SerdeStackParser::offline();
-    let repository = Repository::new(FsRepo::new(root), source, SopsCheck);
+    let repository = Repository::new(FsRepo::new(root.to_path_buf()), source, SopsCheck);
     let poller = Poller::new(Remote, repository).with_events(Tracing);
     Hub::new(&[]).unwrap().tick(&poller).await;
 }

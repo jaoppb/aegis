@@ -18,6 +18,9 @@ use aegis_domain::{
     HostName, HostPath, ImagePins, ImageRef, RepoPath, Secret, StackName, TailnetTag, TailnetTags,
 };
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
 fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -40,14 +43,10 @@ fn mode_of(path: &Path) -> u32 {
 
 /// A scratch directory that starts empty.
 #[cfg(test)]
-fn scratch(name: &str) -> PathBuf {
+fn scratch(name: &str) -> TempRoot {
     static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let root = std::env::temp_dir().join(format!(
-        "aegis-install-{}-{unique}-{name}",
-        std::process::id()
-    ));
-    block_on(tokio::fs::remove_dir_all(&root)).ok();
+    let root = TempRoot::new(&format!("install-{unique}-{name}"));
     block_on(tokio::fs::create_dir_all(&root)).unwrap();
     root
 }
@@ -203,6 +202,7 @@ mod encryption {
 struct Fake {
     log: PathBuf,
     program: PathBuf,
+    _root: Option<TempRoot>,
 }
 
 #[cfg(test)]
@@ -216,7 +216,11 @@ impl Fake {
         let program = root.join("fake-docker");
         block_on(tokio::fs::write(&program, script)).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Self { log, program }
+        Self {
+            log,
+            program,
+            _root: None,
+        }
     }
 
     fn logged(&self) -> String {
@@ -238,8 +242,9 @@ mod compose {
         block_on(tokio::fs::create_dir_all(&directory)).unwrap();
         let text = "services:\n  agent:\n    image: \"x:1\"\n";
         block_on(tokio::fs::write(directory.join("compose.yaml"), text)).unwrap();
-        let fake = Fake::install(&root, body);
+        let mut fake = Fake::install(&root, body);
         let runner = ComposeStacks::with_program(fake.program(), root.join("stacks"));
+        fake._root = Some(root);
         (fake, runner)
     }
 

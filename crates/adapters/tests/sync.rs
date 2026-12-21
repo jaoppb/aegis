@@ -30,6 +30,9 @@ use reqwest::StatusCode;
 use tokio::net::TcpListener;
 use tokio::process::Command;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
 async fn git(directory: &Path, arguments: &[&str]) -> String {
     let output = Command::new("git")
@@ -160,7 +163,7 @@ async fn fake_agent(fake: Fake) -> BaseUrl {
 /// A controller for host `h` over a scratch origin, and a client that calls it as `caller`.
 #[cfg(test)]
 struct World {
-    root: PathBuf,
+    root: TempRoot,
     calls: Calls,
     client: ApiClient,
 }
@@ -200,9 +203,8 @@ fn poller(root: &Path) -> Arc<Poller<GitFollower>> {
 
 /// A fresh scratch directory with an empty `origin` repository on the branch the poller follows.
 #[cfg(test)]
-async fn scratch_origin(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("aegis-sync-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+async fn scratch_origin(name: &str) -> TempRoot {
+    let root = TempRoot::new(&format!("sync-{name}"));
     let origin = root.join("origin");
     tokio::fs::create_dir_all(&origin).await.unwrap();
     git(&origin, &["init", "-q", "-b", "trunk"]).await;

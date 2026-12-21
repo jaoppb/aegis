@@ -5,7 +5,7 @@
 pub mod names;
 
 use std::future::{Future, ready};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,6 +25,9 @@ use axum::{Json, Router};
 use futures_util::future::join_all;
 use tokio::net::TcpListener;
 use tokio::process::Command;
+
+pub mod temp_root;
+use temp_root::TempRoot;
 
 #[cfg(test)]
 const COMPOSE: &str = "services:\n  web:\n    image: nginx:1.27\n";
@@ -133,7 +136,7 @@ async fn serve(fake: &Fake) -> AgentAddress {
 #[cfg(test)]
 /// A controller over a scratch origin, with an operator's client.
 struct Fleet {
-    root: PathBuf,
+    root: TempRoot,
     hub: Hub,
     poller: Poller<GitFollower>,
     client: ApiClient,
@@ -142,8 +145,7 @@ struct Fleet {
 #[cfg(test)]
 impl Fleet {
     async fn start(name: &str, agents: &[&Fake]) -> Self {
-        let root = std::env::temp_dir().join(format!("aegis-fleet-{}-{name}", std::process::id()));
-        tokio::fs::remove_dir_all(&root).await.ok();
+        let root = TempRoot::new(&format!("fleet-{name}"));
         let origin = root.join("origin");
         tokio::fs::create_dir_all(&origin).await.unwrap();
         git(&origin, &["init", "-q", "-b", "trunk"]).await;

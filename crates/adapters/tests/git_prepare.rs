@@ -6,6 +6,9 @@ use aegis_adapters::{GitFollower, Remote, TokioClock, TokioProcess};
 use aegis_application::{Executor, Process, ProcessOutput, ProcessRequest, Reason, Upstream};
 use tokio::process::Command;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// The real git, except that its first `init` makes a bare `.git` and then dies.
 #[cfg(test)]
 struct DiesInInit {
@@ -100,9 +103,8 @@ async fn origin(root: &std::path::Path) -> Remote {
 }
 
 #[cfg(test)]
-async fn scratch(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("aegis-prepare-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+async fn scratch(name: &str) -> TempRoot {
+    let root = TempRoot::new(&format!("prepare-{name}"));
     tokio::fs::create_dir_all(&root).await.unwrap();
     root
 }

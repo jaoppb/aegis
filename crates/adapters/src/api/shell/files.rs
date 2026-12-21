@@ -273,13 +273,12 @@ impl Gathered<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::temp_root::TempRoot;
     use std::os::unix::fs::symlink;
 
     /// A fresh directory for one test; nextest runs every test in its own process.
-    fn scratch(name: &str) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("aegis-shell-{name}-{}", std::process::id()));
-        drop(fs::remove_dir_all(&directory));
+    fn scratch(name: &str) -> TempRoot {
+        let directory = TempRoot::new(&format!("shell-{name}"));
         fs::create_dir_all(&directory).unwrap();
         directory
     }
@@ -305,7 +304,7 @@ mod tests {
         shell.files.keys().map(String::as_str).collect()
     }
 
-    fn build(name: &str) -> PathBuf {
+    fn build(name: &str) -> TempRoot {
         let root = scratch(name);
         write(&root.join("index.html"), "<!doctype html>");
         write(&root.join("placeholder.css"), "body{}");
@@ -334,7 +333,8 @@ mod tests {
     #[test]
     fn a_root_that_is_a_link_is_read_where_it_points() {
         let root = build("linked-root");
-        let link = scratch("linked-root-link").join("web");
+        let beside = scratch("linked-root-link");
+        let link = beside.join("web");
         symlink(&root, &link).unwrap();
         let shell = load(&link).unwrap();
         assert!(shell.asset("assets/app.js").is_some());
@@ -343,7 +343,8 @@ mod tests {
     #[test]
     fn a_link_is_followed_inside_the_root_and_skipped_outside_it() {
         let root = build("inner-links");
-        let outside = scratch("inner-links-outside").join("secret.txt");
+        let beyond = scratch("inner-links-outside");
+        let outside = beyond.join("secret.txt");
         write(&outside, "secret");
         symlink(root.join("placeholder.css"), root.join("copy.css")).unwrap();
         symlink(&outside, root.join("assets/secret.txt")).unwrap();
@@ -395,7 +396,8 @@ mod tests {
 
     #[test]
     fn a_missing_directory_is_refused() {
-        let root = scratch("missing").join("nothing");
+        let parent = scratch("missing");
+        let root = parent.join("nothing");
         assert_eq!(load(&root).unwrap_err(), ShellError::Missing);
     }
 
@@ -416,7 +418,7 @@ mod tests {
     #[test]
     fn files_over_the_limit_are_refused() {
         let root = build("large");
-        let refused = block_on(Shell::load_within(root, 4));
+        let refused = block_on(Shell::load_within(root.to_path_buf(), 4));
         assert_eq!(refused.unwrap_err(), ShellError::TooLarge);
     }
 

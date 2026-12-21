@@ -1,6 +1,6 @@
 //! The operator commands over a real checkout on disk: what `validate` and `diff` say about it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use aegis_adapters::operator::{Finding, diff, load_checkout, validate};
 use aegis_api::version_1::{
@@ -8,12 +8,15 @@ use aegis_api::version_1::{
     TargetStatus,
 };
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
 const COMPOSE: &str = "services:\n  web:\n    image: nginx:1.27\n";
 
 #[cfg(test)]
-fn checkout(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("aegis-op-{}-{name}", std::process::id()));
+fn checkout(name: &str, files: &[(&str, &str)]) -> TempRoot {
+    let root = TempRoot::new(&format!("op-{name}"));
     std::fs::remove_dir_all(&root).ok();
     for (path, text) in files {
         write(&root, path, text);

@@ -10,17 +10,19 @@ use aegis_application::{
 };
 use aegis_domain::{CommitSha, HostPath, ProjectName, RepoPath, ServiceName, StackName};
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// A scratch directory with a fake `docker` in it and the stack directory it will run in.
 #[cfg(test)]
 struct Sandbox {
-    root: PathBuf,
+    root: TempRoot,
 }
 
 #[cfg(test)]
 impl Sandbox {
     async fn new(name: &str, exit_code: i32) -> Self {
-        let root = std::env::temp_dir().join(format!("aegis-{}-{name}", std::process::id()));
-        tokio::fs::remove_dir_all(&root).await.ok();
+        let root = TempRoot::new(name);
         tokio::fs::create_dir_all(root.join("hosts/host/web"))
             .await
             .unwrap();
@@ -58,7 +60,7 @@ impl Sandbox {
     }
 
     fn runner(&self) -> DockerCompose {
-        DockerCompose::with_program(self.fake().display().to_string(), &self.root)
+        DockerCompose::with_program(self.fake().display().to_string(), self.root.to_path_buf())
     }
 
     async fn pwd(&self) -> String {
@@ -110,11 +112,15 @@ fn inherited_environment_child() {
     let Ok(root) = std::env::var("AEGIS_CHILD_SANDBOX") else {
         return;
     };
-    let sandbox = Sandbox {
-        root: PathBuf::from(root),
-    };
+    let runner = DockerCompose::with_program(
+        PathBuf::from(&root)
+            .join("fake-docker")
+            .display()
+            .to_string(),
+        PathBuf::from(&root),
+    );
     runtime().block_on(async {
-        run(&sandbox.runner(), &request(&[])).await.unwrap();
+        run(&runner, &request(&[])).await.unwrap();
     });
 }
 
@@ -125,7 +131,7 @@ fn only_the_docker_socket_and_search_path_variables_reach_compose() {
         let socket = "unix:///run/user/1000/docker.sock";
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "inherited_environment_child"])
-            .env("AEGIS_CHILD_SANDBOX", &sandbox.root)
+            .env("AEGIS_CHILD_SANDBOX", sandbox.root.as_os_str())
             .env("DOCKER_HOST", socket)
             .env("COMPOSE_FILE", "evil.yaml")
             .env("COMPOSE_PROJECT_NAME", "evil")
@@ -203,7 +209,8 @@ fn a_failing_compose_is_an_error_and_a_missing_docker_is_too() {
         let sandbox = Sandbox::new("fails", 1).await;
         let failure = run(&sandbox.runner(), &request(&[])).await.unwrap_err();
         assert!(failure.contains("exited with"));
-        let missing = DockerCompose::with_program("/nonexistent/aegis-docker", &sandbox.root);
+        let missing =
+            DockerCompose::with_program("/nonexistent/aegis-docker", sandbox.root.to_path_buf());
         assert!(run(&missing, &request(&[])).await.is_err());
     });
 }

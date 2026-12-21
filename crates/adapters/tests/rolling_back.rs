@@ -11,6 +11,9 @@ use aegis_application::{
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, ServiceName, StackName};
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// A clock that never waits.
 #[cfg(test)]
 struct Instant;
@@ -111,14 +114,13 @@ struct Setup {
     compose: RollingBackCompose<Runner, Boxes, Instant>,
     deployed: Arc<Mutex<Vec<usize>>>,
     markers: Markers,
+    _root: TempRoot,
 }
 
 #[cfg(test)]
 fn setup(name: &str, before: Images, health: Health) -> Setup {
-    let checkout =
-        std::env::temp_dir().join(format!("aegis-rollback-{}-{name}", std::process::id()));
+    let checkout = TempRoot::new(&format!("rollback-{name}"));
     block_on(async {
-        tokio::fs::remove_dir_all(&checkout).await.ok();
         tokio::fs::create_dir_all(checkout.join(".git"))
             .await
             .unwrap();
@@ -132,6 +134,7 @@ fn setup(name: &str, before: Images, health: Health) -> Setup {
         compose: compose.with_clock(Instant),
         deployed,
         markers,
+        _root: checkout,
     }
 }
 

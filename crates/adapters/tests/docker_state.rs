@@ -7,10 +7,12 @@ use aegis_adapters::DockerStateProbe;
 use aegis_application::{SidecarImages, StateLocation, StateProbe, StateVolume, TAILSCALE_IMAGE};
 use aegis_domain::{ImagePins, ImageRef, ProjectName, StackName, VolumeName};
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
-async fn fake(name: &str, exit_code: i32) -> (PathBuf, PathBuf) {
-    let root = std::env::temp_dir().join(format!("aegis-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+async fn fake(name: &str, exit_code: i32) -> (TempRoot, PathBuf, PathBuf) {
+    let root = TempRoot::new(name);
     tokio::fs::create_dir_all(&root).await.unwrap();
     let log = root.join("log");
     let script = format!(
@@ -23,7 +25,7 @@ async fn fake(name: &str, exit_code: i32) -> (PathBuf, PathBuf) {
     tokio::fs::set_permissions(&program, executable)
         .await
         .unwrap();
-    (program, log)
+    (root, program, log)
 }
 
 #[cfg(test)]
@@ -44,7 +46,7 @@ fn location() -> StateLocation {
 #[test]
 fn a_state_file_in_the_volume_means_the_node_has_joined() {
     runtime().block_on(async {
-        let (program, log) = fake("populated", 0).await;
+        let (_root, program, log) = fake("populated", 0).await;
         let probe = DockerStateProbe::with_program(program.display().to_string());
         assert_eq!(probe.probe(&location()).await, Ok(StateVolume::Populated));
         let ran = tokio::fs::read_to_string(log).await.unwrap();
@@ -63,7 +65,7 @@ fn a_state_file_in_the_volume_means_the_node_has_joined() {
 #[test]
 fn the_probe_runs_the_tailscale_image_the_sidecar_is_pinned_to() {
     runtime().block_on(async {
-        let (program, log) = fake("pinned", 0).await;
+        let (_root, program, log) = fake("pinned", 0).await;
         let probe = DockerStateProbe::with_program(program.display().to_string());
         let pinned = ImageRef::new("registry.local/tailscale:v9.9.9").unwrap();
         let images = SidecarImages::from_pins(ImagePins::none().with_tailscale(pinned));
@@ -78,7 +80,7 @@ fn the_probe_runs_the_tailscale_image_the_sidecar_is_pinned_to() {
 #[test]
 fn no_state_file_means_the_node_has_never_joined() {
     runtime().block_on(async {
-        let (program, _) = fake("empty", 1).await;
+        let (_root, program, _) = fake("empty", 1).await;
         let probe = DockerStateProbe::with_program(program.display().to_string());
         assert_eq!(probe.probe(&location()).await, Ok(StateVolume::Empty));
     });
@@ -87,7 +89,7 @@ fn no_state_file_means_the_node_has_never_joined() {
 #[test]
 fn a_docker_failure_is_an_error_and_never_an_empty_volume() {
     runtime().block_on(async {
-        let (program, _) = fake("broken", 125).await;
+        let (_root, program, _) = fake("broken", 125).await;
         let probe = DockerStateProbe::with_program(program.display().to_string());
         let error = probe.probe(&location()).await.unwrap_err();
         assert!(error.to_string().contains("125"), "{error}");

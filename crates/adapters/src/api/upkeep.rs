@@ -108,13 +108,20 @@ mod tests {
     use aegis_domain::{HostName, HostPath};
 
     use super::*;
+    use crate::temp_root::TempRoot;
     use crate::tokio_runtime::TokioRunner;
     use crate::{DockerCensus, FingerprintFiles, FsRepo, HostValues, SerdeStackParser, SopsCheck};
 
     const COMPOSE: &str = "services:\n  app:\n    image: busybox:1\n    volumes:\n      - data:/data\nvolumes:\n  data: {}\n";
 
     /// A checkout with one stack that backs `data` up with a Docker that is not there.
-    async fn upkeep(name: &str) -> Upkeep {
+    /// An upkeep with the scratch paths it reads, which are removed with it.
+    struct Kept {
+        upkeep: Upkeep,
+        scratch: Vec<TempRoot>,
+    }
+
+    async fn upkeep(name: &str) -> Kept {
         upkeep_probing(name, "/nonexistent/aegis-docker").await
     }
 
@@ -126,10 +133,8 @@ mod tests {
         )
     }
 
-    /// The same upkeep whose drift probe runs `docker`.
-    async fn upkeep_probing(name: &str, program: &str) -> Upkeep {
-        let root = std::env::temp_dir().join(format!("aegis-upkeep-{}-{name}", std::process::id()));
-        tokio::fs::remove_dir_all(&root).await.ok();
+    /// The vault stack of the checkout, with a backup policy that keeps its archives under `root`.
+    async fn write_stack(root: &std::path::Path) {
         let stack = root.join("checkout/hosts/box/vault");
         tokio::fs::create_dir_all(&stack).await.unwrap();
         let compose = stack.join("compose.yaml");
@@ -141,6 +146,12 @@ mod tests {
         tokio::fs::write(stack.join("aegis.toml"), policy)
             .await
             .unwrap();
+    }
+
+    /// The same upkeep whose drift probe runs `docker`.
+    async fn upkeep_probing(name: &str, program: &str) -> Kept {
+        let root = TempRoot::new(&format!("upkeep-{name}"));
+        write_stack(&root).await;
         let repository = repository_of(&root);
         let docker = DockerBackup::with_program("/nonexistent/aegis-docker").with_image("img");
         let backups = Backups::new(docker, FsVault, SystemCalendar);
@@ -149,13 +160,16 @@ mod tests {
         let census = DockerCensus::with_runner(program, TokioRunner::default());
         let probe = Probe::new(census, FingerprintFiles::new(root.join("state")));
         let watch = Watch::new(HostName::new("box").unwrap(), repository_of(&root), probe);
-        Upkeep::new(duty.keeping_out_of(checkout)).watching(watch)
+        let upkeep = Upkeep::new(duty.keeping_out_of(checkout)).watching(watch);
+        Kept {
+            upkeep,
+            scratch: vec![root],
+        }
     }
 
     /// A `docker` that lists one container of `app` in `state` and exits.
-    async fn fake_docker(name: &str, state: &str) -> String {
-        let path =
-            std::env::temp_dir().join(format!("aegis-fake-docker-{}-{name}", std::process::id()));
+    async fn fake_docker(name: &str, state: &str) -> (String, TempRoot) {
+        let path = TempRoot::new(&format!("fake-docker-{name}"));
         let script = format!(
             "#!/bin/sh\ncase \"$1\" in\n  ps) echo abc123;;\n  inspect) echo 'app|busybox:1|{state}|137|h1';;\nesac\n"
         );
@@ -163,7 +177,7 @@ mod tests {
         let mut mode = tokio::fs::metadata(&path).await.unwrap().permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
         tokio::fs::set_permissions(&path, mode).await.unwrap();
-        path.display().to_string()
+        (path.display().to_string(), path)
     }
 
     fn reported() -> StatusReport {
@@ -181,11 +195,11 @@ mod tests {
     async fn pushes_the_failure() {
         let kept = upkeep("pushed").await;
         assert!(
-            kept.annotate(reported()).await.stacks()[0]
+            kept.upkeep.annotate(reported()).await.stacks()[0]
                 .backup()
                 .is_none()
         );
-        let pushed = kept.tend().await.unwrap();
+        let pushed = kept.upkeep.tend().await.unwrap();
         let backup = pushed.stacks()[0].backup().unwrap();
         assert!(backup.failure().is_some());
         assert_eq!(backup.last_success(), None);
@@ -193,41 +207,42 @@ mod tests {
 
     async fn carries_the_last_round() {
         let kept = upkeep("carried").await;
-        assert!(kept.tend().await.is_none());
-        let shown = kept.annotate(reported()).await;
+        assert!(kept.upkeep.tend().await.is_none());
+        let shown = kept.upkeep.annotate(reported()).await;
         assert!(shown.stacks()[0].backup().unwrap().failure().is_some());
     }
 
     async fn stays_quiet() {
         let kept = upkeep("quiet").await;
-        kept.annotate(reported()).await;
-        assert!(kept.tend().await.is_some());
-        assert!(kept.tend().await.is_none());
+        kept.upkeep.annotate(reported()).await;
+        assert!(kept.upkeep.tend().await.is_some());
+        assert!(kept.upkeep.tend().await.is_none());
     }
 
-    async fn probed_upkeep(name: &str, state: &str) -> Upkeep {
-        let docker = fake_docker(name, state).await;
-        let kept = upkeep_probing(name, &docker).await;
-        kept.annotate(reported()).await;
+    async fn probed_upkeep(name: &str, state: &str) -> Kept {
+        let (docker, script) = fake_docker(name, state).await;
+        let mut kept = upkeep_probing(name, &docker).await;
+        kept.scratch.push(script);
+        kept.upkeep.annotate(reported()).await;
         kept
     }
 
     async fn pushes_a_stopped_container() {
         let kept = probed_upkeep("stopped", "exited").await;
-        let pushed = kept.look().await.unwrap();
+        let pushed = kept.upkeep.look().await.unwrap();
         assert_eq!(pushed.stacks()[0].drift(), stopped());
     }
 
     async fn pushes_it_once() {
         let kept = probed_upkeep("once", "exited").await;
-        kept.look().await.unwrap();
-        assert!(kept.look().await.is_none());
+        kept.upkeep.look().await.unwrap();
+        assert!(kept.upkeep.look().await.is_none());
     }
 
     async fn carries_it_into_the_next_reconcile_report() {
         let kept = probed_upkeep("carried-drift", "exited").await;
-        kept.look().await.unwrap();
-        let later = kept.annotate(reported()).await;
+        kept.upkeep.look().await.unwrap();
+        let later = kept.upkeep.annotate(reported()).await;
         assert_eq!(later.stacks()[0].drift(), stopped());
     }
 
@@ -237,7 +252,7 @@ mod tests {
 
     async fn finds_nothing_in_a_running_container() {
         let kept = probed_upkeep("running", "running").await;
-        assert!(kept.look().await.is_none());
+        assert!(kept.upkeep.look().await.is_none());
     }
 
     #[test]

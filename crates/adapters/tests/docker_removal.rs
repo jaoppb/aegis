@@ -2,7 +2,6 @@
 //! deletes data, discovery only reads, and a purge deletes only what is labelled as the project's.
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 
 use aegis_adapters::{DockerCompose, DockerProjects, DockerPurger};
 use aegis_application::{Projects, Purger, SafePath, Teardown};
@@ -12,17 +11,19 @@ use aegis_domain::{
     TailnetNodes, TailnetTags, Tombstone,
 };
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// A scratch directory holding a fake `docker`. It answers `ps` and `volume ls` from fixed text.
 #[cfg(test)]
 struct Sandbox {
-    root: PathBuf,
+    root: TempRoot,
 }
 
 #[cfg(test)]
 impl Sandbox {
     async fn new(name: &str, containers: &str, volumes: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("aegis-dr-{}-{name}", std::process::id()));
-        tokio::fs::remove_dir_all(&root).await.ok();
+        let root = TempRoot::new(&format!("dr-{name}"));
         tokio::fs::create_dir_all(&root).await.unwrap();
         let script = format!(
             "#!/bin/sh\necho \"ARGS:$*\" >> {log}\ncase \"$1 $2\" in\n\
@@ -82,7 +83,7 @@ fn tombstone_pinned(images: ImagePins) -> Tombstone {
 fn taking_a_project_down_never_removes_volumes() {
     runtime().block_on(async {
         let sandbox = Sandbox::new("down", "", "").await;
-        let compose = DockerCompose::with_program(sandbox.program(), &sandbox.root);
+        let compose = DockerCompose::with_program(sandbox.program(), sandbox.root.to_path_buf());
         let project = ProjectName::parse("aegis-old").unwrap();
         compose.down(&project).await.unwrap();
         let calls = sandbox.calls().await;

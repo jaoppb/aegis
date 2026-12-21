@@ -1,7 +1,7 @@
 //! A controller hub that has loaded the desired state of the host `h` from a scratch git origin,
 //! for the tests of the routes that check a request against it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use aegis_adapters::api::{AgentAddress, Hub};
 use aegis_adapters::{BaseUrl, FsRepo, GitFollower, Remote, SerdeStackParser, SopsCheck};
@@ -11,6 +11,9 @@ use tokio::process::Command;
 
 #[path = "../refused/mod.rs"]
 pub mod refused;
+#[path = "../temp_root/mod.rs"]
+pub mod temp_root;
+use temp_root::TempRoot;
 
 async fn git(directory: &Path, arguments: &[&str]) {
     let output = Command::new("git")
@@ -36,9 +39,8 @@ async fn write_files(origin: &Path, files: &[(&str, &str)]) {
     }
 }
 
-async fn origin_with(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("aegis-world-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+async fn origin_with(name: &str, files: &[(&str, &str)]) -> TempRoot {
+    let root = TempRoot::new(&format!("world-{name}"));
     let origin = root.join("origin");
     tokio::fs::create_dir_all(&origin).await.unwrap();
     git(&origin, &["init", "-q", "-b", "trunk"]).await;
@@ -58,8 +60,12 @@ pub async fn loaded_hub(name: &str, files: &[(&str, &str)], limits: MintLimits) 
     let root = origin_with(name, files).await;
     let work = root.join("work");
     let remote = Remote::new(root.join("origin").to_str().unwrap(), "trunk").unwrap();
-    let repository = Repository::new(FsRepo::new(&work), SerdeStackParser::offline(), SopsCheck);
-    let poller = Poller::new(GitFollower::new(&work, remote), repository);
+    let repository = Repository::new(
+        FsRepo::new(work.clone()),
+        SerdeStackParser::offline(),
+        SopsCheck,
+    );
+    let poller = Poller::new(GitFollower::new(work, remote), repository);
     let nowhere = |name: &str| {
         let host = HostName::new(name).unwrap();
         AgentAddress::new(host, BaseUrl::new(refused::url()))

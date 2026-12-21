@@ -1,8 +1,6 @@
 //! The commands end to end: the arguments in, the text and the exit code out, against a fake
 //! controller on a real socket.
 
-use std::path::PathBuf;
-
 use aegis::exit::Exit;
 use aegis::run;
 use aegis_api::version_1::{
@@ -14,6 +12,9 @@ use aegis_api::version_1::{
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+
+pub mod temp_root;
+use temp_root::TempRoot;
 
 /// The URL of a local port that stays bound, never listens and so refuses every connection: a
 /// released port could be taken by another test's server before the command connects.
@@ -86,9 +87,8 @@ fn controller_with(state: StackState) -> String {
 }
 
 #[cfg(test)]
-fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("aegis-cli-{}-{name}", std::process::id()));
-    std::fs::remove_dir_all(&root).ok();
+fn repo(name: &str, files: &[(&str, &str)]) -> TempRoot {
+    let root = TempRoot::new(&format!("cli-{name}"));
     for (path, text) in files {
         let target = root.join(path);
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
@@ -389,13 +389,12 @@ fn the_help_the_completions_and_the_man_pages_list_install_and_not_the_deprecate
 
 #[test]
 fn the_man_pages_have_one_for_install_and_none_for_the_deprecated_bootstrap() {
-    let directory = std::env::temp_dir().join(format!("aegis-man-{}", std::process::id()));
+    let directory = TempRoot::new("man");
     std::fs::create_dir_all(&directory).unwrap();
     let line = format!("man --dir {}", directory.display());
     assert_eq!(run(&words(&line)).exit(), Exit::Clean);
     assert!(directory.join("aegis-install.1").exists());
     assert!(!directory.join("aegis-bootstrap.1").exists());
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 const COMMANDS: [&str; 7] = [
@@ -452,12 +451,11 @@ fn page_lacking_a_title(directory: &std::path::Path) -> Vec<String> {
 
 #[test]
 fn man_writes_a_page_for_aegis_and_for_every_command() {
-    let directory = std::env::temp_dir().join(format!("aegis-man-{}", std::process::id()));
+    let directory = TempRoot::new("man");
     std::fs::create_dir(&directory).unwrap();
     let output = run(&words(&format!("man --dir {}", directory.display())));
     assert_eq!(output.exit(), Exit::Clean);
     assert_eq!(page_lacking_a_title(&directory), Vec::<String>::new());
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
