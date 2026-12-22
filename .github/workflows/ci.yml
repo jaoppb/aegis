@@ -93,6 +93,29 @@ jobs:
       - name: Run the tests that need a Docker daemon
         run: nix develop --command just docker-test
 
+  # The layout of the dashboard in a real browser, which `just check` cannot see (happy-dom has no
+  # layout). A required check (.github/rulesets/main.json).
+  web-layout:
+    name: Web Layout Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the flake devShell
+        uses: ./.github/actions/nix-devshell
+        with:
+          save-cache: 'false'
+
+      - name: Check the dashboard layout
+        run: nix develop --command just web-layout-check
+
   # Not a required check (see AGENTS.md section 3): builds what release.yml builds, so a broken
   # musl binary or image fails the pull request instead of the release. Both architectures run on
   # every pull request, each on its native runner. It restores the devShell cache but never saves

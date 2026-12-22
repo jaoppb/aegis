@@ -128,7 +128,7 @@
             inherit (finalAttrs) pname version src;
             inherit (pkgs) pnpm;
             fetcherVersion = 5;
-            hash = "sha256-OH+48LD7lrpFNWIQs/yuaytTV5FRTHOETl/vF57mLa8=";
+            hash = "sha256-UbBlzkp1EFHDunIin1nSc9lyeBZL5BX4Zau58aqMNm0=";
           };
           buildPhase = ''
             runHook preBuild
@@ -257,6 +257,13 @@
               # `makepkg` for `tools release arch check|publish` (the Arch PKGBUILDs).
               pacman
             ]);
+            # The Chromium of `just web-layout-check`: `@playwright/test` in web/package.json is pinned
+            # to this playwright-driver's version, which is the only one that finds these browsers.
+            PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.browsers.override {
+              withFirefox = false;
+              withWebkit = false;
+            };
+            PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
             # Checked by the justfile's `_devshell` guard.
             AEGIS_DEVSHELL = "1";
             # Outside Arch there is no /etc/makepkg.conf: use the one the Nix package ships, so

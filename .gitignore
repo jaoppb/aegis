@@ -12,3 +12,7 @@ lefthook-local.yml
 # SPDD canvases (local working files)
 spdd/prompt/
 node_modules/
+
+# The layout tests of web/ (just web-layout-check)
+web/test-results/
+web/playwright-report/

@@ -50,6 +50,11 @@ web-check:
     pnpm --dir web exec vitest run
     pnpm --dir web build
 
+# Check the dashboard's layout in Chromium at phone, tablet and desktop widths (web/layout/, Playwright; the browser is the devShell's, needs network the first time, for `pnpm install`).
+web-layout-check:
+    pnpm --dir web install --frozen-lockfile
+    pnpm --dir web exec playwright test
+
 # Build the dashboard's files the way the packages do (`nix build .#aegis-web`, needs network for the pnpm store), so a `web/pnpm-lock.yaml` change that left the Nix dependency hash stale fails here and not in the release. To refresh it, set `hash` of `pnpmDeps` in flake.nix to `lib.fakeHash`, run this recipe and copy the `got:` hash it prints.
 web-nix-check:
     nix build .#aegis-web --no-link --print-build-logs
