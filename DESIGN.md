@@ -148,13 +148,13 @@ The dashboard is an Operate-mode surface for one self-hosting operator on a tail
 |--------|---------|-----------------------|
 | Overview | Fleet convergence: target commit, hosts with their state, stacks that need attention (failed, rejected), image updates as a secondary panel, and stat tiles (hosts converged, target commit, rejected stacks, refused requests). | `GET /v1/fleet`, `GET /v1/updates` |
 | Host | One host: reported commit, last run time, agent mapped, its stacks, recent events, and a `Sync host` action. | `GET /v1/fleet`, `POST /v1/hosts/{host}/syncs` |
-| Stack diff | One stack: state, target commit, last run, and desired (git) against running compose side by side plus the override Aegis renders (tailscale sidecar and Caddy). | pending diff route (see below), `POST /v1/hosts/{host}/syncs` with the stack in the body |
-| Events | History of reconcile events (time, host and stack, commit, duration, result) with host and result filters. At most 1000 events per host are kept. | `GET /v1/fleet?events=<n>` |
+| Stack diff | One stack: state, target commit, last run, and desired (git) against running compose side by side plus the override Aegis renders (tailscale sidecar and Caddy). | `GET /v1/hosts/{host}/stacks/{stack}/diff`, `POST /v1/hosts/{host}/syncs` with the stack in the body |
+| Events | History of reconcile events (time, host and stack, commit, duration, result), newest first across every host, with a host select and a result select and a Load older events button that pages back. At most 1000 events per host are kept. | `GET /v1/events` (`limit`, `cursor`, `host`, `result`) |
 | Sync | Three scopes (all hosts, one host picked in a select, one stack picked in a host and a stack select) and the per-host result of the last run: synced with a summary, or the failure reason. | `POST /v1/syncs`, `POST /v1/hosts/{host}/syncs` |
 
 Every screen has Default, Empty, Loading and Error frames at desktop and narrow widths.
 
-> **Pending route.** `/v1` has no route that returns a stack's desired compose, running compose and rendered override. The Stack diff screen is designed against a proposed `GET /v1/hosts/{host}/stacks/{stack}/diff` (desired compose, running compose, rendered override, `404` for an unknown stack). That route is pending in a new sub-issue of #31, which #32 depends on; its final shape may differ, and this screen follows it.
+> **Diff route.** `GET /v1/hosts/{host}/stacks/{stack}/diff` (#332) answers the desired and running compose texts and the override Aegis renders for each node. Its `404` (`no_such_host`, `no_such_stack`) and `409` (`not_ready`) are this screen's errors.
 
 ## Colors
 
