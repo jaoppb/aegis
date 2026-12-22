@@ -53,8 +53,16 @@ const useNavigation = (): Navigation => useContext(NavigationContext);
 const useFleet = (): FleetView => useContext(FleetContext);
 const useSyncing = (): Syncing => useContext(SyncContext);
 
+/** The start time of the last sync that answered, 0 before any: a key that changes once a sync answers. */
+const finishedKey = (run: SyncRun | undefined): number => {
+  if (run === undefined || run.status === "running") {
+    return 0;
+  }
+  return run.startedAt;
+};
+
 /** Whether a sync is running now, so every sync button is disabled. */
 const isSyncing = (syncing: Syncing): boolean => syncing.run?.status === "running";
 
 export type { FleetView, Navigation, Syncing, SyncRun };
-export { FleetContext, isSyncing, NavigationContext, SyncContext, useFleet, useNavigation, useSyncing };
+export { FleetContext, finishedKey, isSyncing, NavigationContext, SyncContext, useFleet, useNavigation, useSyncing };

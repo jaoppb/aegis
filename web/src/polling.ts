@@ -29,8 +29,8 @@ const statusOf = (polled: Polled): FleetView["status"] => {
   return "loading";
 };
 
-/** Read the fleet now, and again every 15 s while the tab is visible; `generation` forces a read. */
-const usePolledFleet = (_generation: number): FleetView => {
+/** Read the fleet now, and again every 15 s while the tab is visible; `retry` reads it at once. */
+const usePolledFleet = (): FleetView => {
   const [polled, setPolled] = useState<Polled>(initial);
   const read = useCallback(async (): Promise<void> => {
     const outcome = await getFleet(eventsPerHost);

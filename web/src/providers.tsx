@@ -36,14 +36,9 @@ const finished = (run: SyncRun, answer: SyncAnswer | undefined, failure: Failure
   return { ...run, answer, status: "done" };
 };
 
-/** The last sync and how to start one; the fleet is read again once a sync has answered. */
-const useSyncRun = (): {
-  readonly run: SyncRun | undefined;
-  readonly start: SyncStart;
-  readonly generation: number;
-} => {
+/** The last sync and how to start one; `refreshFleet` runs once a sync has answered, to read the fleet again. */
+const useSyncRun = (refreshFleet: () => void): { readonly run: SyncRun | undefined; readonly start: SyncStart } => {
   const [run, setRun] = useState<SyncRun | undefined>(undefined);
-  const [generation, setGeneration] = useState(0);
   const isRunning = run?.status === "running";
   const start = useCallback(
     async (scope: SyncScope, hosts: readonly string[]): Promise<void> => {
@@ -58,11 +53,11 @@ const useSyncRun = (): {
       } else {
         setRun(finished(started, undefined, outcome.failure));
       }
-      setGeneration((last) => last + 1);
+      refreshFleet();
     },
-    [isRunning],
+    [isRunning, refreshFleet],
   );
-  return { generation, run, start };
+  return { run, start };
 };
 
 type SyncStart = (scope: SyncScope, hosts: readonly string[]) => Promise<void>;
@@ -70,8 +65,8 @@ type SyncStart = (scope: SyncScope, hosts: readonly string[]) => Promise<void>;
 /** The App's shared state: the route, the polled fleet and the last sync, for every screen below. */
 export const Providers = ({ children }: { readonly children: ComponentChildren }): VNode => {
   const history = useHistory();
-  const { generation, run, start } = useSyncRun();
-  const fleet = usePolledFleet(generation);
+  const fleet = usePolledFleet();
+  const { run, start } = useSyncRun(fleet.retry);
   const syncing = useMemo(() => ({ run, start }), [run, start]);
   return (
     <NavigationContext.Provider value={history}>

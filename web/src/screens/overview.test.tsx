@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/preact";
+import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { describe, expect, it } from "vitest";
 import { violationsIn } from "../test-axe.ts";
 import { emptyFleet, fleetAnswers, problem, stubFetch } from "../testing/fixtures.ts";
@@ -76,5 +76,16 @@ describe("the overview's sync", () => {
     expect(screen.getByRole("button", { name: "Sync all" }).getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByRole("button", { name: "Sync jao-server" }).getAttribute("aria-disabled")).toBe("true");
     expect(await violationsIn(container)).toStrictEqual([]);
+  });
+
+  it("reads the fleet and the updates again once a sync has answered", async () => {
+    const stub = stubFetch(fleetAnswers());
+    renderAt("/");
+    await screen.findByText("1 of 4");
+    fireEvent.click(screen.getByRole("button", { name: "Sync all" }));
+    await screen.findAllByText("Sync of edge-vps failed");
+    const reads = (path: string): number => stub.mock.calls.filter(([url]) => String(url).startsWith(path)).length;
+    await waitFor(() => expect(reads("/v1/fleet")).toBe(2));
+    expect(reads("/v1/updates")).toBe(2);
   });
 });
