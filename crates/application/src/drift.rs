@@ -217,6 +217,12 @@ impl Declared {
         Self { service, image }
     }
 
+    /// The service.
+    #[must_use]
+    pub const fn service(&self) -> &ServiceName {
+        &self.service
+    }
+
     /// The image, unless it holds a variable that only the host's values settle.
     fn fixed_image(&self) -> Option<&ImageRef> {
         self.image

@@ -707,3 +707,37 @@ fn a_nftables_sidecar_keeps_the_tun_device_and_net_admin_only() {
     assert!(yaml.contains(&sidecar_privileges()), "{yaml}");
     assert!(!yaml.contains("NET_RAW"), "{yaml}");
 }
+
+/// The keys of the `services` of an override, in order of name.
+#[cfg(test)]
+fn service_keys(yaml: &str) -> Vec<String> {
+    let services = yaml.lines().skip(1);
+    let services = services.take_while(|line| line.starts_with(' '));
+    let keys = services.filter_map(|line| line.strip_prefix("  ")?.strip_suffix(':'));
+    let mut names: Vec<String> = keys
+        .filter(|key| !key.starts_with(' '))
+        .map(str::to_owned)
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn the_render_reports_every_service_it_adds_and_no_other() {
+    let export = CertExport::to_services(std::iter::once(service("clip")).collect());
+    let nodes = [
+        web("alpha"),
+        web("beta").with_tunnel_mode(TunnelMode::Userspace),
+        raw("gamma", &["nfs"]),
+        monitoring().with_certs(export),
+    ];
+    for node in &nodes {
+        let rendered = spec(node).render(KeyUse::Fresh);
+        let added = rendered.added().as_slice().iter();
+        let mut reported: Vec<String> = added.map(|each| each.service().to_string()).collect();
+        let joined = node.join().iter().chain(node.certs().services().iter());
+        reported.extend(joined.map(ToString::to_string));
+        reported.sort();
+        assert_eq!(service_keys(rendered.compose().as_str()), reported);
+    }
+}
