@@ -6,6 +6,14 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Upgrading
+
+- From 0.4.x to 0.5.0: replace `aegis bootstrap` with `aegis install` (#284, #382)
+
+### Removed
+
+- **Breaking:** the deprecated `aegis bootstrap` alias is gone; it is now an unrecognized subcommand (exit 2). Use `aegis install` (#284, #382)
+
 ### Fixed
 
 - A release no longer fails when ghcr.io answers an image push or a manifest creation with a transient error such as `unknown blob`: each is retried, five attempts with a backoff (#376, #384)
