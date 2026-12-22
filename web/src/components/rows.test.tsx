@@ -102,6 +102,23 @@ describe("the event entry", () => {
   });
 });
 
+describe("the event entry of no stack", () => {
+  it("is titled by its host alone on narrow", () => {
+    render(
+      <EventEntry
+        age="14 min ago"
+        commit="9f8e7d6"
+        duration="-"
+        host="edge-vps"
+        result={{ kind: "neutral", label: "Unanswered" }}
+        stack="-"
+      />,
+    );
+    expect(screen.getAllByText("edge-vps")).not.toHaveLength(0);
+    expect(screen.queryByText("edge-vps / -")).toBeNull();
+  });
+});
+
 describe("the sync result row", () => {
   it.each([
     ["Synced", "ok"],

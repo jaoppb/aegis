@@ -8,6 +8,8 @@ import type { Failure, Fleet, SyncAnswer, SyncScope } from "./api.ts";
 interface Navigation {
   readonly path: string;
   readonly navigate: (path: string) => void;
+  /** How many times the reader moved within the dashboard, 0 on the first page they opened. */
+  readonly moves: number;
 }
 
 /** The polled fleet: loading until the first answer, then the last good answer and whether it is stale. */
@@ -36,7 +38,7 @@ interface Syncing {
   readonly start: (scope: SyncScope, hosts: readonly string[]) => Promise<void>;
 }
 
-const NavigationContext = createContext<Navigation>({ navigate: () => undefined, path: "/" });
+const NavigationContext = createContext<Navigation>({ moves: 0, navigate: () => undefined, path: "/" });
 
 const FleetContext = createContext<FleetView>({
   checkedAt: undefined,

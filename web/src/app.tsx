@@ -1,5 +1,5 @@
 import type { VNode } from "preact";
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useId, useState } from "preact/hooks";
 import { AppHeader } from "./components/app-header.tsx";
 import type { Section } from "./components/types.ts";
 import { Providers } from "./providers.tsx";
@@ -10,7 +10,7 @@ import { Overview } from "./screens/overview.tsx";
 import { Missing } from "./screens/pending.tsx";
 import { StackScreen } from "./screens/stack.tsx";
 import { SyncScreen } from "./screens/sync.tsx";
-import { useFleet, useNavigation } from "./state.ts";
+import { type SyncRun, useFleet, useNavigation, useSyncing } from "./state.ts";
 import { applyTheme, nextTheme, savedTheme, type Theme } from "./theme.ts";
 
 const sectionOf = (route: Route): Section => {
@@ -50,7 +50,8 @@ const internalPath = (event: MouseEvent): string | undefined => {
     return undefined;
   }
   const link = target.closest("a");
-  if (link === null || link.origin !== globalThis.location.origin || link.target !== "") {
+  const isAnchor = link?.getAttribute("href")?.startsWith("#") ?? false;
+  if (link === null || isAnchor || link.origin !== globalThis.location.origin || link.target !== "") {
     return undefined;
   }
   return link.pathname;
@@ -84,6 +85,30 @@ const useTheme = (): { readonly theme: Theme; readonly toggle: () => void } => {
   return { theme, toggle };
 };
 
+/** What the live region says of the last sync, so a screen reader hears it start and finish. */
+const announcementOf = (run: SyncRun | undefined): string => {
+  if (run === undefined) {
+    return "";
+  }
+  if (run.status === "running") {
+    return `Syncing ${run.hosts.join(", ")}`;
+  }
+  if (run.status === "failed") {
+    return "The sync failed";
+  }
+  return "The sync finished";
+};
+
+/** The skip link, hidden until it has focus. */
+const SkipLink = ({ target }: { readonly target: string }): VNode => (
+  <a
+    className="bg-bg-raised text-body text-text-primary outline-focus-ring sr-only rounded-sm px-4 py-2 focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus-visible:outline-2"
+    href={`#${target}`}
+  >
+    Skip to content
+  </a>
+);
+
 const Shell = (): VNode => {
   const { path, navigate } = useNavigation();
   const view = useFleet();
@@ -92,10 +117,18 @@ const Shell = (): VNode => {
   const route = routeOf(path);
   const target = view.fleet?.target?.commit;
   const header = { active: sectionOf(route), onToggleTheme: toggle, theme };
+  const { run } = useSyncing();
+  const contentId = useId();
   return (
     <div className="bg-bg-canvas text-body text-text-primary flex min-h-screen flex-col font-sans">
+      <SkipLink target={contentId} />
       <AppHeader {...header} target={target} />
-      <Screen route={route} />
+      <div aria-live="polite" className="sr-only" role="status">
+        {announcementOf(run)}
+      </div>
+      <div className="outline-none" id={contentId} tabIndex={-1}>
+        <Screen route={route} />
+      </div>
     </div>
   );
 };

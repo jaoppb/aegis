@@ -4,20 +4,20 @@ import { type Failure, postSyncs, type SyncAnswer, type SyncScope } from "./api.
 import { usePolledFleet } from "./polling.ts";
 import { FleetContext, type Navigation, NavigationContext, SyncContext, type SyncRun } from "./state.ts";
 
-/** Where the reader is: the path, kept in step with the browser's history. */
+/** Where the reader is: the path, kept in step with the browser's history, and how often it moved. */
 const useHistory = (): Navigation => {
-  const [path, setPath] = useState(globalThis.location.pathname);
+  const [place, setPlace] = useState({ moves: 0, path: globalThis.location.pathname });
   useEffect(() => {
-    const follow = (): void => setPath(globalThis.location.pathname);
+    const follow = (): void => setPlace((last) => ({ moves: last.moves + 1, path: globalThis.location.pathname }));
     globalThis.addEventListener("popstate", follow);
     return (): void => globalThis.removeEventListener("popstate", follow);
   }, []);
   const navigate = useCallback((next: string): void => {
     globalThis.history.pushState(null, "", next);
-    setPath(next);
+    setPlace((last) => ({ moves: last.moves + 1, path: next }));
     globalThis.scrollTo(0, 0);
   }, []);
-  return useMemo(() => ({ navigate, path }), [navigate, path]);
+  return useMemo(() => ({ moves: place.moves, navigate, path: place.path }), [navigate, place]);
 };
 
 const running = (scope: SyncScope, hosts: readonly string[]): SyncRun => ({

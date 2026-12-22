@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/preact";
+import { fireEvent, screen, waitFor } from "@testing-library/preact";
 import { describe, expect, it } from "vitest";
 import { violationsIn } from "./test-axe.ts";
 import { fleetAnswers, stubFetch } from "./testing/fixtures.ts";
@@ -45,5 +45,35 @@ describe("the dashboard", () => {
     fireEvent.click(screen.getByRole("button", { name: lightTheme }));
     expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
     expect(localStorage.getItem(storageKey)).toBeNull();
+  });
+});
+
+describe("the dashboard for a screen reader", () => {
+  it("titles the tab after the screen and moves focus to its heading after a move", async () => {
+    stubFetch(fleetAnswers());
+    renderAt("/");
+    await screen.findByText("1 of 4");
+    expect(document.title).toBe("Fleet · Aegis");
+    fireEvent.click(screen.getByRole("link", { name: "jao-server" }));
+    const heading = await screen.findByRole("heading", { level: 1, name: "jao-server" });
+    expect(document.activeElement).toBe(heading);
+    expect(document.title).toBe("jao-server · Aegis");
+  });
+
+  it("announces a sync as it starts and as it finishes", async () => {
+    stubFetch(fleetAnswers());
+    renderAt("/");
+    await screen.findByText("1 of 4");
+    fireEvent.click(screen.getByRole("button", { name: "Sync all" }));
+    expect(screen.getByRole("status").textContent).toBe("Syncing jao-server, nas-01, edge-vps");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("The sync finished"));
+  });
+
+  it("offers a link that skips to the content", () => {
+    stubFetch(fleetAnswers());
+    renderAt("/");
+    const skip = screen.getByRole("link", { name: "Skip to content" });
+    const target = skip.getAttribute("href")?.slice(1) ?? "";
+    expect(document.querySelector(`[id="${target}"]`)).not.toBeNull();
   });
 });

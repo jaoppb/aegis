@@ -21,7 +21,7 @@ describe("the stack diff screen", () => {
     ).toBeTruthy();
     expect(screen.getByText("only in git:")).toBeTruthy();
     expect(screen.getByText("only running:")).toBeTruthy();
-    expect(screen.getByText("Running")).toBeTruthy();
+    expect(screen.getAllByText("Running")).toHaveLength(2);
     expect(screen.getByText("1.2 s")).toBeTruthy();
     expect(await violationsIn(container)).toStrictEqual([]);
   });

@@ -36,13 +36,20 @@ const toggled: Readonly<Record<Menu, Menu>> = { closed: "open", open: "closed" }
 const NavigationItem = ({ link, active }: { readonly link: NavigationLink; readonly active: Section }): VNode => {
   if (link.section === active) {
     return (
-      <a aria-current="page" className="text-accent-text text-body font-semibold" href={link.href}>
+      <a
+        aria-current="page"
+        className="text-accent-text text-body outline-focus-ring rounded-sm font-semibold focus-visible:outline-2"
+        href={link.href}
+      >
         {link.label}
       </a>
     );
   }
   return (
-    <a className="text-body text-text-muted font-medium" href={link.href}>
+    <a
+      className="text-body text-text-muted outline-focus-ring hover:text-text-primary rounded-sm font-medium focus-visible:outline-2"
+      href={link.href}
+    >
       {link.label}
     </a>
   );
@@ -58,7 +65,10 @@ export const AppHeader = ({ active, theme, onToggleTheme, target }: AppHeaderPro
   const toggleMenu = useCallback((): void => setMenu((current) => toggled[current]), []);
   return (
     <header className="bg-bg-surface md:h-header flex flex-wrap items-center gap-x-2 px-4 py-3 md:flex-nowrap md:gap-5 md:px-5 md:py-0">
-      <a className="text-subhead text-text-primary mr-auto font-semibold md:mr-0" href="/">
+      <a
+        className="text-subhead text-text-primary outline-focus-ring mr-auto rounded-sm font-semibold focus-visible:outline-2 md:mr-0"
+        href="/"
+      >
         Aegis
       </a>
       <nav aria-label="Sections" className={navigationClasses[menu]} id={navigationId}>
