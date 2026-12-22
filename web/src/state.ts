@@ -8,6 +8,8 @@ import type { Failure, Fleet, SyncAnswer, SyncScope } from "./api.ts";
 interface Navigation {
   readonly path: string;
   readonly navigate: (path: string) => void;
+  /** How many times the reader moved within the dashboard, 0 on the first page they opened. */
+  readonly moves: number;
 }
 
 /** The polled fleet: loading until the first answer, then the last good answer and whether it is stale. */
@@ -36,7 +38,7 @@ interface Syncing {
   readonly start: (scope: SyncScope, hosts: readonly string[]) => Promise<void>;
 }
 
-const NavigationContext = createContext<Navigation>({ navigate: () => undefined, path: "/" });
+const NavigationContext = createContext<Navigation>({ moves: 0, navigate: () => undefined, path: "/" });
 
 const FleetContext = createContext<FleetView>({
   checkedAt: undefined,
@@ -53,8 +55,16 @@ const useNavigation = (): Navigation => useContext(NavigationContext);
 const useFleet = (): FleetView => useContext(FleetContext);
 const useSyncing = (): Syncing => useContext(SyncContext);
 
+/** The start time of the last sync that answered, 0 before any: a key that changes once a sync answers. */
+const finishedKey = (run: SyncRun | undefined): number => {
+  if (run === undefined || run.status === "running") {
+    return 0;
+  }
+  return run.startedAt;
+};
+
 /** Whether a sync is running now, so every sync button is disabled. */
 const isSyncing = (syncing: Syncing): boolean => syncing.run?.status === "running";
 
 export type { FleetView, Navigation, Syncing, SyncRun };
-export { FleetContext, isSyncing, NavigationContext, SyncContext, useFleet, useNavigation, useSyncing };
+export { FleetContext, finishedKey, isSyncing, NavigationContext, SyncContext, useFleet, useNavigation, useSyncing };

@@ -8,7 +8,7 @@ import { SkeletonRow } from "../components/skeleton-row.tsx";
 import { bannerOf } from "../errors.ts";
 import { attentionLines, type Figures, figuresOf, hostLines, targetOf, updateLines } from "../fleet.ts";
 import { ageOf } from "../format.ts";
-import { type FleetView, isSyncing, useFleet, useSyncing } from "../state.ts";
+import { type FleetView, finishedKey, isSyncing, useFleet, useSyncing } from "../state.ts";
 import { EmptyCard, Page, Rows, SectionLabel, StatTile } from "./parts.tsx";
 import { HostLines, StackLines } from "./rows.tsx";
 import { failedHosts, mappedHosts } from "./sync-actions.ts";
@@ -16,8 +16,8 @@ import { failedHosts, mappedHosts } from "./sync-actions.ts";
 /** The guide to the repository layout, the next step from an empty fleet. */
 const layoutDocs = "https://github.com/jaoppb/aegis/blob/main/docs/migrating-from-compose.md";
 
-/** The Image updates panel's data: read once per sync, and hidden while it cannot be read. */
-const useUpdates = (_generation: number): Updates => {
+/** The Image updates panel's data: read when the panel mounts (again after each sync), hidden while unreadable. */
+const useUpdates = (): Updates => {
   const [updates, setUpdates] = useState<Updates>({ services: [] });
   useEffect(() => {
     const read = async (): Promise<void> => {
@@ -124,9 +124,8 @@ const Failed = ({ view }: { readonly view: FleetView }): VNode => (
 
 /** The panels below the hosts: the stacks that need attention and the image updates. */
 const Panels = ({ fleet }: { readonly fleet: Fleet }): VNode => {
-  const { run } = useSyncing();
   const attention = attentionLines(fleet);
-  const bumps = updateLines(useUpdates(run?.startedAt ?? 0));
+  const bumps = updateLines(useUpdates());
   return (
     <>
       {attention.length > 0 && <SectionLabel>Needs attention</SectionLabel>}
@@ -152,13 +151,26 @@ const SyncAll = ({ fleet }: { readonly fleet: Fleet | undefined }): VNode => {
   );
 };
 
+/** The Overview of a fleet that has hosts. */
+const FleetOverview = ({ fleet, view }: { readonly fleet: Fleet; readonly view: FleetView }): VNode => {
+  const syncing = useSyncing();
+  const now = useNow();
+  return (
+    <Page action={<SyncAll fleet={fleet} />} subtitle={subtitleOf(view, now)} title="Fleet">
+      <SyncFailures />
+      <Tiles figures={figuresOf(fleet)} target={targetOf(fleet) ?? "none"} />
+      <SectionLabel>Hosts</SectionLabel>
+      <HostLines lines={hostLines(fleet)} />
+      <Panels fleet={fleet} key={finishedKey(syncing.run)} />
+    </Page>
+  );
+};
+
 /** The Overview screen (Figma 9:218): is every host on the target commit, and what is wrong? */
 const Overview = (): VNode => {
   const view = useFleet();
-  const now = useNow();
-  const action = <SyncAll fleet={view.fleet} />;
   if (view.status === "loading") {
-    return <Loading action={action} />;
+    return <Loading action={<SyncAll fleet={undefined} />} />;
   }
   if (view.fleet === undefined) {
     return <Failed view={view} />;
@@ -166,15 +178,7 @@ const Overview = (): VNode => {
   if (view.fleet.hosts.length === 0) {
     return <Empty />;
   }
-  return (
-    <Page action={action} subtitle={subtitleOf(view, now)} title="Fleet">
-      <SyncFailures />
-      <Tiles figures={figuresOf(view.fleet)} target={targetOf(view.fleet) ?? "none"} />
-      <SectionLabel>Hosts</SectionLabel>
-      <HostLines lines={hostLines(view.fleet)} />
-      <Panels fleet={view.fleet} />
-    </Page>
-  );
+  return <FleetOverview fleet={view.fleet} view={view} />;
 };
 
 export { Overview };

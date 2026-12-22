@@ -6,6 +6,9 @@ type Schemas = components["schemas"];
 type Fleet = Schemas["ControllerStatus"];
 type Updates = Schemas["UpdatesStatus"];
 type SyncAnswer = Schemas["SyncResponse"];
+type EventPage = Schemas["EventPage"];
+type StackDiff = Schemas["StackDiff"];
+type EventResult = Schemas["EventResult"];
 
 /** Why a request gave no answer: the controller could not be reached, or it answered a problem. */
 type Failure =
@@ -97,6 +100,37 @@ const syncBody = (scope: SyncScope): string => {
   return "{}";
 };
 
+/** What the Events screen asks for: a page of `limit`, after `cursor`, of one host or result. */
+interface EventQuery {
+  readonly limit: number;
+  readonly cursor: string | undefined;
+  readonly host: string | undefined;
+  readonly result: EventResult | undefined;
+}
+
+const eventSearch = (query: EventQuery): string => {
+  const search = new URLSearchParams({ limit: String(query.limit) });
+  const optional: readonly (readonly [string, string | undefined])[] = [
+    ["cursor", query.cursor],
+    ["host", query.host],
+    ["result", query.result],
+  ];
+  for (const [key, value] of optional) {
+    if (value !== undefined) {
+      search.set(key, value);
+    }
+  }
+  return search.toString();
+};
+
+/** GET /v1/events: one page of the history, newest first. */
+const getEvents = async (query: EventQuery): Promise<Outcome<EventPage>> =>
+  await request<EventPage>(`/v1/events?${eventSearch(query)}`, reading);
+
+/** GET /v1/hosts/{host}/stacks/{stack}/diff: the stack's desired and running compose and its override. */
+const getDiff = async (host: string, stack: string): Promise<Outcome<StackDiff>> =>
+  await request<StackDiff>(`/v1/hosts/${encodeURIComponent(host)}/stacks/${encodeURIComponent(stack)}/diff`, reading);
+
 /** POST a sync of `scope`; the answer comes once every host has answered. */
 const postSyncs = async (scope: SyncScope): Promise<Outcome<SyncAnswer>> =>
   await request<SyncAnswer>(syncPath(scope), {
@@ -105,5 +139,17 @@ const postSyncs = async (scope: SyncScope): Promise<Outcome<SyncAnswer>> =>
     method: "POST",
   });
 
-export type { Failure, Fleet, Outcome, Schemas, SyncAnswer, SyncScope, Updates };
-export { getFleet, getUpdates, postSyncs };
+export type {
+  EventPage,
+  EventQuery,
+  EventResult,
+  Failure,
+  Fleet,
+  Outcome,
+  Schemas,
+  StackDiff,
+  SyncAnswer,
+  SyncScope,
+  Updates,
+};
+export { getDiff, getEvents, getFleet, getUpdates, postSyncs };

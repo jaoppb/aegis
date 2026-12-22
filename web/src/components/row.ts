@@ -4,7 +4,7 @@
 
 /** The row itself: a bordered surface, columns from md up, a card below. */
 const rowClasses =
-  "flex flex-col gap-2 rounded-md border border-border-default bg-bg-surface px-4 py-3 md:flex-row md:items-center md:gap-4";
+  "tabular-nums flex flex-col gap-2 rounded-md border border-border-default bg-bg-surface px-4 py-3 md:flex-row md:items-center md:gap-4";
 
 /** The narrow card's first line, the name and the badge; a plain part of the row from md up. */
 const headClasses = "flex min-w-0 items-center justify-between gap-2 md:contents";

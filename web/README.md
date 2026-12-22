@@ -41,11 +41,14 @@ Their props are in `src/components/types.ts`.
 
 ## Screens
 
-`src/screens/` holds the Overview, Host and Sync screens, built from their Figma frames (DESIGN.md header). Each has Default, Empty, Loading and Error states at desktop and narrow widths.
+`src/screens/` holds the Overview, Host, Stack diff, Events and Sync screens, built from their Figma frames (DESIGN.md header). Each has Default, Empty, Loading and Error states at desktop and narrow widths.
 
 - **Routes.** `src/route.ts` maps `/`, `/hosts/{host}`, `/hosts/{host}/stacks/{stack}`, `/events` and `/sync`, the paths the controller's shell serves `index.html` for. Same-origin link clicks move between screens without a reload (`history.pushState`), so the last sync result stays in memory.
 - **Fleet.** `src/polling.ts` reads `GET /v1/fleet` every 15 s while the tab is visible. A failed refetch keeps the last good answer and marks it stale. `src/fleet.ts` turns the answer into the rows and the badge words of DESIGN.md.
 - **Syncs.** `src/providers.tsx` runs one sync at a time. While it runs, every sync button is disabled and the affected host rows say Syncing; the fleet is read again once every host has answered.
+- **Stack diff.** `src/diff.ts` compares the desired and running compose texts line by line (longest common subsequence): a line only in git is added, a line only running is removed, each said in words to a screen reader. The override of each node sits below. The diff is read again once Sync stack answers.
+- **Events.** It reads the paged `GET /v1/events`: a first page of 50, a host select and a result select kept in the address (`?host=&result=`), and Load older events while there is a next cursor.
+- **Accessibility.** Each screen titles the tab, and focus moves to its heading after a move. A live region announces syncs, a skip link leads past the header, and every control has a visible focus ring. The `/impeccable audit` of #353 is recorded in that issue.
 - **Errors.** `src/errors.ts` gives each cause its banner: unreachable, 403, 421, 409, 502, or the controller's own detail.
 - **Tests.** Each screen's tests render the whole App at its path against a stubbed `fetch` (`src/testing/`), in every state, and expect no axe violations.
 

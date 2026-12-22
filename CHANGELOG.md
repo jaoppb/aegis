@@ -16,6 +16,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Added
 
+- The dashboard shows a stack's diff and the event history. The Stack diff screen shows the desired and running compose texts side by side, with the lines only one side has marked and said in words, and the override Aegis renders for each node below. The Events screen pages `GET /v1/events`, filtered by host and result. The dashboard passed an `/impeccable audit` at desktop and narrow widths in both themes: each screen titles the tab and moves focus to its heading, syncs are announced to screen readers, and a skip link leads past the header (#353, #366)
 - The dashboard shows the Overview, Host and Sync screens. The Overview shows the fleet's convergence, host rows with Sync, the stacks that need attention and the image updates. The Host screen shows one host's stacks and recent events. On the Sync screen the operator syncs every host, one host or one stack, picked in selects, and sees each host's result. The fleet is read every 15 s while the tab is visible, one sync runs at a time, and every failure has a banner that says its cause (#352, #365)
 - The dashboard has the components of its Figma design (status badge, button, host and stack rows, event entry, error banner, skeleton row, diff view, app header and sync result row), each with a test of every variant and an axe check. A theme toggle in the header moves Auto (follows the system), Dark and Light, and the choice is kept in the browser. The page shows the header above the note that the dashboard is in progress (#351, #363)
 - The dashboard is a Preact app, built by Vite and styled with Tailwind on the tokens of the Figma design, in place of the placeholder build. `tokens/figma-variables.json` is the snapshot of the Figma variables, and `src/styles/tokens.css` is generated from it. Inter and Roboto Mono are self-hosted, and the page still says the dashboard is in progress. `just web-check` (strict Biome, TypeScript 7, the token check, Vitest with axe and the build) joins `just check`. The API types generator moves to its own TypeScript 6 project, `web/tools/api-types`, with the same output (#350, #362)
@@ -41,6 +42,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
+- The dashboard reads the fleet and the image updates again once a sync has answered, instead of waiting for the next poll (#353, #366)
 - A deploy that leaves a service of the stack `created` (never started), dead, restarting or exited with an error is now reported as failed, naming the service, in the reconcile result, the event history and the status; before, the agent reported the stack as deployed. The upgrade helper's health watch treats a `created` service as a failure too (#324, #327)
 
 ## [0.3.0] - 2026-12-17

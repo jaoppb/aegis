@@ -1,12 +1,14 @@
 import type { ComponentChildren, VNode } from "preact";
+import { useEffect, useRef } from "preact/hooks";
+import { useNavigation } from "../state.ts";
 
 /** The tone of a stat tile's value: a state colour only when it is about a state. */
 type Tone = "ok" | "plain" | "warn";
 
 const toneClasses: Readonly<Record<Tone, string>> = {
-  ok: "font-semibold text-headline text-status-ok",
-  plain: "font-semibold text-headline text-text-primary",
-  warn: "font-semibold text-headline text-status-warn",
+  ok: "font-semibold text-headline text-status-ok tabular-nums",
+  plain: "font-semibold text-headline text-text-primary tabular-nums",
+  warn: "font-semibold text-headline text-status-warn tabular-nums",
 };
 
 interface PageProps {
@@ -17,20 +19,44 @@ interface PageProps {
   readonly children?: ComponentChildren;
 }
 
+/** The page's title in the tab, and focus on its heading after a move, so a screen reader hears where it is. */
+const usePageHeading = (title: string): { readonly current: HTMLHeadingElement | null } => {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const { moves } = useNavigation();
+  useEffect(() => {
+    document.title = `${title} · Aegis`;
+  }, [title]);
+  useEffect(() => {
+    if (moves > 0) {
+      headingRef.current?.focus();
+    }
+  }, [moves]);
+  return headingRef;
+};
+
 /** A screen: its breadcrumb, title, subtitle and action, then its blocks 24px apart. */
-const Page = ({ title, subtitle, action, trail, children }: PageProps): VNode => (
-  <main className="flex flex-col gap-5 p-4 md:p-6">
-    {trail}
-    <div className="flex flex-col gap-4 md:flex-row md:items-center">
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <h1 className="text-text-primary text-title md:text-headline font-semibold">{title}</h1>
-        {subtitle !== undefined && <p className="text-label text-text-muted font-mono">{subtitle}</p>}
+const Page = ({ title, subtitle, action, trail, children }: PageProps): VNode => {
+  const headingRef = usePageHeading(title);
+  return (
+    <main className="flex flex-col gap-5 p-4 md:p-6">
+      {trail}
+      <div className="flex flex-col gap-4 md:flex-row md:items-center">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h1
+            className="text-text-primary text-title md:text-headline font-semibold outline-none"
+            ref={headingRef}
+            tabIndex={-1}
+          >
+            {title}
+          </h1>
+          {subtitle !== undefined && <p className="text-label text-text-muted font-mono">{subtitle}</p>}
+        </div>
+        {action !== undefined && <div className="self-start md:self-auto">{action}</div>}
       </div>
-      {action !== undefined && <div className="self-start md:self-auto">{action}</div>}
-    </div>
-    {children}
-  </main>
-);
+      {children}
+    </main>
+  );
+};
 
 /** A section's label: uppercase caption, muted. */
 const SectionLabel = ({ children }: { readonly children: ComponentChildren }): VNode => (
