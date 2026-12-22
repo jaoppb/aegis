@@ -1,2 +1,2 @@
-[nodes.web]
+[nodes.bare]
 join = ["web"]

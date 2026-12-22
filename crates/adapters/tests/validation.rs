@@ -230,11 +230,11 @@ const GOLDEN: [(&str, &str); 8] = [
     ),
     (
         "duplicate-default-path",
-        "6: nodes.web.routes[1].path: another route of the node already serves the path `/`",
+        "6: nodes.root.routes[1].path: another route of the node already serves the path `/`",
     ),
     (
         "duplicate-path",
-        "6: nodes.web.routes[1].path: another route of the node already serves the path `/a`",
+        "6: nodes.sub.routes[1].path: another route of the node already serves the path `/a`",
     ),
 ];
 
@@ -270,7 +270,7 @@ fn a_node_with_no_tags_is_blamed_on_the_line_of_its_table() {
     assert_eq!(
         found,
         [
-            "hosts/host/no-tags/aegis.toml:1: node `web` of aegis.toml has no tag: Tailscale mints only tagged keys, so give the node `tags` or list `tags` for the stack, with at least one tag the controller allows"
+            "hosts/host/no-tags/aegis.toml:1: node `bare` of aegis.toml has no tag: Tailscale mints only tagged keys, so give the node `tags` or list `tags` for the stack, with at least one tag the controller allows"
         ]
     );
 }

@@ -224,28 +224,6 @@ fn a_missing_or_ambiguous_device_is_skipped() {
 }
 
 #[test]
-fn a_hostname_declared_with_different_tags_is_skipped() {
-    let state = desired(vec![
-        stack("one", vec![node("web")], "tag:app"),
-        stack("two", vec![node("web")], "tag:vault"),
-    ]);
-    let tailnet = Memory::new(vec![device("7", "web", &["tag:web"])]);
-    assert_eq!(left(&tailnet, ALLOWED, &state), []);
-    assert_eq!(tailnet.calls(), Vec::<String>::new());
-}
-
-#[test]
-fn a_hostname_declared_twice_with_equal_tags_is_retagged_once() {
-    let state = desired(vec![
-        stack("one", vec![node("web")], "tag:app"),
-        stack("two", vec![node("web")], "tag:app"),
-    ]);
-    let tailnet = Memory::new(vec![device("7", "web", &["tag:web"])]);
-    assert_eq!(left(&tailnet, ALLOWED, &state), []);
-    assert_eq!(tailnet.calls(), ["7 tag:app"]);
-}
-
-#[test]
 fn a_purged_stack_is_skipped() {
     let nodes = TailnetNodes::new(vec![node("web")]);
     let policy = StackPolicy::new(nodes, tags("tag:app"), StackState::Purged);

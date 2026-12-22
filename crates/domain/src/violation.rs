@@ -236,6 +236,14 @@ pub enum Problem {
         /// The service.
         service: ServiceName,
     },
+    /// A node hostname that other active stacks declare too. Node names are shared by the whole
+    /// tailnet, so one device answers to it.
+    SharedHostname {
+        /// The node.
+        node: NodeLabel,
+        /// The directories of the other stacks.
+        others: Vec<RepoPath>,
+    },
     /// A tailnet node has no `routes`, no `join` and advertises nothing, so it does nothing.
     EmptyNode {
         /// The node.
@@ -469,6 +477,7 @@ fn describe_privilege(problem: &Problem) -> String {
 
 fn describe_node(problem: &Problem) -> String {
     match problem {
+        Problem::SharedHostname { node, others } => describe_shared(node, others),
         Problem::EmptyNode { node } => format!(
             "node `{node}` of aegis.toml has no `routes`, no `join`, no `via`, no `exit_node` and no `advertise_routes`: give it something to do or remove it"
         ),
@@ -489,6 +498,14 @@ fn describe_node(problem: &Problem) -> String {
         ),
         other => describe_via(other),
     }
+}
+
+fn describe_shared(node: &NodeLabel, others: &[RepoPath]) -> String {
+    let stacks: Vec<String> = others.iter().map(|each| format!("`{each}`")).collect();
+    format!(
+        "node `{node}` of aegis.toml is also declared by {}: a hostname belongs to one active stack, so rename the node or purge a stack",
+        stacks.join(", ")
+    )
 }
 
 fn describe_tags(problem: &Problem) -> String {
@@ -711,6 +728,10 @@ mod tests {
             Problem::MissingBuildContext {
                 service: service(),
                 context: RepoPath::new("a").unwrap(),
+            },
+            Problem::SharedHostname {
+                node: NodeLabel::new("web").unwrap(),
+                others: vec![RepoPath::new("a").unwrap()],
             },
         ]
     }

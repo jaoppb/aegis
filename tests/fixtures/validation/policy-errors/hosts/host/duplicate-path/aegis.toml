@@ -1,6 +1,6 @@
 tags = ["tag:a"]
 
-[nodes.web]
+[nodes.sub]
 routes = [
   { path = "/a", service = "web", port = 80 },
   { path = "/a", service = "web", port = 81 },

@@ -314,8 +314,18 @@ Every node needs at least one effective tag, its own `tags` or else the stack's,
 - a service in `join` of more than one node (it has one network namespace), and a service that is both a route's upstream and in some node's `join` (Caddy reaches an upstream by its compose name, which a joined service does not have);
 - a service in `join` that sets `network_mode`, `networks`, `ports` or `hostname`, because it shares the sidecar's namespace and Compose refuses those options there. Other services keep their own networks;
 - a service named `tailscale-<hostname>` or `caddy-<hostname>`, or a volume named `tailscale-state-<hostname>` or `tailscale-socket-<hostname>`, for a declared node (`tailscale` and `caddy` alone are free);
+- a hostname that another active stack also declares ([one hostname, one stack](#one-hostname-one-stack));
 - a node's `via` that breaks the rules of [A node behind a VPN service](#a-node-behind-a-vpn-service);
 - a hand-written `devices:` entry other than `/dev/net/tun:/dev/net/tun`: a raw host device such as `/dev/sda` is host access the mount rules cannot see (see below).
+
+### One hostname, one stack
+
+Node names are shared by the whole tailnet, so only one device can have a hostname: a second one joins as `<hostname>-1`. A hostname that two or more active stacks declare, on one host or on several, is therefore rejected whatever the tags. Every stack that declares it is rejected, and each violation names the others. A rejected stack is not deployed or updated (its containers keep running), and while any stack is rejected no node is deleted by a purge.
+
+- Purged stacks do not count, so a hostname can move from a purged stack to another one.
+- A stack of `aegis/` is not rejected for a clash with a stack under `hosts/`: only the stack under `hosts/` is. Two stacks of `aegis/` that share a hostname are both rejected.
+
+To fix it, rename the node in all but one stack, or set `[lifecycle] state = "purged"` on the stacks that should not have it (a renamed node is a new node, with a new key and state). Before upgrading to 0.5.0, run `aegis validate` of the new release on your repository, and upgrade the controller and the agents together.
 
 ## Userspace networking
 
@@ -380,7 +390,7 @@ A body that is not this JSON, or has no `stack`, gets `415` or `422`; an empty `
 
 After each look at git (`AEGIS_POLL_SECS`) the controller reads the tagged devices of the tailnet once and gives every node whose device differs the tags the loaded commit declares. It replaces the device's tags with the node's effective tags, so a tag added by hand in the admin console is removed on the next look: git is the truth. The order of tags does not matter.
 
-- Only nodes of active stacks under `hosts/` are retagged: not purged stacks and not the stacks of Aegis itself. A node's device is the one tagged device with its hostname that carries no Aegis role tag; with no such device, or several, the node is not joined yet and nothing is done or reported. A hostname that several stacks declare with different tags is skipped the same way.
+- Only nodes of active stacks under `hosts/` are retagged: not purged stacks and not the stacks of Aegis itself. A node's device is the one tagged device with its hostname that carries no Aegis role tag; with no such device, or several, the node is not joined yet and nothing is done or reported.
 - `AEGIS_ENROLL_TAGS` is the ceiling on both sides: the controller writes only when every tag the device carries now and every effective tag are in it.
 - A node left with other tags is listed in the `drift` of `GET /v1/fleet` ([controller.md](controller.md#event-history-and-drift)), by `aegis status` and on the dashboard, as `tags_not_allowed` (the operator must act) or `tags_not_applied` (Tailscale refused or could not be reached; retried on the next look). `aegis diff` does not show it.
 - The OAuth client must own every tag it sets, as for minting ([tailscale-acl.md](tailscale-acl.md#who-owns-the-tags)).
