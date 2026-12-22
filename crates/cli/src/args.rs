@@ -445,8 +445,6 @@ impl Flags {
 pub enum Invocation {
     /// `aegis install`, with its flags.
     Install(Flags),
-    /// `aegis install`, the deprecated name of `aegis install`, with its flags.
-    Bootstrap(Flags),
     /// `aegis render`, with its flags.
     Render(Flags),
     /// `aegis validate [path]`.
@@ -473,93 +471,68 @@ pub enum Invocation {
     Man(Flags),
 }
 
-/// Whether the help, the completions and the man pages list a command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Listing {
-    Shown,
-    Hidden,
-}
-
 /// A command by its name: the flags it accepts and what it makes of them.
 struct Command {
     name: &'static str,
     spec: Spec,
     invoke: fn(Flags) -> Invocation,
-    listing: Listing,
 }
 
-const COMMANDS: [Command; 12] = [
+const COMMANDS: [Command; 11] = [
     Command {
         name: "install",
         spec: INSTALL,
         invoke: Invocation::Install,
-        listing: Listing::Shown,
-    },
-    Command {
-        name: "bootstrap",
-        spec: INSTALL,
-        invoke: Invocation::Bootstrap,
-        listing: Listing::Hidden,
     },
     Command {
         name: "render",
         spec: RENDER,
         invoke: Invocation::Render,
-        listing: Listing::Shown,
     },
     Command {
         name: "validate",
         spec: VALIDATE,
         invoke: Invocation::Validate,
-        listing: Listing::Shown,
     },
     Command {
         name: "status",
         spec: STATUS,
         invoke: Invocation::Status,
-        listing: Listing::Shown,
     },
     Command {
         name: "diff",
         spec: DIFF,
         invoke: Invocation::Diff,
-        listing: Listing::Shown,
     },
     Command {
         name: "sync",
         spec: SYNC,
         invoke: Invocation::Sync,
-        listing: Listing::Shown,
     },
     Command {
         name: "restore",
         spec: RESTORE,
         invoke: Invocation::Restore,
-        listing: Listing::Shown,
     },
     Command {
         name: "markers",
         spec: MARKERS,
         invoke: Invocation::Markers,
-        listing: Listing::Shown,
     },
     Command {
         name: "updates",
         spec: UPDATES,
         invoke: Invocation::Updates,
-        listing: Listing::Shown,
     },
     Command {
         name: "completions",
         spec: COMPLETIONS,
         invoke: Invocation::Completions,
-        listing: Listing::Shown,
     },
     Command {
         name: "man",
         spec: MAN,
         invoke: Invocation::Man,
-        listing: Listing::Shown,
     },
 ];
 
@@ -603,9 +576,7 @@ impl Spec {
 
 impl Command {
     fn definition(&self) -> clap::Command {
-        let base = clap::Command::new(self.name)
-            .about(self.spec.about)
-            .hide(self.listing == Listing::Hidden);
+        let base = clap::Command::new(self.name).about(self.spec.about);
         let with_first = match self.spec.first_arg() {
             Some(first) => base.arg(first),
             None => base,
@@ -616,8 +587,10 @@ impl Command {
     }
 }
 
-/// The definition of the whole command line with the commands `listing` keeps.
-fn definition(keep: impl Fn(Listing) -> bool) -> clap::Command {
+/// The definition of the whole command line: the one `clap` parses, and the one the shell
+/// completions and the man pages are generated from.
+#[must_use]
+pub fn command() -> clap::Command {
     let version_flag = Arg::new(VERSION)
         .short('V')
         .long(VERSION)
@@ -631,21 +604,7 @@ fn definition(keep: impl Fn(Listing) -> bool) -> clap::Command {
         .subcommand(clap::Command::new(VERSION).about("Print the release of this aegis"));
     COMMANDS
         .iter()
-        .filter(|found| keep(found.listing))
         .fold(root, |each, found| each.subcommand(found.definition()))
-}
-
-/// The definition of the whole command line: the one `clap` parses, deprecated aliases included.
-#[must_use]
-pub fn command() -> clap::Command {
-    definition(|_| true)
-}
-
-/// The definition the shell completions and the man pages are generated from: the commands
-/// `aegis` lists, without its deprecated aliases.
-#[must_use]
-pub fn published() -> clap::Command {
-    definition(|listing| listing == Listing::Shown)
 }
 
 fn given(matches: &ArgMatches, name: &str) -> bool {
@@ -740,17 +699,6 @@ mod tests {
     #[test]
     fn no_command_prints_the_usage() {
         assert!(matches!(parse(&[]), Ok(Invocation::Help(_))));
-    }
-
-    #[test]
-    fn bootstrap_is_the_deprecated_name_of_install_with_the_same_flags() {
-        let parsed = parse(&words("bootstrap --repo r --with-controller")).unwrap();
-        let flags = match parsed {
-            Invocation::Bootstrap(flags) => flags,
-            other => panic!("not a bootstrap: {other:?}"),
-        };
-        assert_eq!(flags.value("--repo"), Some("r"));
-        assert!(flags.has("--with-controller"));
     }
 
     #[test]

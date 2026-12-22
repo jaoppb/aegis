@@ -21,10 +21,6 @@ use exit::Output;
 /// The release of this binary: the tag of the images `aegis install` installs by default.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// What `aegis install` says on standard error: it is the old name of `aegis install`.
-const DEPRECATED: &str =
-    "aegis: `aegis install` is deprecated, use `aegis install`; it is removed in v0.5.0\n";
-
 fn install(flags: &args::Flags) -> Output {
     match install::image_tag_notice(flags, VERSION) {
         Ok(Some(notice)) => installed(flags).with_notice(&notice),
@@ -93,7 +89,6 @@ fn operated(result: Result<aegis_adapters::operator::Rendered, operate::Failure>
 pub fn run(arguments: &[String]) -> Output {
     match args::parse(arguments) {
         Ok(Invocation::Install(flags)) => install(&flags),
-        Ok(Invocation::Bootstrap(flags)) => install(&flags).with_notice(DEPRECATED),
         Ok(Invocation::Render(flags)) => render(&flags),
         Ok(Invocation::Validate(flags)) => operated(operate::validate(&flags)),
         Ok(Invocation::Status(flags)) => operated(operate::status(&flags)),

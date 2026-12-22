@@ -1,6 +1,6 @@
 # The `aegis` command line
 
-`aegis` is the operator's interface. `validate` and `diff` read a checkout of the repository on your machine, `status`, `diff`, `sync` and `updates` call the controller, and `install` installs Aegis on a host ([install.md](install.md)) and `render` renders its base stacks again ([render.md](render.md)). `aegis bootstrap` is the deprecated name of `aegis install`: it does the same, prints a warning on standard error and is removed in v0.5.0.
+`aegis` is the operator's interface. `validate` and `diff` read a checkout of the repository on your machine, `status`, `diff`, `sync` and `updates` call the controller, and `install` installs Aegis on a host ([install.md](install.md)) and `render` renders its base stacks again ([render.md](render.md)).
 
 | Command | What it does |
 |---------|--------------|
