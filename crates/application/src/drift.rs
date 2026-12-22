@@ -217,6 +217,12 @@ impl Declared {
         Self { service, image }
     }
 
+    /// The service.
+    #[must_use]
+    pub const fn service(&self) -> &ServiceName {
+        &self.service
+    }
+
     /// The image, unless it holds a variable that only the host's values settle.
     fn fixed_image(&self) -> Option<&ImageRef> {
         self.image
@@ -234,6 +240,12 @@ impl Declarations {
     #[must_use]
     pub const fn new(declared: Vec<Declared>) -> Self {
         Self(declared)
+    }
+
+    /// The services.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Declared] {
+        &self.0
     }
 
     fn names(&self, service: &ServiceName) -> bool {

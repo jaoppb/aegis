@@ -143,14 +143,14 @@ The agent serves its markers to the controller, which relays them to an operator
 
 ## Drift probe
 
-Between reconciles the agent looks at Docker every `AEGIS_DRIFT_INTERVAL` seconds (default 60, `0` turns it off), so a container stopped, removed or changed by hand shows without waiting for the next reconcile. It probes each stack its last reconcile reported `running`, with one `docker ps` and one `docker inspect` per stack (30 seconds each at most), only while no reconcile, backup or restore holds the agent's turn, and compares the project's containers with the services the stack's `compose.yaml` declares. A service is reported as:
+Between reconciles the agent looks at Docker every `AEGIS_DRIFT_INTERVAL` seconds (default 60, `0` turns it off), so a container stopped, removed or changed by hand shows without waiting for the next reconcile. It probes each stack its last reconcile reported `running`, with one `docker ps` and one `docker inspect` per stack (30 seconds each at most), only while no reconcile, backup or restore holds the agent's turn, and compares the project's containers with the services the stack's `compose.yaml` declares and the ones Aegis's override adds for each node of its `aegis.toml` (`tailscale-<node>`, `caddy-<node>`, `certs-<node>`, [exposure.md](exposure.md)). A service is reported as:
 
 | Kind | Meaning |
 |------|---------|
 | `missing` | The service was deployed and has no container now. A service never deployed (a `profiles` service, or a deploy by an agent older than 0.4.0) counts only when the project has no container at all. |
 | `stopped` | A container of the service is `created`, `dead`, `restarting`, `paused` or exited with an error. A job that exited with code 0 is not drift. |
 | `extra` | A container of the project belongs to no declared service. |
-| `changed` | The container runs another image than the `image:` the file names (a name with a `$` variable is not compared), or its Compose `config-hash` label is not the one the last deploy left. |
+| `changed` | The container runs another image than the `image:` the file or the override names (a name with a `$` variable is not compared), or its Compose `config-hash` label is not the one the last deploy left. |
 
 The hash of each service is recorded after every successful deploy in `<project>.hashes` in `AEGIS_STATE` (a hash only, never a value), so nothing is decrypted at probe time. A stack that was never deployed by this agent has no hash and is checked for the other kinds only. The agent reports and never repairs: a stack that differs is brought back by the next reconcile (`aegis sync`). It pushes a new report to the controller only when what the probe found changes. Findings hold the service name and the kind, never what Docker printed. When Docker cannot be asked, the stack keeps its last finding. The status report carries them as `drift` on each stack (`[{"service": "db", "kind": "stopped"}]`), and the controller turns them into `diverged` drift ([controller.md](controller.md#event-history-and-drift)).
 

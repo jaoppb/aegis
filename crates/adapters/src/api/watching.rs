@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use aegis_api::version_1::{ServiceDrift, ServiceDriftKind, StackState, StackStatus, StatusReport};
 use aegis_application::{
-    Declarations, Declared, Difference, Divergences, Outcome, Probe, Repository,
+    Declarations, Declared, Difference, Divergences, Exposure, KeyUse, Outcome, Probe, Repository,
+    SidecarSpec, TaggedNode,
 };
-use aegis_domain::{HostName, ProjectName, RepoPath, Stack};
+use aegis_domain::{HostName, ProjectName, RepoPath, Stack, TailnetName, ValueError};
 use tokio::sync::Mutex;
 
 use crate::{DockerCensus, FingerprintFiles};
@@ -77,7 +78,8 @@ impl Watch {
         let running = (stack.state() == StackState::Running).then_some(stack)?;
         let declared = self.declared(&round.outcome, running.directory())?;
         let project = ProjectName::for_stack(declared.name()).ok()?;
-        let looked = self.probe.examine(&project, &declarations(declared)).await;
+        let wanted = declarations(declared).ok()?;
+        let looked = self.probe.examine(&project, &wanted).await;
         looked.map_or_else(|_| round.kept(stack), |found| Some(drifts(&found)))
     }
 
@@ -128,11 +130,28 @@ fn shown(stack: &StackStatus, seen: &Seen) -> StackStatus {
     stack.clone().with_drift(found.unwrap_or_default())
 }
 
-fn declarations(stack: &Stack) -> Declarations {
+/// The tailnet name the override is rendered with to read what it adds: no service name or image
+/// depends on it.
+const ANY_TAILNET: &str = "tailnet.ts.net";
+
+/// The services of the stack's compose file and the ones the override of each node adds.
+fn declarations(stack: &Stack) -> Result<Declarations, ValueError> {
     let services = stack.compose().services().iter();
-    let declared = services
-        .map(|service| Declared::new(service.name().clone(), service.source().image().cloned()));
-    Declarations::new(declared.collect())
+    let mut declared: Vec<Declared> = services
+        .map(|service| Declared::new(service.name().clone(), service.source().image().cloned()))
+        .collect();
+    let exposure = Exposure::for_policy(stack.policy());
+    let tailnet = TailnetName::new(ANY_TAILNET)?;
+    for asked in exposure.map_or_default(|exposure| exposure.each()) {
+        declared.extend(added(&asked, tailnet.clone()));
+    }
+    Ok(Declarations::new(declared))
+}
+
+/// The services the override of the node `asked` adds.
+fn added(asked: &TaggedNode, tailnet: TailnetName) -> Vec<Declared> {
+    let spec = SidecarSpec::new(asked.node(), tailnet).with_images(asked.images().clone());
+    spec.render(KeyUse::Reused).added().as_slice().to_vec()
 }
 
 fn drifts(found: &Divergences) -> Vec<ServiceDrift> {
