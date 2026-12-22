@@ -169,15 +169,76 @@ mod tests {
 
     /// A `docker` that lists one container of `app` in `state` and exits.
     async fn fake_docker(name: &str, state: &str) -> (String, TempRoot) {
+        fake_listing(name, &format!("app|busybox:1|{state}|137|h1")).await
+    }
+
+    /// A `docker` whose `inspect` prints `lines`.
+    async fn fake_listing(name: &str, lines: &str) -> (String, TempRoot) {
         let path = TempRoot::new(&format!("fake-docker-{name}"));
         let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\n  ps) echo abc123;;\n  inspect) echo 'app|busybox:1|{state}|137|h1';;\nesac\n"
+            "#!/bin/sh\ncase \"$1\" in\n  ps) echo abc123;;\n  inspect) cat <<'LINES'\n{lines}\nLINES\n;;\nesac\n"
         );
         tokio::fs::write(&path, script).await.unwrap();
         let mut mode = tokio::fs::metadata(&path).await.unwrap().permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
         tokio::fs::set_permissions(&path, mode).await.unwrap();
         (path.display().to_string(), path)
+    }
+
+    const NODE: &str = "tags = [\"tag:app\"]\n[nodes.web]\nroutes = [{ service = \"app\", port = 80 }]\ncerts = [\"app\"]\n";
+
+    /// What the drift probe finds in the vault stack with a node, when Docker lists `lines`.
+    async fn drift_of_a_node_stack(name: &str, lines: &[&str]) -> Vec<ServiceDrift> {
+        let (docker, script) = fake_listing(name, &lines.join("\n")).await;
+        let mut kept = upkeep_probing(name, &docker).await;
+        let policy = kept.scratch[0].join("checkout/hosts/box/vault/aegis.toml");
+        tokio::fs::write(policy, NODE).await.unwrap();
+        kept.scratch.push(script);
+        kept.upkeep.annotate(reported()).await;
+        let pushed = kept.upkeep.look().await;
+        pushed.map_or_default(|report| report.stacks()[0].drift().to_vec())
+    }
+
+    async fn finds_only_the_stray_beside_the_sidecars() {
+        let found = drift_of_a_node_stack(
+            "sidecars",
+            &[
+                "app|busybox:1|running|0|h1",
+                "tailscale-web|tailscale/tailscale:v1.104.7|running|0|h2",
+                "caddy-web|caddy:2.11.9|running|0|h3",
+                "certs-web|tailscale/tailscale:v1.104.7|running|0|h4",
+                "debug|busybox:1|running|0|h5",
+            ],
+        )
+        .await;
+        assert_eq!(found, [ServiceDrift::new("debug", ServiceDriftKind::Extra)]);
+    }
+
+    async fn finds_a_sidecar_on_another_image() {
+        let found = drift_of_a_node_stack(
+            "sidecar-image",
+            &[
+                "app|busybox:1|running|0|h1",
+                "tailscale-web|tailscale/tailscale:v1.104.7|running|0|h2",
+                "caddy-web|caddy:2.0.0|running|0|h3",
+                "certs-web|tailscale/tailscale:v1.104.7|running|0|h4",
+            ],
+        )
+        .await;
+        assert_eq!(
+            found,
+            [ServiceDrift::new("caddy-web", ServiceDriftKind::Changed)]
+        );
+    }
+
+    #[test]
+    fn the_services_aegis_adds_for_a_node_are_not_extra_but_a_stray_container_is() {
+        runtime().block_on(finds_only_the_stray_beside_the_sidecars());
+    }
+
+    #[test]
+    fn a_sidecar_on_another_image_than_the_override_names_is_changed() {
+        runtime().block_on(finds_a_sidecar_on_another_image());
     }
 
     fn reported() -> StatusReport {

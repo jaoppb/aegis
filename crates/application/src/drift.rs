@@ -236,6 +236,12 @@ impl Declarations {
         Self(declared)
     }
 
+    /// The services.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Declared] {
+        &self.0
+    }
+
     fn names(&self, service: &ServiceName) -> bool {
         self.0.iter().any(|each| &each.service == service)
     }

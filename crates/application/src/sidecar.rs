@@ -12,6 +12,7 @@ use aegis_domain::{
 };
 
 use crate::certs;
+use crate::drift::{Declarations, Declared};
 use crate::userspace::{self, Front};
 
 /// The name of the environment variable that carries a minted auth key to Compose. The key of a
@@ -302,6 +303,7 @@ impl Caddyfile {
 pub struct RenderedSidecar {
     compose: OverrideYaml,
     caddyfile: Option<Caddyfile>,
+    added: Declarations,
 }
 
 impl RenderedSidecar {
@@ -318,6 +320,39 @@ impl RenderedSidecar {
     pub const fn caddyfile(&self) -> Option<&Caddyfile> {
         self.caddyfile.as_ref()
     }
+
+    /// The services the override adds to the stack's own, each with the image it runs.
+    #[must_use]
+    pub const fn added(&self) -> &Declarations {
+        &self.added
+    }
+}
+
+/// One service the override adds: what it declares and the YAML that writes it.
+struct Added {
+    declared: Option<Declared>,
+    yaml: OverrideYaml,
+}
+
+impl Added {
+    /// The service `name`, running `image`, written as `yaml`.
+    fn new(name: String, image: &str, yaml: String) -> Self {
+        let image = ImageRef::new(image).ok();
+        let declared = ServiceName::new(name).ok();
+        Self {
+            declared: declared.map(|service| Declared::new(service, image)),
+            yaml: OverrideYaml(yaml),
+        }
+    }
+}
+
+fn yaml_of(added: &[Added]) -> String {
+    added.iter().map(|each| each.yaml.as_str()).collect()
+}
+
+fn declared_by(added: &[Added]) -> Declarations {
+    let each = added.iter().filter_map(|each| each.declared.clone());
+    Declarations::new(each.collect())
 }
 
 /// Everything needed to render the sidecar of one tailnet node.
@@ -405,33 +440,45 @@ impl SidecarSpec {
     #[must_use]
     pub fn render(&self, key: KeyUse) -> RenderedSidecar {
         let caddyfile = self.caddyfile();
-        let socket = self.socket(caddyfile.as_ref());
+        let added = self.added_services(key, caddyfile.as_ref());
         let text = format!(
-            "services:\n{}{}{}{}{}",
-            self.tailscale_service(key, socket),
-            self.caddy_service(caddyfile.as_ref()),
-            self.certs_service(),
+            "services:\n{}{}{}",
+            yaml_of(&added),
             self.joined_services(),
             self.tail(caddyfile.as_ref()),
         );
         RenderedSidecar {
             compose: OverrideYaml(text),
             caddyfile,
+            added: declared_by(&added),
         }
     }
 
-    fn caddy_service(&self, caddyfile: Option<&Caddyfile>) -> String {
+    /// The services the override adds, in the order it writes them.
+    fn added_services(&self, key: KeyUse, caddyfile: Option<&Caddyfile>) -> Vec<Added> {
+        let mut added = vec![self.tailscale_block(key, self.socket(caddyfile))];
+        added.extend(self.caddy_block(caddyfile));
+        added.extend(self.certs_block());
+        added
+    }
+
+    fn caddy_block(&self, caddyfile: Option<&Caddyfile>) -> Option<Added> {
         let node = self.node.hostname();
-        let socket = self.caddy_socket(caddyfile);
-        let caddy = caddy_service(node, self.images.caddy(), socket);
-        caddyfile.map_or_default(|_| caddy)
+        let image = self.images.caddy();
+        let yaml = caddy_service(node, image, self.caddy_socket(caddyfile));
+        caddyfile.map(|_| Added::new(caddy_service_of(node), image, yaml))
     }
 
     /// The certs service of a node that exports its certificate.
-    fn certs_service(&self) -> String {
-        let renewal = certs::Renewal::new(self.node.hostname(), &self.images, self.node.certs());
-        let wanted = || renewal.service(&self.address());
-        self.exports_certs().then(wanted).unwrap_or_default()
+    fn certs_block(&self) -> Option<Added> {
+        self.exports_certs().then(|| self.renewal_block())
+    }
+
+    fn renewal_block(&self) -> Added {
+        let node = self.node.hostname();
+        let renewal = certs::Renewal::new(node, &self.images, self.node.certs());
+        let yaml = renewal.service(&self.address());
+        Added::new(certs_service_of(node), self.images.tailscale(), yaml)
     }
 
     /// The services that join the node's network namespace, and the ones that only read the
@@ -507,6 +554,12 @@ impl SidecarSpec {
         let target = userspace::SERVE_TARGET;
         let lines = format!("    configs:\n      - source: {name}\n        target: {target}");
         self.serve_config().map_or_default(|_| lines)
+    }
+
+    fn tailscale_block(&self, key: KeyUse, socket: Socket) -> Added {
+        let node = self.node.hostname();
+        let yaml = self.tailscale_service(key, socket);
+        Added::new(tailscale_service_of(node), self.images.tailscale(), yaml)
     }
 
     fn tailscale_service(&self, key: KeyUse, socket: Socket) -> String {
