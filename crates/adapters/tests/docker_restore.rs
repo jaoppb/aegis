@@ -12,6 +12,9 @@ use aegis_adapters::DockerBackup;
 use aegis_application::{Content, Patience, RestoreDocker, VolumeSource};
 use aegis_domain::{HostPath, ProjectName, StackName, VolumeName};
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
 const FAKE: &str = r#"#!/bin/sh
 echo "$*" >> "$ROOT/log"
@@ -52,14 +55,13 @@ esac
 
 #[cfg(test)]
 struct Setup {
-    root: PathBuf,
+    root: TempRoot,
     program: PathBuf,
 }
 
 #[cfg(test)]
 async fn setup(name: &str) -> Setup {
-    let root = std::env::temp_dir().join(format!("aegis-restore-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+    let root = TempRoot::new(&format!("restore-{name}"));
     tokio::fs::create_dir_all(root.join("volumes"))
         .await
         .unwrap();

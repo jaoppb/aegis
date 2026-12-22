@@ -16,6 +16,9 @@ use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// Run `docker` with `arguments` and `input` on its standard input, and say what it printed.
 #[cfg(test)]
 async fn docker(arguments: &[&str], input: &str) -> String {
@@ -77,12 +80,12 @@ fn a_broken_image_is_rolled_back_to_the_one_that_ran_before() {
         let bad = format!("aegis-e2e-bad:{suffix}");
         build(&good, r#"["sleep","3600"]"#).await;
         build(&bad, r#"["false"]"#).await;
-        let checkout = std::env::temp_dir().join(format!("aegis-upgrade-{suffix}"));
+        let checkout = TempRoot::new(&format!("upgrade-{suffix}"));
         let project =
             ProjectName::for_stack(&StackName::new(format!("e2e-{suffix}")).unwrap()).unwrap();
         let upgrade = Upgrade::new(
-            DockerCompose::new(&checkout),
-            DockerContainers::new(&checkout),
+            DockerCompose::new(checkout.to_path_buf()),
+            DockerContainers::new(checkout.to_path_buf()),
             TokioClock,
         );
         write_stack(&checkout, &good).await;
@@ -122,11 +125,11 @@ fn docker_now(arguments: &[&str]) -> String {
 
 /// A file in the shape of `/proc/self/mountinfo` that lists the `hostname` file of `container`.
 #[cfg(test)]
-async fn hostname_of(container: &str, project: &str) -> std::path::PathBuf {
+async fn hostname_of(container: &str, project: &str) -> TempRoot {
     let mounts = format!(
         "1 2 3:4 /var/lib/docker/containers/{container}/hostname /etc/hostname rw - ext4 /dev/sda rw"
     );
-    let path = std::env::temp_dir().join(format!("aegis-mountinfo-{project}"));
+    let path = TempRoot::new(&format!("mountinfo-{project}"));
     tokio::fs::write(&path, mounts).await.unwrap();
     path
 }
@@ -147,7 +150,7 @@ fn an_agent_behind_a_network_mode_sidecar_hands_off_with_its_own_image() {
         let link = format!("container:{sidecar}");
         let agent = run_in_project(&project, "agent", &["--network", &link, &agent_image]);
         let path = hostname_of(&sidecar, &project).await;
-        let hosting = DockerHosting::new("/checkout").reading_mounts(&path);
+        let hosting = DockerHosting::new("/checkout").reading_mounts(path.to_path_buf());
         let stack = ProjectName::parse(&project).unwrap();
         let handed = hosting.hand_off(&request(&stack)).await;
         let helper = format!("aegis-handoff-{stack}");
@@ -203,7 +206,7 @@ fn a_controller_commit_that_breaks_at_run_time_is_restored_and_not_retried() {
         let bad = format!("aegis-e2e-controller-bad:{suffix}");
         build(&good, r#"["sleep","3600"]"#).await;
         build(&bad, r#"["false"]"#).await;
-        let checkout = std::env::temp_dir().join(format!("aegis-rollback-{suffix}"));
+        let checkout = TempRoot::new(&format!("rollback-{suffix}"));
         let project =
             ProjectName::for_stack(&StackName::new(format!("e2e-{suffix}")).unwrap()).unwrap();
         let compose = guarded_compose(&checkout, &project).await;

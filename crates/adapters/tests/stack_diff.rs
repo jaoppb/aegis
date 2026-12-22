@@ -25,6 +25,9 @@ use reqwest::StatusCode;
 use tokio::net::TcpListener;
 use tokio::process::Command;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 async fn git(directory: &Path, arguments: &[&str]) -> String {
     let output = Command::new("git")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -81,7 +84,7 @@ async fn write_files(origin: &Path, files: &[(&str, &str)]) {
 }
 
 struct World {
-    root: PathBuf,
+    root: TempRoot,
     url: String,
     reported: Reported,
 }
@@ -139,8 +142,7 @@ fn poller(root: &Path) -> Arc<Poller<GitFollower>> {
 }
 
 async fn world(name: &str) -> World {
-    let root = std::env::temp_dir().join(format!("aegis-diff-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+    let root = TempRoot::new(&format!("diff-{name}"));
     tokio::fs::create_dir_all(root.join("origin"))
         .await
         .unwrap();

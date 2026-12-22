@@ -1,8 +1,9 @@
 //! The delete script run for real against a scratch directory.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::REMOVE_SCRIPT;
+use crate::temp_root::TempRoot;
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
@@ -22,9 +23,8 @@ async fn run_script(path: &str, root: &Path) -> Option<i32> {
     status.code()
 }
 
-async fn scratch(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("aegis-script-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+async fn scratch(name: &str) -> TempRoot {
+    let root = TempRoot::new(&format!("script-{name}"));
     tokio::fs::create_dir_all(root.join("srv/data/web/inner"))
         .await
         .unwrap();

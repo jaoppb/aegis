@@ -7,16 +7,18 @@ use aegis_adapters::SopsDecrypt;
 use aegis_application::{DecryptError, SecretDecryptor};
 use aegis_domain::HostPath;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
 struct Sandbox {
-    root: PathBuf,
+    root: TempRoot,
 }
 
 #[cfg(test)]
 impl Sandbox {
     async fn new(name: &str, exit_code: i32) -> Self {
-        let root = std::env::temp_dir().join(format!("aegis-sops-{}-{name}", std::process::id()));
-        tokio::fs::remove_dir_all(&root).await.ok();
+        let root = TempRoot::new(&format!("sops-{name}"));
         tokio::fs::create_dir_all(&root).await.unwrap();
         let sandbox = Self { root };
         let script = format!(

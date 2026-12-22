@@ -2,7 +2,6 @@
 //! adapters and a fake upstream.
 
 use std::future::{Future, ready};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use aegis_adapters::{FsRepo, SerdeStackParser, SopsCheck};
@@ -10,6 +9,9 @@ use aegis_application::{
     Count, Event, Events, GitError, LookEvent, Poller, Reason, Repository, Upstream,
 };
 use aegis_domain::CommitSha;
+
+pub mod temp_root;
+use temp_root::TempRoot;
 
 #[cfg(test)]
 #[derive(Clone, Default)]
@@ -35,9 +37,8 @@ impl Upstream for Remote {
 }
 
 #[cfg(test)]
-async fn checkout(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("aegis-look-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+async fn checkout(name: &str, files: &[(&str, &str)]) -> TempRoot {
+    let root = TempRoot::new(&format!("look-{name}"));
     for (path, text) in files {
         let file = root.join(path);
         tokio::fs::create_dir_all(file.parent().unwrap())
@@ -54,7 +55,7 @@ fn looked(name: &str, remote: Remote, files: &[(&str, &str)]) -> Vec<Event> {
     runtime.unwrap().block_on(async {
         let root = checkout(name, files).await;
         let source = SerdeStackParser::offline();
-        let repository = Repository::new(FsRepo::new(root), source, SopsCheck);
+        let repository = Repository::new(FsRepo::new(root.to_path_buf()), source, SopsCheck);
         let heard = Heard::default();
         let poller = Poller::new(remote, repository).with_events(heard.clone());
         poller.observe().await;

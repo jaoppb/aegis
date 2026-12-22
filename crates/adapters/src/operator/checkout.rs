@@ -69,18 +69,18 @@ fn checkout_values(path: &Path, overrides: &HostValues) -> Result<HostValues, Ch
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::temp_root::TempRoot;
 
-    fn scratch(name: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("aegis-checkout-{}-{name}", std::process::id()));
-        std::fs::remove_dir_all(&path).ok();
+    fn scratch(name: &str) -> TempRoot {
+        let path = TempRoot::new(&format!("checkout-{name}"));
         std::fs::create_dir_all(&path).unwrap();
         path
     }
 
     #[test]
     fn a_path_that_is_not_a_directory_is_refused() {
-        let missing = scratch("missing").join("nowhere");
+        let parent = scratch("missing");
+        let missing = parent.join("nowhere");
         assert_eq!(
             load_checkout(&missing),
             Err(CheckoutError::NotADirectory(missing))
@@ -92,7 +92,7 @@ mod tests {
         let empty = scratch("empty");
         assert_eq!(
             load_checkout(&empty),
-            Err(CheckoutError::NotARepository(empty))
+            Err(CheckoutError::NotARepository(empty.to_path_buf()))
         );
     }
 

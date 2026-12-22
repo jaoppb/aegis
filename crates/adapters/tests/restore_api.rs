@@ -30,6 +30,9 @@ use aegis_domain::{HostName, Login, Logins, PeerIdentity, StackName, VolumeName}
 use axum::Router;
 use tokio::net::TcpListener;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
 const FAKE: &str = r#"#!/bin/sh
 echo "$*" >> "$ROOT/log"
@@ -296,19 +299,25 @@ async fn start_controller(hub: &Hub, root: &Path, login: &'static str) -> ApiCli
     ApiClient::new(BaseUrl::new(url)).unwrap()
 }
 
+thread_local! {
+    /// The scratch directories of this test: the agent's tasks may still write when the test body is
+    /// done, so they are removed when the thread ends, after the runtime has dropped them.
+    static SCRATCH: std::cell::RefCell<Vec<TempRoot>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// A controller for an agent of host `box`, whose caller has the login `login`.
 #[cfg(test)]
 async fn world(name: &str, login: &'static str) -> World {
-    let root =
-        std::env::temp_dir().join(format!("aegis-restore-api-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+    let root = TempRoot::new(&format!("restore-api-{name}"));
     let volumes = root.join("volumes");
     tokio::fs::create_dir_all(volumes).await.unwrap();
     let (recipient, identity) = keypair();
     let hub = start_agent(&root, &recipient).await;
     let client = start_controller(&hub, &root, login).await;
+    let path = root.to_path_buf();
+    SCRATCH.with_borrow_mut(|held| held.push(root));
     World {
-        root,
+        root: path,
         client,
         keys: Keys {
             identity,

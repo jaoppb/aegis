@@ -2,7 +2,6 @@
 //! replaced by a script.
 
 use std::future::Future;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,6 +12,9 @@ use aegis_application::{
     Reason, Target,
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath};
+
+pub mod temp_root;
+use temp_root::TempRoot;
 
 const SIDECAR: &str = "5555555555555555555555555555555555555555555555555555555555555555";
 const AGENT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -75,18 +77,19 @@ async fn behind_sidecar(
     agents: &'static str,
     name: &str,
     runs: &Arc<Mutex<Vec<Vec<String>>>>,
-) -> DockerHosting<Sidecar> {
+) -> (DockerHosting<Sidecar>, TempRoot) {
     let mounts = format!(
         "1 2 3:4 /var/lib/docker/containers/{SIDECAR}/hostname /etc/hostname rw - ext4 /dev/sda rw"
     );
-    let path: PathBuf =
-        std::env::temp_dir().join(format!("aegis-mountinfo-{}-{name}", std::process::id()));
+    let path = TempRoot::new(&format!("mountinfo-{name}"));
     tokio::fs::write(&path, mounts).await.unwrap();
     let docker = Sidecar {
         agents,
         runs: Arc::clone(runs),
     };
-    DockerHosting::with_runner("docker", "/checkout", docker).reading_mounts(path)
+    let hosting = DockerHosting::with_runner("docker", "/checkout", docker)
+        .reading_mounts(path.to_path_buf());
+    (hosting, path)
 }
 
 #[cfg(test)]
@@ -101,7 +104,7 @@ fn request() -> DeployRequest {
 fn an_agent_behind_a_sidecar_runs_the_handoff_in_its_own_image() {
     block_on(async {
         let calls = Arc::default();
-        let hosting = behind_sidecar(AGENT, "handoff", &calls).await;
+        let (hosting, _mounts) = behind_sidecar(AGENT, "handoff", &calls).await;
         hosting.hand_off(&request()).await.unwrap();
         let runs = calls.lock().unwrap().clone();
         let started = runs
@@ -115,7 +118,7 @@ fn an_agent_behind_a_sidecar_runs_the_handoff_in_its_own_image() {
 #[test]
 fn an_agent_behind_a_sidecar_reports_its_compose_project() {
     block_on(async {
-        let hosting = behind_sidecar(AGENT, "project", &Arc::default()).await;
+        let (hosting, _mounts) = behind_sidecar(AGENT, "project", &Arc::default()).await;
         let project = hosting.project().await.unwrap();
         assert_eq!(project, Some(ProjectName::parse("aegis-demo").unwrap()));
     });
@@ -124,7 +127,7 @@ fn an_agent_behind_a_sidecar_reports_its_compose_project() {
 #[test]
 fn a_project_without_an_agent_service_refuses_the_handoff() {
     block_on(async {
-        let hosting = behind_sidecar("", "missing", &Arc::default()).await;
+        let (hosting, _mounts) = behind_sidecar("", "missing", &Arc::default()).await;
         assert!(hosting.hand_off(&request()).await.is_err());
     });
 }

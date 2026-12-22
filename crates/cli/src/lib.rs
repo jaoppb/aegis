@@ -7,6 +7,9 @@ pub mod install;
 pub mod markers;
 pub mod operate;
 pub mod render;
+#[cfg(test)]
+#[path = "../tests/temp_root/mod.rs"]
+pub mod temp_root;
 
 use std::io::Write;
 use std::process::ExitCode;

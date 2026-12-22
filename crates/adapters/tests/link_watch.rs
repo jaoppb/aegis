@@ -1,10 +1,13 @@
 //! The sysfs link and the wait for it to go.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use aegis_adapters::{SysfsLink, until_lost};
 use aegis_application::{LinkWatch, Presence, TailnetLink};
+
+pub mod temp_root;
+use temp_root::TempRoot;
 
 #[cfg(test)]
 fn runtime() -> tokio::runtime::Runtime {
@@ -16,8 +19,8 @@ fn runtime() -> tokio::runtime::Runtime {
 
 /// A fresh interface directory that holds `interface` when one is given.
 #[cfg(test)]
-async fn interfaces(name: &str, interface: Option<&str>) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!("aegis-link-{}-{name}", std::process::id()));
+async fn interfaces(name: &str, interface: Option<&str>) -> TempRoot {
+    let directory = TempRoot::new(&format!("link-{name}"));
     tokio::fs::create_dir_all(&directory).await.unwrap();
     if let Some(listed) = interface {
         tokio::fs::create_dir_all(directory.join(listed))
@@ -37,7 +40,7 @@ async fn ends_within(directory: &Path, limit: Duration) -> bool {
 #[cfg(test)]
 async fn presence_follows_the_listing() -> (Presence, Presence) {
     let directory = interfaces("listed", Some("tailscale0")).await;
-    let link = SysfsLink::under(&directory);
+    let link = SysfsLink::under(directory.to_path_buf());
     let before = link.presence().await;
     tokio::fs::remove_dir_all(directory.join("tailscale0"))
         .await

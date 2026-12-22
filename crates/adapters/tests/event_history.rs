@@ -7,6 +7,9 @@ use aegis_application::{
 };
 use aegis_domain::{CommitSha, HostName, Moment, RepoPath};
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
 fn block_on<Output>(future: impl std::future::Future<Output = Output>) -> Output {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -116,7 +119,7 @@ fn a_failed_call_is_kept_without_a_commit_or_stack() {
 #[test]
 fn a_file_keeps_the_history_across_a_reopen() {
     block_on(async {
-        let directory = std::env::temp_dir().join(format!("aegis-history-{}", std::process::id()));
+        let directory = TempRoot::new("history");
         tokio::fs::create_dir_all(&directory).await.unwrap();
         let file = directory.join("events.db");
         let first = SqliteChronicle::in_file(&file).await.unwrap();
@@ -127,7 +130,6 @@ fn a_file_keeps_the_history_across_a_reopen() {
         drop(first);
         let second = SqliteChronicle::in_file(&file).await.unwrap();
         let read = second.recent(None, Count::new(5)).await.unwrap();
-        tokio::fs::remove_dir_all(&directory).await.unwrap();
         assert_eq!(seen(&read), vec![("box".to_owned(), 1)]);
     });
 }

@@ -44,6 +44,9 @@ pub mod sops;
 mod sops_decrypt;
 mod sqlite_history;
 pub mod tailscale;
+#[cfg(test)]
+#[path = "../tests/temp_root/mod.rs"]
+pub mod temp_root;
 pub mod tls;
 mod tmpfs_store;
 mod tokio_runtime;

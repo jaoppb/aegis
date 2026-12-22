@@ -1,10 +1,12 @@
 //! The marker files of rolled-back commits: where they live and how an older agent's file moves.
 
 use std::future::Future;
-use std::path::PathBuf;
 
 use aegis_adapters::{Cause, Kind, Marker, Markers};
 use aegis_domain::{CommitSha, ProjectName, StackName};
+
+pub mod temp_root;
+use temp_root::TempRoot;
 
 #[cfg(test)]
 fn project(stack: &str) -> ProjectName {
@@ -20,12 +22,29 @@ fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
 }
 
 #[cfg(test)]
-fn markers(name: &str) -> Markers {
-    let root: PathBuf =
-        std::env::temp_dir().join(format!("aegis-markers-{}-{name}", std::process::id()));
-    block_on(tokio::fs::remove_dir_all(&root)).ok();
+fn markers(name: &str) -> Scratch {
+    let root = TempRoot::new(&format!("markers-{name}"));
     block_on(tokio::fs::create_dir_all(root.join("repo/.git"))).unwrap();
-    Markers::new(root.join("state"))
+    Scratch {
+        markers: Markers::new(root.join("state")),
+        _root: root,
+    }
+}
+
+/// The markers of a scratch state directory, which is removed with them.
+#[cfg(test)]
+struct Scratch {
+    markers: Markers,
+    _root: TempRoot,
+}
+
+#[cfg(test)]
+impl std::ops::Deref for Scratch {
+    type Target = Markers;
+
+    fn deref(&self) -> &Markers {
+        &self.markers
+    }
 }
 
 #[cfg(test)]

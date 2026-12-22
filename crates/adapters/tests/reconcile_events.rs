@@ -2,7 +2,7 @@
 //! with fake git, compose and removal ports.
 
 use std::future::{Future, ready};
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use aegis_adapters::{FsRepo, SerdeStackParser, SopsCheck};
@@ -14,6 +14,9 @@ use aegis_domain::{
     CommitSha, Deployment, HostName, HostPaths, NodeLabel, ProjectNames, RepoPath, StackName,
     StackReport, StackReports, Tombstone, TombstoneError,
 };
+
+pub mod temp_root;
+use temp_root::TempRoot;
 
 #[cfg(test)]
 #[derive(Clone, Default)]
@@ -88,9 +91,8 @@ impl Removal for Removing {
 }
 
 #[cfg(test)]
-async fn checkout(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("aegis-events-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+async fn checkout(name: &str, files: &[(&str, &str)]) -> TempRoot {
+    let root = TempRoot::new(&format!("events-{name}"));
     for (path, text) in files {
         let file = root.join(path);
         tokio::fs::create_dir_all(file.parent().unwrap())
@@ -110,9 +112,9 @@ struct Setting {
 }
 
 #[cfg(test)]
-async fn reconcile(root: PathBuf, setting: Setting) -> Vec<ReconcileEvent> {
+async fn reconcile(root: &Path, setting: Setting) -> Vec<ReconcileEvent> {
     let source = SerdeStackParser::offline();
-    let repository = Repository::new(FsRepo::new(root), source, SopsCheck);
+    let repository = Repository::new(FsRepo::new(root.to_path_buf()), source, SopsCheck);
     let heard = Heard::default();
     let compose = Compose {
         failing: setting.failing,
@@ -136,7 +138,7 @@ fn run(name: &str, files: &[(&str, &str)], setting: Setting) -> Vec<ReconcileEve
     let runtime = tokio::runtime::Builder::new_current_thread().build();
     runtime.unwrap().block_on(async {
         let root = checkout(name, files).await;
-        reconcile(root, setting).await
+        reconcile(&root, setting).await
     })
 }
 
