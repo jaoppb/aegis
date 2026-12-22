@@ -15,4 +15,7 @@ const detailClasses = "hidden h-line min-w-0 flex-1 truncate text-label text-tex
 /** The narrow card's second line, the columns joined; hidden from md up. */
 const metaClasses = "truncate text-label text-text-muted md:hidden";
 
-export { detailClasses, headClasses, metaClasses, rowClasses };
+/** A row's action: from md up only; on narrow the row is a card and its name is the link (Figma). */
+const actionClasses = "hidden shrink-0 md:block";
+
+export { actionClasses, detailClasses, headClasses, metaClasses, rowClasses };

@@ -81,6 +81,16 @@
           }
         }
       }
+    },
+    {
+      "includes": ["src/testing/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "useNamingConvention": "off"
+          }
+        }
+      }
     }
   ]
 }

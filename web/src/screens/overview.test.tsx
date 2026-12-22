@@ -1,0 +1,80 @@
+import { fireEvent, screen, within } from "@testing-library/preact";
+import { describe, expect, it } from "vitest";
+import { violationsIn } from "../test-axe.ts";
+import { emptyFleet, fleetAnswers, problem, stubFetch } from "../testing/fixtures.ts";
+import { renderAt } from "../testing/render.tsx";
+
+const hostsLabel = "Hosts";
+const checkedSubtitle = /^target a1b2c3d · checked/u;
+const forbidden = 403;
+const misdirected = 421;
+const everyTile = 4;
+
+describe("the overview", () => {
+  it("shows the fleet, what needs attention and the image updates", async () => {
+    stubFetch(fleetAnswers());
+    const { container } = renderAt("/");
+    expect(await screen.findByText("1 of 4")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "jao-server" }).getAttribute("href")).toBe("/hosts/jao-server");
+    expect(screen.getAllByText("Behind the target a1b2c3d")).not.toHaveLength(0);
+    expect(screen.getAllByText("Connection timed out, retried every poll")).not.toHaveLength(0);
+    expect(screen.getAllByText("Bind mount ./data is not read-only")).not.toHaveLength(0);
+    expect(await screen.findAllByText("Image 1.32.7 → 1.33.2, pull request open")).not.toHaveLength(0);
+    expect(screen.getByText(checkedSubtitle)).toBeTruthy();
+    expect(await violationsIn(container)).toStrictEqual([]);
+  });
+
+  it("says what to do when the repository has no hosts", async () => {
+    stubFetch(fleetAnswers(emptyFleet));
+    const { container } = renderAt("/");
+    expect(await screen.findByText("No hosts in the repository")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Read the layout docs" })).toBeTruthy();
+    expect(await violationsIn(container)).toStrictEqual([]);
+  });
+});
+
+describe("the overview while it cannot show the fleet", () => {
+  it("shows placeholders while the fleet loads", async () => {
+    stubFetch({ "GET /v1/fleet": "never", "GET /v1/updates": "never" });
+    const { container } = renderAt("/");
+    expect(screen.getAllByText("—")).toHaveLength(everyTile);
+    expect(screen.getByText(hostsLabel)).toBeTruthy();
+    expect(await violationsIn(container)).toStrictEqual([]);
+  });
+
+  it("offers a retry when the controller cannot be reached", async () => {
+    stubFetch({ "GET /v1/fleet": "unreachable", "GET /v1/updates": "unreachable" });
+    const { container } = renderAt("/");
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toContain("Controller unreachable");
+    expect(within(banner).getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(await violationsIn(container)).toStrictEqual([]);
+  });
+
+  it.each([
+    [forbidden, "not_admitted", "Not an operator"],
+    [misdirected, "misdirected", "Wrong address (421)"],
+  ])("explains a %i refusal without a retry", async (status, kind, title) => {
+    stubFetch({
+      "GET /v1/fleet": problem(status, kind, "refused"),
+      "GET /v1/updates": problem(status, kind, "refused"),
+    });
+    const { container } = renderAt("/");
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toContain(title);
+    expect(within(banner).queryByRole("button")).toBeNull();
+    expect(await violationsIn(container)).toStrictEqual([]);
+  });
+});
+
+describe("the overview's sync", () => {
+  it("syncs one host from its row and disables every sync button while it runs", async () => {
+    stubFetch({ ...fleetAnswers(), "POST /v1/hosts/nas-01/syncs": "never" });
+    const { container } = renderAt("/");
+    fireEvent.click(await screen.findByRole("button", { name: "Sync nas-01" }));
+    expect(await screen.findByText("Syncing")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sync all" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("button", { name: "Sync jao-server" }).getAttribute("aria-disabled")).toBe("true");
+    expect(await violationsIn(container)).toStrictEqual([]);
+  });
+});

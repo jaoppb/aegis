@@ -1,14 +1,30 @@
 import type { VNode } from "preact";
 import { Button } from "./button.tsx";
-import { detailClasses, headClasses, metaClasses, rowClasses } from "./row.ts";
+import { actionClasses, detailClasses, headClasses, metaClasses, rowClasses } from "./row.ts";
 import { StatusBadge } from "./status-badge.tsx";
 import type { StackRowProps } from "./types.ts";
 
-/** Stack row (Figma 1:98): stack directory, badge, the violation or failure text and an action. */
-export const StackRow = ({ directory, status, detail, action }: StackRowProps): VNode => (
+const Directory = ({ directory, href }: { readonly directory: string; readonly href: string | undefined }): VNode => {
+  if (href === undefined) {
+    return (
+      <span className="text-label text-text-primary md:w-col-380 truncate font-mono md:shrink-0">{directory}</span>
+    );
+  }
+  return (
+    <a
+      className="text-label text-text-primary outline-focus-ring md:w-col-380 truncate rounded-sm font-mono hover:underline focus-visible:outline-2 md:shrink-0"
+      href={href}
+    >
+      {directory}
+    </a>
+  );
+};
+
+/** Stack row (Figma 1:98): stack directory (a link when `href` is given), badge, detail and an action. */
+export const StackRow = ({ directory, href, status, detail, action }: StackRowProps): VNode => (
   <div className={rowClasses}>
     <div className={headClasses}>
-      <span className="text-label text-text-primary md:w-col-380 truncate font-mono md:shrink-0">{directory}</span>
+      <Directory directory={directory} href={href} />
       <span className="md:w-col-120 shrink-0">
         <StatusBadge kind={status.kind} label={status.label} />
       </span>
@@ -16,9 +32,11 @@ export const StackRow = ({ directory, status, detail, action }: StackRowProps): 
     <span className={detailClasses}>{detail}</span>
     <span className={metaClasses}>{detail}</span>
     {action !== undefined && (
-      <Button label={`${action.label} of ${directory}`} onClick={action.onClick} variant="ghost">
-        {action.label}
-      </Button>
+      <span className={actionClasses}>
+        <Button label={`${action.label} of ${directory}`} onClick={action.onClick} variant="ghost">
+          {action.label}
+        </Button>
+      </span>
     )}
   </div>
 );

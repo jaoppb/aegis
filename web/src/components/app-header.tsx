@@ -8,7 +8,7 @@ interface AppHeaderProps {
   readonly active: Section;
   readonly theme: Theme;
   readonly onToggleTheme: () => void;
-  readonly target?: string;
+  readonly target: string | undefined;
 }
 
 /** Whether the narrow navigation is disclosed. */
@@ -71,7 +71,12 @@ export const AppHeader = ({ active, theme, onToggleTheme, target }: AppHeaderPro
         </ul>
       </nav>
       <span className="hidden flex-1 md:block" />
-      {target !== undefined && <span className="text-label text-text-muted font-mono">target {target}</span>}
+      {target !== undefined && (
+        <span className="text-label text-text-muted font-mono">
+          <span className="hidden md:inline">target </span>
+          {target}
+        </span>
+      )}
       <ThemeToggle onToggle={onToggleTheme} theme={theme} />
       <button
         aria-controls={navigationId}

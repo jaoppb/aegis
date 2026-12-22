@@ -8,6 +8,7 @@ export const EventEntry = ({ age, host, stack, result, commit, duration }: Event
   <div className={rowClasses}>
     <div className={headClasses}>
       <span className="text-label text-text-primary md:w-col-320 truncate font-mono md:order-3 md:shrink-0">
+        <span className="md:hidden">{host} / </span>
         {stack}
       </span>
       <span className="md:w-col-180 shrink-0 md:order-4">
@@ -26,6 +27,6 @@ export const EventEntry = ({ age, host, stack, result, commit, duration }: Event
     <span className="h-line text-label text-text-muted leading-line hidden min-w-0 flex-1 truncate md:order-6 md:block">
       {duration}
     </span>
-    <span className={metaClasses}>{[age, host, commit, duration].join(" · ")}</span>
+    <span className={metaClasses}>{[age, commit, duration].join(" · ")}</span>
   </div>
 );
