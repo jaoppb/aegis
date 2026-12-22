@@ -72,6 +72,11 @@ docker-test:
 arch-check:
     cargo test -p aegis-architecture-tests
 
+# Run a command that writes to a container registry, retrying a failure with a backoff (scripts/registry-retry.sh; DRY_RUN=true only prints it). release.yml runs it in `devShells.release`.
+[positional-arguments]
+registry-retry *command:
+    scripts/registry-retry.sh "$@"
+
 # Lint the GitHub workflows and release scripts (with their tests).
 workflows-check:
     actionlint

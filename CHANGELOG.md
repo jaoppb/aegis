@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- A release no longer fails when ghcr.io answers an image push or a manifest creation with a transient error such as `unknown blob`: each is retried, five attempts with a backoff (#376, #PR)
+
 ## [0.4.0] - 2026-12-22
 
 ### Upgrading
