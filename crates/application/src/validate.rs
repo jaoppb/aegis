@@ -1,11 +1,13 @@
 //! The validation rules for a loaded stack: mounts, builds and encrypted secret files.
 
+use std::collections::BTreeMap;
+
 use aegis_domain::{
     Access, AegisRole, Build, Cidr, DeclaredPath, DesiredState, EnvFile, FileReference, FileRole,
-    FirewallMode, Host, Hosts, KeyPath, Line, Location, Mount, Networking, Place, Presence,
-    Privileges, Problem, ReferenceKind, Rejection, Rejections, RepoPath, Route, Service,
-    ServiceName, Stack, Stacks, TailnetNode, TailnetNodes, TailnetTag, TunnelMode, ValueError,
-    Violation, Violations, VolumeName,
+    FirewallMode, Host, Hosts, KeyPath, Line, Location, Mount, Networking, NodeLabel, Place,
+    Presence, Privileges, Problem, ReferenceKind, Rejection, Rejections, RepoPath, Route, Service,
+    ServiceName, Stack, StackState, Stacks, TailnetNode, TailnetNodes, TailnetTag, TunnelMode,
+    ValueError, Violation, Violations, VolumeName,
 };
 
 use crate::loader::{POLICY_FILE, unreadable};
@@ -23,16 +25,78 @@ pub trait EncryptionCheck {
     fn is_encrypted(&self, file: &RepoPath, text: &str) -> bool;
 }
 
-/// The two ports the rules need.
+/// The directories of the active stacks that declare each node hostname. Node names are shared by
+/// the whole tailnet, so a hostname belongs to one of them.
+struct Hostnames<'state>(BTreeMap<&'state NodeLabel, Vec<RepoPath>>);
+
+/// A node hostname a stack declares and the stack's directory.
+struct Claim<'state> {
+    hostname: &'state NodeLabel,
+    directory: RepoPath,
+}
+
+/// The claims of the stack under `parent`; a purged stack claims nothing.
+fn claims_of<'state>(
+    parent: &RepoPath,
+    stack: &'state Stack,
+) -> impl Iterator<Item = Claim<'state>> + use<'state> {
+    let policy = stack.policy();
+    let active = policy.state() == StackState::Active;
+    let nodes = policy.nodes().iter().filter(move |_| active);
+    let directory = parent.listed(stack.name().as_str());
+    nodes.map(move |node| Claim {
+        hostname: node.hostname(),
+        directory: directory.clone(),
+    })
+}
+
+fn claims_under(parent: RepoPath, stacks: &Stacks) -> impl Iterator<Item = Claim<'_>> {
+    stacks
+        .iter()
+        .flat_map(move |stack| claims_of(&parent, stack))
+}
+
+fn claims_on(host: &Host) -> impl Iterator<Item = Claim<'_>> {
+    let root = RepoPath::hosts_root().listed(host.name().as_str());
+    claims_under(root, host.stacks())
+}
+
+impl<'state> Hostnames<'state> {
+    /// The claims of every stack of `state`, those under `hosts/` and those under `aegis/`.
+    fn across(state: &'state DesiredState) -> Self {
+        let hosted = state.hosts().iter().flat_map(claims_on);
+        let reserved = claims_under(RepoPath::reserved_root(), state.reserved());
+        let mut found: BTreeMap<_, Vec<RepoPath>> = BTreeMap::new();
+        let all = hosted.chain(reserved);
+        all.for_each(|each| found.entry(each.hostname).or_default().push(each.directory));
+        Self(found)
+    }
+
+    /// The other stacks that stop the stack in `directory` from having `hostname`; none when it
+    /// does not claim it. A stack of `aegis/` yields only to another one of `aegis/`, so a commit
+    /// to a host cannot stop Aegis's own stacks.
+    fn rivals(&self, directory: &RepoPath, hostname: &NodeLabel) -> Vec<RepoPath> {
+        let claimants = self.0.get(hostname).into_iter().flatten();
+        let reserved = RepoPath::reserved_root();
+        let own = directory.is_within(&reserved);
+        let claims = claimants.clone().any(|each| each == directory);
+        let others = claimants.filter(|each| claims && *each != directory);
+        let counted = others.filter(|each| !own || each.is_within(&reserved));
+        counted.cloned().collect()
+    }
+}
+
+/// What every stack is judged against: the two ports and the node hostnames of the fleet.
 #[derive(Clone, Copy)]
-struct Ports<'ports> {
-    source: &'ports dyn RepoSource,
-    check: &'ports dyn EncryptionCheck,
+struct Rules<'rules> {
+    source: &'rules dyn RepoSource,
+    check: &'rules dyn EncryptionCheck,
+    hostnames: &'rules Hostnames<'rules>,
 }
 
 /// A stack being checked and where it lives.
 struct Context<'ctx> {
-    ports: Ports<'ctx>,
+    rules: Rules<'ctx>,
     stack: &'ctx Stack,
     dir: RepoPath,
 }
@@ -59,16 +123,21 @@ pub fn validate_desired_state(
     source: &dyn RepoSource,
     check: &dyn EncryptionCheck,
 ) -> Outcome {
-    let ports = Ports { source, check };
     let state = outcome.state();
+    let hostnames = Hostnames::across(state);
+    let rules = Rules {
+        source,
+        check,
+        hostnames: &hostnames,
+    };
     let mut hosts = Vec::new();
     let mut rejected: Vec<Rejection> = Vec::new();
     for host in state.hosts() {
-        let result = judge_host(ports, host);
+        let result = judge_host(rules, host);
         hosts.push(Host::new(host.name().clone(), result.kept));
         rejected.extend(result.rejected);
     }
-    let reserved = judge(ports, &RepoPath::reserved_root(), state.reserved());
+    let reserved = judge(rules, &RepoPath::reserved_root(), state.reserved());
     let reserved = judge_against_fleet(state, reserved);
     rejected.extend(reserved.rejected);
     let validated = DesiredState::new(Hosts::new(hosts), reserved.kept);
@@ -81,17 +150,17 @@ pub fn validate_desired_state(
     Outcome::new(validated, earlier.chain(rejected).collect())
 }
 
-fn judge_host(ports: Ports<'_>, host: &Host) -> Judged {
+fn judge_host(rules: Rules<'_>, host: &Host) -> Judged {
     let dir = RepoPath::hosts_root().listed(host.name().as_str());
-    judge(ports, &dir, host.stacks())
+    judge(rules, &dir, host.stacks())
 }
 
-fn judge(ports: Ports<'_>, parent: &RepoPath, stacks: &Stacks) -> Judged {
+fn judge(rules: Rules<'_>, parent: &RepoPath, stacks: &Stacks) -> Judged {
     let mut kept = Vec::new();
     let mut rejected = Vec::new();
     for stack in stacks {
         let dir = parent.listed(stack.name().as_str());
-        match judge_stack(Context { ports, stack, dir }) {
+        match judge_stack(Context { rules, stack, dir }) {
             Ok(stack) => kept.push(stack.clone()),
             Err(rejection) => rejected.push(rejection),
         }
@@ -146,9 +215,31 @@ fn stack_violations(context: &Context<'_>) -> Vec<Violation> {
     }
     found.extend(file_violations(context));
     found.extend(exposure_violations(context));
+    found.extend(hostname_violations(context));
     found.extend(backup_violations(context));
     found.extend(privilege_violations(context));
     found
+}
+
+/// A node hostname another active stack declares too.
+fn hostname_violations(context: &Context<'_>) -> Vec<Violation> {
+    let nodes = context.stack.policy().nodes().iter();
+    nodes
+        .filter_map(|node| shared_hostname(context, node))
+        .collect()
+}
+
+fn shared_hostname(context: &Context<'_>, node: &TailnetNode) -> Option<Violation> {
+    let hostnames = context.rules.hostnames;
+    let others = hostnames.rivals(&context.dir, node.hostname());
+    if others.is_empty() {
+        return None;
+    }
+    let problem = Problem::SharedHostname {
+        node: node.hostname().clone(),
+        others,
+    };
+    Some(context.policy_violation_at(problem, node.place()))
 }
 
 /// A `privileged` service, and devices and capabilities a service asks for without declaring
@@ -593,7 +684,7 @@ impl Context<'_> {
     }
 
     fn lookup(&self, full: &RepoPath) -> Result<bool, Violation> {
-        let found = self.ports.source.contains(full);
+        let found = self.rules.source.contains(full);
         found.map_err(|error| unreadable(&error))
     }
 
@@ -778,14 +869,14 @@ fn secret_violation(context: &Context<'_>, reference: &Reference<'_>) -> Option<
         return (reference.presence == Presence::Required)
             .then(|| context.violation(needle, problem));
     }
-    let text = match context.ports.source.read_file(&full) {
+    let text = match context.rules.source.read_file(&full) {
         Ok(text) => text,
         Err(error) => return Some(unreadable(&error)),
     };
     let problem = Problem::NotEncrypted {
         path: reference.path.clone(),
     };
-    (!context.ports.check.is_encrypted(&full, &text)).then(|| context.violation(needle, problem))
+    (!context.rules.check.is_encrypted(&full, &text)).then(|| context.violation(needle, problem))
 }
 
 /// Compose reads a `.env` next to the compose file on its own, so it must be encrypted too unless

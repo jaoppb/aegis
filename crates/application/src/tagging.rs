@@ -5,7 +5,6 @@
 //! both what the device carries and what git declares are tags stack nodes may carry. Git is the
 //! truth: a tag changed by hand is set back.
 
-use std::collections::BTreeMap;
 use std::future::Future;
 
 use aegis_domain::{
@@ -179,7 +178,7 @@ impl TagDrift {
     }
 }
 
-/// The nodes a pass left drifted, in node order.
+/// The nodes a pass left drifted, in the order the desired state declares them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TagDrifts(Vec<TagDrift>);
 
@@ -235,10 +234,6 @@ impl<'state> Declaration<'state> {
             node: self.node.hostname().clone(),
         })
     }
-
-    fn same_tags(self, other: Self) -> bool {
-        within(self.tags(), other.tags()) && within(other.tags(), self.tags())
-    }
 }
 
 /// Whether every tag of `these` is one of `those`.
@@ -264,22 +259,10 @@ fn declarations_of(host: &Host) -> impl Iterator<Item = Declaration<'_>> {
     active.flat_map(move |stack| declarations_in(host, stack))
 }
 
-/// One declaration for each hostname. A hostname several nodes declare with different tags is left
-/// out: one device answers to it, and no tags would satisfy them all.
+/// Every node of an active stack of a host. Validation rejects a hostname that two stacks declare,
+/// so each appears once.
 fn wanted(state: &DesiredState) -> Vec<Declaration<'_>> {
-    let mut named: BTreeMap<&NodeLabel, Vec<Declaration<'_>>> = BTreeMap::new();
-    let all = state.hosts().iter().flat_map(declarations_of);
-    all.for_each(|each| named.entry(each.node.hostname()).or_default().push(each));
-    named
-        .into_values()
-        .filter_map(|each| agreed(&each))
-        .collect()
-}
-
-fn agreed<'state>(named: &[Declaration<'state>]) -> Option<Declaration<'state>> {
-    let first = *named.first()?;
-    let agree = named.iter().all(|each| first.same_tags(*each));
-    agree.then_some(first)
+    state.hosts().iter().flat_map(declarations_of).collect()
 }
 
 /// Sets the tags of the devices whose tags differ from git.
