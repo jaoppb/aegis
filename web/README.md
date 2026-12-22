@@ -39,6 +39,16 @@ Their props are in `src/components/types.ts`.
 - **Theme.** `src/theme.ts` holds the theme the toggle picks: Auto follows `prefers-color-scheme`, while Dark and Light set `data-theme` on `<html>` and are saved in `localStorage`.
 - **Tests.** Each component's tests render every variant and expect no axe violations (`src/test-axe.ts`).
 
+## Screens
+
+`src/screens/` holds the Overview, Host and Sync screens, built from their Figma frames (DESIGN.md header). Each has Default, Empty, Loading and Error states at desktop and narrow widths.
+
+- **Routes.** `src/route.ts` maps `/`, `/hosts/{host}`, `/hosts/{host}/stacks/{stack}`, `/events` and `/sync`, the paths the controller's shell serves `index.html` for. Same-origin link clicks move between screens without a reload (`history.pushState`), so the last sync result stays in memory.
+- **Fleet.** `src/polling.ts` reads `GET /v1/fleet` every 15 s while the tab is visible. A failed refetch keeps the last good answer and marks it stale. `src/fleet.ts` turns the answer into the rows and the badge words of DESIGN.md.
+- **Syncs.** `src/providers.tsx` runs one sync at a time. While it runs, every sync button is disabled and the affected host rows say Syncing; the fleet is read again once every host has answered.
+- **Errors.** `src/errors.ts` gives each cause its banner: unreachable, 403, 421, 409, 502, or the controller's own detail.
+- **Tests.** Each screen's tests render the whole App at its path against a stubbed `fetch` (`src/testing/`), in every state, and expect no axe violations.
+
 ## API types
 
 `src/api/v1.d.ts` comes from `openapi-typescript`, which needs TypeScript's JS compiler API. TypeScript 7 has none, so the generator is its own pnpm project, `tools/api-types`, on the side-by-side `@typescript/typescript6` package with its own lockfile (#360). `just api-types-check` fails when the committed file is not what it writes. When `openapi-typescript` supports TypeScript 7, delete `tools/api-types` and move the generator back here.
