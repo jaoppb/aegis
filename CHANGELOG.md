@@ -16,6 +16,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
+- The repository audit in CI now checks the merge settings and rulesets, which it silently skipped: pushes to `main` run `just repo-check` and `just ruleset-check` with a token of a dedicated GitHub App, whose secrets are in the `repo-audit` environment, and pull requests say that they do not check them (#369, #383)
 - A release no longer fails when ghcr.io answers an image push or a manifest creation with a transient error such as `unknown blob`: each is retried, five attempts with a backoff (#376, #384)
 
 ## [0.4.0] - 2026-12-22

@@ -156,18 +156,19 @@ jobs:
       - name: Run issues-check
         run: nix develop --command just issues-check
 
-  # Not a required check: reading repository settings may need more than the GITHUB_TOKEN grants.
+  # Not a required check. The merge settings and the rulesets' bypass actors are only returned to a
+  # caller with write access, so pushes to main audit them with a token of the audit GitHub App
+  # (AGENTS.md section 1), whose secrets live in the `repo-audit` environment, limited to main.
+  # Pull requests never see them: they audit the rest with GITHUB_TOKEN and say so.
   repo-check:
     name: Audit Repository Configuration
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: ${{ github.event_name == 'push' && 'repo-audit' || '' }}
     permissions:
       contents: read
       actions: write
       issues: read
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,5 +178,28 @@ jobs:
       - name: Set up the flake devShell
         uses: ./.github/actions/nix-devshell
 
+      - name: Say what a pull request does not check
+        if: github.event_name != 'push'
+        run: echo '::notice title=Partial repository audit::Merge settings and rulesets were not checked. They are audited on pushes to main.'
+
+      - name: Create the audit App token
+        id: app-token
+        if: github.event_name == 'push'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.AUDIT_APP_ID }}
+          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
+          permission-administration: write
+
       - name: Run repo-check
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
         run: nix develop --command just repo-check
+
+      # Runs after a failed repo-check too, so one run reports all the drift.
+      - name: Run ruleset-check
+        if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: nix develop --command just ruleset-check
