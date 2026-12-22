@@ -1,6 +1,8 @@
 //! The JSON and form bodies of the Tailscale API.
 
-use aegis_application::{Ledger, Reach, Standing};
+use aegis_application::{
+    CarriedTags, DeviceId, Ledger, Reach, Standing, TaggedDevice, TaggedDevices,
+};
 use aegis_domain::{
     AegisRole, Cidr, Cidrs, ExitNode, NodeLabel, TailnetName, TailnetTag, TailnetTags,
 };
@@ -207,7 +209,38 @@ impl Device {
     }
 }
 
+impl Device {
+    /// The device as a stack node's, when it is one and its id and hostname can be used.
+    fn tagged(&self) -> Option<TaggedDevice> {
+        let found = self.names.hostname.as_deref()?.to_ascii_lowercase();
+        let hostname = NodeLabel::new(found).ok()?;
+        let identifier = DeviceId::new(self.identifier.as_str()).ok()?;
+        let tags = CarriedTags::new(self.tags.clone().unwrap_or_default());
+        let named = self.is_named(hostname.as_str());
+        named.then(|| TaggedDevice::new(identifier, hostname, tags))
+    }
+}
+
+/// The body that replaces the tags of a device.
+#[derive(Serialize)]
+pub(super) struct TagsRequest {
+    tags: Vec<String>,
+}
+
+impl TagsRequest {
+    pub(super) fn new(tags: &TailnetTags) -> Self {
+        Self {
+            tags: tags.iter().map(ToString::to_string).collect(),
+        }
+    }
+}
+
 impl DeviceList {
+    /// The tagged devices of stack nodes.
+    pub(super) fn tagged_devices(&self) -> TaggedDevices {
+        TaggedDevices::new(self.devices.iter().filter_map(Device::tagged).collect())
+    }
+
     /// The stack nodes among the devices and what each advertises and has approved.
     pub(super) fn ledger(&self) -> Ledger {
         Ledger::new(self.devices.iter().filter_map(Device::standing).collect())
@@ -342,6 +375,25 @@ mod tests {
             ),
         )]);
         assert_eq!(ledger, expected);
+    }
+
+    #[test]
+    fn only_tagged_stack_nodes_are_listed_with_their_tags_and_a_lower_case_name() {
+        let devices = list(
+            r#"{"devices":[
+                {"id":"1","hostname":"Web","tags":["tag:a","tag:b"]},
+                {"id":"2","hostname":"mine"},
+                {"id":"3","hostname":"agent","tags":["tag:aegis-agent"]},
+                {"id":"a/b","hostname":"evil","tags":["tag:a"]},
+                {"id":"4","hostname":"Not A Label","tags":["tag:a"]}
+            ]}"#,
+        );
+        let expected = TaggedDevices::new(vec![TaggedDevice::new(
+            DeviceId::new("1").unwrap(),
+            NodeLabel::new("web").unwrap(),
+            CarriedTags::new(vec!["tag:a".to_owned(), "tag:b".to_owned()]),
+        )]);
+        assert_eq!(devices.tagged_devices(), expected);
     }
 
     #[test]

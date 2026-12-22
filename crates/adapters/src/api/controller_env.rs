@@ -616,6 +616,7 @@ fn routes_for(desks: EnrollDesks, hub: &Hub, poller: &Arc<Poller<GitFollower, Tr
 fn read_tailscale(hub: &Hub, desks: &EnrollDesks) {
     hub.read_approvals(desks.approvals());
     hub.read_tailnet(desks.tailnet_reader());
+    hub.retag_with(desks.tagging());
 }
 
 /// Who may call the controller as an operator, and the names an operator must dial it by.

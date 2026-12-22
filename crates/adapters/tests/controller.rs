@@ -31,6 +31,8 @@ use reqwest::StatusCode;
 use tokio::net::TcpListener;
 use tokio::process::Command;
 
+#[cfg(test)]
+mod tag_drift;
 pub mod temp_root;
 use temp_root::TempRoot;
 

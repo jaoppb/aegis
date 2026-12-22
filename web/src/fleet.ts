@@ -9,6 +9,7 @@ type Stack = Schemas["StackStatus"];
 type StackState = Schemas["StackState"];
 type EventResult = Schemas["EventResult"];
 type BumpKind = Schemas["BumpKind"];
+type Drift = Schemas["Drifted"];
 
 /** A host row without its Sync action, which the screen adds. */
 type HostLine = Omit<HostRowProps, "onSync" | "syncing">;
@@ -164,17 +165,59 @@ const reportedStacks = (host: Host): readonly StackLine[] => {
 const rejectedStacks = (fleet: Fleet, host?: string): readonly StackLine[] =>
   (fleet.target?.rejected ?? []).map(rejectedLine).filter((line) => host === undefined || line.host === host);
 
-/** The stacks that need attention across the fleet: rejected, then failed or invalid. */
+/** Why a node keeps other tags than git declares; no other drift reason has an entry. */
+const tagReasons: ReadonlyMap<Schemas["DriftReason"], string> = new Map([
+  ["tags_not_allowed", "a tag is outside AEGIS_ENROLL_TAGS"],
+  ["tags_not_applied", "Tailscale did not apply the tags, retried every poll"],
+]);
+
+const tagReason = (drift: Drift): string | undefined => tagReasons.get(drift.reason);
+
+/** The nodes with other tags than git declares, of one host. */
+const tagDrifts = (fleet: Fleet, host: string): readonly Drift[] =>
+  (fleet.drift ?? []).filter((drift) => drift.host === host && tagReason(drift) !== undefined);
+
+const tagLine = (directory: string, drifts: readonly Drift[]): StackLine => ({
+  host: hostOfDirectory(directory),
+  row: {
+    detail: drifts.map((drift) => `${drift.node}: ${tagReason(drift)}`).join("; "),
+    directory,
+    status: badge("warn", "Tags drift"),
+  },
+  stack: stackName(directory),
+});
+
+/**
+ * The reported stacks of a host, a running one with tag drift shown as that, then the drifted
+ * stacks the host did not report. A stack that already needs attention keeps its own state.
+ */
+const withTagDrift = (fleet: Fleet, host: Host): readonly StackLine[] => {
+  const drifts = tagDrifts(fleet, host.host);
+  const of = (directory: string): readonly Drift[] => drifts.filter((drift) => drift.stack === directory);
+  const reported = reportedStacks(host);
+  const shown = reported.map((line) => {
+    const own = of(line.row.directory);
+    if (own.length > 0 && line.row.status.kind === "ok") {
+      return tagLine(line.row.directory, own);
+    }
+    return line;
+  });
+  const listed = new Set(reported.map((line) => line.row.directory));
+  const unlisted = new Set(drifts.map((drift) => drift.stack ?? "").filter((directory) => !listed.has(directory)));
+  return [...shown, ...[...unlisted].map((directory) => tagLine(directory, of(directory)))];
+};
+
+/** The stacks that need attention across the fleet: failed, invalid or with tag drift, then rejected. */
 const attentionLines = (fleet: Fleet): readonly StackLine[] => {
   const troubled = fleet.hosts
-    .flatMap(reportedStacks)
+    .flatMap((host) => withTagDrift(fleet, host))
     .filter((line) => line.row.status.kind === "danger" || line.row.status.kind === "warn");
   return [...troubled, ...rejectedStacks(fleet)];
 };
 
-/** The stacks of one host: what it reported, then what the target rejects of it. */
+/** The stacks of one host: what it reported or drifted, then what the target rejects of it. */
 const hostStacks = (fleet: Fleet, host: Host): readonly StackLine[] => [
-  ...reportedStacks(host),
+  ...withTagDrift(fleet, host),
   ...rejectedStacks(fleet, host.host),
 ];
 
@@ -225,6 +268,8 @@ export {
   hostLines,
   hostStacks,
   stackName,
+  tagDrifts,
+  tagReason,
   targetOf,
   updateLines,
 };

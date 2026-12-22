@@ -1,8 +1,8 @@
 //! The reqwest client of the Tailscale API.
 
 use aegis_application::{
-    AuthKey, DeviceId, DeviceRef, KeyMinter, Ledger, NodeRemover, Reason, RouteLedger,
-    TailnetError, TailnetNames,
+    AuthKey, DeviceId, DeviceRef, DeviceTagging, KeyMinter, Ledger, NodeRemover, Reason,
+    RouteLedger, TaggedDevices, TailnetError, TailnetNames,
 };
 use aegis_domain::{HostName, TailnetName, TailnetTags};
 use reqwest::{RequestBuilder, Response, StatusCode};
@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 
 use super::credentials::{ClientSecret, OAuthCredentials};
 use super::refusal::{Refusal, Step};
-use super::wire::{DeviceList, KeyReply, KeyRequest, TokenReply};
+use super::wire::{DeviceList, KeyReply, KeyRequest, TagsRequest, TokenReply};
 use crate::http::BaseUrl;
 
 /// The public Tailscale API.
@@ -30,7 +30,7 @@ const MAX_ANSWER_BYTES: usize = 1 << 20;
 enum Scope {
     /// Create auth keys.
     AuthKeys,
-    /// List and delete devices.
+    /// List, delete and retag devices.
     Devices,
 }
 
@@ -194,6 +194,25 @@ impl RouteLedger for TailscaleApi {
         let token = self.token(Scope::Devices).await?;
         let list = self.device_list(DEVICES_WITH_ROUTES_PATH, &token).await?;
         Ok(list.ledger())
+    }
+}
+
+impl DeviceTagging for TailscaleApi {
+    async fn tagged_devices(&self) -> Result<TaggedDevices, TailnetError> {
+        let token = self.token(Scope::Devices).await?;
+        let list = self.devices(&token).await?;
+        Ok(list.tagged_devices())
+    }
+
+    async fn set_tags(&self, device: &DeviceId, tags: &TailnetTags) -> Result<(), TailnetError> {
+        let token = self.token(Scope::Devices).await?;
+        let url = self.base.join(&format!("/api/v2/device/{device}/tags"));
+        let body = TagsRequest::new(tags);
+        let request = self.http.post(url).bearer_auth(token).json(&body);
+        let answer = transmit(request).await?;
+        accept(answer, self.credentials.secret(), Step::Call)
+            .await
+            .map(drop)
     }
 }
 

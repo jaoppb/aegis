@@ -283,6 +283,40 @@ pub enum TailnetEvent {
         /// Why it failed.
         cause: TailnetCause,
     },
+    /// The device of the `node` of `stack` on `host` was given the tags git declares.
+    Retagged {
+        /// The host.
+        host: HostName,
+        /// The stack.
+        stack: StackName,
+        /// The node.
+        node: NodeLabel,
+    },
+    /// The device of the `node` or git has a tag stack nodes may not carry, so nothing was written.
+    TagsNotAllowed {
+        /// The host.
+        host: HostName,
+        /// The stack.
+        stack: StackName,
+        /// The node.
+        node: NodeLabel,
+    },
+    /// Setting the tags of the `node` failed.
+    RetagFailed {
+        /// The host.
+        host: HostName,
+        /// The stack.
+        stack: StackName,
+        /// The node.
+        node: NodeLabel,
+        /// Why it failed.
+        cause: TailnetCause,
+    },
+    /// Reading the devices to compare their tags with git failed.
+    DevicesUnread {
+        /// Why it failed.
+        cause: TailnetCause,
+    },
     /// Reading what the tailnet approved failed.
     ApprovalsUnread {
         /// Why it failed.

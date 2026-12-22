@@ -54,6 +54,8 @@ The same rule covers the stack tags of `AEGIS_ENROLL_TAGS` (for example `tag:con
 
 Tailscale does not state in its documentation whether a tag must own itself to be minted when it is selected on the client; the self-ownership above is what was verified.
 
+The controller also sets the tags of a node's device when they differ from git ([retagging](exposure.md#retagging)), with the `devices:core` scope. The same ownership rule applies: a tag the client does not own leaves the node `tags_not_applied` on every look, until the policy gives it an owner.
+
 ## Exit nodes and subnet routes
 
 A tailnet node of a stack that sets `exit_node = true` or `advertise_routes` ([exposure.md](exposure.md#exit-nodes-and-subnet-routes)) only asks the tailnet to use it: Tailscale routes traffic through it after the policy or an admin approves what it advertises. Approve it automatically with `autoApprovers` for the node's tags, for a node tagged `tag:proxy` that advertises `192.168.1.0/24` and is an exit node:
@@ -86,13 +88,13 @@ When the controller cannot mint a sidecar key, `aegis sync` shows the cause in t
 | Kind (`cause`) | What it means | What to do |
 |----------------|---------------|------------|
 | `tailnet_tag_denied` (`TagDenied`) | The OAuth client may not put the tag on a node. | In the ACL, make the tag's `tagOwners` entry name the owner the client uses (for example `tag:aegis-controller`), and check the tag is in `AEGIS_ENROLL_TAGS`. |
-| `tailnet_scope_missing` (`ScopeMissing`) | Tailscale answered `403` for something other than a tag. | Give the OAuth client the `auth_keys` scope (and `devices:core` for node deletion and the approval read). |
+| `tailnet_scope_missing` (`ScopeMissing`) | Tailscale answered `403` for something other than a tag. | Give the OAuth client the `auth_keys` scope (and `devices:core` for node deletion, retagging and the approval read). |
 | `tailnet_credentials_rejected` (`CredentialsRejected`) | The client id or secret is wrong, revoked or expired. | Create a new OAuth client and update `AEGIS_TS_CLIENT_ID` and `AEGIS_TS_CLIENT_SECRET`. |
 | `tailnet_rate_limited` (`RateLimited`) | Tailscale's own limit. | Wait and retry. Aegis's own limit is `rate_limited` (`429`, `Retry-After`). |
 | `tailnet_unavailable` (`Unavailable`) | Tailscale could not be reached or failed. | Check the controller's network and Tailscale's status, then retry. |
 | `tailnet_failed` (`Other`) | A refusal that fits none of the above. | Check the controller's configuration; none of Tailscale's text is kept. |
 
-A mint that Tailscale refuses does not use up the stack's allowance (`AEGIS_MINT_PER_STACK`), so the retry after the fix is not answered with `429`. The same kinds answer a failed node deletion, and a failed read of the approved routes is logged with its cause and shown in `aegis status`.
+A mint that Tailscale refuses does not use up the stack's allowance (`AEGIS_MINT_PER_STACK`), so the retry after the fix is not answered with `429`. The same kinds answer a failed node deletion, a failed read of the approved routes is logged with its cause and shown in `aegis status`, and a refused retag is logged with its cause (`tailscale did not set the tags`).
 
 ## Checking it
 

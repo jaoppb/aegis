@@ -33,6 +33,10 @@ Use cases report their decisions through the `Events` port of the `application` 
 | commit loaded | info | `commit`, `count` of rejected stacks |
 | commit unloadable | warn | `commit`, `count` of violations |
 | remote unreachable | warn | none |
+| tailscale tags set | info | `host`, `stack`, `node` |
+| tags differ and are not allowed for stack nodes | warn | `host`, `stack`, `node` |
+| tags not set | warn | `host`, `stack`, `node`, `cause` |
+| device list not read (retagging) | warn | `cause` |
 | stack prepared (install) | info | `stack`, `files`, `node` |
 | start skipped: already running (install) | info | `stack` |
 | stack started (install) | info | `stack` |

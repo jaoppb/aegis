@@ -8,11 +8,12 @@ mod cases {
     use aegis_adapters::BaseUrl;
     use aegis_adapters::tailscale::{ClientId, ClientSecret, OAuthCredentials, TailscaleApi};
     use aegis_application::{
-        DeviceId, DeviceRef, EnrollError, Enrolled, Enrollment, KeyMinter, NodeRemover,
-        StateVolume, TailnetCause, TailnetError,
+        DeviceId, DeviceRef, DeviceTagging, EnrollError, Enrolled, Enrollment, KeyMinter,
+        NodeRemover, StateVolume, TailnetCause, TailnetError,
     };
     use aegis_domain::{HostName, TailnetTag, TailnetTags};
-    use axum::extract::{Path, State};
+    use axum::body::to_bytes;
+    use axum::extract::{Path, Request, State};
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::{IntoResponse, Response};
     use axum::routing::{delete, get, post};
@@ -154,12 +155,21 @@ mod cases {
         }
     }
 
+    async fn retag(State(fake): State<Fake>, request: Request) -> Response {
+        let (parts, body) = request.into_parts();
+        let body = to_bytes(body, 1024).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        record(&fake, &format!("POST {} {body}", parts.uri.path()));
+        reply(&fake, &parts.headers, json!({}))
+    }
+
     fn router(fake: Fake) -> Router {
         Router::new()
             .route("/api/v2/oauth/token", post(token))
             .route("/api/v2/tailnet/-/keys", post(keys))
             .route("/api/v2/tailnet/-/devices", get(devices))
             .route("/api/v2/device/{device}", delete(remove))
+            .route("/api/v2/device/{device}/tags", post(retag))
             .with_state(fake)
     }
 
@@ -235,6 +245,46 @@ mod cases {
 
     fn leaks(text: &str) -> bool {
         text.contains(CLIENT_SECRET) || text.contains(MINTED_KEY)
+    }
+
+    fn device_id(device: &str) -> DeviceId {
+        DeviceId::new(device).unwrap()
+    }
+
+    #[test]
+    fn a_retag_sends_the_devices_scope_the_path_and_the_new_tags() {
+        let runtime = runtime();
+        let harness = runtime.block_on(harness());
+        let wanted = tags(&["tag:app", "tag:web"]);
+        let done = runtime.block_on(harness.api.set_tags(&device_id("111"), &wanted));
+        assert_eq!(done, Ok(()));
+        let seen = lines(&harness.fake);
+        assert!(form_fields(&seen[0]).contains(&"scope=devices%3Acore".to_owned()));
+        assert_eq!(
+            seen[1],
+            r#"POST /api/v2/device/111/tags {"tags":["tag:app","tag:web"]}"#
+        );
+    }
+
+    #[test]
+    fn a_refused_retag_is_a_closed_cause_without_the_answer() {
+        let message = "requested tags [tag:app] are not permitted: secret-detail";
+        let runtime = runtime();
+        let refusal = Behavior::StatusWith(StatusCode::FORBIDDEN, json!({ "message": message }));
+        let harness = runtime.block_on(harness_with(refusal, CLIENT_SECRET));
+        let done = runtime.block_on(harness.api.set_tags(&device_id("111"), &app_tags()));
+        let error = done.unwrap_err();
+        assert_eq!(error, TailnetError::Refused(TailnetCause::TagDenied));
+        assert!(!error.to_string().contains("secret-detail"));
+    }
+
+    #[test]
+    fn the_tagged_devices_are_read_without_the_untagged_ones() {
+        let runtime = runtime();
+        let harness = runtime.block_on(harness());
+        let devices = runtime.block_on(harness.api.tagged_devices()).unwrap();
+        let shown = format!("{devices:?}");
+        assert!(shown.contains("solo") && !shown.contains("laptop") && !shown.contains("evil"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { attentionLines, figuresOf, hostEvents, hostLines, updateLines } from "./fleet.ts";
-import { fleet, updates } from "./testing/fixtures.ts";
+import { attentionLines, figuresOf, hostEvents, hostLines, hostStacks, updateLines } from "./fleet.ts";
+import { fleet, taggedFleet, updates } from "./testing/fixtures.ts";
 
 describe("the fleet as rows", () => {
   it("gives each host the word of its state", () => {
@@ -18,7 +18,41 @@ describe("the fleet as rows", () => {
       ["hosts/jao-server/pihole", "Rejected", "pihole"],
     ]);
   });
+});
 
+describe("the rows of nodes with other tags", () => {
+  it("lists a stack whose node has other tags, running or not reported", () => {
+    const lines = attentionLines(taggedFleet).map((line) => [
+      line.row.directory,
+      line.row.status.label,
+      line.row.detail,
+    ]);
+    expect(lines).toContainEqual([
+      "hosts/jao-server/vaultwarden",
+      "Tags drift",
+      "vaultwarden: a tag is outside AEGIS_ENROLL_TAGS",
+    ]);
+    expect(lines).toContainEqual([
+      "hosts/jao-server/photos",
+      "Tags drift",
+      "photos: Tailscale did not apply the tags, retried every poll",
+    ]);
+  });
+
+  it("shows one row for each stack of a host, the tag drift in place of running", () => {
+    const [host] = taggedFleet.hosts;
+    if (host === undefined) {
+      throw new Error("the fixture has a host");
+    }
+    const lines = hostStacks(taggedFleet, host);
+    const directories = lines.map((line) => line.row.directory);
+    expect(new Set(directories).size).toBe(directories.length);
+    expect(lines.find((line) => line.stack === "vaultwarden")?.row.status.label).toBe("Tags drift");
+    expect(lines.find((line) => line.stack === "sharefile")?.row.status.label).toBe("Failed");
+  });
+});
+
+describe("the figures, events and updates", () => {
   it("counts the stat tiles", () => {
     expect(figuresOf(fleet)).toStrictEqual({ converged: 1, hosts: 4, refused: 0, rejected: 1 });
   });
