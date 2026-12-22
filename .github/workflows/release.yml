@@ -13,8 +13,8 @@ name: Release
 #   image tag.
 # - workflow_dispatch is the recovery path: it tags the requested ref when the tag is missing, and
 #   releases an existing tag again. The release, binaries and images are built from the tag; the
-#   publish-only tooling (crates.io script, PKGBUILD update, AUR publish, pull request) runs from main,
-#   so a script bug is repaired by a fix on main and a new dispatch, not by a new version.
+#   publish-only tooling (registry retry, crates.io script, PKGBUILD update, AUR publish, pull
+#   request) runs from main, so a script bug is repaired by a fix on main and a new dispatch, not by a new version.
 # - A pull request that touches the release flow runs the same jobs as a rehearsal: no tag, no
 #   environment, no secrets and read-only permissions, with every step that publishes skipped and the
 #   dry runs of the publish steps in their place, so packaging, permissions and the workflow itself
@@ -273,6 +273,15 @@ jobs:
           ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
 
+      # Publish-only tooling (`just registry-retry`), beside the tag's source: from main, so a tag
+      # older than the recipe can be released again; a rehearsal takes this pull request's.
+      - name: Checkout the publish tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.publish == 'true' && 'main' || needs.plan.outputs.ref }}
+          path: tooling
+          persist-credentials: false
+
       - name: Install Nix
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
@@ -287,26 +296,28 @@ jobs:
 
       # The per-architecture tags (X.Y.Z-amd64, X.Y.Z-arm64) are the inputs of the manifest list
       # the manifests job publishes, and stay in GHCR as arch-pinned tags. A rehearsal builds and
-      # loads the images and pushes nothing.
+      # loads the images and pushes nothing: its push is a dry run.
       - name: Build and push the images
         env:
           ARCH: ${{ matrix.arch }}
-          PUBLISH: ${{ needs.plan.outputs.publish }}
+          DRY_RUN: ${{ needs.plan.outputs.publish != 'true' }}
         run: |
+          retry() { (cd tooling && nix develop .#release -c just registry-retry "$@"); }
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           version="${RELEASE_TAG#v}"
           for name in aegis-controller aegis-agent; do
             nix build ".#${name}-image" --out-link "image-${name}"
             "./image-${name}" | docker load
             docker tag "${name}:${version}" "ghcr.io/${owner}/${name}:${version}-${ARCH}"
-            if [ "${PUBLISH}" = true ]; then docker push "ghcr.io/${owner}/${name}:${version}-${ARCH}"; fi
+            retry docker push "ghcr.io/${owner}/${name}:${version}-${ARCH}"
           done
 
   # After the release and binaries, so a failed release never leaves moved floating tags behind.
+  # A rehearsal does not log in, and its manifest creation is a dry run.
   manifests:
     name: Publish Image Manifests
     needs: [plan, create-release, binaries, images]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' && needs.create-release.result == 'success' && needs.binaries.result == 'success' && needs.images.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.create-release.result == 'success' && needs.binaries.result == 'success' && needs.images.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -321,7 +332,22 @@ jobs:
           ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
 
+      # Publish-only tooling (`just registry-retry`), beside the tag's source: from main, so a tag
+      # older than the recipe can be released again; a rehearsal takes this pull request's.
+      - name: Checkout the publish tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.publish == 'true' && 'main' || needs.plan.outputs.ref }}
+          path: tooling
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          github_access_token: ${{ github.token }}
+
       - name: Log in to GHCR
+        if: needs.plan.outputs.publish == 'true'
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
@@ -334,15 +360,18 @@ jobs:
 
       # X.Y.Z, X.Y and latest for a release; only X.Y.Z-rc.N for a release candidate.
       - name: Create the multi-arch manifests
+        env:
+          DRY_RUN: ${{ needs.plan.outputs.publish != 'true' }}
         run: |
+          retry() { (cd tooling && nix develop .#release -c just registry-retry "$@"); }
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           version="${RELEASE_TAG#v}"
           for name in aegis-controller aegis-agent; do
             image="ghcr.io/${owner}/${name}"
             tags=()
             while IFS= read -r tag; do tags+=(--tag "${image}:${tag}"); done < <(tools release image tags "${RELEASE_TAG}")
-            docker buildx imagetools create "${tags[@]}" "${image}:${version}-amd64" "${image}:${version}-arm64"
-            docker buildx imagetools inspect "${image}:${version}"
+            retry docker buildx imagetools create "${tags[@]}" "${image}:${version}-amd64" "${image}:${version}-arm64"
+            if [ "${DRY_RUN}" != true ]; then docker buildx imagetools inspect "${image}:${version}"; fi
           done
 
   # What only a release publishes, run as dry runs on a pull request: the image tags, the

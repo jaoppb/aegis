@@ -226,6 +226,12 @@
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
         in
         {
+          # What release.yml needs to run a release recipe on a runner: no Rust and no Docker, so
+          # the runner's own `docker` talks to the registry.
+          release = pkgs.mkShellNoCC {
+            packages = with pkgs; [ bash coreutils just ];
+            AEGIS_DEVSHELL = "1";
+          };
           default = pkgs.mkShell {
             packages = runtimeClis pkgs ++ (with pkgs; [
               rustToolchain
