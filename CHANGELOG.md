@@ -6,6 +6,14 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Upgrading
+
+- From 0.4.x to 0.5.0: replace `aegis bootstrap` with `aegis install` (#284, #382)
+
+### Removed
+
+- **Breaking:** the deprecated `aegis bootstrap` alias is gone; it is now an unrecognized subcommand (exit 2). Use `aegis install` (#284, #382)
+
 ### Fixed
 
 - The repository audit in CI now checks the merge settings and rulesets, which it silently skipped: pushes to `main` run `just repo-check` and `just ruleset-check` with a token of a dedicated GitHub App, whose secrets are in the `repo-audit` environment, and pull requests say that they do not check them (#369, #383)
