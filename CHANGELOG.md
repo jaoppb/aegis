@@ -14,6 +14,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 - **Breaking:** the deprecated `aegis bootstrap` alias is gone; it is now an unrecognized subcommand (exit 2). Use `aegis install` (#284, #382)
 
+### Fixed
+
+- The dashboard's target commit no longer overflows its tiles and header: the full id is cut with an ellipsis, with a button that copies it, and rows switch to columns from 1024px so tablets no longer scroll sideways; a `Web Layout Check` job tests the layout in a browser (#380, #PR)
+
 ## [0.4.0] - 2026-12-22
 
 ### Upgrading
