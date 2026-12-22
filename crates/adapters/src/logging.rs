@@ -296,6 +296,31 @@ fn tailnet(event: &TailnetEvent) {
         TailnetEvent::ApprovalsUnread { cause } => {
             tracing::warn!(target: EVENT_TARGET, cause = ?cause, "tailscale did not answer the approval read");
         }
+        _ => retagging(event),
+    }
+}
+
+/// The events of the pass that sets the tags of devices.
+fn retagging(event: &TailnetEvent) {
+    match event {
+        TailnetEvent::Retagged { host, stack, node } => {
+            tracing::info!(target: EVENT_TARGET, %host, %stack, %node, "tailscale tags set");
+        }
+        TailnetEvent::TagsNotAllowed { host, stack, node } => {
+            tracing::warn!(target: EVENT_TARGET, %host, %stack, %node, "tailscale tags differ and are not allowed for stack nodes");
+        }
+        TailnetEvent::RetagFailed {
+            host,
+            stack,
+            node,
+            cause,
+        } => {
+            tracing::warn!(target: EVENT_TARGET, %host, %stack, %node, cause = ?cause, "tailscale did not set the tags");
+        }
+        TailnetEvent::DevicesUnread { cause } => {
+            tracing::warn!(target: EVENT_TARGET, cause = ?cause, "tailscale did not answer the device read");
+        }
+        _ => {}
     }
 }
 

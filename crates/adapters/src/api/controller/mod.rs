@@ -16,6 +16,7 @@ mod markers;
 mod orchestration;
 mod restore;
 mod sync;
+mod tagging;
 mod updates;
 mod vigil;
 mod webhook;
@@ -45,7 +46,7 @@ use aegis_api::version_1::{
 };
 use aegis_application::{
     Answer, Approvals, CallFailure, Caller, CommitFiles, Confirmed, Entries, FailureKind, Fleet,
-    Forge, Goal, Invalid, MintLimits, Notice, Observe, Publisher, Registry, UpdateScan,
+    Forge, Goal, Invalid, MintLimits, Notice, Observe, Publisher, Registry, Tagging, UpdateScan,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, RepoPath, Secret};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, RawQuery, State};
@@ -135,6 +136,7 @@ struct Memory {
 struct Observed {
     looked: Mutex<Option<Looked>>,
     approving: approvals::Approving,
+    retagging: tagging::Retagging,
     tailnet: diff::Tailnet,
 }
 
@@ -231,7 +233,8 @@ impl Shared {
         let book = self.book();
         let target = book.fleet.goal().map(target_status);
         let everyone: Vec<&HostName> = book.reports.keys().collect();
-        let drift = drift_among(&book, &everyone);
+        let mut drift = drift_among(&book, &everyone);
+        drift.extend(self.tag_drift(None));
         let status = ControllerStatus::new(target, self.host_statuses(&book));
         let status = status.with_refusals(refused).with_drift(drift);
         let status = approvals::shown(status.with_events(events), reading, None);
@@ -251,8 +254,9 @@ impl Shared {
         let book = self.book();
         let target = book.fleet.goal().map(|goal| own_target(goal, host));
         let own = vec![self.host_status(&book, host)];
-        let drift = drift_among(&book, &[host]);
+        let mut drift = drift_among(&book, &[host]);
         drop(book);
+        drift.extend(self.tag_drift(Some(host)));
         let status = ControllerStatus::new(target, own).with_refusals(refused);
         let status = status.with_drift(drift).with_events(events);
         approvals::shown(status, reading, Some(host))
@@ -540,6 +544,12 @@ impl Hub {
         self.shared.memory.observed.approving.set_reader(reader);
     }
 
+    /// Set the tags of the devices that differ from git with `tagging`, after each look at the
+    /// repository. Without it no device is retagged.
+    pub fn retag_with(&self, tagging: Tagging<TailscaleApi>) {
+        self.shared.memory.observed.retagging.set_tagging(tagging);
+    }
+
     /// Read the name of the tailnet with `reader`, for the override of `GET
     /// /v1/hosts/{host}/stacks/{stack}/diff`. Without it the override shows a placeholder name.
     pub fn read_tailnet(&self, reader: TailscaleApi) {
@@ -691,8 +701,10 @@ impl Hub {
 
     /// Look at the repository once and tell the hosts that have not confirmed the newest good
     /// commit to converge to it. A failed fetch or an unreadable commit changes nothing that runs.
+    /// Then give the devices whose tags differ from that commit the tags it declares.
     pub async fn tick<Obs: Observe + Sync>(&self, poller: &Obs) {
         self.syncer.poll(&Traced::new(poller)).await;
+        self.shared.retag().await;
     }
 
     /// The routes that take webhooks, to be served on a listener of their own, outside the tailnet

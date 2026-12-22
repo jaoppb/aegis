@@ -388,6 +388,12 @@ pub enum DriftReason {
     /// The agent's probe found containers of the stack that differ from what the commit
     /// declares; `services` says which.
     Diverged,
+    /// The device of a node has other tags than git declares, and the device or git has a tag
+    /// stack nodes may not carry: the operator must act.
+    TagsNotAllowed,
+    /// The device of a node has other tags than git declares, and Tailscale refused to set them or
+    /// could not be reached: retried every poll.
+    TagsNotApplied,
 }
 
 /// A host or a stack of it whose last report differs from what git says.
@@ -396,8 +402,24 @@ pub struct Drifted {
     host: String,
     stack: Option<String>,
     reason: DriftReason,
+    #[serde(flatten)]
+    found: DriftDetails,
+}
+
+/// What differs, when the reason has details: shown flat in [`Drifted`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+struct DriftDetails {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     services: Vec<ServiceDrift>,
+    /// The hostname of the node, for the tag reasons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    node: Option<String>,
+    /// The tags git declares for the node, for the tag reasons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    declared: Option<Vec<String>>,
+    /// The tags the node's device carries, for the tag reasons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    actual: Option<Vec<String>>,
 }
 
 impl Drifted {
@@ -408,20 +430,64 @@ impl Drifted {
             host: host.into(),
             stack: None,
             reason,
-            services: Vec::new(),
+            found: DriftDetails::default(),
         }
     }
 
     /// The same drift, with the `services` that differ.
     #[must_use]
     pub fn with_services(self, services: Vec<ServiceDrift>) -> Self {
-        Self { services, ..self }
+        let found = DriftDetails {
+            services,
+            ..self.found
+        };
+        Self { found, ..self }
+    }
+
+    /// The same drift, of the node called `node`.
+    #[must_use]
+    pub fn of_node<Node: Into<String>>(self, node: Node) -> Self {
+        let found = DriftDetails {
+            node: Some(node.into()),
+            ..self.found
+        };
+        Self { found, ..self }
+    }
+
+    /// The same drift, of a node git gives the `declared` tags whose device carries the `actual`
+    /// ones.
+    #[must_use]
+    pub fn with_tags(self, declared: Vec<String>, actual: Vec<String>) -> Self {
+        let found = DriftDetails {
+            declared: Some(declared),
+            actual: Some(actual),
+            ..self.found
+        };
+        Self { found, ..self }
+    }
+
+    /// The node's hostname, for the tag reasons.
+    #[must_use]
+    pub fn node(&self) -> Option<&str> {
+        self.found.node.as_deref()
+    }
+
+    /// The tags git declares, for the tag reasons.
+    #[must_use]
+    pub fn declared(&self) -> &[String] {
+        self.found.declared.as_deref().unwrap_or_default()
+    }
+
+    /// The tags the device carries, for the tag reasons.
+    #[must_use]
+    pub fn actual(&self) -> &[String] {
+        self.found.actual.as_deref().unwrap_or_default()
     }
 
     /// The services whose containers differ, for a [`DriftReason::Diverged`] stack.
     #[must_use]
     pub fn services(&self) -> &[ServiceDrift] {
-        &self.services
+        &self.found.services
     }
 
     /// The same drift, of `stack` alone.
@@ -777,6 +843,21 @@ mod tests {
         let expected =
             r#"{"host":"jao-server","stack":"hosts/jao-server/web","reason":"not_running"}"#;
         assert_eq!(json, expected);
+    }
+
+    #[test]
+    fn a_tag_drift_names_the_node_and_both_tag_lists() {
+        let drift = Drifted::new("jao-server", DriftReason::TagsNotAllowed)
+            .of_stack("hosts/jao-server/vault")
+            .of_node("vaultwarden")
+            .with_tags(vec!["tag:web".to_owned()], vec!["tag:admin".to_owned()]);
+        let json = serde_json::to_string(&drift).unwrap();
+        let expected = concat!(
+            r#"{"host":"jao-server","stack":"hosts/jao-server/vault","reason":"tags_not_allowed","#,
+            r#""node":"vaultwarden","declared":["tag:web"],"actual":["tag:admin"]}"#
+        );
+        assert_eq!(json, expected);
+        assert_eq!(serde_json::from_str::<Drifted>(&json).unwrap(), drift);
     }
 
     #[test]

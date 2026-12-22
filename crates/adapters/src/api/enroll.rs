@@ -229,12 +229,19 @@ pub(super) struct EnrollDesks {
     enroller: Enroller<TailscaleApi, TailscaleApi>,
     removing: StackNodes,
     api: TailscaleApi,
+    allowed: TailnetTags,
 }
 
 impl EnrollDesks {
     /// What reads the approvals of the tailnet with the same OAuth client.
     pub(super) fn approvals(&self) -> aegis_application::Approvals<TailscaleApi> {
         aegis_application::Approvals::new(self.api.clone())
+    }
+
+    /// What sets the tags of the devices that differ from git, with the same OAuth client and
+    /// within the same tags.
+    pub(super) fn tagging(&self) -> aegis_application::Tagging<TailscaleApi> {
+        aegis_application::Tagging::new(self.api.clone(), self.allowed.clone())
     }
 
     /// The Tailscale client that names the tailnet.
@@ -271,11 +278,12 @@ pub(super) fn enroll_desks_from_env() -> Result<EnrollDesks, ServeError> {
         cause: error.to_string(),
     })?;
     let removing = api.clone().for_stack_nodes(allowed.clone());
-    let enroller = Enroller::new(api.clone(), api.clone(), allowed);
+    let enroller = Enroller::new(api.clone(), api.clone(), allowed.clone());
     Ok(EnrollDesks {
         enroller,
         removing,
         api,
+        allowed,
     })
 }
 

@@ -139,10 +139,13 @@ After the hosts come the drift, one finding per host or stack whose last report 
 ```text
 drift hosts/jao-server/web on jao-server: is not running the target
 drift hosts/jao-server/db on jao-server: differs from the target: service redis is stopped
+drift vaultwarden (hosts/jao-server/vaultwarden on jao-server): carries tag:web, git says tag:web tag:vaultwarden: a tag is outside AEGIS_ENROLL_TAGS
 events
   jao-server hosts/jao-server/web failed at 3fe0623 in 5200ms, 40s ago
   jao-server no report: unanswered, 100s ago
 ```
+
+A node whose device has other tags than git declares, and that the controller could not retag, is one such line: it names the node, its stack and host, what the device carries, what git says and why (`a tag is outside AEGIS_ENROLL_TAGS`, or `tailscale did not apply the tags, retried every poll`), see [retagging](exposure.md#retagging).
 
 After the events come the markers of each host with an agent, one finding per commit the agent rolled back and will not try again, so `status` exits `1` while one stands (clear it with `aegis markers --host <name> --clear <stack>`); a host whose agent cannot be asked is a line of information and never changes the exit code. Nothing is printed when no host holds a commit back:
 

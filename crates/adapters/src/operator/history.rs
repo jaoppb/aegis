@@ -15,10 +15,31 @@ pub(super) fn drift(page: &mut Page, status: &ControllerStatus) {
 }
 
 fn drift_line(drifted: &Drifted) -> String {
+    match drifted.reason() {
+        DriftReason::TagsNotAllowed => tag_line(drifted, "a tag is outside AEGIS_ENROLL_TAGS"),
+        DriftReason::TagsNotApplied => tag_line(
+            drifted,
+            "tailscale did not apply the tags, retried every poll",
+        ),
+        _ => stack_line(drifted),
+    }
+}
+
+/// A node whose device has other tags than git, and why they stay so.
+fn tag_line(drifted: &Drifted, why: &str) -> String {
+    let node = drifted.node().unwrap_or_default();
+    let stack = drifted.stack().unwrap_or_default();
+    let (actual, declared) = (drifted.actual().join(" "), drifted.declared().join(" "));
+    let host = drifted.host();
+    format!("drift {node} ({stack} on {host}): carries {actual}, git says {declared}: {why}")
+}
+
+fn stack_line(drifted: &Drifted) -> String {
     let reason = match drifted.reason() {
         DriftReason::Behind => "runs another commit than the target".to_owned(),
         DriftReason::NotRunning => "is not running the target".to_owned(),
         DriftReason::Diverged => diverged(drifted.services()),
+        DriftReason::TagsNotAllowed | DriftReason::TagsNotApplied => String::new(),
     };
     let host = drifted.host();
     drifted.stack().map_or_else(
@@ -137,6 +158,32 @@ mod tests {
         let status = ControllerStatus::new(None, Vec::new()).with_drift(vec![found]);
         let (text, finding) = rendered(&status);
         assert!(text.contains("drift hosts/box/web on box: is not running the target"));
+        assert_eq!(finding, Finding::Found);
+    }
+
+    fn drifted(reason: DriftReason) -> Drifted {
+        Drifted::new("jao-server", reason)
+            .of_stack("hosts/jao-server/vaultwarden")
+            .of_node("vaultwarden")
+            .with_tags(
+                vec!["tag:web".to_owned(), "tag:vaultwarden".to_owned()],
+                vec!["tag:web".to_owned()],
+            )
+    }
+
+    #[test]
+    fn a_node_with_other_tags_is_listed_with_both_lists_and_why() {
+        let status = ControllerStatus::new(None, Vec::new()).with_drift(vec![
+            drifted(DriftReason::TagsNotAllowed),
+            drifted(DriftReason::TagsNotApplied),
+        ]);
+        let (text, finding) = rendered(&status);
+        let line = "drift vaultwarden (hosts/jao-server/vaultwarden on jao-server): \
+                    carries tag:web, git says tag:web tag:vaultwarden";
+        assert!(text.contains(&format!("{line}: a tag is outside AEGIS_ENROLL_TAGS")));
+        assert!(text.contains(&format!(
+            "{line}: tailscale did not apply the tags, retried every poll"
+        )));
         assert_eq!(finding, Finding::Found);
     }
 

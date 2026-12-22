@@ -361,7 +361,7 @@ For each node of each stack, one after the other, the agent looks into the node'
 
 The controller mints only for a stack the desired state places on the calling host: the stack must exist under `hosts/<host>/`, not be `purged` and declare a node whose key is the hostname, and the tags must be exactly that node's effective tags: its own `tags`, else the stack's (an extra or a missing tag is refused, and the two lists are never merged). `AEGIS_ENROLL_TAGS` stays a ceiling on top. Until a commit has loaded, the controller answers `503`: it cannot tell yet, and that is not a refusal.
 
-Changing the effective tags of a node that already has state mints nothing and does not retag the device in Tailscale: retag it by hand, or delete the node so it is created again. Nothing reports the drift, and if `AEGIS_ENROLL_TAGS` later drops the device's old tag, a purge's node delete fails (the controller deletes only a device whose tags are all allowed).
+Changing the effective tags of a node that already has state mints nothing and never enrolls the node again: the controller sets the device's tags through the Tailscale API instead ([retagging](#retagging)).
 
 Keys are limited: per stack of a host, `AEGIS_MINT_PER_STACK` (3) times the number of nodes it declares, shared by those nodes, so a first deploy can mint every node, 20 per host and 50 in total over one hour, counted once a request that would mint (`"state":"empty"`) passes the desired-state check, even if the tag ceiling or Tailscale then refuses it. Change them with `AEGIS_MINT_PER_STACK`, `AEGIS_MINT_PER_HOST`, `AEGIS_MINT_TOTAL` and `AEGIS_MINT_WINDOW_SECS` ([controller.md](controller.md)). The counts live in memory and start again when the controller restarts. A refusal for the desired state or for the key limit shows in `GET /v1/fleet` as `refusals`.
 
@@ -375,6 +375,17 @@ Keys are limited: per stack of a host, `AEGIS_MINT_PER_STACK` (3) times the numb
 | `503` | The whois lookup failed, or no commit has loaded yet. |
 
 A body that is not this JSON, or has no `stack`, gets `415` or `422`; an empty `stack` is a `400`. Every error is a problem body with a `kind` that holds no secret ([controller.md](controller.md#errors)). An agent older than the controller sends no `stack` and is refused (`422`), and an agent newer than the controller is refused by the old controller for the extra field (`422`): upgrade the controller and the agents together.
+
+### Retagging
+
+After each look at git (`AEGIS_POLL_SECS`) the controller reads the tagged devices of the tailnet once and gives every node whose device differs the tags the loaded commit declares. It replaces the device's tags with the node's effective tags, so a tag added by hand in the admin console is removed on the next look: git is the truth. The order of tags does not matter.
+
+- Only nodes of active stacks under `hosts/` are retagged: not purged stacks and not the stacks of Aegis itself. A node's device is the one tagged device with its hostname that carries no Aegis role tag; with no such device, or several, the node is not joined yet and nothing is done or reported. A hostname that several stacks declare with different tags is skipped the same way.
+- `AEGIS_ENROLL_TAGS` is the ceiling on both sides: the controller writes only when every tag the device carries now and every effective tag are in it.
+- A node left with other tags is listed in the `drift` of `GET /v1/fleet` ([controller.md](controller.md#event-history-and-drift)), by `aegis status` and on the dashboard, as `tags_not_allowed` (the operator must act) or `tags_not_applied` (Tailscale refused or could not be reached; retried on the next look). `aegis diff` does not show it.
+- The OAuth client must own every tag it sets, as for minting ([tailscale-acl.md](tailscale-acl.md#who-owns-the-tags)).
+
+A commit therefore changes the ACL identity of running devices within one poll interval: a wrong tag in git can cut live connections. There is no switch to turn retagging off.
 
 ## Things to know
 

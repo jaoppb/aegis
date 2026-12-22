@@ -370,16 +370,25 @@ export interface components {
          * @enum {string}
          */
         DifferenceKind: "same" | "not_deployed" | "purge_pending" | "unexpected" | "undeclared" | "rejected" | "no_report";
+        /** @description What differs, when the reason has details: shown flat in [`Drifted`]. */
+        DriftDetails: {
+            /** @description The tags the node's device carries, for the tag reasons. */
+            actual?: string[] | null;
+            /** @description The tags git declares for the node, for the tag reasons. */
+            declared?: string[] | null;
+            /** @description The hostname of the node, for the tag reasons. */
+            node?: string | null;
+            services?: components["schemas"]["ServiceDrift"][];
+        };
         /**
          * @description Why a host or stack runs something other than the target commit says.
          * @enum {string}
          */
-        DriftReason: "behind" | "not_running" | "diverged";
+        DriftReason: "behind" | "not_running" | "diverged" | "tags_not_allowed" | "tags_not_applied";
         /** @description A host or a stack of it whose last report differs from what git says. */
-        Drifted: {
+        Drifted: components["schemas"]["DriftDetails"] & {
             host: string;
             reason: components["schemas"]["DriftReason"];
-            services?: components["schemas"]["ServiceDrift"][];
             stack?: string | null;
         };
         /** @description The body of `POST /v1/enrollments`. */

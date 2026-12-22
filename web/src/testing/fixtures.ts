@@ -45,6 +45,28 @@ const fleet: Fleet = {
   },
 };
 
+/** The fleet with two nodes left with other tags than git declares: one of a running stack. */
+const taggedFleet: Fleet = {
+  ...fleet,
+  drift: [
+    {
+      actual: ["tag:web"],
+      declared: ["tag:web", "tag:vaultwarden"],
+      host: "jao-server",
+      node: "vaultwarden",
+      reason: "tags_not_allowed",
+      stack: "hosts/jao-server/vaultwarden",
+    },
+    {
+      actual: ["tag:app"],
+      declared: ["tag:web"],
+      host: "jao-server",
+      node: "photos",
+      reason: "tags_not_applied",
+      stack: "hosts/jao-server/photos",
+    },
+  ],
+};
 const emptyFleet: Fleet = { hosts: [], target: { commit: "a1b2c3d", rejected: [] } };
 
 const updates: Updates = {
@@ -181,5 +203,6 @@ export {
   sameDiff,
   stubFetch,
   synced,
+  taggedFleet,
   updates,
 };

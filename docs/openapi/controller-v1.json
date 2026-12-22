@@ -1759,42 +1759,84 @@
           "no_report"
         ]
       },
-      "DriftReason": {
-        "type": "string",
-        "description": "Why a host or stack runs something other than the target commit says.",
-        "enum": [
-          "behind",
-          "not_running",
-          "diverged"
-        ]
-      },
-      "Drifted": {
+      "DriftDetails": {
         "type": "object",
-        "description": "A host or a stack of it whose last report differs from what git says.",
-        "required": [
-          "host",
-          "reason"
-        ],
+        "description": "What differs, when the reason has details: shown flat in [`Drifted`].",
         "properties": {
-          "host": {
-            "type": "string"
+          "actual": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tags the node's device carries, for the tag reasons."
           },
-          "reason": {
-            "$ref": "#/components/schemas/DriftReason"
+          "declared": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The tags git declares for the node, for the tag reasons."
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The hostname of the node, for the tag reasons."
           },
           "services": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ServiceDrift"
             }
-          },
-          "stack": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         }
+      },
+      "DriftReason": {
+        "type": "string",
+        "description": "Why a host or stack runs something other than the target commit says.",
+        "enum": [
+          "behind",
+          "not_running",
+          "diverged",
+          "tags_not_allowed",
+          "tags_not_applied"
+        ]
+      },
+      "Drifted": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DriftDetails"
+          },
+          {
+            "type": "object",
+            "required": [
+              "host",
+              "reason"
+            ],
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "reason": {
+                "$ref": "#/components/schemas/DriftReason"
+              },
+              "stack": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A host or a stack of it whose last report differs from what git says."
       },
       "EnrollRequest": {
         "type": "object",

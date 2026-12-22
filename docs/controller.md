@@ -243,9 +243,14 @@ The history is a `SQLite` database: `events.db` in `AEGIS_STATE_DIR`, or memory 
 ```json
 "drift": [
   {"host": "jao-server", "stack": "hosts/jao-server/web", "reason": "not_running"},
+  {"host": "jao-server", "stack": "hosts/jao-server/vault", "reason": "tags_not_allowed", "node": "vaultwarden", "declared": ["tag:web", "tag:vault"], "actual": ["tag:web"]},
   {"host": "jao-server", "stack": "hosts/jao-server/db", "reason": "diverged", "services": [{"service": "redis", "kind": "stopped"}]}
 ]
 ```
+
+Tags are the one drift the controller reads from the tailnet itself ([retagging](exposure.md#retagging)). After each look at git it sets the tags of the devices that differ, and lists a node it left as they were, with its `node` hostname, the `declared` tags of git and the `actual` tags of the device (the other reasons leave these three out): `tags_not_allowed` when the device or git has a tag outside `AEGIS_ENROLL_TAGS`, and `tags_not_applied` when Tailscale refused or could not be reached. `GET /v1/fleet` never writes. When the device list cannot be read, the entries of the last pass that could read it stay. The controller logs an `info` event when it sets a node's tags, a `warn` event when a node starts to be left with other tags, and a `warn` event when the device list cannot be read (again only when the cause changes) ([logging.md](logging.md#events)). An agent sees only its own host's entries.
+
+**Upgrading to 0.5.0.** The two tag reasons are new values of a closed enum: an `aegis` older than 0.5.0 cannot read a status that holds one. Upgrade `aegis` before, or together with, the controller. The agents do not read `GET /v1/fleet`, so their order does not matter for this, and the dashboard ships with the controller.
 
 ## `GET /v1/updates`
 

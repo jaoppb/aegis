@@ -1,12 +1,13 @@
 import type { VNode } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { type Failure, getDiff, type Schemas, type StackDiff } from "../api.ts";
+import { type Failure, type Fleet, getDiff, type Schemas, type StackDiff } from "../api.ts";
 import { Button } from "../components/button.tsx";
 import { DiffView } from "../components/diff-view.tsx";
 import { ErrorBanner } from "../components/error-banner.tsx";
 import { SkeletonRow } from "../components/skeleton-row.tsx";
 import { composePanes, isUnchanged, overridePane } from "../diff.ts";
 import { bannerOf } from "../errors.ts";
+import { tagDrifts, tagReason } from "../fleet.ts";
 import { durationOf } from "../format.ts";
 import { hostPath } from "../route.ts";
 import { finishedKey, isSyncing, useFleet, useNavigation, useSyncing } from "../state.ts";
@@ -162,6 +163,44 @@ const DiffFailure = ({
   return <ErrorBanner {...bannerOf(failure, { label: "Retry", onClick: retry })} />;
 };
 
+const stackTagDrifts = (fleet: Fleet | undefined, host: string, stack: string): readonly Schemas["Drifted"][] => {
+  if (fleet === undefined) {
+    return [];
+  }
+  return tagDrifts(fleet, host).filter((drift) => drift.stack === `hosts/${host}/${stack}`);
+};
+
+/** The nodes of the stack whose devices have other tags than git declares, and why. */
+const TagDriftList = ({ host, stack }: Place): VNode | null => {
+  const { fleet } = useFleet();
+  const drifts = stackTagDrifts(fleet, host, stack);
+  if (drifts.length === 0) {
+    return null;
+  }
+  return (
+    <>
+      <SectionLabel>Tags drift</SectionLabel>
+      <ul aria-label="Tags drift" className="flex flex-col gap-2">
+        {drifts.map((drift) => (
+          <li
+            className="border-border-default bg-bg-surface flex flex-col gap-1 rounded-md border p-4"
+            key={drift.node}
+          >
+            <span className="text-label text-text-primary font-mono">{drift.node}</span>
+            <span className="text-label text-text-muted wrap-break-word">
+              Git says {(drift.declared ?? []).join(" ")}
+            </span>
+            <span className="text-label text-text-muted wrap-break-word">
+              Device carries {(drift.actual ?? []).join(" ")}
+            </span>
+            <span className="text-label text-status-warn">{tagReason(drift)}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+};
+
 const DiffBody = ({ diff, place }: { readonly diff: StackDiff; readonly place: Place }): VNode => {
   const lastRun = useLastRun(place);
   const state = stateOf(diff);
@@ -180,6 +219,7 @@ const DiffBody = ({ diff, place }: { readonly diff: StackDiff; readonly place: P
           ))}
         </ul>
       )}
+      <TagDriftList {...place} />
       <SectionLabel>Desired vs running, with the rendered override</SectionLabel>
       <DiffView desired={desired} override={overridePane(diff)} running={running} />
     </>
@@ -199,6 +239,7 @@ const Loading = ({ place }: { readonly place: Place }): VNode => (
 
 const Unchanged = ({ place }: { readonly place: Place }): VNode => (
   <Page action={<SyncStack {...place} />} title={place.stack} trail={<Trail {...place} />}>
+    <TagDriftList {...place} />
     <EmptyCard title="No differences">
       <p>The running stack matches git, and no override is generated for it (it declares no nodes).</p>
     </EmptyCard>

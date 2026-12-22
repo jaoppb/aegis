@@ -50,6 +50,7 @@ pub mod service_state;
 pub mod sidecar;
 pub mod source;
 pub mod syncer;
+pub mod tagging;
 pub mod tailnet;
 pub mod updates;
 pub mod userspace;
@@ -149,6 +150,10 @@ pub use source::{DirEntry, EntryKind, EntryName, Reason, RepoSource, SourceError
 pub use syncer::{
     AgentCalls, Answer, Assignment, CallFailure, Claims, Confirmed, Reconciliation, Setback,
     Synced, SyncedHosts, Syncer, Tasks,
+};
+pub use tagging::{
+    CarriedTags, DeviceTagging, TagChange, TagDrift, TagDrifts, TagFault, TaggedDevice,
+    TaggedDevices, Tagging,
 };
 pub use tailnet::{
     AuthKey, DeviceId, DeviceRef, EnrollError, Enrolled, Enrollment, KeyMinter, NodeRemover,

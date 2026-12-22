@@ -1,7 +1,7 @@
 import { fireEvent, screen, within } from "@testing-library/preact";
 import { describe, expect, it } from "vitest";
 import { violationsIn } from "../test-axe.ts";
-import { diff, fleetAnswers, problem, sameDiff, stubFetch } from "../testing/fixtures.ts";
+import { diff, fleetAnswers, problem, sameDiff, stubFetch, taggedFleet } from "../testing/fixtures.ts";
 import { renderAt } from "../testing/render.tsx";
 
 const path = "/hosts/jao-server/stacks/vaultwarden";
@@ -55,5 +55,19 @@ describe("the stack diff screen", () => {
     renderAt(path);
     const banner = await screen.findByRole("alert");
     expect(within(banner).getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+});
+
+describe("the stack diff screen of a node with other tags", () => {
+  it("names a node with other tags, both tag lists and why, even when git and the host agree", async () => {
+    stubFetch({ ...fleetAnswers(taggedFleet), [diffKey]: { body: sameDiff, status: ok } });
+    const { container } = renderAt(path);
+    const list = await screen.findByRole("list", { name: "Tags drift" });
+    expect(list.textContent).toContain("vaultwarden");
+    expect(list.textContent).toContain("Git says tag:web tag:vaultwarden");
+    expect(list.textContent).toContain("Device carries tag:web");
+    expect(list.textContent).toContain("a tag is outside AEGIS_ENROLL_TAGS");
+    expect(list.textContent).not.toContain("photos");
+    expect(await violationsIn(container)).toStrictEqual([]);
   });
 });

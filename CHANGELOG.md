@@ -9,6 +9,11 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 ### Upgrading
 
 - From 0.4.x to 0.5.0: replace `aegis bootstrap` with `aegis install` (#284, #382)
+- Upgrade `aegis` before, or together with, the controller: an older one cannot read a status with a tag drift entry (#367, #PR)
+
+### Changed
+
+- **Breaking:** the controller now sets the tags of a running node's device to the ones git declares, within `AEGIS_ENROLL_TAGS`, after each look at git, and lists a node it cannot retag in `aegis status`, the dashboard and the `drift` of `GET /v1/fleet`, with the new reasons `tags_not_allowed` and `tags_not_applied`, which an older client rejects (#367, #PR)
 
 ### Removed
 

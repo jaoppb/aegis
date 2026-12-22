@@ -121,6 +121,18 @@ impl Placement {
     pub const fn new(host: HostName, stack: StackName) -> Self {
         Self { host, stack }
     }
+
+    /// The host.
+    #[must_use]
+    pub const fn host(&self) -> &HostName {
+        &self.host
+    }
+
+    /// The stack.
+    #[must_use]
+    pub const fn stack(&self) -> &StackName {
+        &self.stack
+    }
 }
 
 /// A node of a stack that waits for an approval.
