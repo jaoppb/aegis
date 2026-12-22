@@ -36,10 +36,19 @@ test:
 openapi:
     cargo nextest run -p aegis-gitops-adapters --all-features --run-ignored only -E 'binary(openapi) and test(write_the_document)'
 
-# Write web/src/api/v1.d.ts, the TypeScript types of the controller API, from docs/openapi/controller-v1.json (needs network the first time, for `pnpm install`). After a rebase that changed the document, run `just openapi` first.
+# Write web/src/api/v1.d.ts, the TypeScript types of the controller API, from docs/openapi/controller-v1.json (needs network the first time, for `pnpm install`). The generator is its own pnpm project, web/tools/api-types, because it needs TypeScript 6's compiler API and web/ is on TypeScript 7 (#360). After a rebase that changed the document, run `just openapi` first.
 api-types:
+    pnpm --dir web/tools/api-types install --frozen-lockfile
+    pnpm --dir web/tools/api-types exec openapi-typescript ../../../docs/openapi/controller-v1.json --output ../../src/api/v1.d.ts
+
+# Check the dashboard (web/): the strict Biome profile, the TypeScript 7 type check, the tokens against the Figma snapshot, the Vitest suite (Testing Library and axe) and the production build (needs network the first time, for `pnpm install`).
+web-check:
     pnpm --dir web install --frozen-lockfile
-    pnpm --dir web exec openapi-typescript ../docs/openapi/controller-v1.json --output src/api/v1.d.ts
+    pnpm --dir web exec biome ci .
+    pnpm --dir web exec tsc --noEmit
+    pnpm --dir web tokens:check
+    pnpm --dir web exec vitest run
+    pnpm --dir web build
 
 # Build the dashboard's files the way the packages do (`nix build .#aegis-web`, needs network for the pnpm store), so a `web/pnpm-lock.yaml` change that left the Nix dependency hash stale fails here and not in the release. To refresh it, set `hash` of `pnpmDeps` in flake.nix to `lib.fakeHash`, run this recipe and copy the `got:` hash it prints.
 web-nix-check:
@@ -49,10 +58,10 @@ web-nix-check:
 api-types-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    pnpm --dir web install --frozen-lockfile
+    pnpm --dir web/tools/api-types install --frozen-lockfile
     out=$(mktemp)
     trap 'rm -f "$out"' EXIT
-    pnpm --dir web exec openapi-typescript ../docs/openapi/controller-v1.json --output "$out"
+    pnpm --dir web/tools/api-types exec openapi-typescript ../../../docs/openapi/controller-v1.json --output "$out"
     diff -u web/src/api/v1.d.ts "$out" || { echo "web/src/api/v1.d.ts is stale: run 'just api-types' and commit it" >&2; exit 1; }
 
 # Run the tests that need a Docker daemon: the agent's self-upgrade against real containers (ignored by `just test`).
@@ -150,7 +159,7 @@ images-ssh-check:
     cargo nextest run -p aegis-gitops-adapters --test image_ssh --run-ignored only
 
 # Run every check: `check-offline` plus the audits that need network.
-check: check-offline actions-check deny-advisories images-check release-check publish-check api-types-check web-nix-check
+check: check-offline actions-check deny-advisories images-check release-check publish-check api-types-check web-check web-nix-check
 
 # Audit the live GitHub repository settings, labels and milestones against tools.toml.
 repo-check:

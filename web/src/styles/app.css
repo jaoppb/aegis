@@ -1,0 +1,13 @@
+/* The dashboard's styles: Tailwind's layers imported one by one, the tokens generated from Figma
+   (tokens.css, which also maps them into the theme) and the fonts of DESIGN.md. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "./tokens.css" layer(theme);
+
+@theme {
+  --font-*: initial;
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "Roboto Mono", ui-monospace, monospace;
+}

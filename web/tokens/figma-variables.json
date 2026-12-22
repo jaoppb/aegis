@@ -1,0 +1,325 @@
+{
+  "file": "bKb1idKUUdLafIqePNwsXs",
+  "collections": [
+    {
+      "collection": "Color",
+      "modes": ["Dark", "Light"],
+      "variables": [
+        {
+          "name": "bg/canvas",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#0f1115",
+            "Light": "#f4f5f8"
+          }
+        },
+        {
+          "name": "bg/surface",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#161a21",
+            "Light": "#ffffff"
+          }
+        },
+        {
+          "name": "bg/raised",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#1e232c",
+            "Light": "#eceef3"
+          }
+        },
+        {
+          "name": "border/default",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#313947",
+            "Light": "#c9cfdb"
+          }
+        },
+        {
+          "name": "border/strong",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#707b8d",
+            "Light": "#6b7587"
+          }
+        },
+        {
+          "name": "text/primary",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#e8ebf1",
+            "Light": "#12161d"
+          }
+        },
+        {
+          "name": "text/muted",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#a6afbd",
+            "Light": "#4a5363"
+          }
+        },
+        {
+          "name": "accent/solid",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#4f5bd5",
+            "Light": "#3b46bf"
+          }
+        },
+        {
+          "name": "accent/on-solid",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#ffffff",
+            "Light": "#ffffff"
+          }
+        },
+        {
+          "name": "accent/text",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#a5b0ff",
+            "Light": "#2f3aa8"
+          }
+        },
+        {
+          "name": "accent/tint",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#222749",
+            "Light": "#e4e7fb"
+          }
+        },
+        {
+          "name": "focus/ring",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#a5b0ff",
+            "Light": "#2f3aa8"
+          }
+        },
+        {
+          "name": "status/ok",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#4ade80",
+            "Light": "#146c35"
+          }
+        },
+        {
+          "name": "status/ok-tint",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#12281b",
+            "Light": "#dcf3e4"
+          }
+        },
+        {
+          "name": "status/warn",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#fbbf24",
+            "Light": "#8a4b06"
+          }
+        },
+        {
+          "name": "status/warn-tint",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#2e2410",
+            "Light": "#fbecd0"
+          }
+        },
+        {
+          "name": "status/danger",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#ff8a8a",
+            "Light": "#b01c1c"
+          }
+        },
+        {
+          "name": "status/danger-tint",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#331619",
+            "Light": "#fbe1e1"
+          }
+        },
+        {
+          "name": "status/neutral",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#a6afbd",
+            "Light": "#4a5363"
+          }
+        },
+        {
+          "name": "status/neutral-tint",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#242a34",
+            "Light": "#e6e9ef"
+          }
+        },
+        {
+          "name": "diff/add-bg",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#12281b",
+            "Light": "#dcf3e4"
+          }
+        },
+        {
+          "name": "diff/remove-bg",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#331619",
+            "Light": "#fbe1e1"
+          }
+        },
+        {
+          "name": "diff/generated-bg",
+          "type": "COLOR",
+          "values": {
+            "Dark": "#222749",
+            "Light": "#e4e7fb"
+          }
+        }
+      ]
+    },
+    {
+      "collection": "Spacing",
+      "modes": ["Mode 1"],
+      "variables": [
+        {
+          "name": "space/1",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 4
+          }
+        },
+        {
+          "name": "space/2",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 8
+          }
+        },
+        {
+          "name": "space/3",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 12
+          }
+        },
+        {
+          "name": "space/4",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 16
+          }
+        },
+        {
+          "name": "space/5",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 24
+          }
+        },
+        {
+          "name": "space/6",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 32
+          }
+        },
+        {
+          "name": "space/7",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 48
+          }
+        }
+      ]
+    },
+    {
+      "collection": "Radius",
+      "modes": ["Mode 1"],
+      "variables": [
+        {
+          "name": "radius/sm",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 4
+          }
+        },
+        {
+          "name": "radius/md",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 8
+          }
+        },
+        {
+          "name": "radius/full",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 999
+          }
+        }
+      ]
+    },
+    {
+      "collection": "Type size",
+      "modes": ["Mode 1"],
+      "variables": [
+        {
+          "name": "type/caption",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 12
+          }
+        },
+        {
+          "name": "type/label",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 13
+          }
+        },
+        {
+          "name": "type/body",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 14
+          }
+        },
+        {
+          "name": "type/subhead",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 16
+          }
+        },
+        {
+          "name": "type/title",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 20
+          }
+        },
+        {
+          "name": "type/headline",
+          "type": "FLOAT",
+          "values": {
+            "Mode 1": 28
+          }
+        }
+      ]
+    }
+  ]
+}
