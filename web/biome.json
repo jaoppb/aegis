@@ -6,7 +6,15 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!src/api/v1.d.ts", "!src/styles/tokens.css", "!tools", "!**/*.md"]
+    "includes": [
+      "**",
+      "!src/api/v1.d.ts",
+      "!src/styles/tokens.css",
+      "!tools",
+      "!test-results",
+      "!playwright-report",
+      "!**/*.md"
+    ]
   },
   "formatter": {
     "indentStyle": "space",
@@ -63,7 +71,7 @@
       }
     },
     {
-      "includes": ["vite.config.ts"],
+      "includes": ["vite.config.ts", "playwright.config.ts"],
       "linter": {
         "rules": {
           "style": {
@@ -83,7 +91,7 @@
       }
     },
     {
-      "includes": ["src/testing/**"],
+      "includes": ["src/testing/**", "layout/**", "playwright.config.ts"],
       "linter": {
         "rules": {
           "style": {

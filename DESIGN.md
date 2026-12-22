@@ -124,7 +124,7 @@ Figma is the source of truth. This file mirrors it: when they disagree, Figma wi
 
 | Page | Page id | Frames (desktop 1440, narrow 390) |
 |------|---------|-----------------------------------|
-| Components | `1:47` | `Status badge` `1:80`, `Button` `1:87`, `Host row` `1:88`, `Stack row` `1:98`, `Event entry` `1:105`, `Error banner` `1:113`, `Skeleton row` `1:119`, `Diff view` `1:124`, `App header` `1:159`, `Sync result row` `1:166`, `Theme toggle` `18:32` (`State=Auto` `18:13`, `State=Dark` `18:18`, `State=Light` `18:21`), `Select` `21:17` |
+| Components | `1:47` | `Status badge` `1:80`, `Button` `1:87`, `Host row` `1:88`, `Stack row` `1:98`, `Event entry` `1:105`, `Error banner` `1:113`, `Skeleton row` `1:119`, `Diff view` `1:124`, `App header` `1:159`, `Sync result row` `1:166`, `Theme toggle` `18:32` (`State=Auto` `18:13`, `State=Dark` `18:18`, `State=Light` `18:21`), `Select` `21:17`, `Copy button` `24:24` (`State=Idle` `24:17`, `State=Copied` `24:21`) |
 | Overview | `1:48` | Default `9:218` / `9:328`, Empty `9:402` / `9:420`, Loading `9:435` / `9:480`, Error `9:522` / `9:541`, Default light `9:557`, Error 403 `9:652`, Error 421 `9:671` |
 | Host | `1:49` | Default `9:833` / `9:928`, Empty `9:995` / `9:1014`, Loading `9:1030` / `9:1066`, Error `9:1099` / `9:1119` |
 | Stack diff | `1:50` | Default `9:1232` / `9:1295`, Empty `9:1390` / `9:1409`, Loading `9:1425` / `9:1456`, Error `9:1484` / `9:1504` |
@@ -198,11 +198,13 @@ Inter for the interface and Roboto Mono for commits, paths and compose text.
 | `type/caption` | 12 | 500 | Badges, tile labels, section labels (uppercase, 6% tracking) |
 | mono | 13 | 400 | Commits, paths, diff lines |
 
+The target commit of a stat tile is Roboto Mono 600 at the tile value's size: 28, and 20 on narrow.
+
 ## Layout
 
 - **Spacing scale** (4px base): `space/1` 4, `space/2` 8, `space/3` 12, `space/4` 16, `space/5` 24, `space/6` 32, `space/7` 48.
 - **Desktop (1440).** A 56px header (brand, navigation Overview, Events and Sync, target commit and the theme toggle at the right), then a content area with 32px padding and 24px between blocks. Stat tiles share the row equally; rows and panes fill the width. Rows and tables are aligned columns, so the same field sits in the same place in every row; a flexible detail column takes the leftover width and holds the useful text (a reason, a violation), never a gap.
-- **Narrow (390).** The header shrinks to brand, target commit, the theme toggle and a menu, 60px high. The content has 16px padding. Stat tiles wrap two per row, rows become cards (path and badge on the first line, metadata below), the sync scope cards and the diff panes stack vertically, and the sync action goes under the title.
+- **Narrow (390).** The header shrinks to brand, target commit, the theme toggle and a menu, 60px high. The content has 16px padding. Stat tiles wrap two per row, rows become cards (path and badge on the first line, metadata below; rows stay cards up to 1024px, where their columns fit), the sync scope cards and the diff panes stack vertically, and the sync action goes under the title.
 - **Hierarchy.** Title, then stat tiles, then lists in order of urgency: hosts, needs attention, secondary panels.
 
 ## Elevation & Depth
@@ -225,7 +227,8 @@ All components live on the Components page of the Figma file. Variants are in Fi
 | Stack row | Aligned columns: stack directory (mono), status badge, a flexible detail column (violation or failure text), ghost action (`View diff`, `Review`) |
 | Event entry | Full-width columns: age, host, stack (mono), result badge, commit, duration |
 | Diff view | Desired and running panes side by side (stacked on narrow) and the rendered override pane below; lines carry the diff colours |
-| App header | Brand, navigation with the active item in `accent/text`, target commit, theme toggle |
+| App header | Brand, navigation with the active item in `accent/text`, the full target commit with its copy button, theme toggle. The commit takes the leftover width and ends in an ellipsis |
+| Copy button | `State` = Idle, Copied: a 24px ghost icon button (two sheets, or a check) in `accent/text` beside the target commit in the header and the "Target commit" tiles. The commit is the full id, cut with an ellipsis; the button copies all of it and says "Copied" |
 | Select | A native select for a sync scope (a host, or a stack of a host): 36px, `bg/raised` with a `border/strong` outline, the value in `text/primary` and a chevron in `text/muted`. Its accessible name says what it picks |
 | Theme toggle | `State` = Auto, Dark, Light: a 36px ghost icon button (monitor, moon, sun) in `accent/text`. A click moves Auto -> Dark -> Light -> Auto; Auto follows the system (`prefers-color-scheme`), and its accessible name says the state in words |
 | Sync result row | Columns: host, `Synced` or `Failed` badge (`Syncing` while it runs), stack count, duration, and the summary or failure reason |

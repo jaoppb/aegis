@@ -10,7 +10,7 @@ import { bannerOf } from "../errors.ts";
 import { durationOf } from "../format.ts";
 import { hostPath } from "../route.ts";
 import { finishedKey, isSyncing, useFleet, useNavigation, useSyncing } from "../state.ts";
-import { EmptyCard, Page, Rows, SectionLabel, StatTile } from "./parts.tsx";
+import { CommitTile, EmptyCard, Page, Rows, SectionLabel, StatTile } from "./parts.tsx";
 
 type Tone = "ok" | "plain" | "warn";
 
@@ -170,7 +170,7 @@ const DiffBody = ({ diff, place }: { readonly diff: StackDiff; readonly place: P
     <>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-4">
         <StatTile label="State" tone={state.tone} value={state.label} />
-        <StatTile label="Target commit" tone="plain" value={diff.commits.target} />
+        <CommitTile commit={diff.commits.target} />
         <StatTile label="Last run" tone="plain" value={lastRun} />
       </div>
       {diff.difference.details.length > 0 && (

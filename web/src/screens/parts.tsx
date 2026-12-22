@@ -1,5 +1,6 @@
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useRef } from "preact/hooks";
+import { Commit } from "../components/commit.tsx";
 import { useNavigation } from "../state.ts";
 
 /** The tone of a stat tile's value: a state colour only when it is about a state. */
@@ -77,6 +78,16 @@ const StatTile = ({ label, value, tone }: StatTileProps): VNode => (
   </div>
 );
 
+/** The "Target commit" tile: the full id in mono, smaller on a phone, and its copy button. */
+const CommitTile = ({ commit }: { readonly commit: string }): VNode => (
+  <div className="border-border-default bg-bg-surface flex min-w-0 flex-col gap-1 rounded-md border p-4">
+    <span className="text-caption text-text-muted font-medium">Target commit</span>
+    <div className="text-title text-text-primary md:text-headline flex min-w-0 items-center gap-1 font-semibold">
+      <Commit id={commit} />
+    </div>
+  </div>
+);
+
 interface EmptyCardProps {
   readonly title: string;
   readonly children: ComponentChildren;
@@ -95,4 +106,4 @@ const Rows = ({ children }: { readonly children: ComponentChildren }): VNode => 
   <div className="flex flex-col gap-2">{children}</div>
 );
 
-export { EmptyCard, Page, Rows, SectionLabel, StatTile };
+export { CommitTile, EmptyCard, Page, Rows, SectionLabel, StatTile };

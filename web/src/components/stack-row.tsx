@@ -7,12 +7,12 @@ import type { StackRowProps } from "./types.ts";
 const Directory = ({ directory, href }: { readonly directory: string; readonly href: string | undefined }): VNode => {
   if (href === undefined) {
     return (
-      <span className="text-label text-text-primary md:w-col-380 truncate font-mono md:shrink-0">{directory}</span>
+      <span className="text-label text-text-primary lg:w-col-380 truncate font-mono lg:shrink-0">{directory}</span>
     );
   }
   return (
     <a
-      className="text-label text-text-primary outline-focus-ring md:w-col-380 truncate rounded-sm font-mono hover:underline focus-visible:outline-2 md:shrink-0"
+      className="text-label text-text-primary outline-focus-ring lg:w-col-380 truncate rounded-sm font-mono hover:underline focus-visible:outline-2 lg:shrink-0"
       href={href}
     >
       {directory}
@@ -25,7 +25,7 @@ export const StackRow = ({ directory, href, status, detail, action }: StackRowPr
   <div className={rowClasses}>
     <div className={headClasses}>
       <Directory directory={directory} href={href} />
-      <span className="md:w-col-120 shrink-0">
+      <span className="lg:w-col-120 shrink-0">
         <StatusBadge kind={status.kind} label={status.label} />
       </span>
     </div>

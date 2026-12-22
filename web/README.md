@@ -9,6 +9,7 @@ From the repository root, in the devShell:
 | Command | What it does |
 |---------|--------------|
 | `just web-check` | `pnpm install`, `biome ci`, `tsc --noEmit`, the tokens check, `vitest run` and `vite build` (part of `just check`) |
+| `just web-layout-check` | Playwright on the built dashboard at 390, 768 and 1440 px (`layout/`): no screen scrolls sideways and the commit stays in its box. A required CI job, not part of `just check` |
 | `just web-nix-check` | Builds `.#aegis-web`, the files the packages ship (part of `just check`) |
 | `pnpm --dir web dev` | The Vite dev server; a change reloads the page (no component hot reload) |
 | `pnpm --dir web build` | Writes `web/dist`, the directory `AEGIS_WEB_DIR` names |
@@ -30,12 +31,12 @@ To take a design change: change Figma first, read the collections again through 
 `src/components/` holds one component per component of the Figma Components page (`1:47`), named after it and built from its design context:
 
 - Status badge, Button, Host row, Stack row, Event entry and Error banner;
-- Skeleton row, Diff view, App header, Sync result row and Theme toggle (`18:32`).
+- Skeleton row, Diff view, App header, Sync result row, Theme toggle (`18:32`) and Copy button (`24:24`, built into `commit.tsx`).
 
 Their props are in `src/components/types.ts`.
 
 - **Styling.** Classes come only from the theme: the tokens, and the fixed Figma dimensions in `src/styles/app.css` (`min-h-control`, `gap-badge-gap`, `h-line`, the `w-col-*` column widths). The strict Biome profile forbids arbitrary values and class strings built at runtime, so each variant is a full class string picked from a map. `p-4` and `h-5` are steps of the Figma spacing scale (`space/4` is 16px, `space/5` is 24px), not Tailwind's default 4px steps.
-- **Rows.** A row is aligned columns from `md` up, and on narrow a card with a joined meta line.
+- **Rows.** A row is aligned columns from `lg` (1024px) up, and below it a card with a joined meta line: the fixed column widths do not fit a tablet (#380).
 - **Theme.** `src/theme.ts` holds the theme the toggle picks: Auto follows `prefers-color-scheme`, while Dark and Light set `data-theme` on `<html>` and are saved in `localStorage`.
 - **Tests.** Each component's tests render every variant and expect no axe violations (`src/test-axe.ts`).
 

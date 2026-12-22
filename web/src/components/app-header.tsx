@@ -1,6 +1,7 @@
 import type { VNode } from "preact";
 import { useCallback, useId, useState } from "preact/hooks";
 import type { Theme } from "../theme.ts";
+import { Commit } from "./commit.tsx";
 import { ThemeToggle } from "./theme-toggle.tsx";
 import type { Section } from "./types.ts";
 
@@ -27,8 +28,8 @@ const links: readonly NavigationLink[] = [
 ];
 
 const navigationClasses: Readonly<Record<Menu, string>> = {
-  closed: "order-last hidden w-full md:order-0 md:block md:w-auto",
-  open: "order-last block w-full md:order-0 md:w-auto",
+  closed: "order-last hidden w-full md:order-0 md:block md:w-auto md:shrink-0",
+  open: "order-last block w-full md:order-0 md:w-auto md:shrink-0",
 };
 
 const toggled: Readonly<Record<Menu, Menu>> = { closed: "open", open: "closed" };
@@ -66,7 +67,7 @@ export const AppHeader = ({ active, theme, onToggleTheme, target }: AppHeaderPro
   return (
     <header className="bg-bg-surface md:h-header flex flex-wrap items-center gap-x-2 px-4 py-3 md:flex-nowrap md:gap-5 md:px-5 md:py-0">
       <a
-        className="text-subhead text-text-primary outline-focus-ring mr-auto rounded-sm font-semibold focus-visible:outline-2 md:mr-0"
+        className="text-subhead text-text-primary outline-focus-ring shrink-0 rounded-sm font-semibold focus-visible:outline-2"
         href="/"
       >
         Aegis
@@ -80,18 +81,14 @@ export const AppHeader = ({ active, theme, onToggleTheme, target }: AppHeaderPro
           ))}
         </ul>
       </nav>
-      <span className="hidden flex-1 md:block" />
-      {target !== undefined && (
-        <span className="text-label text-text-muted font-mono">
-          <span className="hidden md:inline">target </span>
-          {target}
-        </span>
-      )}
+      <div className="text-label text-text-muted flex min-w-0 flex-1 items-center justify-end gap-1">
+        {target !== undefined && <Commit id={target} prefix="target " />}
+      </div>
       <ThemeToggle onToggle={onToggleTheme} theme={theme} />
       <button
         aria-controls={navigationId}
         aria-expanded={menu === "open"}
-        className="text-accent-text text-body outline-focus-ring rounded-sm px-2 py-1 font-medium focus-visible:outline-2 md:hidden"
+        className="text-accent-text text-body outline-focus-ring shrink-0 rounded-sm px-2 py-1 font-medium focus-visible:outline-2 md:hidden"
         onClick={toggleMenu}
         type="button"
       >
