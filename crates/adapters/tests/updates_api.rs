@@ -1,7 +1,7 @@
 //! `GET /v1/updates` on a real socket: the controller looks at the registries for the services of
 //! the loaded commit and answers what it found.
 
-use std::fs::{create_dir_all, remove_dir_all, write};
+use std::fs::{create_dir_all, write};
 use std::future::{Future, ready};
 
 use aegis_adapters::api::{ApiClient, Hub, Upkeep};
@@ -154,7 +154,6 @@ fn a_look_lists_the_newer_tag_and_the_built_service() {
         assert_eq!(web.outcome().detail(), Some("1.28.0"));
         assert_eq!(web.site().host(), "h");
         assert_eq!(web.image(), Some("nginx:1.27.0"));
-        remove_dir_all(root).unwrap();
     });
 }
 
@@ -181,7 +180,6 @@ fn a_bumping_look_lists_the_pull_request_it_opened_for_the_stack() {
         assert_eq!((bump.host(), bump.stack()), ("h", "web"));
         assert_eq!(bump.kind(), BumpKind::Merging);
         assert_eq!(bump.detail(), "https://forge.test/pull/3");
-        remove_dir_all(root).unwrap();
     });
 }
 
@@ -211,6 +209,5 @@ fn a_detect_only_look_lists_the_pins_their_candidate_and_the_built_in_image() {
         assert_eq!(pins[1].site().sidecar(), PinSidecar::Caddy);
         assert_eq!(pins[1].outcome().kind(), UpdateKind::BuiltIn);
         assert_eq!(pins[1].outcome().detail(), None);
-        remove_dir_all(root).unwrap();
     });
 }

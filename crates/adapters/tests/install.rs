@@ -223,6 +223,13 @@ impl Fake {
         }
     }
 
+    fn keeping(self, root: TempRoot) -> Self {
+        Self {
+            _root: Some(root),
+            ..self
+        }
+    }
+
     fn logged(&self) -> String {
         block_on(tokio::fs::read_to_string(&self.log)).unwrap_or_default()
     }
@@ -242,10 +249,9 @@ mod compose {
         block_on(tokio::fs::create_dir_all(&directory)).unwrap();
         let text = "services:\n  agent:\n    image: \"x:1\"\n";
         block_on(tokio::fs::write(directory.join("compose.yaml"), text)).unwrap();
-        let mut fake = Fake::install(&root, body);
+        let fake = Fake::install(&root, body);
         let runner = ComposeStacks::with_program(fake.program(), root.join("stacks"));
-        fake._root = Some(root);
-        (fake, runner)
+        (fake.keeping(root), runner)
     }
 
     fn agent() -> StackName {
