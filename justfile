@@ -240,6 +240,10 @@ ruleset-apply:
         echo "ruleset $name applied to $repo"
     done
 
+# File (or reuse) the issue a version bump is made for, same targets as release-bump: `just release-issue minor [--rc] [--dry-run]`. Writes to GitHub.
+release-issue target *args:
+    tools release issue {{ target }} {{ args }}
+
 # Open a pull request that bumps the workspace version (major, minor, patch, rc, final, X.Y.Z or X.Y.Z-rc.N): `just release-bump minor --issue 90 [--rc] [--dry-run]`.
 release-bump target *args:
     tools release bump {{ target }} {{ args }}
