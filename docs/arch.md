@@ -29,12 +29,12 @@ A package installs the units of [systemd.md](systemd.md) under `/usr/lib/systemd
 
 ## Releasing
 
-The PKGBUILDs of `aegis` and `aegis-bin` name the release in `pkgver` and its checksums. When a stable release is published (its archives and `.sha256` files are on the GitHub release), the `arch-pkgbuilds` job of `release.yml` runs, with no manual step:
+The PKGBUILDs of `aegis` and `aegis-bin` name the release in `pkgver` and its checksums. The version bump of a stable release (`just release-bump`) already writes `pkgver` and `pkgrel=1` in its commit, and the checksums follow once the release exists. Until the pull request of step 4 is merged, `main` names the new version with the previous checksums, so `makepkg` fails its checksum check there; the AUR is not affected. A release candidate changes no PKGBUILD. When a stable release is published (its archives and `.sha256` files are on the GitHub release), the `arch-pkgbuilds` job of `release.yml` runs, with no manual step:
 
-1. `just arch-update X.Y.Z` rewrites `pkgver`, resets `pkgrel` and writes the checksums of the source tarball and the archives;
+1. `just arch-update X.Y.Z` sets `pkgver` and `pkgrel=1` (already there after the bump) and writes the checksums of the source tarball and the archives;
 2. `just pkgbuild-check` checks the result;
 3. `just arch-publish X.Y.Z` (`tools release arch publish`) pushes `aegis` and `aegis-bin` to the AUR with a regenerated `.SRCINFO`, using the `AUR_SSH_KEY` secret of the `release` environment (never printed);
-4. `just arch-pr X.Y.Z` opens a `chore/arch-X.Y.Z` pull request that brings `main` in line with the AUR. It is opened with the release GitHub App token, so the required checks run on it. Merge it.
+4. `just arch-pr X.Y.Z` opens a `chore/arch-X.Y.Z` pull request with the checksums, which brings `main` in line with the AUR. It is opened with the release GitHub App token, so the required checks run on it. Merge it.
 
 A release candidate gets no PKGBUILD, no publish and no pull request. A failed push is retried by re-running the `arch-pkgbuilds` job or running `release.yml` again with `workflow_dispatch` and the existing tag: the update, the AUR publish (an unchanged package is not pushed again) and the pull request are all idempotent. A rerun takes the publish tooling from `main`, so a fix to it needs no new version.
 

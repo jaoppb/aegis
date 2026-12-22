@@ -91,6 +91,11 @@ source = "builtin:cargo"
 # `tools release bump` also rewrites the exact `=X.Y.Z` pins of the workspace path dependencies.
 lock = { command = "cargo update --workspace", file = "Cargo.lock" }
 
+# `tools release issue` files the version bump issue, one per release X.Y.Z.
+[release.issue]
+labels = ["type:chore", "area:tooling"]
+body_file = ".github/release-issue.md"
+
 [release.bump]
 branch = "chore/{issue}"
 title = "chore: bump version to {version} (#{issue})"
