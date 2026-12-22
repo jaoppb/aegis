@@ -1,5 +1,6 @@
 /* The dashboard's styles: Tailwind's layers imported one by one, the tokens generated from Figma
-   (tokens.css, which also maps them into the theme) and the fonts of DESIGN.md. */
+   (tokens.css, which also maps them into the theme), the fonts of DESIGN.md, and the fixed
+   dimensions of the Figma components (control height, badge spacing, row line, column widths). */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/preflight.css" layer(base);
@@ -10,4 +11,24 @@
   --font-*: initial;
   --font-sans: "Inter Variable", system-ui, sans-serif;
   --font-mono: "Roboto Mono", ui-monospace, monospace;
+  --tracking-caps: 0.06em;
+  --leading-line: 20px;
+  --spacing-hairline: 2px;
+  --spacing-badge-gap: 6px;
+  --spacing-line: 20px;
+  --spacing-control: 36px;
+  --spacing-header: 56px;
+  --spacing-col-70: 70px;
+  --spacing-col-80: 80px;
+  --spacing-col-90: 90px;
+  --spacing-col-100: 100px;
+  --spacing-col-120: 120px;
+  --spacing-col-140: 140px;
+  --spacing-col-160: 160px;
+  --spacing-col-170: 170px;
+  --spacing-col-180: 180px;
+  --spacing-col-200: 200px;
+  --spacing-col-240: 240px;
+  --spacing-col-320: 320px;
+  --spacing-col-380: 380px;
 }
