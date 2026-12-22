@@ -6,11 +6,11 @@ import type { HostRowProps } from "./types.ts";
 
 const HostName = ({ host, href }: { readonly host: string; readonly href: string | undefined }): VNode => {
   if (href === undefined) {
-    return <span className="text-body text-text-primary md:w-col-200 truncate font-semibold md:shrink-0">{host}</span>;
+    return <span className="text-body text-text-primary lg:w-col-200 truncate font-semibold lg:shrink-0">{host}</span>;
   }
   return (
     <a
-      className="text-body text-text-primary outline-focus-ring md:w-col-200 truncate rounded-sm font-semibold hover:underline focus-visible:outline-2 md:shrink-0"
+      className="text-body text-text-primary outline-focus-ring lg:w-col-200 truncate rounded-sm font-semibold hover:underline focus-visible:outline-2 lg:shrink-0"
       href={href}
     >
       {host}
@@ -33,17 +33,17 @@ export const HostRow = ({
   <div className={rowClasses}>
     <div className={headClasses}>
       <HostName host={host} href={href} />
-      <span className="md:w-col-170 shrink-0">
+      <span className="lg:w-col-170 shrink-0">
         <StatusBadge kind={status.kind} label={status.label} />
       </span>
     </div>
-    <span className="h-line w-col-100 text-label text-text-muted leading-line hidden shrink-0 truncate font-mono md:block">
+    <span className="h-line w-col-100 text-label text-text-muted leading-line hidden shrink-0 truncate font-mono lg:block">
       {commit}
     </span>
-    <span className="h-line w-col-80 text-label text-text-muted leading-line hidden shrink-0 truncate md:block">
+    <span className="h-line w-col-80 text-label text-text-muted leading-line hidden shrink-0 truncate lg:block">
       {stacks}
     </span>
-    <span className="h-line w-col-70 text-label text-text-muted leading-line hidden shrink-0 truncate md:block">
+    <span className="h-line w-col-70 text-label text-text-muted leading-line hidden shrink-0 truncate lg:block">
       {took}
     </span>
     <span className={detailClasses}>{detail}</span>

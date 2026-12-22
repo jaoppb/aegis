@@ -23,5 +23,5 @@
     "noUnusedParameters": true,
     "skipLibCheck": false
   },
-  "include": ["src", "scripts", "vite.config.ts"]
+  "include": ["src", "scripts", "layout", "vite.config.ts", "playwright.config.ts"]
 }

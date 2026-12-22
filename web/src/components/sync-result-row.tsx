@@ -7,15 +7,15 @@ import type { SyncResultRowProps } from "./types.ts";
 export const SyncResultRow = ({ host, result, stacks, duration, summary }: SyncResultRowProps): VNode => (
   <div className={rowClasses}>
     <div className={headClasses}>
-      <span className="text-body text-text-primary md:w-col-240 truncate font-semibold md:shrink-0">{host}</span>
-      <span className="md:w-col-160 shrink-0">
+      <span className="text-body text-text-primary lg:w-col-240 truncate font-semibold lg:shrink-0">{host}</span>
+      <span className="lg:w-col-160 shrink-0">
         <StatusBadge kind={result.kind} label={result.label} />
       </span>
     </div>
-    <span className="h-line w-col-140 text-label text-text-muted leading-line hidden shrink-0 truncate md:block">
+    <span className="h-line w-col-140 text-label text-text-muted leading-line hidden shrink-0 truncate lg:block">
       {stacks}
     </span>
-    <span className="h-line w-col-100 text-label text-text-muted leading-line hidden shrink-0 truncate md:block">
+    <span className="h-line w-col-100 text-label text-text-muted leading-line hidden shrink-0 truncate lg:block">
       {duration}
     </span>
     <span className={detailClasses}>{summary}</span>

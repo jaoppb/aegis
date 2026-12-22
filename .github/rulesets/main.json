@@ -35,7 +35,8 @@
           { "context": "Audit Issue Workflow Rules", "integration_id": 15368 },
           { "context": "Flake Check", "integration_id": 15368 },
           { "context": "Changelog Entry", "integration_id": 15368 },
-          { "context": "OpenAPI Breaking", "integration_id": 15368 }
+          { "context": "OpenAPI Breaking", "integration_id": 15368 },
+          { "context": "Web Layout Check", "integration_id": 15368 }
         ]
       }
     }
