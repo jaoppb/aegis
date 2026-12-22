@@ -216,4 +216,15 @@ const figuresOf = (fleet: Fleet): Figures => ({
 });
 
 export type { Figures, Host, HostLine, StackLine };
-export { attentionLines, figuresOf, hostEvents, hostLine, hostLines, hostStacks, stackName, targetOf, updateLines };
+export {
+  attentionLines,
+  eventLine,
+  figuresOf,
+  hostEvents,
+  hostLine,
+  hostLines,
+  hostStacks,
+  stackName,
+  targetOf,
+  updateLines,
+};

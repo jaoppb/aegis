@@ -1,17 +1,6 @@
 import type { VNode } from "preact";
 import { EmptyCard, Page } from "./parts.tsx";
 
-/** A screen that arrives later (#353): the Events history and a stack's diff point to the CLI for now. */
-const Pending = ({ title, command }: { readonly title: string; readonly command: string }): VNode => (
-  <Page title={title}>
-    <EmptyCard title="Coming soon">
-      <p>
-        This screen is being built. Until it arrives, <code className="font-mono">{command}</code> shows the same.
-      </p>
-    </EmptyCard>
-  </Page>
-);
-
 /** A path no screen has. */
 const Missing = (): VNode => (
   <Page title="Not found">
@@ -26,4 +15,4 @@ const Missing = (): VNode => (
   </Page>
 );
 
-export { Missing, Pending };
+export { Missing };

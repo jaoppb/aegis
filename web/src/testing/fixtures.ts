@@ -1,6 +1,6 @@
 // The fleet of the Figma frames, and a fetch stub that answers the dashboard's requests from it.
 import { vi } from "vitest";
-import type { Fleet, SyncAnswer, Updates } from "../api.ts";
+import type { EventPage, Fleet, StackDiff, SyncAnswer, Updates } from "../api.ts";
 
 const fleet: Fleet = {
   events: [
@@ -116,5 +116,70 @@ const later = (): { readonly answer: Answer; readonly give: Give } => {
   return { answer: { later: promise }, give };
 };
 
+/** The diff of hosts/jao-server/vaultwarden: an image bump in git, and one node's override. */
+const diff: StackDiff = {
+  commits: { reported: "9f8e7d6", target: "a1b2c3d" },
+  contents: {
+    composes: {
+      desired: { text: "services:\n  vaultwarden:\n    image: vaultwarden:1.33.2\n    restart: unless-stopped\n" },
+      running: { text: "services:\n  vaultwarden:\n    image: vaultwarden:1.32.7\n    restart: unless-stopped\n" },
+    },
+    overrides: {
+      nodes: [
+        {
+          caddyfile: "vault.example.ts.net {\n  reverse_proxy vaultwarden:80\n}\n",
+          compose: "services:\n  ts-vault:\n    image: tailscale/tailscale:v1.80.0\n",
+          node: "vault",
+        },
+      ],
+      source: "placeholder",
+      tailnet: "tailnet.ts.net",
+    },
+  },
+  difference: { details: [], kind: "same", reported: "running" },
+};
+
+/** A diff with nothing to show: git and the host agree, and no node is declared. */
+const sameDiff: StackDiff = {
+  ...diff,
+  contents: {
+    composes: { desired: { text: "a: 1\n" }, running: { text: "a: 1\n" } },
+    overrides: { nodes: [], source: "tailscale", tailnet: "t.ts.net" },
+  },
+};
+
+/** A first page of events with an older page behind it, and that older page. */
+const firstPage: EventPage = {
+  events: [
+    { commit: "a1b2c3d", host: "jao-server", result: "running", seconds_ago: 120, stack: "vaultwarden", took_ms: 1200 },
+    { commit: "9f8e7d6", host: "edge-vps", result: "unanswered", seconds_ago: 840, stack: null, took_ms: null },
+  ],
+  next_cursor: "page-2",
+};
+/** A history with no event at all. */
+const emptyPage: EventPage = { events: [], next_cursor: null };
+
+const olderPage: EventPage = {
+  events: [
+    { commit: "7c6b5a4", host: "nas-01", result: "purged", seconds_ago: 10_800, stack: "scratch", took_ms: 1100 },
+  ],
+  next_cursor: null,
+};
+
 export type { Answer };
-export { emptyFleet, fleet, fleetAnswers, later, ok, problem, stubFetch, synced, updates };
+export {
+  diff,
+  emptyFleet,
+  emptyPage,
+  firstPage,
+  fleet,
+  fleetAnswers,
+  later,
+  ok,
+  olderPage,
+  problem,
+  sameDiff,
+  stubFetch,
+  synced,
+  updates,
+};

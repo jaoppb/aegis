@@ -4,9 +4,11 @@ import { AppHeader } from "./components/app-header.tsx";
 import type { Section } from "./components/types.ts";
 import { Providers } from "./providers.tsx";
 import { type Route, routeOf } from "./route.ts";
+import { EventsScreen } from "./screens/events.tsx";
 import { HostScreen } from "./screens/host.tsx";
 import { Overview } from "./screens/overview.tsx";
-import { Missing, Pending } from "./screens/pending.tsx";
+import { Missing } from "./screens/pending.tsx";
+import { StackScreen } from "./screens/stack.tsx";
 import { SyncScreen } from "./screens/sync.tsx";
 import { useFleet, useNavigation } from "./state.ts";
 import { applyTheme, nextTheme, savedTheme, type Theme } from "./theme.ts";
@@ -30,9 +32,9 @@ const Screen = ({ route }: { readonly route: Route }): VNode => {
     case "sync":
       return <SyncScreen />;
     case "events":
-      return <Pending command="aegis status" title="Events" />;
+      return <EventsScreen />;
     case "stack":
-      return <Pending command={`aegis diff hosts/${route.host}/${route.stack}`} title={route.stack} />;
+      return <StackScreen host={route.host} stack={route.stack} />;
     default:
       return <Missing />;
   }
