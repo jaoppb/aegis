@@ -124,7 +124,7 @@ Figma is the source of truth. This file mirrors it: when they disagree, Figma wi
 
 | Page | Page id | Frames (desktop 1440, narrow 390) |
 |------|---------|-----------------------------------|
-| Components | `1:47` | `Status badge` `1:80`, `Button` `1:87`, `Host row` `1:88`, `Stack row` `1:98`, `Event entry` `1:105`, `Error banner` `1:113`, `Skeleton row` `1:119`, `Diff view` `1:124`, `App header` `1:159`, `Sync result row` `1:166` |
+| Components | `1:47` | `Status badge` `1:80`, `Button` `1:87`, `Host row` `1:88`, `Stack row` `1:98`, `Event entry` `1:105`, `Error banner` `1:113`, `Skeleton row` `1:119`, `Diff view` `1:124`, `App header` `1:159`, `Sync result row` `1:166`, `Theme toggle` `18:32` (`State=Auto` `18:13`, `State=Dark` `18:18`, `State=Light` `18:21`) |
 | Overview | `1:48` | Default `9:218` / `9:328`, Empty `9:402` / `9:420`, Loading `9:435` / `9:480`, Error `9:522` / `9:541`, Default light `9:557`, Error 403 `9:652`, Error 421 `9:671` |
 | Host | `1:49` | Default `9:833` / `9:928`, Empty `9:995` / `9:1014`, Loading `9:1030` / `9:1066`, Error `9:1099` / `9:1119` |
 | Stack diff | `1:50` | Default `9:1232` / `9:1295`, Empty `9:1390` / `9:1409`, Loading `9:1425` / `9:1456`, Error `9:1484` / `9:1504` |
@@ -201,8 +201,8 @@ Inter for the interface and Roboto Mono for commits, paths and compose text.
 ## Layout
 
 - **Spacing scale** (4px base): `space/1` 4, `space/2` 8, `space/3` 12, `space/4` 16, `space/5` 24, `space/6` 32, `space/7` 48.
-- **Desktop (1440).** A 56px header (brand, navigation Overview, Events and Sync, target commit at the right), then a content area with 32px padding and 24px between blocks. Stat tiles share the row equally; rows and panes fill the width. Rows and tables are aligned columns, so the same field sits in the same place in every row; a flexible detail column takes the leftover width and holds the useful text (a reason, a violation), never a gap.
-- **Narrow (390).** The header shrinks to brand, target commit and a menu. The content has 16px padding. Stat tiles wrap two per row, rows become cards (path and badge on the first line, metadata below), the sync scope cards and the diff panes stack vertically, and the sync action goes under the title.
+- **Desktop (1440).** A 56px header (brand, navigation Overview, Events and Sync, target commit and the theme toggle at the right), then a content area with 32px padding and 24px between blocks. Stat tiles share the row equally; rows and panes fill the width. Rows and tables are aligned columns, so the same field sits in the same place in every row; a flexible detail column takes the leftover width and holds the useful text (a reason, a violation), never a gap.
+- **Narrow (390).** The header shrinks to brand, target commit, the theme toggle and a menu, 60px high. The content has 16px padding. Stat tiles wrap two per row, rows become cards (path and badge on the first line, metadata below), the sync scope cards and the diff panes stack vertically, and the sync action goes under the title.
 - **Hierarchy.** Title, then stat tiles, then lists in order of urgency: hosts, needs attention, secondary panels.
 
 ## Elevation & Depth
@@ -225,7 +225,8 @@ All components live on the Components page of the Figma file. Variants are in Fi
 | Stack row | Aligned columns: stack directory (mono), status badge, a flexible detail column (violation or failure text), ghost action (`View diff`, `Review`) |
 | Event entry | Full-width columns: age, host, stack (mono), result badge, commit, duration |
 | Diff view | Desired and running panes side by side (stacked on narrow) and the rendered override pane below; lines carry the diff colours |
-| App header | Brand, navigation with the active item in `accent/text`, target commit |
+| App header | Brand, navigation with the active item in `accent/text`, target commit, theme toggle |
+| Theme toggle | `State` = Auto, Dark, Light: a 36px ghost icon button (monitor, moon, sun) in `accent/text`. A click moves Auto -> Dark -> Light -> Auto; Auto follows the system (`prefers-color-scheme`), and its accessible name says the state in words |
 | Sync result row | Columns: host, `Synced` or `Failed` badge (`Syncing` while it runs), stack count, duration, and the summary or failure reason |
 | Error banner | Title, explanation, optional action; the action is hidden for `403` and `421` |
 | Skeleton row | Static grey bars on a row, for the Loading state |

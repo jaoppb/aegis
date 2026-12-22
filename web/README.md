@@ -25,6 +25,20 @@ Figma is the source of truth. `tokens/figma-variables.json` is a snapshot of the
 
 To take a design change: change Figma first, read the collections again through the Figma MCP (`use_figma`, reading `figma.variables.getLocalVariableCollectionsAsync()` with every mode's value), write them into the snapshot, then run `pnpm --dir web tokens`. The `variable defs` tool of the MCP is not enough, because it lists only the variables a frame binds. The tests fail when `tokens.css` is stale or when the snapshot disagrees with DESIGN.md, which is then regenerated from Figma too.
 
+## Components
+
+`src/components/` holds one component per component of the Figma Components page (`1:47`), named after it and built from its design context:
+
+- Status badge, Button, Host row, Stack row, Event entry and Error banner;
+- Skeleton row, Diff view, App header, Sync result row and Theme toggle (`18:32`).
+
+Their props are in `src/components/types.ts`.
+
+- **Styling.** Classes come only from the theme: the tokens, and the fixed Figma dimensions in `src/styles/app.css` (`min-h-control`, `gap-badge-gap`, `h-line`, the `w-col-*` column widths). The strict Biome profile forbids arbitrary values and class strings built at runtime, so each variant is a full class string picked from a map. `p-4` and `h-5` are steps of the Figma spacing scale (`space/4` is 16px, `space/5` is 24px), not Tailwind's default 4px steps.
+- **Rows.** A row is aligned columns from `md` up, and on narrow a card with a joined meta line.
+- **Theme.** `src/theme.ts` holds the theme the toggle picks: Auto follows `prefers-color-scheme`, while Dark and Light set `data-theme` on `<html>` and are saved in `localStorage`.
+- **Tests.** Each component's tests render every variant and expect no axe violations (`src/test-axe.ts`).
+
 ## API types
 
 `src/api/v1.d.ts` comes from `openapi-typescript`, which needs TypeScript's JS compiler API. TypeScript 7 has none, so the generator is its own pnpm project, `tools/api-types`, on the side-by-side `@typescript/typescript6` package with its own lockfile (#360). `just api-types-check` fails when the committed file is not what it writes. When `openapi-typescript` supports TypeScript 7, delete `tools/api-types` and move the generator back here.
