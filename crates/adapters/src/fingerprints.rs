@@ -77,6 +77,7 @@ async fn write(state: &Path, path: PathBuf, text: String) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::temp_root::TempRoot;
 
     fn fingerprints() -> Fingerprints {
         let hash = |text: &str| ConfigHash::new(text).unwrap();
@@ -94,14 +95,13 @@ mod tests {
     }
 
     async fn reads_back() {
-        let state = std::env::temp_dir().join(format!("aegis-hashes-{}", std::process::id()));
-        let files = FingerprintFiles::new(&state);
+        let state = TempRoot::new("hashes");
+        let files = FingerprintFiles::new(state.to_path_buf());
         let project = ProjectName::parse("aegis-web").unwrap();
         files.record(&project, &fingerprints()).await;
         assert_eq!(files.recorded(&project).await, fingerprints());
         files.record(&project, &Fingerprints::default()).await;
         assert_eq!(files.recorded(&project).await, Fingerprints::default());
-        tokio::fs::remove_dir_all(state).await.ok();
     }
 
     async fn reads_nothing() {

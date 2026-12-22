@@ -8,6 +8,9 @@ use aegis_application::{
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// A runner that answers every deploy with `answer`.
 #[cfg(test)]
 struct Runner {
@@ -49,18 +52,20 @@ fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
 }
 
 #[cfg(test)]
-fn setup(name: &str, answer: Result<(), &'static str>) -> (ApplyingCompose<Runner>, Markers) {
-    let root = std::env::temp_dir().join(format!("aegis-applying-{}-{name}", std::process::id()));
-    block_on(tokio::fs::remove_dir_all(&root)).ok();
+fn setup(
+    name: &str,
+    answer: Result<(), &'static str>,
+) -> (ApplyingCompose<Runner>, Markers, TempRoot) {
+    let root = TempRoot::new(&format!("applying-{name}"));
     let markers = Markers::new(root.join("state"));
     let reserved = vec![project("controller")];
     let compose = ApplyingCompose::new(Runner { answer }, markers.clone(), reserved);
-    (compose, markers)
+    (compose, markers, root)
 }
 
 #[test]
 fn a_deploy_that_succeeds_records_its_commit_for_a_reserved_stack() {
-    let (compose, markers) = setup("success", Ok(()));
+    let (compose, markers, _root) = setup("success", Ok(()));
     block_on(compose.converge(&request("controller"))).unwrap();
     let applied = block_on(markers.applied(&project("controller")));
     assert_eq!(applied, Some(CommitSha::new("abcdef1").unwrap()));
@@ -68,14 +73,14 @@ fn a_deploy_that_succeeds_records_its_commit_for_a_reserved_stack() {
 
 #[test]
 fn a_deploy_that_fails_records_nothing() {
-    let (compose, markers) = setup("failure", Err("compose failed"));
+    let (compose, markers, _root) = setup("failure", Err("compose failed"));
     block_on(compose.converge(&request("controller"))).unwrap_err();
     assert_eq!(block_on(markers.applied(&project("controller"))), None);
 }
 
 #[test]
 fn a_stack_that_is_not_reserved_records_nothing() {
-    let (compose, markers) = setup("other", Ok(()));
+    let (compose, markers, _root) = setup("other", Ok(()));
     block_on(compose.converge(&request("web"))).unwrap();
     assert_eq!(block_on(markers.applied(&project("web"))), None);
 }

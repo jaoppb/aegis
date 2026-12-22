@@ -2,7 +2,6 @@
 //! git is taken down and keeps its data, and only a tombstone deletes anything.
 
 use std::future::{Future, ready};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use aegis_adapters::{FsRepo, SerdeStackParser, SopsCheck};
@@ -16,10 +15,13 @@ use aegis_domain::{
     ProjectName, Remains, Report, ReservedStacks, StackName, Tombstone,
 };
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// A checkout in a scratch directory, written file by file.
 #[cfg(test)]
 struct Scratch {
-    root: PathBuf,
+    root: TempRoot,
 }
 
 #[cfg(test)]
@@ -36,9 +38,7 @@ async fn write_files(root: &std::path::Path, files: &[(&str, &str)]) {
 #[cfg(test)]
 impl Scratch {
     async fn new(name: &str, files: &[(&str, &str)]) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("aegis-removal-{}-{name}", std::process::id()));
-        tokio::fs::remove_dir_all(&root).await.ok();
+        let root = TempRoot::new(&format!("removal-{name}"));
         write_files(&root, files).await;
         Self { root }
     }
@@ -185,7 +185,7 @@ fn reconciler(
     compose: &FakeCompose,
 ) -> Reconciler<FakeGit, FakeCompose, Removing> {
     let repository = Repository::new(
-        FsRepo::new(&files.root),
+        FsRepo::new(files.root.to_path_buf()),
         SerdeStackParser::offline(),
         SopsCheck,
     );

@@ -35,6 +35,7 @@ async fn git(directory: &Path, arguments: &[&str]) -> String {
 #[cfg(test)]
 struct Pair {
     root: PathBuf,
+    _guard: Option<TempRoot>,
     origin: PathBuf,
     checkout: PathBuf,
 }
@@ -42,15 +43,15 @@ struct Pair {
 #[cfg(test)]
 impl Pair {
     async fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("aegis-git-{}-{name}", std::process::id()));
-        tokio::fs::remove_dir_all(&root).await.ok();
+        let root = TempRoot::new(&format!("git-{name}"));
         let origin = root.join("origin");
         tokio::fs::create_dir_all(&origin).await.unwrap();
         git(&origin, &["init", "-q"]).await;
         let pair = Self {
             checkout: root.join("checkout"),
             origin,
-            root,
+            root: root.to_path_buf(),
+            _guard: Some(root),
         };
         pair.commit("one").await;
         let source = pair.origin.to_str().unwrap();
@@ -64,6 +65,7 @@ impl Pair {
             origin: root.join("origin"),
             checkout: root.join("checkout"),
             root,
+            _guard: None,
         }
     }
 
@@ -149,6 +151,9 @@ fn a_redirecting_git_variable_of_the_agent_does_not_reach_git() {
 
 use aegis_adapters::{GitFollower, Remote};
 use aegis_application::Upstream;
+
+pub mod temp_root;
+use temp_root::TempRoot;
 
 #[cfg(test)]
 async fn branch_of(origin: &Path) -> String {

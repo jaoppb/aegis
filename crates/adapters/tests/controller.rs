@@ -31,6 +31,9 @@ use reqwest::StatusCode;
 use tokio::net::TcpListener;
 use tokio::process::Command;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 #[cfg(test)]
 async fn git(directory: &Path, arguments: &[&str]) -> String {
     let output = Command::new("git")
@@ -54,7 +57,7 @@ const COMPOSE: &str = "services:\n  web:\n    image: nginx:1.27\n";
 /// A scratch directory with an `origin` repository and a path for the controller's work dir.
 #[cfg(test)]
 struct World {
-    root: PathBuf,
+    root: TempRoot,
     calls: Arc<Mutex<Vec<String>>>,
     hub: Hub,
     url: String,
@@ -231,8 +234,7 @@ async fn world_with(name: &str, behaviour: Behaviour) -> World {
 /// A world whose only agent listens at `agent`.
 #[cfg(test)]
 async fn world_over(name: &str, calls: Arc<Mutex<Vec<String>>>, agent: BaseUrl) -> World {
-    let root = std::env::temp_dir().join(format!("aegis-ctl-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+    let root = TempRoot::new(&format!("ctl-{name}"));
     tokio::fs::create_dir_all(root.join("origin"))
         .await
         .unwrap();

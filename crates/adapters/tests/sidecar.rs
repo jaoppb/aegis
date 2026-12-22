@@ -19,6 +19,9 @@ use aegis_domain::{
 };
 use serde_norway::Value;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 const KEY: &str = "tskey-auth-minted-secret";
 
 #[cfg(test)]
@@ -504,7 +507,7 @@ impl SecretDecryptor for NothingToDecrypt {
 fn extras_already_on_the_request_survive_next_to_the_override_and_the_key() {
     runtime().block_on(async {
         let rig = harness("extras", Ok(StateVolume::Empty), Ok(minted()));
-        let path = std::env::temp_dir().join(format!("aegis-kept-{}.yaml", std::process::id()));
+        let path = TempRoot::new("kept");
         tokio::fs::write(&path, "kept: true\n").await.unwrap();
         let kept = HostPath::new(path.to_string_lossy()).unwrap();
         let variables = BTreeMap::from([("KEPT".to_owned(), "yes".to_owned())]);

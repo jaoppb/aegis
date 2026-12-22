@@ -1,7 +1,8 @@
 //! `aegis validate` checks the committed `aegis/agent` and `aegis/controller` stacks against the
 //! fleet: backup mounts, the push settings, `_FILE` paths and the webhook secret.
 
-use std::path::PathBuf;
+pub mod temp_root;
+use temp_root::TempRoot;
 
 use aegis::exit::Exit;
 use aegis::run;
@@ -12,9 +13,8 @@ fn words(line: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("aegis-reserved-{}-{name}", std::process::id()));
-    std::fs::remove_dir_all(&root).ok();
+fn repo(name: &str, files: &[(&str, &str)]) -> TempRoot {
+    let root = TempRoot::new(&format!("reserved-{name}"));
     for (path, text) in files {
         let target = root.join(path);
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();

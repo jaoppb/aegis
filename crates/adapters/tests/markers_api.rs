@@ -22,6 +22,9 @@ use aegis_domain::{CommitSha, HostName, Login, Logins, PeerIdentity, ProjectName
 use axum::Router;
 use tokio::net::TcpListener;
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// Who calls the controller: a person with a login.
 #[cfg(test)]
 struct Person(&'static str);
@@ -56,6 +59,7 @@ struct World {
     state: PathBuf,
     operator: ApiClient,
     agent: ApiClient,
+    _root: TempRoot,
 }
 
 #[cfg(test)]
@@ -96,9 +100,7 @@ async fn serve_controller(callers: Operated<Person>, routes: Routes) -> String {
 
 #[cfg(test)]
 async fn world(name: &str, login: &'static str) -> World {
-    let root =
-        std::env::temp_dir().join(format!("aegis-markers-api-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+    let root = TempRoot::new(&format!("markers-api-{name}"));
     let state = root.join("state");
     tokio::fs::create_dir_all(&state).await.unwrap();
     let held = Markers::new(&state);
@@ -117,6 +119,7 @@ async fn world(name: &str, login: &'static str) -> World {
         state,
         operator: ApiClient::new(BaseUrl::new(url)).unwrap(),
         agent: ApiClient::new(agent).unwrap(),
+        _root: root,
     }
 }
 

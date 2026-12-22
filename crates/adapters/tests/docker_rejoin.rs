@@ -7,15 +7,17 @@ use aegis_adapters::DockerRejoin;
 use aegis_application::Rejoin;
 use aegis_domain::{NodeLabel, ProjectName, ServiceName, StackName, TailnetNode};
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 const SIDECAR: &str = "aaaa";
 const OLD: &str = "2026-11-29T21:00:00.5Z";
 const NEW: &str = "2026-11-29T21:05:00.25Z";
 
 /// A fake `docker` that answers `ps` with the ids and `inspect` with `lines`, and logs every call.
 #[cfg(test)]
-async fn fake(name: &str, lines: &[String]) -> (PathBuf, PathBuf) {
-    let root = std::env::temp_dir().join(format!("aegis-rejoin-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+async fn fake(name: &str, lines: &[String]) -> (TempRoot, PathBuf, PathBuf) {
+    let root = TempRoot::new(&format!("rejoin-{name}"));
     tokio::fs::create_dir_all(&root).await.unwrap();
     let log = root.join("log");
     let inspected = root.join("inspect");
@@ -33,7 +35,7 @@ async fn fake(name: &str, lines: &[String]) -> (PathBuf, PathBuf) {
     tokio::fs::set_permissions(&program, executable)
         .await
         .unwrap();
-    (program, log)
+    (root, program, log)
 }
 
 #[cfg(test)]
@@ -64,7 +66,7 @@ fn node_via_vpn() -> TailnetNode {
 
 #[cfg(test)]
 async fn rejoin(name: &str, lines: &[String]) -> String {
-    let (program, log) = fake(name, lines).await;
+    let (_root, program, log) = fake(name, lines).await;
     let docker = DockerRejoin::with_program(program.display().to_string());
     docker.rejoin(&project(), &node()).await.unwrap();
     tokio::fs::read_to_string(log).await.unwrap()
@@ -164,7 +166,7 @@ fn a_sidecar_started_before_its_vpn_service_restarted_is_restarted() {
     runtime().block_on(async {
         let vpn = line(["aaaa", "gluetun", "bridge", NEW]);
         let joined = line(["bbbb", "tailscale-sharefile", "container:aaaa", OLD]);
-        let (program, log) = fake("vpn", &[vpn, joined]).await;
+        let (_root, program, log) = fake("vpn", &[vpn, joined]).await;
         let docker = DockerRejoin::with_program(program.display().to_string());
         docker.rejoin(&project(), &node_via_vpn()).await.unwrap();
         let ran = tokio::fs::read_to_string(log).await.unwrap();

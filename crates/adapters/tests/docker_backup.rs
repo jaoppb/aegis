@@ -14,6 +14,9 @@ use aegis_domain::{
     ServiceName, StackName, VolumeName,
 };
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 const FAKE: &str = r#"#!/bin/sh
 echo "$*" >> "$LOG"
 case "$1" in
@@ -33,7 +36,7 @@ esac
 
 #[cfg(test)]
 struct Setup {
-    root: PathBuf,
+    root: TempRoot,
     program: PathBuf,
 }
 
@@ -52,8 +55,7 @@ impl Setup {
 
 #[cfg(test)]
 async fn setup(name: &str) -> Setup {
-    let root = std::env::temp_dir().join(format!("aegis-backup-{}-{name}", std::process::id()));
-    tokio::fs::remove_dir_all(&root).await.ok();
+    let root = TempRoot::new(&format!("backup-{name}"));
     tokio::fs::create_dir_all(root.join("volumes"))
         .await
         .unwrap();

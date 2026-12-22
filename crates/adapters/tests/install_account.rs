@@ -14,6 +14,9 @@ use aegis_application::{
 };
 use aegis_application::{Fixes, Printed};
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// Records every program run and answers `getent` from a script.
 #[cfg(test)]
 #[derive(Default)]
@@ -82,9 +85,8 @@ fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
 }
 
 #[cfg(test)]
-fn scratch(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("aegis-account-{}-{name}", std::process::id()));
-    block_on(tokio::fs::remove_dir_all(&root)).ok();
+fn scratch(name: &str) -> TempRoot {
+    let root = TempRoot::new(&format!("account-{name}"));
     block_on(tokio::fs::create_dir_all(&root)).unwrap();
     root
 }

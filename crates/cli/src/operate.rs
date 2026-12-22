@@ -353,6 +353,7 @@ pub fn restore(flags: &Flags) -> Result<Rendered, Failure> {
 mod tests {
     use super::*;
     use crate::args::{Invocation, parse};
+    use crate::temp_root::TempRoot;
 
     #[test]
     fn a_misdirected_refusal_names_the_forms_the_controller_answers_to() {
@@ -395,10 +396,8 @@ mod tests {
         }
     }
 
-    fn state_with_a_marker(name: &str) -> std::path::PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("aegis-cli-markers-{}-{name}", std::process::id()));
-        block_on(tokio::fs::remove_dir_all(&root)).unwrap().ok();
+    fn state_with_a_marker(name: &str) -> TempRoot {
+        let root = TempRoot::new(&format!("cli-markers-{name}"));
         block_on(tokio::fs::create_dir_all(&root)).unwrap().unwrap();
         let text = "rolled_back = \"abcdef1\"\nkind = \"rollback\"\nreason = \"unhealthy\"\n";
         block_on(tokio::fs::write(root.join("aegis-web.toml"), text))

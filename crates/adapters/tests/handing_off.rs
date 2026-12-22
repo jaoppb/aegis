@@ -9,6 +9,9 @@ use aegis_application::{
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
 
+pub mod temp_root;
+use temp_root::TempRoot;
+
 /// A host that runs in the project `own` and records the stacks it was asked to hand off.
 #[cfg(test)]
 struct Host {
@@ -74,14 +77,13 @@ struct Setup {
     deployed: Arc<Mutex<Vec<String>>>,
     handed: Arc<Mutex<Vec<String>>>,
     markers: Markers,
+    _root: TempRoot,
 }
 
 #[cfg(test)]
 fn setup(name: &str, own: Option<ProjectName>) -> Setup {
-    let checkout =
-        std::env::temp_dir().join(format!("aegis-handoff-{}-{name}", std::process::id()));
+    let checkout = TempRoot::new(&format!("handoff-{name}"));
     block_on(async {
-        tokio::fs::remove_dir_all(&checkout).await.ok();
         tokio::fs::create_dir_all(checkout.join(".git"))
             .await
             .unwrap();
@@ -99,6 +101,7 @@ fn setup(name: &str, own: Option<ProjectName>) -> Setup {
         deployed,
         handed,
         markers,
+        _root: checkout,
     }
 }
 
