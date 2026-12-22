@@ -27,12 +27,14 @@ describe("the app header", () => {
       <AppHeader active="events" onToggleTheme={vi.fn<() => void>()} target="a1b2c3d" theme="auto" />,
     );
     expect(screen.getByRole("link", { current: "page" }).textContent).toBe("Events");
-    expect(screen.getByText("target a1b2c3d")).toBeTruthy();
+    expect(screen.getByRole("banner").textContent).toContain("target a1b2c3d");
     expect(await violationsIn(container)).toStrictEqual([]);
   });
 
   it("discloses the navigation from the narrow Menu", async () => {
-    const { container } = render(<AppHeader active="overview" onToggleTheme={vi.fn<() => void>()} theme="dark" />);
+    const { container } = render(
+      <AppHeader active="overview" onToggleTheme={vi.fn<() => void>()} target={undefined} theme="dark" />,
+    );
     const menu = screen.getByRole("button", { name: "Menu" });
     expect(menu.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(menu);

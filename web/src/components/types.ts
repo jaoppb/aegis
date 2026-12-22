@@ -20,6 +20,7 @@ interface Action {
 
 interface HostRowProps {
   readonly host: string;
+  readonly href?: string;
   readonly status: StatusBadgeProps;
   readonly commit: string;
   readonly stacks: string;
@@ -31,6 +32,7 @@ interface HostRowProps {
 
 interface StackRowProps {
   readonly directory: string;
+  readonly href?: string;
   readonly status: StatusBadgeProps;
   readonly detail: string;
   readonly action?: Action;

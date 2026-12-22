@@ -124,7 +124,7 @@ Figma is the source of truth. This file mirrors it: when they disagree, Figma wi
 
 | Page | Page id | Frames (desktop 1440, narrow 390) |
 |------|---------|-----------------------------------|
-| Components | `1:47` | `Status badge` `1:80`, `Button` `1:87`, `Host row` `1:88`, `Stack row` `1:98`, `Event entry` `1:105`, `Error banner` `1:113`, `Skeleton row` `1:119`, `Diff view` `1:124`, `App header` `1:159`, `Sync result row` `1:166`, `Theme toggle` `18:32` (`State=Auto` `18:13`, `State=Dark` `18:18`, `State=Light` `18:21`) |
+| Components | `1:47` | `Status badge` `1:80`, `Button` `1:87`, `Host row` `1:88`, `Stack row` `1:98`, `Event entry` `1:105`, `Error banner` `1:113`, `Skeleton row` `1:119`, `Diff view` `1:124`, `App header` `1:159`, `Sync result row` `1:166`, `Theme toggle` `18:32` (`State=Auto` `18:13`, `State=Dark` `18:18`, `State=Light` `18:21`), `Select` `21:17` |
 | Overview | `1:48` | Default `9:218` / `9:328`, Empty `9:402` / `9:420`, Loading `9:435` / `9:480`, Error `9:522` / `9:541`, Default light `9:557`, Error 403 `9:652`, Error 421 `9:671` |
 | Host | `1:49` | Default `9:833` / `9:928`, Empty `9:995` / `9:1014`, Loading `9:1030` / `9:1066`, Error `9:1099` / `9:1119` |
 | Stack diff | `1:50` | Default `9:1232` / `9:1295`, Empty `9:1390` / `9:1409`, Loading `9:1425` / `9:1456`, Error `9:1484` / `9:1504` |
@@ -150,7 +150,7 @@ The dashboard is an Operate-mode surface for one self-hosting operator on a tail
 | Host | One host: reported commit, last run time, agent mapped, its stacks, recent events, and a `Sync host` action. | `GET /v1/fleet`, `POST /v1/hosts/{host}/syncs` |
 | Stack diff | One stack: state, target commit, last run, and desired (git) against running compose side by side plus the override Aegis renders (tailscale sidecar and Caddy). | pending diff route (see below), `POST /v1/hosts/{host}/syncs` with the stack in the body |
 | Events | History of reconcile events (time, host and stack, commit, duration, result) with host and result filters. At most 1000 events per host are kept. | `GET /v1/fleet?events=<n>` |
-| Sync | Three scopes (all hosts, one host, one stack) and the per-host result of the last run: synced with a summary, or the failure reason. | `POST /v1/syncs`, `POST /v1/hosts/{host}/syncs` |
+| Sync | Three scopes (all hosts, one host picked in a select, one stack picked in a host and a stack select) and the per-host result of the last run: synced with a summary, or the failure reason. | `POST /v1/syncs`, `POST /v1/hosts/{host}/syncs` |
 
 Every screen has Default, Empty, Loading and Error frames at desktop and narrow widths.
 
@@ -226,6 +226,7 @@ All components live on the Components page of the Figma file. Variants are in Fi
 | Event entry | Full-width columns: age, host, stack (mono), result badge, commit, duration |
 | Diff view | Desired and running panes side by side (stacked on narrow) and the rendered override pane below; lines carry the diff colours |
 | App header | Brand, navigation with the active item in `accent/text`, target commit, theme toggle |
+| Select | A native select for a sync scope (a host, or a stack of a host): 36px, `bg/raised` with a `border/strong` outline, the value in `text/primary` and a chevron in `text/muted`. Its accessible name says what it picks |
 | Theme toggle | `State` = Auto, Dark, Light: a 36px ghost icon button (monitor, moon, sun) in `accent/text`. A click moves Auto -> Dark -> Light -> Auto; Auto follows the system (`prefers-color-scheme`), and its accessible name says the state in words |
 | Sync result row | Columns: host, `Synced` or `Failed` badge (`Syncing` while it runs), stack count, duration, and the summary or failure reason |
 | Error banner | Title, explanation, optional action; the action is hidden for `403` and `421` |

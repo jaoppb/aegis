@@ -1,0 +1,60 @@
+// The state the screens share: where the reader is, the fleet the dashboard polls, and the last
+// sync. Each is a Preact context, provided once by the App (providers.tsx).
+import { createContext } from "preact";
+import { useContext } from "preact/hooks";
+import type { Failure, Fleet, SyncAnswer, SyncScope } from "./api.ts";
+
+/** Where the reader is, and how to go elsewhere without reloading the page. */
+interface Navigation {
+  readonly path: string;
+  readonly navigate: (path: string) => void;
+}
+
+/** The polled fleet: loading until the first answer, then the last good answer and whether it is stale. */
+interface FleetView {
+  readonly status: "failed" | "loading" | "ready";
+  readonly fleet: Fleet | undefined;
+  readonly failure: Failure | undefined;
+  readonly checkedAt: number | undefined;
+  readonly isStale: boolean;
+  readonly retry: () => void;
+}
+
+/** A sync: its scope, the hosts it is about, and what came of it. */
+interface SyncRun {
+  readonly scope: SyncScope;
+  readonly hosts: readonly string[];
+  readonly startedAt: number;
+  readonly status: "done" | "failed" | "running";
+  readonly answer: SyncAnswer | undefined;
+  readonly failure: Failure | undefined;
+}
+
+/** The last sync, and how to start one; only one runs at a time. */
+interface Syncing {
+  readonly run: SyncRun | undefined;
+  readonly start: (scope: SyncScope, hosts: readonly string[]) => Promise<void>;
+}
+
+const NavigationContext = createContext<Navigation>({ navigate: () => undefined, path: "/" });
+
+const FleetContext = createContext<FleetView>({
+  checkedAt: undefined,
+  failure: undefined,
+  fleet: undefined,
+  isStale: false,
+  retry: () => undefined,
+  status: "loading",
+});
+
+const SyncContext = createContext<Syncing>({ run: undefined, start: async () => await Promise.resolve() });
+
+const useNavigation = (): Navigation => useContext(NavigationContext);
+const useFleet = (): FleetView => useContext(FleetContext);
+const useSyncing = (): Syncing => useContext(SyncContext);
+
+/** Whether a sync is running now, so every sync button is disabled. */
+const isSyncing = (syncing: Syncing): boolean => syncing.run?.status === "running";
+
+export type { FleetView, Navigation, Syncing, SyncRun };
+export { FleetContext, isSyncing, NavigationContext, SyncContext, useFleet, useNavigation, useSyncing };

@@ -97,7 +97,7 @@ describe("the event entry", () => {
       />,
     );
     expect(screen.getByText("vaultwarden")).toBeTruthy();
-    expect(screen.getByText("2 min ago · jao-server · a1b2c3d · 1.2 s")).toBeTruthy();
+    expect(screen.getByText("2 min ago · a1b2c3d · 1.2 s")).toBeTruthy();
     expect(await violationsIn(container)).toStrictEqual([]);
   });
 });
