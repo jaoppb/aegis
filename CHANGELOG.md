@@ -6,13 +6,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
-## [0.4.0-rc.2] - 2026-12-22
-
-### Fixed
-
-- The drift probe no longer reports the services Aegis adds for a tailnet node (`tailscale-<node>`, `caddy-<node>`, `certs-<node>`) as not declared, which made `aegis status` exit `1` right after a clean deploy. They are checked like the stack's own services (#373, #374)
-
-## [0.4.0-rc.1] - 2026-12-22
+## [0.4.0] - 2026-12-22
 
 ### Upgrading
 
@@ -53,6 +47,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 - The dashboard reads the fleet and the image updates again once a sync has answered, instead of waiting for the next poll (#353, #366)
 - A deploy that leaves a service of the stack `created` (never started), dead, restarting or exited with an error is now reported as failed, naming the service, in the reconcile result, the event history and the status; before, the agent reported the stack as deployed. The upgrade helper's health watch treats a `created` service as a failure too (#324, #327)
+- The drift probe no longer reports the services Aegis adds for a tailnet node (`tailscale-<node>`, `caddy-<node>`, `certs-<node>`) as not declared, which made `aegis status` exit `1` right after a clean deploy. They are checked like the stack's own services (#373, #374)
 
 ## [0.3.0] - 2026-12-17
 
@@ -216,9 +211,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
 - `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.4.0-rc.2...HEAD
-[0.4.0-rc.2]: https://github.com/jaoppb/aegis/compare/v0.4.0-rc.1...v0.4.0-rc.2
-[0.4.0-rc.1]: https://github.com/jaoppb/aegis/compare/v0.3.0...v0.4.0-rc.1
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jaoppb/aegis/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jaoppb/aegis/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/jaoppb/aegis/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/jaoppb/aegis/compare/v0.2.2...v0.2.3
