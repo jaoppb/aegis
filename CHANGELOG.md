@@ -8,11 +8,11 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Upgrading
 
-- From 0.4.x to 0.5.0: replace `aegis bootstrap` with `aegis install` (#284, #PR)
+- From 0.4.x to 0.5.0: replace `aegis bootstrap` with `aegis install` (#284, #382)
 
 ### Removed
 
-- **Breaking:** the deprecated `aegis bootstrap` alias is gone; it is now an unrecognized subcommand (exit 2). Use `aegis install` (#284, #PR)
+- **Breaking:** the deprecated `aegis bootstrap` alias is gone; it is now an unrecognized subcommand (exit 2). Use `aegis install` (#284, #382)
 
 ## [0.4.0] - 2026-12-22
 
