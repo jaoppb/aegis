@@ -9,7 +9,7 @@ import { bannerOf } from "../errors.ts";
 import { attentionLines, type Figures, figuresOf, hostLines, targetOf, updateLines } from "../fleet.ts";
 import { ageOf } from "../format.ts";
 import { type FleetView, finishedKey, isSyncing, useFleet, useSyncing } from "../state.ts";
-import { EmptyCard, Page, Rows, SectionLabel, StatTile } from "./parts.tsx";
+import { CommitTile, EmptyCard, Page, Rows, SectionLabel, StatTile } from "./parts.tsx";
 import { HostLines, StackLines } from "./rows.tsx";
 import { failedHosts, mappedHosts } from "./sync-actions.ts";
 
@@ -50,14 +50,22 @@ const toneOf = (isWell: boolean, good: "ok" | "plain"): "ok" | "plain" | "warn" 
   return "warn";
 };
 
-const Tiles = ({ figures, target }: { readonly figures: Figures; readonly target: string }): VNode => (
+/** The target commit's tile, or a plain "none" before the controller has one. */
+const Target = ({ commit }: { readonly commit: string | undefined }): VNode => {
+  if (commit === undefined) {
+    return <StatTile label="Target commit" tone="plain" value="none" />;
+  }
+  return <CommitTile commit={commit} />;
+};
+
+const Tiles = ({ figures, target }: { readonly figures: Figures; readonly target: string | undefined }): VNode => (
   <div className="grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-4">
     <StatTile
       label="Hosts converged"
       tone={toneOf(figures.converged === figures.hosts, "ok")}
       value={`${figures.converged} of ${figures.hosts}`}
     />
-    <StatTile label="Target commit" tone="plain" value={target} />
+    <Target commit={target} />
     <StatTile label="Rejected stacks" tone={toneOf(figures.rejected === 0, "plain")} value={String(figures.rejected)} />
     <StatTile label="Refused requests" tone={toneOf(figures.refused === 0, "plain")} value={String(figures.refused)} />
   </div>
@@ -158,7 +166,7 @@ const FleetOverview = ({ fleet, view }: { readonly fleet: Fleet; readonly view: 
   return (
     <Page action={<SyncAll fleet={fleet} />} subtitle={subtitleOf(view, now)} title="Fleet">
       <SyncFailures />
-      <Tiles figures={figuresOf(fleet)} target={targetOf(fleet) ?? "none"} />
+      <Tiles figures={figuresOf(fleet)} target={targetOf(fleet)} />
       <SectionLabel>Hosts</SectionLabel>
       <HostLines lines={hostLines(fleet)} />
       <Panels fleet={fleet} key={finishedKey(syncing.run)} />

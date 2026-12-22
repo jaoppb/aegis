@@ -15,24 +15,24 @@ const narrowTitle = (host: string, stack: string): string => {
 export const EventEntry = ({ age, host, stack, result, commit, duration }: EventEntryProps): VNode => (
   <div className={rowClasses}>
     <div className={headClasses}>
-      <span className="text-label text-text-primary md:w-col-320 truncate font-mono md:order-3 md:shrink-0">
-        <span className="md:hidden">{narrowTitle(host, stack)}</span>
-        <span className="hidden md:inline">{stack}</span>
+      <span className="text-label text-text-primary lg:w-col-320 truncate font-mono lg:order-3">
+        <span className="lg:hidden">{narrowTitle(host, stack)}</span>
+        <span className="hidden lg:inline">{stack}</span>
       </span>
-      <span className="md:w-col-180 shrink-0 md:order-4">
+      <span className="lg:w-col-180 shrink-0 lg:order-4">
         <StatusBadge kind={result.kind} label={result.label} />
       </span>
     </div>
-    <span className="h-line w-col-160 text-label text-text-muted leading-line hidden shrink-0 truncate md:order-1 md:block">
+    <span className="h-line w-col-160 text-label text-text-muted leading-line hidden truncate lg:order-1 lg:block">
       {age}
     </span>
-    <span className="h-line w-col-240 text-label text-text-primary leading-line hidden shrink-0 truncate font-mono md:order-2 md:block">
+    <span className="h-line w-col-240 text-label text-text-primary leading-line hidden truncate font-mono lg:order-2 lg:block">
       {host}
     </span>
-    <span className="h-line w-col-180 text-label text-text-muted leading-line hidden shrink-0 truncate font-mono md:order-5 md:block">
+    <span className="h-line w-col-180 text-label text-text-muted leading-line hidden truncate font-mono lg:order-5 lg:block">
       {commit}
     </span>
-    <span className="h-line text-label text-text-muted leading-line hidden min-w-0 flex-1 truncate md:order-6 md:block">
+    <span className="h-line text-label text-text-muted leading-line hidden min-w-0 flex-1 truncate lg:order-6 lg:block">
       {duration}
     </span>
     <span className={metaClasses}>{[age, commit, duration].join(" · ")}</span>
