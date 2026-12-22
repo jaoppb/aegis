@@ -94,9 +94,9 @@ jobs:
 
       - name: Tag the release
         id: tag
-        uses: jaoppb/tools/actions/release-tag@5e62774c438a0379d37013fc8e4ae043160cad84 # v0.7.0
+        uses: jaoppb/tools/actions/release-tag@1d6949179493dd72aa4311568a7f3f38dc40b557 # v0.7.1
         with:
-          version: v0.7.0
+          version: v0.7.1
           mode: ${{ github.event_name == 'push' && 'push' || 'dispatch' }}
           tag: ${{ inputs.tag }}
           ref: ${{ inputs.ref }}
@@ -139,9 +139,9 @@ jobs:
           persist-credentials: false
 
       - name: Install tools
-        uses: jaoppb/tools/actions/setup@5e62774c438a0379d37013fc8e4ae043160cad84 # v0.7.0
+        uses: jaoppb/tools/actions/setup@1d6949179493dd72aa4311568a7f3f38dc40b557 # v0.7.1
         with:
-          version: v0.7.0
+          version: v0.7.1
 
       # Fails unless the tag is the release tag of the workspace version at the tagged commit; a
       # rehearsal has no tag yet and takes the one of the workspace version.
@@ -174,9 +174,9 @@ jobs:
           persist-credentials: false
 
       - name: Install tools
-        uses: jaoppb/tools/actions/setup@5e62774c438a0379d37013fc8e4ae043160cad84 # v0.7.0
+        uses: jaoppb/tools/actions/setup@1d6949179493dd72aa4311568a7f3f38dc40b557 # v0.7.1
         with:
-          version: v0.7.0
+          version: v0.7.1
 
       # A release page resolves relative links against /releases/tag/, so the notes point them at the tag.
       - name: Write the release notes
@@ -234,9 +234,9 @@ jobs:
           done
 
       - name: Install tools
-        uses: jaoppb/tools/actions/setup@5e62774c438a0379d37013fc8e4ae043160cad84 # v0.7.0
+        uses: jaoppb/tools/actions/setup@1d6949179493dd72aa4311568a7f3f38dc40b557 # v0.7.1
         with:
-          version: v0.7.0
+          version: v0.7.1
 
       - name: Archive the binaries
         run: tools release package "${RELEASE_TAG}" "${{ matrix.target }}" dist
@@ -354,9 +354,9 @@ jobs:
         run: echo "${GHCR_TOKEN}" | docker login ghcr.io --username "${GHCR_USER}" --password-stdin
 
       - name: Install tools
-        uses: jaoppb/tools/actions/setup@5e62774c438a0379d37013fc8e4ae043160cad84 # v0.7.0
+        uses: jaoppb/tools/actions/setup@1d6949179493dd72aa4311568a7f3f38dc40b557 # v0.7.1
         with:
-          version: v0.7.0
+          version: v0.7.1
 
       # X.Y.Z, X.Y and latest for a release; only X.Y.Z-rc.N for a release candidate.
       - name: Create the multi-arch manifests
