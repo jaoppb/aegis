@@ -122,7 +122,7 @@ struct Keys {
 
 #[cfg(test)]
 struct World {
-    root: TempRoot,
+    root: PathBuf,
     client: ApiClient,
     keys: Keys,
 }
@@ -299,6 +299,12 @@ async fn start_controller(hub: &Hub, root: &Path, login: &'static str) -> ApiCli
     ApiClient::new(BaseUrl::new(url)).unwrap()
 }
 
+thread_local! {
+    /// The scratch directories of this test: the agent's tasks may still write when the test body is
+    /// done, so they are removed when the thread ends, after the runtime has dropped them.
+    static SCRATCH: std::cell::RefCell<Vec<TempRoot>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// A controller for an agent of host `box`, whose caller has the login `login`.
 #[cfg(test)]
 async fn world(name: &str, login: &'static str) -> World {
@@ -308,8 +314,10 @@ async fn world(name: &str, login: &'static str) -> World {
     let (recipient, identity) = keypair();
     let hub = start_agent(&root, &recipient).await;
     let client = start_controller(&hub, &root, login).await;
+    let path = root.to_path_buf();
+    SCRATCH.with_borrow_mut(|held| held.push(root));
     World {
-        root,
+        root: path,
         client,
         keys: Keys {
             identity,
