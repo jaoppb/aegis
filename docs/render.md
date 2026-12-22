@@ -11,7 +11,6 @@
 | You change a setting that shapes the files (`--controller`, `--agents`, `--enroll-tags`, `--operators`, `--ssh-key-dir`, `--state`) | `aegis render` with the flag; it replaces the setting and rewrites the record |
 | An existing install from before the install record | `aegis render` with the required flags; it creates the record, no rerun of `install` |
 | The `aegis` user, age key, checkout or tailnet node is missing or damaged, or the install moved to another user | `aegis install` (needs root and the Tailscale OAuth credentials) |
-| A pre-v0.3 script that runs `aegis bootstrap` | `aegis install`; `bootstrap` is a deprecated alias removed in v0.5.0 |
 
 `render` never needs root, OAuth credentials or a host change; `install` is idempotent, so rerunning it is safe but does more than a render needs.
 
