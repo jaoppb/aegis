@@ -8,7 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
-- The drift probe no longer reports the services Aegis adds for a tailnet node (`tailscale-<node>`, `caddy-<node>`, `certs-<node>`) as not declared, which made `aegis status` exit `1` right after a clean deploy. They are checked like the stack's own services (#373, #PR)
+- The drift probe no longer reports the services Aegis adds for a tailnet node (`tailscale-<node>`, `caddy-<node>`, `certs-<node>`) as not declared, which made `aegis status` exit `1` right after a clean deploy. They are checked like the stack's own services (#373, #374)
 
 ## [0.4.0-rc.1] - 2026-12-22
 
