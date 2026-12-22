@@ -6,6 +6,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+## [0.4.0-rc.1] - 2026-12-22
+
 ### Upgrading
 
 - From 0.3.x to 0.4.0: the controller serves its API over TLS with its `ts.net` certificate and no longer over plain `http`. Upgrade the controller, the agents and `aegis` together and point `--controller` and `AEGIS_CONTROLLER` at its `https` full-name URL (`aegis install --controller https://<host>-aegis-controller.<tailnet>.ts.net:7480`, re-run on every host); HTTPS certificates must be enabled for the tailnet, and the controller does not start without its certificate. `aegis install` now starts the sidecar with `--operator=aegis` so the controller may run `tailscale cert`, so re-run it on every host; the native controller unit and the NixOS module run as the fixed user `aegis-controller` instead of a `DynamicUser`, which you make the Tailscale operator (`tailscale set --operator=aegis-controller`; the NixOS module does it) (#336, #344)
@@ -208,7 +210,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
 - `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.4.0-rc.1...HEAD
+[0.4.0-rc.1]: https://github.com/jaoppb/aegis/compare/v0.3.0...v0.4.0-rc.1
 [0.3.0]: https://github.com/jaoppb/aegis/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/jaoppb/aegis/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/jaoppb/aegis/compare/v0.2.2...v0.2.3
