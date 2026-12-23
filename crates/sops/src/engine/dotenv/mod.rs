@@ -1,6 +1,6 @@
 //! The dotenv store: line by line, so the plaintext keeps the shape of the file.
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::engine::buffer::{Plaintext, Sink};
 use crate::engine::error::Error;
@@ -26,6 +26,17 @@ impl std::fmt::Debug for Line {
         formatter.write_str("Line(..)")
     }
 }
+
+impl Zeroize for Line {
+    fn zeroize(&mut self) {
+        match self {
+            Self::Comment(comment) => comment.zeroize(),
+            Self::Entry { value, .. } => value.zeroize(),
+        }
+    }
+}
+
+impl ZeroizeOnDrop for Line {}
 
 fn line(text: &str) -> Result<Line, Error> {
     if let Some(comment) = text.strip_prefix('#') {
@@ -115,4 +126,24 @@ pub(super) fn decrypt(text: &str, identities: &[&dyn age::Identity]) -> Result<P
     Ok(Plaintext::render(|sink| {
         opened.iter().fold(sink, written);
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(line: &Line) -> &str {
+        match line {
+            Line::Comment(comment) => comment,
+            Line::Entry { value, .. } => value,
+        }
+    }
+
+    #[test]
+    fn a_line_hides_its_content_and_wipes_it() {
+        let mut lines = parse("A=hunter2\n#hunter2\n").unwrap();
+        assert_eq!(format!("{lines:?}"), "[Line(..), Line(..)]");
+        lines.iter_mut().for_each(Zeroize::zeroize);
+        assert!(lines.iter().map(text).all(str::is_empty));
+    }
 }

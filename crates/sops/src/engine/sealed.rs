@@ -67,6 +67,14 @@ impl std::fmt::Debug for Clear {
     }
 }
 
+impl Zeroize for Clear {
+    fn zeroize(&mut self) {
+        self.text.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for Clear {}
+
 impl Clear {
     pub(super) const fn new(kind: Kind, text: Zeroizing<String>) -> Self {
         Self { kind, text }
@@ -239,7 +247,9 @@ mod tests {
         assert_eq!(format!("{key:?}"), "DataKey(..)");
         key.zeroize();
         assert_eq!(key.bytes(), [0; 32]);
-        let clear = Clear::string("hunter2");
+        let mut clear = Clear::string("hunter2");
         assert_eq!(format!("{clear:?}"), "Clear(..)");
+        clear.zeroize();
+        assert_eq!(clear.text(), "");
     }
 }

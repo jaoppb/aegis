@@ -1,6 +1,6 @@
 //! A section and its keys.
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// A `key = value` line with the comment above it.
 pub(super) struct Entry {
@@ -14,6 +14,15 @@ impl std::fmt::Debug for Entry {
         formatter.write_str("Entry(..)")
     }
 }
+
+impl Zeroize for Entry {
+    fn zeroize(&mut self) {
+        self.value.zeroize();
+        self.comment.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for Entry {}
 
 impl Entry {
     pub(super) fn new(key: &str, value: &str, comment: &str) -> Self {
@@ -53,12 +62,26 @@ impl Entry {
 }
 
 /// A `[name]` section.
-#[derive(Debug)]
 pub(super) struct Section {
     name: String,
     comment: Zeroizing<String>,
     entries: Vec<Entry>,
 }
+
+impl std::fmt::Debug for Section {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Section(..)")
+    }
+}
+
+impl Zeroize for Section {
+    fn zeroize(&mut self) {
+        self.comment.zeroize();
+        self.entries.iter_mut().for_each(Zeroize::zeroize);
+    }
+}
+
+impl ZeroizeOnDrop for Section {}
 
 impl Section {
     pub(super) fn new(name: &str, comment: &str) -> Self {
@@ -97,5 +120,23 @@ impl Section {
             comment,
             entries,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_section_and_its_entries_hide_their_content_and_wipe_it() {
+        let mut section = Section::new("s", "hunter2");
+        section.put(Entry::new("key", "hunter2", "hunter2"));
+        assert_eq!(format!("{section:?}"), "Section(..)");
+        assert_eq!(format!("{:?}", section.entries()), "[Entry(..)]");
+        section.zeroize();
+        let wiped = section.entries().iter();
+        let mut wiped = wiped.map(|entry| [entry.value(), entry.comment()]);
+        assert!(wiped.all(|texts| texts == ["", ""]));
+        assert_eq!(section.comment(), "");
     }
 }
