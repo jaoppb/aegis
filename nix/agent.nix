@@ -5,6 +5,7 @@ let
   controller = config.services.aegis-controller;
   helpers = import ./lib.nix { inherit lib; };
   inherit (helpers) mkSetting renderEnvironment;
+  tailscaleDirectory = helpers.tailscaleDirectory cfg.settings.tailscaleSocket;
 
   environment = renderEnvironment {
     AEGIS_LISTEN = cfg.settings.listen;
@@ -13,11 +14,12 @@ let
     AEGIS_STATE = cfg.settings.state;
     AEGIS_CONTROLLER = cfg.settings.controller;
     AEGIS_RESERVED = cfg.settings.reserved;
+    AEGIS_TAILSCALE_SOCKET = cfg.settings.tailscaleSocket;
     SOPS_AGE_KEY_FILE = if cfg.mode == "container" && cfg.ageKeyFile != null then "${helpers.containerCredentials}/age-key" else null;
   } // cfg.extraEnvironment;
 
   # The CLIs the agent shells out to: the versions nixpkgs pins, like the image's `runtimeClis`.
-  cliPath = with pkgs; [ docker-client tailscale git openssh ];
+  cliPath = with pkgs; [ docker-client git openssh ];
   # `docker compose` is a CLI plugin: point the client at the one nixpkgs ships.
   dockerConfig = pkgs.writeTextDir "config.json" (builtins.toJSON {
     cliPluginsExtraDirs = [ "${pkgs.docker-compose}/libexec/docker/cli-plugins" ];
@@ -30,7 +32,7 @@ in
     user = lib.mkOption {
       type = lib.types.str;
       default = "aegis";
-      description = "The user the agent runs as (native mode). `aegis` is created, in the `docker` group, and made the Tailscale operator when `services.tailscale` is enabled, since `tailscale cert` is allowed only to root and the operator; any other user must exist, be able to use the Docker socket and be the operator. A host that also runs the native controller needs both services under one user (Tailscale has one operator per node).";
+      description = "The user the agent runs as (native mode). `aegis` is created, in the `docker` group, and made the Tailscale operator when `services.tailscale` is enabled, since `tailscaled` gives the certificate only to root and the operator; any other user must exist, be able to use the Docker socket and be the operator. A host that also runs the native controller needs both services under one user (Tailscale has one operator per node).";
     };
     group = lib.mkOption {
       type = lib.types.str;
@@ -62,6 +64,7 @@ in
         description = "`AEGIS_STATE`: the directory outside the checkout that holds the agent's rollback markers. The module creates `<stateDirectory>/state` for the agent's user; set this to that path (in container mode, its path inside the container, under `/var/lib/aegis`).";
       };
       controller = mkSetting lib.types.str "`AEGIS_CONTROLLER`: the controller's base URL.";
+      tailscaleSocket = mkSetting lib.types.str "`AEGIS_TAILSCALE_SOCKET`: the absolute path of the socket of `tailscaled` (default `/var/run/tailscale/tailscaled.sock`). Its directory is what the service reads and the container mounts.";
       reserved = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];
@@ -78,9 +81,9 @@ in
           message = "services.aegis-agent.settings.listen, host and controller are required.";
         }
         {
-          # Tailscale has one operator per node, and `tailscale cert` is allowed only to root and the operator.
+          # Tailscale has one operator per node, and `tailscaled` gives a certificate only to root and the operator.
           assertion = !(cfg.mode == "native" && controller.enable && controller.mode == "native") || cfg.user == controller.user;
-          message = "services.aegis-agent and services.aegis-controller both run natively, but Tailscale has one operator per node and `tailscale cert` (their TLS certificate) is allowed only to the operator: set services.aegis-controller.user = \"${cfg.user}\" (or services.aegis-agent.user to the controller's user) so both run as one user.";
+          message = "services.aegis-agent and services.aegis-controller both run natively, but Tailscale has one operator per node and `tailscaled` gives their TLS certificate only to the operator: set services.aegis-controller.user = \"${cfg.user}\" (or services.aegis-agent.user to the controller's user) so both run as one user.";
         }
         {
           assertion = cfg.mode != "container" || config.virtualisation.oci-containers.backend == "docker";
@@ -106,7 +109,7 @@ in
         };
       };
       users.groups = lib.mkIf (cfg.group == "aegis") { aegis = { }; };
-      # The agent runs `tailscale cert` for its TLS certificate, which only root and the operator may.
+      # The agent asks `tailscaled` for its TLS certificate, which only root and the operator may.
       services.tailscale.extraSetFlags = lib.mkIf config.services.tailscale.enable [ "--operator=${cfg.user}" ];
 
       systemd.services.aegis-agent = {
@@ -132,7 +135,7 @@ in
           StateDirectory = lib.mkIf (cfg.stateDirectory == "/var/lib/aegis") "aegis";
           RuntimeDirectory = "aegis-agent";
           ReadWritePaths = [ cfg.stateDirectory "/run/aegis-agent" ];
-          ReadOnlyPaths = [ "-/var/run/tailscale" ];
+          ReadOnlyPaths = [ "-${tailscaleDirectory}" ];
           EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
           LoadCredential = helpers.loadCredential credentials;
           Environment = lib.optional (cfg.ageKeyFile != null) "SOPS_AGE_KEY_FILE=%d/age-key";
@@ -150,7 +153,7 @@ in
         extraOptions = helpers.containerOptions;
         volumes = [
           "/var/run/docker.sock:/var/run/docker.sock"
-          "/var/run/tailscale:/var/run/tailscale:ro"
+          "${tailscaleDirectory}:${tailscaleDirectory}:ro"
           "${cfg.stateDirectory}:/var/lib/aegis"
         ] ++ lib.optional (cfg.ageKeyFile != null)
           "/run/credentials/docker-aegis-agent.service:${helpers.containerCredentials}:ro";

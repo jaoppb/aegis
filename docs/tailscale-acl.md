@@ -1,6 +1,6 @@
 # Tailscale ACL for the controller-agent API
 
-The controller and the agents talk over the tailnet, and the tailnet is the perimeter. Every request is checked twice: the ACL below decides which nodes can reach each other at all, and each server then resolves the caller with `tailscale whois --json` and accepts it only when it carries the expected tag.
+The controller and the agents talk over the tailnet, and the tailnet is the perimeter. Every request is checked twice: the ACL below decides which nodes can reach each other at all, and each server then resolves the caller with the `whois` of the `tailscaled` local API and accepts it only when it carries the expected tag.
 
 | Server | Accepts requests from | Listens on |
 |--------|-----------------------|------------|
@@ -11,7 +11,7 @@ An untagged node, a node with another tag (including an agent calling another ag
 
 ## Operators
 
-A person who runs `aegis status`, `diff` or `sync` ([cli.md](cli.md)) does it from a personal device, which stays untagged: tagging it would turn it into a shared device. The controller instead resolves the caller's login (`UserProfile.LoginName` of `tailscale whois --json`) and accepts an untagged node whose owner is listed in the controller's `AEGIS_OPERATORS`. A tagged node never counts as an operator, whatever login it reports. Operators reach only `GET /v1/fleet`, `GET /v1/health` and the sync routes; every other route stays for `tag:aegis-agent`, and the sync routes are for operators alone (an agent gets `403`). Logins are ASCII and compare without regard to case. Without `AEGIS_OPERATORS` no operator is admitted.
+A person who runs `aegis status`, `diff` or `sync` ([cli.md](cli.md)) does it from a personal device, which stays untagged: tagging it would turn it into a shared device. The controller instead resolves the caller's login (`UserProfile.LoginName` of the `whois` answer) and accepts an untagged node whose owner is listed in the controller's `AEGIS_OPERATORS`. A tagged node never counts as an operator, whatever login it reports. Operators reach only `GET /v1/fleet`, `GET /v1/health` and the sync routes; every other route stays for `tag:aegis-agent`, and the sync routes are for operators alone (an agent gets `403`). Logins are ASCII and compare without regard to case. Without `AEGIS_OPERATORS` no operator is admitted.
 
 The ACL has to let the device reach the controller as well. Add a rule for the operators' own devices to the snippet below, for example `{"action": "accept", "src": ["ada@example.com"], "dst": ["tag:aegis-controller:7480"]}`.
 
@@ -79,7 +79,7 @@ Both binaries read `AEGIS_LISTEN` and fail at start-up when it is missing or is 
 AEGIS_LISTEN=100.64.0.7:7480 aegis-agent
 ```
 
-Bind to the node's tailnet address, not `0.0.0.0` (the containers `aegis install` installs are the exception described above; whois still guards them); nothing checks the address, so a wildcard or LAN address exposes the plain-HTTP port beyond the tailnet. The transport is plain HTTP inside the WireGuard tunnel, and a peer outside the tailnet is not a tailnet node, so whois finds no match and it gets `403`. Do not share an Aegis node with another tailnet. The `tailscale` CLI must be on the `PATH` and the Tailscale daemon must be running on the host.
+Bind to the node's tailnet address, not `0.0.0.0` (the containers `aegis install` installs are the exception described above; whois still guards them); nothing checks the address, so a wildcard or LAN address exposes the plain-HTTP port beyond the tailnet. The transport is plain HTTP inside the WireGuard tunnel, and a peer outside the tailnet is not a tailnet node, so whois finds no match and it gets `403`. Do not share an Aegis node with another tailnet. The Tailscale daemon must be running on the host; Aegis talks to its [socket](controller.md#the-tailscaled-socket) and needs no `tailscale` CLI.
 
 ## Troubleshooting a failed mint
 
@@ -98,7 +98,7 @@ A mint that Tailscale refuses does not use up the stack's allowance (`AEGIS_MINT
 
 ## Checking it
 
-`GET /v1/health` answers `{"version":"v1","role":"agent"}` (or `controller`) to an allowed caller. Run the check from a node that carries the other side's tag (the controller node for an agent); an untagged machine gets `403` (on a controller, an operator's untagged node is answered too), and `503` means the whois lookup failed (the `tailscale` CLI is missing or the daemon is not reachable):
+`GET /v1/health` answers `{"version":"v1","role":"agent"}` (or `controller`) to an allowed caller. Run the check from a node that carries the other side's tag (the controller node for an agent); an untagged machine gets `403` (on a controller, an operator's untagged node is answered too), and `503` means the whois lookup failed (the daemon or its socket is not reachable):
 
 ```sh
 curl https://jao-server-aegis-agent.tailnet.ts.net:7480/v1/health

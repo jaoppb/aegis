@@ -1,0 +1,12 @@
+{
+  "Node": {
+    "ID": 3333333333333333,
+    "Name": "laptop.tail1234.ts.net.",
+    "Addresses": ["100.64.0.2/32"]
+  },
+  "UserProfile": {
+    "ID": 4444444444444444,
+    "LoginName": "ada@example.com",
+    "DisplayName": "Ada Example"
+  }
+}

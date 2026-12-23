@@ -18,7 +18,7 @@ RestartSec=5s
 
 # Whoever can use the Docker socket controls the host, so this unit cannot be fully isolated: the
 # docker group is the trust boundary. The checkout and HOME live under /var/lib/aegis.
-# `tailscale cert`, which the agent runs for its TLS certificate, is allowed only to root and the
+# `tailscaled` gives the agent its TLS certificate only when it is root or the
 # Tailscale operator: run `tailscale set --operator=aegis` once. Tailscale has one operator per node, so
 # a host that also runs the native controller needs both units under one user (docs/systemd.md).
 User=aegis

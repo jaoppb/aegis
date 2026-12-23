@@ -22,11 +22,11 @@
       };
       workspaceVersion = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
       # The CLIs the adapters shell out to: pinned by flake.lock, shared by the devShell and the
-      # container images so a release ships the versions CI tested against.
+      # container images so a release ships the versions CI tested against. `tailscale` is not one:
+      # the adapters ask `tailscaled` on its socket, so only the devShell has the CLI (live tests).
       runtimeClis = pkgs: with pkgs; [
         docker-client
         docker-compose
-        tailscale
         git
         openssh
       ];
@@ -249,11 +249,12 @@
               pnpm
               # `systemd-analyze verify` for the units in contrib/systemd (just units-check).
               systemd
-              # The adapters' `docker` and `tailscale` CLIs come from `runtimeClis`, the same pinned
-              # versions the container images ship; the devShell adds the engine. `sops` and `age`
-              # are test tools: the live tests check Aegis's files against them.
+              # The adapters' `docker` CLI comes from `runtimeClis`, at the same pinned version the
+              # container images ship; the devShell adds the engine and the tools the live tests
+              # drive: `sops` and `age` check Aegis's files, `tailscale` the daemon.
               docker
               sops
+              tailscale
               age
               # Workflow lint (actionlint runs shellcheck on `run:` blocks).
               actionlint

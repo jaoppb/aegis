@@ -4,14 +4,13 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aegis_application::{Execute, OwnName, OwnNameSource};
+use aegis_application::{OwnName, OwnNameSource};
 use rustls::ServerConfig;
 
 use super::presented::Presented;
 use super::{TailscaleCertificates, TlsError};
-use crate::tokio_runtime::TokioRunner;
 
-/// How long a certificate is kept before asking for another. `tailscale` serves the cached one
+/// How long a certificate is kept before asking for another. `tailscaled` serves the cached one
 /// until it is within a month of its end, so most renewals cost nothing.
 const RENEW_EVERY: Duration = Duration::from_hours(12);
 
@@ -21,13 +20,13 @@ const RETRY_AFTER: Duration = Duration::from_hours(1);
 
 /// The certificate of one node and what is needed to renew it.
 #[derive(Debug, Clone)]
-pub struct TlsServing<Run = TokioRunner> {
-    certificates: TailscaleCertificates<Run>,
+pub struct TlsServing {
+    certificates: TailscaleCertificates,
     presented: Presented,
     name: OwnName,
 }
 
-impl<Run: Execute> TlsServing<Run> {
+impl TlsServing {
     /// Read the node's full `MagicDNS` name from `names` and get its certificate.
     ///
     /// # Errors
@@ -36,7 +35,7 @@ impl<Run: Execute> TlsServing<Run> {
     /// be had. The controller does not start without it.
     pub async fn start(
         names: &(impl OwnNameSource + Sync),
-        certificates: TailscaleCertificates<Run>,
+        certificates: TailscaleCertificates,
     ) -> Result<Self, TlsError> {
         let full = names.read().await?.full_name();
         let name = full.ok_or(TlsError::Unnamed)?;
@@ -96,7 +95,7 @@ impl<Run: Execute> TlsServing<Run> {
     }
 }
 
-async fn renewing<Run: Execute>(serving: &TlsServing<Run>) -> Infallible {
+async fn renewing(serving: &TlsServing) -> Infallible {
     let mut wait = RENEW_EVERY;
     loop {
         tokio::time::sleep(wait).await;

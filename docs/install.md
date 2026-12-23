@@ -155,7 +155,7 @@ refuses a repository whose top belongs to another user. The Tailscale sidecar ke
 `/var/run/docker.sock` when `aegis install` runs; a socket owned by root's group is refused), so it can run `docker`. **Access to
 the Docker socket is root-equivalent on the host**: the agent can start a privileged container that mounts `/`. The user
 does not change that, and neither does anything `aegis install` renders. It buys least privilege for everything else:
-the key, the checkout and the stack files are not root-owned, the agent's own process, `git` and `tailscale`
+the key, the checkout and the stack files are not root-owned, the agent's own process and `git`
 do not run as root, and a bug that writes outside Docker does not write as root. A Docker socket proxy would filter API
 calls, but Compose needs the calls that make a container privileged or mount a host path, so it would not remove the
 root-equivalence and is not provided; rootless Docker would (the daemon runs as `aegis`), and is supported as described in
@@ -218,7 +218,7 @@ a re-pushed tag runs on the host.
 
 ## Limits
 
-**The sidecar's operator.** The controller and the agent serve TLS with the node's `ts.net` certificate, which each asks `tailscaled` for with `tailscale cert`; only root and the Tailscale operator may. The rendered sidecar runs `tailscaled` with `--operator=aegis` (`TS_EXTRA_ARGS`) and mounts the same `passwd` and `group` as the agent and the controller, so it knows the `aegis` user they run as. An install made before 0.4.0 gets both when you re-run `aegis install`. Tailscale has one operator per node: the agent and the controller of one host sit behind their own sidecars here, each with its operator, but the native units share one node, so a host that runs both natively runs them as one user ([systemd.md](systemd.md), [nixos.md](nixos.md)).
+**The sidecar's operator.** The controller and the agent serve TLS with the node's `ts.net` certificate, which each asks `tailscaled` for; only root and the Tailscale operator may. The rendered sidecar runs `tailscaled` with `--operator=aegis` (`TS_EXTRA_ARGS`) and mounts the same `passwd` and `group` as the agent and the controller, so it knows the `aegis` user they run as. An install made before 0.4.0 gets both when you re-run `aegis install`. Tailscale has one operator per node: the agent and the controller of one host sit behind their own sidecars here, each with its operator, but the native units share one node, so a host that runs both natively runs them as one user ([systemd.md](systemd.md), [nixos.md](nixos.md)).
 
 **Upgrading to 0.4.0.** The agent now serves TLS too ([agent.md](agent.md#https)): upgrade the controller, the agents and `aegis` together and re-run `aegis install` on every host. The controller's `AEGIS_AGENTS` is rendered with `https://<host>-aegis-agent.<tailnet>.ts.net:7480`, and the `--agents` entries of other hosts must be `https` full-name URLs too.
 

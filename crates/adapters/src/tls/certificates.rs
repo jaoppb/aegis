@@ -1,83 +1,63 @@
-//! The adapter that gets the node's certificate from `tailscale cert`.
+//! The adapter that gets the node's certificate from the `tailscaled` local API.
 
 use std::time::Duration;
 
-use aegis_application::{Execute, OwnName, ProcessOutput, ProcessRequest, Program, Surroundings};
+use aegis_application::{OwnName, Reason};
+use reqwest::StatusCode;
 use rustls::sign::CertifiedKey;
 
 use super::TlsError;
 use super::presented::certified_from;
-use crate::tokio_runtime::TokioRunner;
+use crate::tailscale::{Answer, LocalApi, LocalApiError};
 
-/// How long `tailscale cert` may take: the first certificate of a name is issued by the
-/// certificate authority, which takes seconds.
+/// How long `tailscaled` may take: the first certificate of a name is issued by the certificate
+/// authority, which takes seconds.
 const CERT_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Runs `tailscale cert` for the node's own name. The certificate and the key are printed on the
-/// standard output (`--cert-file - --key-file -`), so the key never touches the disk.
+/// Asks `tailscaled` for the certificate and key of the node's own name. Both come in one answer,
+/// so the key never touches the disk.
 #[derive(Debug, Clone)]
-pub struct TailscaleCertificates<Run = TokioRunner> {
-    program: String,
-    runner: Run,
+pub struct TailscaleCertificates {
+    local: LocalApi,
 }
 
 impl TailscaleCertificates {
-    /// The adapter that runs `tailscale` from the `PATH`.
+    /// The adapter that asks the `tailscaled` of the environment.
+    ///
+    /// # Errors
+    ///
+    /// The [`LocalApiError`] of [`LocalApi::from_environment`].
+    pub fn new() -> Result<Self, LocalApiError> {
+        LocalApi::from_environment().map(Self::asking)
+    }
+
+    /// The adapter that asks `local`.
     #[must_use]
-    pub fn new() -> Self {
-        Self::with_runner("tailscale", TokioRunner::default())
+    pub const fn asking(local: LocalApi) -> Self {
+        Self { local }
     }
-}
 
-impl Default for TailscaleCertificates {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<Run> TailscaleCertificates<Run> {
-    /// The adapter that runs the `program` executable with `runner`.
-    #[must_use]
-    pub fn with_runner(program: impl Into<String>, runner: Run) -> Self {
-        Self {
-            program: program.into(),
-            runner,
-        }
-    }
-}
-
-/// The certificate and key a finished `tailscale cert` printed, or why it did not.
-fn certified_in(output: &ProcessOutput) -> Result<CertifiedKey, TlsError> {
-    if output.exit().succeeded() {
-        return certified_from(output.stdout());
-    }
-    Err(refusal_of(output.stderr()))
-}
-
-/// The refusal `stderr` of a failed `tailscale cert` stands for. The text is only looked at, never
-/// kept: `tailscale` can print more than a reason.
-fn refusal_of(stderr: &[u8]) -> TlsError {
-    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
-    if text.contains("access denied") {
-        TlsError::Denied
-    } else {
-        TlsError::Refused
-    }
-}
-
-impl<Run: Execute> TailscaleCertificates<Run> {
     /// The certificate and key for `name`, valid now.
     ///
     /// # Errors
     ///
-    /// [`TlsError::Unavailable`] when `tailscale` cannot be run in time, [`TlsError::Refused`]
-    /// when it fails and [`TlsError::Unusable`] when what it printed is not a certificate and key.
+    /// [`TlsError::Unavailable`] when `tailscaled` does not answer in time, [`TlsError::Denied`]
+    /// or [`TlsError::Refused`] when it refuses and [`TlsError::Unusable`] when what it answered
+    /// is not a certificate and key.
     pub(super) async fn fetch(&self, name: &OwnName) -> Result<CertifiedKey, TlsError> {
-        let request = ProcessRequest::new(Program::new(&self.program), Surroundings::everything());
-        let request =
-            request.arguments(["cert", "--cert-file", "-", "--key-file", "-", name.as_str()]);
-        let finished = self.runner.execute(&request, CERT_TIMEOUT).await;
-        let output = finished.map_err(TlsError::Unavailable)?;
-        certified_in(&output)
+        let target = format!("/localapi/v0/cert/{}?type=pair", name.as_str());
+        let answer = self.local.get(&target, CERT_TIMEOUT).await;
+        let unanswered = || TlsError::Unavailable(Reason::new(&"no answer on its socket"));
+        certified_in(&answer.map_err(|_| unanswered())?)
+    }
+}
+
+/// The certificate and key `tailscaled` answered, or why it did not. The body of a refusal is
+/// dropped.
+fn certified_in(answer: &Answer) -> Result<CertifiedKey, TlsError> {
+    match answer.status() {
+        StatusCode::OK => certified_from(answer.body()),
+        StatusCode::FORBIDDEN => Err(TlsError::Denied),
+        _ => Err(TlsError::Refused),
     }
 }
