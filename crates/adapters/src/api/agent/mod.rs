@@ -57,7 +57,7 @@ use crate::{
 /// The reserved stack whose deploys are rolled back when they leave it unhealthy.
 const CONTROLLER_STACK: &str = "controller";
 
-/// The compose runner of the agent: `docker compose` behind the per-host SOPS decryption, with the
+/// The compose runner of the agent: `docker-compose` behind the per-host SOPS decryption, with the
 /// tailscale sidecar added to the stacks that expose a service, and the services that share a
 /// sidecar's namespace restarted when the sidecar restarted outside Compose; a deploy that leaves a service created, dead, restarting or
 /// exited with an error fails, naming the service. The agent's own stack
@@ -687,6 +687,13 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
     }
 }
 
+/// Fail at start, rather than at the first deploy, when the daemon or Compose cannot be used.
+fn require_docker() -> Result<(), ServeError> {
+    crate::docker_socket_from_environment()?;
+    crate::find_compose_program()?;
+    Ok(())
+}
+
 /// Run an agent on its own runtime until it fails.
 ///
 /// It listens on `AEGIS_LISTEN`, deploys the stacks of `AEGIS_HOST` from the git checkout at
@@ -695,10 +702,12 @@ async fn run(settings: Settings) -> Result<(), ServeError> {
 ///
 /// # Errors
 ///
-/// Returns a [`ServeError`] when a variable is missing or invalid, the runtime cannot start, the
+/// Returns a [`ServeError`] when a variable is missing or invalid, the Docker endpoint is not
+/// supported or `docker-compose` is not installed, the runtime cannot start, the
 /// address cannot be bound, decrypted files left by an earlier run cannot be removed or the server
 /// fails.
 pub fn serve_agent_from_env() -> Result<(), ServeError> {
+    require_docker()?;
     let settings = Settings::from_env()?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

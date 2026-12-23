@@ -69,6 +69,12 @@ pub enum ServeError {
     /// Decrypted files left by an earlier run could not be removed.
     #[error("cannot remove stale decrypted files: {0}")]
     Sweep(aegis_application::StoreError),
+    /// The environment names a Docker daemon Aegis does not talk to.
+    #[error(transparent)]
+    DockerEndpoint(#[from] crate::DockerEndpointError),
+    /// The program that runs Compose is not installed.
+    #[error(transparent)]
+    ComposeMissing(#[from] crate::ComposeMissing),
     /// A required environment variable is not set.
     #[error("{0} is not set")]
     Missing(&'static str),

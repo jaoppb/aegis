@@ -108,8 +108,8 @@ mod tests {
     use aegis_domain::{HostName, HostPath};
 
     use super::*;
+    use crate::fake_engine::{FakeEngine, Received, Reply, container};
     use crate::temp_root::TempRoot;
-    use crate::tokio_runtime::TokioRunner;
     use crate::{DockerCensus, FingerprintFiles, FsRepo, HostValues, SerdeStackParser, SopsCheck};
 
     const COMPOSE: &str = "services:\n  app:\n    image: busybox:1\n    volumes:\n      - data:/data\nvolumes:\n  data: {}\n";
@@ -119,10 +119,12 @@ mod tests {
     struct Kept {
         upkeep: Upkeep,
         scratch: Vec<TempRoot>,
+        _volumes: FakeEngine,
+        daemon: Option<FakeEngine>,
     }
 
     async fn upkeep(name: &str) -> Kept {
-        upkeep_probing(name, "/nonexistent/aegis-docker").await
+        upkeep_probing(name, "/nonexistent/aegis-docker.sock").await
     }
 
     fn repository_of(root: &std::path::Path) -> Repository {
@@ -148,52 +150,71 @@ mod tests {
             .unwrap();
     }
 
-    /// The same upkeep whose drift probe runs `docker`.
-    async fn upkeep_probing(name: &str, program: &str) -> Kept {
+    async fn probing(name: &str, daemon: &FakeEngine) -> Kept {
+        upkeep_probing(name, &daemon.socket().display().to_string()).await
+    }
+
+    /// The same upkeep whose drift probe asks the daemon at `socket`.
+    async fn upkeep_probing(name: &str, socket: &str) -> Kept {
         let root = TempRoot::new(&format!("upkeep-{name}"));
         write_stack(&root).await;
         let repository = repository_of(&root);
-        let docker = DockerBackup::with_program("/nonexistent/aegis-docker").with_image("img");
+        // A daemon that is there and has no such volume: the whole depth of a backup round runs.
+        let volumes = FakeEngine::start(&format!("up-{name}"), no_volume);
+        let docker = DockerBackup::with_program("/nonexistent/aegis-compose")
+            .on_socket(volumes.socket())
+            .with_image("img");
         let backups = Backups::new(docker, FsVault, SystemCalendar);
         let checkout = HostPath::new(root.join("checkout").display().to_string()).unwrap();
         let duty = Duty::new(HostName::new("box").unwrap(), backups, repository);
-        let census = DockerCensus::with_runner(program, TokioRunner::default());
+        let census = DockerCensus::with_socket(socket);
         let probe = Probe::new(census, FingerprintFiles::new(root.join("state")));
         let watch = Watch::new(HostName::new("box").unwrap(), repository_of(&root), probe);
         let upkeep = Upkeep::new(duty.keeping_out_of(checkout)).watching(watch);
         Kept {
             upkeep,
             scratch: vec![root],
+            _volumes: volumes,
+            daemon: None,
         }
     }
 
-    /// A `docker` that lists one container of `app` in `state` and exits.
-    async fn fake_docker(name: &str, state: &str) -> (String, TempRoot) {
-        fake_listing(name, &format!("app|busybox:1|{state}|137|h1")).await
+    /// A daemon that lists one container of `app` in `state`.
+    fn fake_docker(name: &str, state: &str) -> FakeEngine {
+        fake_listing(name, &[&format!("app|busybox:1|{state}|137|h1")])
     }
 
-    /// A `docker` whose `inspect` prints `lines`.
-    async fn fake_listing(name: &str, lines: &str) -> (String, TempRoot) {
-        let path = TempRoot::new(&format!("fake-docker-{name}"));
-        let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\n  ps) echo abc123;;\n  inspect) cat <<'LINES'\n{lines}\nLINES\n;;\nesac\n"
-        );
-        tokio::fs::write(&path, script).await.unwrap();
-        let mut mode = tokio::fs::metadata(&path).await.unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
-        tokio::fs::set_permissions(&path, mode).await.unwrap();
-        (path.display().to_string(), path)
+    /// The container a `service|image|status|exit|hash` line stands for.
+    fn listed(identifier: usize, line: &str) -> serde_json::Value {
+        let fields: Vec<&str> = line.split('|').collect();
+        let [service, image, state, exit, hash] = <[&str; 5]>::try_from(fields).unwrap();
+        let more = serde_json::json!({
+            "Config": { "Image": image, "Labels": { "com.docker.compose.config-hash": hash } },
+            "State": { "Status": state, "ExitCode": exit.parse::<i64>().unwrap() },
+        });
+        container(&format!("c{identifier}"), service, &more)
+    }
+
+    /// A daemon that runs the containers `lines` stand for.
+    fn fake_listing(name: &str, lines: &[&str]) -> FakeEngine {
+        let each = lines.iter().flat_map(|line| line.lines()).enumerate();
+        let containers: Vec<_> = each.map(|(index, line)| listed(index, line)).collect();
+        FakeEngine::running(name, containers)
+    }
+
+    /// A daemon that knows no volume.
+    fn no_volume(_call: &Received) -> Reply {
+        Reply::status(404, "no such volume")
     }
 
     const NODE: &str = "tags = [\"tag:app\"]\n[nodes.web]\nroutes = [{ service = \"app\", port = 80 }]\ncerts = [\"app\"]\n";
 
     /// What the drift probe finds in the vault stack with a node, when Docker lists `lines`.
     async fn drift_of_a_node_stack(name: &str, lines: &[&str]) -> Vec<ServiceDrift> {
-        let (docker, script) = fake_listing(name, &lines.join("\n")).await;
-        let mut kept = upkeep_probing(name, &docker).await;
+        let docker = fake_listing(name, lines);
+        let kept = probing(name, &docker).await;
         let policy = kept.scratch[0].join("checkout/hosts/box/vault/aegis.toml");
         tokio::fs::write(policy, NODE).await.unwrap();
-        kept.scratch.push(script);
         kept.upkeep.annotate(reported()).await;
         let pushed = kept.upkeep.look().await;
         pushed.map_or_default(|report| report.stacks()[0].drift().to_vec())
@@ -281,10 +302,10 @@ mod tests {
     }
 
     async fn probed_upkeep(name: &str, state: &str) -> Kept {
-        let (docker, script) = fake_docker(name, state).await;
-        let mut kept = upkeep_probing(name, &docker).await;
-        kept.scratch.push(script);
+        let docker = fake_docker(name, state);
+        let mut kept = probing(name, &docker).await;
         kept.upkeep.annotate(reported()).await;
+        kept.daemon = Some(docker);
         kept
     }
 

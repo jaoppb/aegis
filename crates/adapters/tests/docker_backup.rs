@@ -1,9 +1,8 @@
-//! The backup adapter against a fake `docker` executable. The fake logs every call, answers
-//! `volume inspect` from a directory of volumes and plays the copy container with the real `tar`
-//! and `age`, so the archive it writes can be decrypted and restored.
+//! The backup adapter against a fake daemon and a fake compose program. The daemon keeps the
+//! volumes as directories and plays the copy container with the real `tar` and `age`, so the
+//! archive it writes can be decrypted and restored.
 
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -14,30 +13,18 @@ use aegis_domain::{
     ServiceName, StackName, VolumeName,
 };
 
+pub mod fake_engine;
 pub mod temp_root;
+pub mod volume_daemon;
+use fake_engine::FakeEngine;
 use temp_root::TempRoot;
-
-const FAKE: &str = r#"#!/bin/sh
-echo "$*" >> "$LOG"
-case "$1" in
-  volume) [ -d "$VOLUMES/$3" ]; exit $? ;;
-  compose) exit "${COMPOSE_EXIT:-0}" ;;
-  run)
-    shift 7
-    volume=${1%%:*}; shift
-    shift; outdir=${1%%:*}; shift
-    shift 4
-    out=$2; file=${out#/out/}; shift 2
-    [ -n "$SECRET_OUTPUT" ] && { echo "$SECRET_OUTPUT" >&2; exit 3; }
-    tar -C "$VOLUMES/$volume" -cf - . | age -o "$outdir/$file" "$@"
-    ;;
-esac
-"#;
+use volume_daemon::{compose_program, volume_daemon};
 
 #[cfg(test)]
 struct Setup {
     root: TempRoot,
     program: PathBuf,
+    daemon: FakeEngine,
 }
 
 #[cfg(test)]
@@ -51,6 +38,12 @@ impl Setup {
     fn volumes(&self) -> PathBuf {
         self.root.join("volumes")
     }
+
+    /// The adapter with no backup image.
+    fn bare(&self) -> DockerBackup {
+        DockerBackup::with_program(self.program.display().to_string())
+            .on_socket(self.daemon.socket())
+    }
 }
 
 #[cfg(test)]
@@ -59,21 +52,18 @@ async fn setup(name: &str) -> Setup {
     tokio::fs::create_dir_all(root.join("volumes"))
         .await
         .unwrap();
-    let script = FAKE
-        .replace("$LOG", &root.join("log").display().to_string())
-        .replace("$VOLUMES", &root.join("volumes").display().to_string());
-    let program = root.join("docker");
-    tokio::fs::write(&program, script).await.unwrap();
-    let executable = std::fs::Permissions::from_mode(0o755);
-    tokio::fs::set_permissions(&program, executable)
-        .await
-        .unwrap();
-    Setup { root, program }
+    let program = compose_program(&root);
+    let daemon = volume_daemon(&format!("bk-{name}"), &root);
+    Setup {
+        root,
+        program,
+        daemon,
+    }
 }
 
 #[cfg(test)]
 fn backup(setup: &Setup) -> DockerBackup {
-    DockerBackup::with_program(setup.program.display().to_string()).with_image("backup:1")
+    setup.bare().with_image("backup:1")
 }
 
 #[cfg(test)]
@@ -131,16 +121,26 @@ async fn compose_commands() {
         ArgWord::new(".backup").unwrap(),
     ]);
     let pre = PreCommand::new(ServiceName::new("web").unwrap(), argv);
+    tokio::fs::write(world.root.join("ids"), "web1\n")
+        .await
+        .unwrap();
     docker.run_pre_command(&project(), &pre).await.unwrap();
     docker.stop(&project()).await.unwrap();
     docker.start(&project()).await.unwrap();
+    assert_compose_and_exec(&world).await;
+}
+
+#[cfg(test)]
+async fn assert_compose_and_exec(world: &Setup) {
     let log = world.log().await;
-    let calls = [
-        "compose -p aegis-vault exec -T web sqlite3 .backup",
-        "compose -p aegis-vault stop",
-        "compose -p aegis-vault start",
-    ];
+    let calls = ["-p aegis-vault stop", "-p aegis-vault start"];
     assert!(mentions(&log, &calls), "{log}");
+    let engine = world.daemon.log();
+    let asked = [
+        "com.docker.compose.service=web",
+        "[\"sqlite3\",\".backup\"]",
+    ];
+    assert!(mentions(&engine, &asked), "{engine}");
 }
 
 #[test]
@@ -160,14 +160,15 @@ async fn copy_container() {
     let copied = docker
         .archive(&job(&folder, &["age1aaaa", "age1bbbb"]))
         .await;
-    let log = world.log().await;
-    let mount = format!("-v {}:/out backup:1", folder.display());
+    let log = world.daemon.log();
+    let mount = format!("\"{}:/out\"", folder.display());
     let calls = [
-        "volume inspect aegis-vault_data",
-        "run --rm --network none --entrypoint sh",
-        "-v aegis-vault_data:/data:ro",
+        "GET /volumes/aegis-vault_data",
+        "\"NetworkMode\":\"none\"",
+        "\"Entrypoint\":[\"sh\"]",
+        "\"aegis-vault_data:/data:ro\"",
         &mount,
-        "-o /out/data-7.tar.age.partial -r age1aaaa -r age1bbbb",
+        "\"-o\",\"/out/data-7.tar.age.partial\",\"-r\",\"age1aaaa\",\"-r\",\"age1bbbb\"",
     ];
     assert!(mentions(&log, &calls), "{log}");
     assert!(copied.is_err(), "age refuses a made-up key: {copied:?}");
@@ -187,7 +188,7 @@ async fn missing_volume() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("does not exist"), "{error}");
-    assert!(!world.log().await.contains("run --rm"));
+    assert!(!world.daemon.log().contains("/containers/create"));
 }
 
 #[test]
@@ -198,7 +199,7 @@ fn a_volume_that_does_not_exist_is_an_error_and_nothing_is_created() {
 #[cfg(test)]
 async fn no_image() {
     let world = setup("noimage").await;
-    let docker = DockerBackup::with_program(world.program.display().to_string());
+    let docker = world.bare();
     let error = docker
         .archive(&job(&world.root, &["age1aaaa"]))
         .await
@@ -217,16 +218,15 @@ async fn noisy_failure() {
     tokio::fs::create_dir_all(world.volumes().join("aegis-vault_data"))
         .await
         .unwrap();
-    let script = tokio::fs::read_to_string(&world.program).await.unwrap();
-    let script = script.replace("[ -n \"$SECRET_OUTPUT\" ]", "[ -n \"hunter2\" ]");
-    let script = script.replace("\"$SECRET_OUTPUT\"", "hunter2");
-    tokio::fs::write(&world.program, script).await.unwrap();
+    tokio::fs::write(world.root.join("fail-on"), "tar -C")
+        .await
+        .unwrap();
     let error = backup(&world)
         .archive(&job(&world.root, &["age1aaaa"]))
         .await
         .unwrap_err();
     assert!(error.to_string().contains("exited with"), "{error}");
-    assert!(!error.to_string().contains("hunter2"), "{error}");
+    assert!(!error.to_string().contains("SECRET-DATA"), "{error}");
 }
 
 #[test]

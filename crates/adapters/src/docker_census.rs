@@ -1,101 +1,88 @@
-//! The `docker` CLI adapter of the [`Inventory`] port: lists the containers of a Compose project
+//! The Engine API adapter of the [`Inventory`] port: lists the containers of a Compose project
 //! with their image, state and configuration hash.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use aegis_application::{
-    Census, ConfigHash, Container, Execute, ExitCode, Inventory, ProcessRequest, Program, Reason,
-    ServiceState, Surroundings,
+    Census, Clock, ConfigHash, Container, ExitCode, Inventory, Reason, ServiceState,
 };
 use aegis_domain::{ImageRef, ProjectName, ServiceName};
+use bollard::models::ContainerInspectResponse;
 
-use crate::cli;
-use crate::tokio_runtime::TokioRunner;
+use crate::engine::{self, Engine, Filter, Inspected};
+use crate::tokio_runtime::TokioClock;
 
-/// How long one `docker` call of the probe may take.
+/// How long one call of the probe may take.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// What `docker inspect` prints for each container, one line each.
-const FORMAT: &str = "{{index .Config.Labels \"com.docker.compose.service\"}}|{{.Config.Image}}|{{.State.Status}}|{{.State.ExitCode}}|{{index .Config.Labels \"com.docker.compose.config-hash\"}}";
+/// The label of the configuration hash Compose made a container with.
+const HASH_LABEL: &str = "com.docker.compose.config-hash";
 
 /// Lists the containers of a project with the local Docker daemon, rootless or rootful: the socket
-/// comes from the inherited `DOCKER_HOST`.
+/// comes from `DOCKER_HOST`.
 #[derive(Debug, Clone)]
-pub struct DockerCensus<Run = TokioRunner> {
-    program: String,
-    runner: Run,
+pub struct DockerCensus<Time = TokioClock> {
+    engine: Engine<Time>,
 }
 
 impl Default for DockerCensus {
     fn default() -> Self {
-        Self::with_runner("docker", TokioRunner::default())
-    }
-}
-
-impl<Run> DockerCensus<Run> {
-    /// A census that runs the `program` executable with `runner`.
-    #[must_use]
-    pub fn with_runner<Name: Into<String>>(program: Name, runner: Run) -> Self {
         Self {
-            program: program.into(),
-            runner,
+            engine: Engine::from_environment(),
         }
     }
+}
 
-    fn process(&self) -> ProcessRequest {
-        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
-        ProcessRequest::new(Program::new(&self.program), surroundings)
+impl DockerCensus {
+    /// A census of the daemon listening on the unix socket at `socket`.
+    #[must_use]
+    pub fn with_socket<Socket: Into<PathBuf>>(socket: Socket) -> Self {
+        Self {
+            engine: Engine::listening_on(socket),
+        }
     }
 }
 
-impl<Run: Execute> DockerCensus<Run> {
-    async fn docker(&self, request: &ProcessRequest) -> Result<String, Reason> {
-        let output = self.runner.execute(request, PROBE_TIMEOUT).await?;
-        cli::succeeded(&output, "docker")?;
-        Ok(String::from_utf8_lossy(output.stdout()).into_owned())
+impl<Time> DockerCensus<Time> {
+    /// The same census, with `clock` deciding when a call has taken too long.
+    #[must_use]
+    pub fn with_clock<Other>(self, clock: Other) -> DockerCensus<Other> {
+        DockerCensus {
+            engine: self.engine.with_clock(clock),
+        }
     }
 }
 
-impl<Run: Execute> Inventory for DockerCensus<Run> {
+impl<Time: Clock + Sync> Inventory for DockerCensus<Time> {
     async fn census(&self, project: &ProjectName) -> Result<Census, Reason> {
-        let label = format!("label=com.docker.compose.project={project}");
-        let listed = self
-            .process()
-            .arguments(["ps", "-a", "-q", "--filter", &label]);
-        let printed = self.docker(&listed).await?;
-        let identifiers: Vec<&str> = printed.split_whitespace().collect();
-        match identifiers.as_slice() {
-            [] => Ok(Census::default()),
-            _ => self.inspect(&identifiers).await,
-        }
+        let filter = Filter::project(project).including_stopped();
+        let described = self.engine.described(&filter, PROBE_TIMEOUT).await?;
+        Ok(Census::new(
+            described.iter().filter_map(container).collect(),
+        ))
     }
 }
 
-impl<Run: Execute> DockerCensus<Run> {
-    async fn inspect(&self, identifiers: &[&str]) -> Result<Census, Reason> {
-        let inspect = self.process().arguments(["inspect", "--format", FORMAT]);
-        let lines = self
-            .docker(&inspect.arguments(identifiers.iter().copied()))
-            .await?;
-        Ok(Census::new(lines.lines().filter_map(container).collect()))
-    }
-}
-
-/// The container a line of the inspect format describes, or `None` when it is malformed.
-fn container(line: &str) -> Option<Container> {
-    let fields: Vec<&str> = line.split('|').collect();
-    let [service, image, status, exit, hash] = <[&str; 5]>::try_from(fields).ok()?;
+/// The container a description stands for, or `None` when it belongs to no valid service.
+fn container(described: &ContainerInspectResponse) -> Option<Container> {
+    let service = Inspected::label(described, engine::SERVICE_LABEL);
     let service = ServiceName::new(service).ok()?;
-    let state = state_of(status, exit.parse().ok()?);
+    let state = state_of(
+        &Inspected::status(described),
+        Inspected::exit_code(described),
+    );
     let made = Container::new(service, state);
-    let made = match ImageRef::new(image) {
+    let made = match ImageRef::new(Inspected::image(described)) {
         Ok(image) => made.from_image(image),
         Err(_) => made,
     };
-    Some(match ConfigHash::new(hash) {
-        Ok(hash) => made.hashed(hash),
-        Err(_) => made,
-    })
+    Some(
+        match ConfigHash::new(Inspected::label(described, HASH_LABEL)) {
+            Ok(hash) => made.hashed(hash),
+            Err(_) => made,
+        },
+    )
 }
 
 fn state_of(status: &str, exit: i32) -> ServiceState {
@@ -112,12 +99,28 @@ fn state_of(status: &str, exit: i32) -> ServiceState {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
+    fn described(value: Value) -> ContainerInspectResponse {
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn web(labels: &Value) -> ContainerInspectResponse {
+        described(json!({
+            "Config": { "Image": "nginx:1", "Labels": labels },
+            "State": { "Status": "running", "ExitCode": 0 },
+        }))
+    }
+
     #[test]
-    fn a_line_becomes_a_container_with_its_image_and_hash() {
-        let line = "web|nginx:1|running|0|abc123";
-        let found = container(line).unwrap();
+    fn a_container_becomes_one_with_its_image_and_hash() {
+        let labels = json!({
+            "com.docker.compose.service": "web",
+            "com.docker.compose.config-hash": "abc123",
+        });
+        let found = container(&web(&labels)).unwrap();
         let wanted = Container::new(ServiceName::new("web").unwrap(), ServiceState::Running)
             .from_image(ImageRef::new("nginx:1").unwrap())
             .hashed(ConfigHash::new("abc123").unwrap());
@@ -125,13 +128,13 @@ mod tests {
     }
 
     #[test]
-    fn a_line_with_the_wrong_number_of_fields_is_dropped() {
-        assert_eq!(container("web|nginx:1|running"), None);
+    fn a_container_without_a_service_label_is_dropped() {
+        assert_eq!(container(&web(&json!({}))), None);
     }
 
     #[test]
     fn a_container_without_a_hash_label_has_none() {
-        let found = container("db|pg:16|exited|1|").unwrap();
-        assert_eq!(found.hash(), None);
+        let labels = json!({ "com.docker.compose.service": "db" });
+        assert_eq!(container(&web(&labels)).unwrap().hash(), None);
     }
 }

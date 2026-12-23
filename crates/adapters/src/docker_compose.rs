@@ -1,4 +1,4 @@
-//! The `docker compose` CLI adapter of the [`ComposeRunner`] port.
+//! The `docker-compose` CLI adapter of the [`ComposeRunner`] port.
 //!
 //! Every deploy pins the stack's own `compose.yaml` with `-f`, so Compose never merges a
 //! `compose.override.yaml` or reads `compose.yml` or `docker-compose.yml` from the stack directory.
@@ -13,6 +13,7 @@ use aegis_application::{
 use aegis_domain::ProjectName;
 
 use crate::cli;
+use crate::compose_program::compose_program_or_name;
 use crate::host_values::HostValues;
 use crate::tokio_runtime::TokioRunner;
 
@@ -22,7 +23,7 @@ const COMPOSE_TIMEOUT: Duration = Duration::from_mins(30);
 /// The one compose file a stack is deployed from.
 pub const COMPOSE_FILE: &str = "compose.yaml";
 
-/// Runs `docker compose` against the local Docker daemon, rootless or rootful: the socket comes
+/// Runs `docker-compose` against the local Docker daemon, rootless or rootful: the socket comes
 /// from the inherited `DOCKER_HOST`.
 #[derive(Debug, Clone)]
 pub struct DockerCompose<Run = TokioRunner> {
@@ -33,10 +34,10 @@ pub struct DockerCompose<Run = TokioRunner> {
 }
 
 impl DockerCompose {
-    /// Deploy stacks of the checkout at `checkout` with `docker` from the `PATH`.
+    /// Deploy stacks of the checkout at `checkout` with the `docker-compose` of this host.
     #[must_use]
     pub fn new<Checkout: Into<PathBuf>>(checkout: Checkout) -> Self {
-        Self::with_program("docker", checkout)
+        Self::with_program(compose_program_or_name(), checkout)
     }
 
     /// Deploy stacks of the checkout at `checkout` with the `program` executable.
@@ -66,7 +67,7 @@ impl<Run> DockerCompose<Run> {
         }
     }
 
-    /// Hand the host `values` to every `docker compose` run, as the `AEGIS_HOST_*` variables a
+    /// Hand the host `values` to every `docker-compose` run, as the `AEGIS_HOST_*` variables a
     /// stack interpolates.
     #[must_use]
     pub fn with_host_values(mut self, values: HostValues) -> Self {
@@ -86,11 +87,11 @@ impl<Run> DockerCompose<Run> {
     }
 }
 
-/// The arguments: `compose [--env-file <dotenv>] -p <project> -f compose.yaml [-f <extra>]...
+/// The arguments: `[--env-file <dotenv>] -p <project> -f compose.yaml [-f <extra>]...
 /// [-f -] up -d --build`. The `-f -` override that tags built images reads its YAML from stdin.
 fn arguments(request: &DeployRequest) -> Vec<String> {
     let project = request.target().project().to_string();
-    let mut arguments = vec!["compose".to_owned()];
+    let mut arguments = Vec::new();
     if let Some(dotenv) = request.extras().dotenv() {
         arguments.extend(["--env-file".to_owned(), dotenv.to_string()]);
     }
@@ -150,7 +151,7 @@ fn failure(output: &ProcessOutput, environment: &Environment) -> Reason {
     let stderr = String::from_utf8_lossy(output.stderr());
     let message = redact(&stderr, environment);
     Reason::new(&format!(
-        "docker exited with {}: {}",
+        "docker-compose exited with {}: {}",
         output.exit(),
         message.trim()
     ))
@@ -178,16 +179,14 @@ impl<Run: Execute> Teardown for DockerCompose<Run> {
     async fn down(&self, project: &ProjectName) -> Result<(), Reason> {
         let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
         let request = ProcessRequest::new(Program::new(&self.program), surroundings);
-        let request = request.in_directory(&self.checkout).arguments([
-            "compose",
-            "-p",
-            project.as_str(),
-            "down",
-        ]);
+        let request =
+            request
+                .in_directory(&self.checkout)
+                .arguments(["-p", project.as_str(), "down"]);
         let output = self.runner.execute(&request, DOWN_TIMEOUT).await?;
         let stderr = String::from_utf8_lossy(output.stderr());
         let failed = Reason::new(&format!(
-            "docker exited with {}: {}",
+            "docker-compose exited with {}: {}",
             output.exit(),
             stderr.trim()
         ));

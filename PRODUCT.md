@@ -11,7 +11,7 @@ The v0.1.0 interface is a CLI. The web dashboard (a separate TypeScript app, #32
 ## Stack
 
 - **Core:** Rust, domain-driven (Cargo workspace, domain / application / adapters layers), with boundaries enforced by `arch-lint` as in `jaoppb/tools`.
-- **Adapters (v0.1.0):** shell out to the `docker compose` CLI behind ports, ask the local API of `tailscaled` for peers, names and certificates, and read and write SOPS files natively (age only, `crates/sops`; v0.1.0 shelled out to `sops`). Minting Tailscale keys uses the Tailscale HTTP API, because the CLI cannot mint keys. Later these become Go FFI adapters or native Rust subsets, with no change to the domain.
+- **Adapters (v0.1.0):** shell out to the `docker-compose` CLI behind ports, call the Docker Engine API for the other Docker work, ask the local API of `tailscaled` for peers, names and certificates, and read and write SOPS files natively (age only, `crates/sops`; v0.1.0 shelled out to `sops`). Minting Tailscale keys uses the Tailscale HTTP API, because the CLI cannot mint keys. Compose stays on the `docker-compose` CLI until #402 (v0.7.0).
 - **UI:** a separate TypeScript web app talking to the controller's HTTP API. It is not part of the MVP, but the API boundary exists from day one.
 - **Toolchain:** Nix flake devShell, `just`, Lefthook, GitHub Actions, issue and repository rules from `jaoppb/tools`.
 

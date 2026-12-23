@@ -10,8 +10,11 @@ use aegis_application::{
     Surroundings, Target,
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
+use bollard::models::ContainerInspectResponse;
 
 use crate::cli;
+use crate::compose_program::{ComposeMissing, find_compose_program};
+use crate::engine::{self, Engine, Filter, Inspected};
 use crate::tokio_runtime::TokioRunner;
 use crate::{
     DecryptingCompose, DockerCompose, HostValues, SecretPorts, SerdeStackParser, SopsDecrypt,
@@ -21,22 +24,30 @@ use crate::{
 /// The commit an install deploy names. No service is built, so no image is tagged with it.
 const NO_BUILD_COMMIT: &str = "0000000";
 
+/// The label of a container started by `compose run`, which is not a service's own.
+const ONE_OFF_LABEL: &str = "com.docker.compose.oneoff";
+
 /// How long listing the services or the containers of a stack may take.
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Brings the stacks below `directory` up with `docker compose`, decrypting their secrets with
-/// the host's own age key exactly as the agent will.
+/// Brings the stacks below `directory` up with Compose, decrypting their secrets with the host's
+/// own age key exactly as the agent will, and looks at their containers through the Engine API.
 #[derive(Debug, Clone)]
 pub struct ComposeStacks {
     directory: PathBuf,
-    program: String,
+    program: Result<String, ComposeMissing>,
+    engine: Engine,
 }
 
 impl ComposeStacks {
-    /// The stacks rendered below `directory`, run with `docker` from the `PATH`.
+    /// The stacks rendered below `directory`, run with the `docker-compose` of this host.
     #[must_use]
     pub fn new(directory: PathBuf) -> Self {
-        Self::with_program("docker", directory)
+        Self {
+            directory,
+            program: find_compose_program(),
+            engine: Engine::from_environment(),
+        }
     }
 
     /// The stacks rendered below `directory`, run with the `program` executable.
@@ -44,7 +55,17 @@ impl ComposeStacks {
     pub fn with_program(program: impl Into<String>, directory: PathBuf) -> Self {
         Self {
             directory,
-            program: program.into(),
+            program: Ok(program.into()),
+            engine: Engine::from_environment(),
+        }
+    }
+
+    /// The same stacks on the daemon listening on the unix socket at `socket`.
+    #[must_use]
+    pub fn on_socket<Socket: Into<PathBuf>>(self, socket: Socket) -> Self {
+        Self {
+            engine: Engine::listening_on(socket),
+            ..self
         }
     }
 }
@@ -79,25 +100,17 @@ async fn request(
 }
 
 impl ComposeStacks {
-    /// Run `docker compose` for `stack` with `arguments` after `-p <project> -f compose.yaml`, and
-    /// return its output, or `None` when it does not succeed.
-    async fn listed(&self, stack: &StackName, arguments: &[&str]) -> Option<String> {
+    /// The services `compose config` declares for `stack`, one per line, or `None` when it does
+    /// not succeed.
+    async fn services(&self, stack: &StackName) -> Option<String> {
         let project = format!("aegis-{stack}");
         let directory = self.directory.join("aegis").join(stack.as_str());
-        let request = self
-            .docker()
-            .in_directory(directory)
-            .arguments(["compose", "-p", &project, "-f", "compose.yaml"])
-            .arguments(arguments.iter().copied());
-        Self::output_of(request).await
-    }
-
-    fn docker(&self) -> ProcessRequest {
         let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
-        ProcessRequest::new(Program::new(&self.program), surroundings)
-    }
-
-    async fn output_of(request: ProcessRequest) -> Option<String> {
+        let program = self.program.as_ref().ok()?;
+        let request = ProcessRequest::new(Program::new(program), surroundings)
+            .in_directory(directory)
+            .arguments(["-p", &project, "-f", "compose.yaml"])
+            .arguments(["config", "--services"]);
         let output = TokioRunner::default()
             .execute(&request, LIST_TIMEOUT)
             .await
@@ -107,21 +120,36 @@ impl ComposeStacks {
             .succeeded()
             .then(|| String::from_utf8_lossy(output.stdout()).into_owned())
     }
-}
 
-/// Whether `line` (`service|state|health`) says `service` runs, healthy where it has a check.
-fn row_runs(line: &str, service: &str) -> bool {
-    match line.split('|').collect::<Vec<_>>().as_slice() {
-        [name, "running", health] => *name == service && matches!(*health, "" | "healthy"),
-        _ => false,
+    /// The running containers of `stack`, or `None` when the daemon cannot say.
+    async fn containers(&self, stack: &StackName) -> Option<Vec<ContainerInspectResponse>> {
+        let project = ProjectName::for_stack(stack).ok()?;
+        let filter = Filter::project(&project);
+        self.engine.described(&filter, LIST_TIMEOUT).await.ok()
+    }
+
+    async fn snapshot(&self, stack: &StackName) -> Option<Snapshot> {
+        let services = self.services(stack).await?;
+        let containers = self.containers(stack).await?;
+        Some(Snapshot {
+            services,
+            containers,
+        })
     }
 }
 
-/// The services of a stack, one name per line, and its containers, one `service|state|health`
-/// per line.
+/// Whether `container` is a running one of `service`, healthy where it has a check.
+fn runs(container: &ContainerInspectResponse, service: &str) -> bool {
+    let own = Inspected::label(container, ONE_OFF_LABEL) != "True";
+    let named = Inspected::label(container, engine::SERVICE_LABEL) == service;
+    let settled = matches!(Inspected::health(container).as_str(), "none" | "healthy");
+    own && named && settled && Inspected::status(container) == "running"
+}
+
+/// The services of a stack, one name per line, and its containers.
 struct Snapshot {
     services: String,
-    containers: String,
+    containers: Vec<ContainerInspectResponse>,
 }
 
 impl Snapshot {
@@ -132,30 +160,9 @@ impl Snapshot {
             .lines()
             .filter(|name| !name.is_empty())
             .collect();
-        let runs = |name: &&str| self.containers.lines().any(|line| row_runs(line, name));
-        !wanted.is_empty() && wanted.iter().all(runs)
+        let is_up = |name: &&str| self.containers.iter().any(|each| runs(each, name));
+        !wanted.is_empty() && wanted.iter().all(is_up)
     }
-}
-
-impl ComposeStacks {
-    async fn snapshot(&self, stack: &StackName) -> Option<Snapshot> {
-        let services = self.listed(stack, &["config", "--services"]).await?;
-        let format = "{{.Service}}|{{.State}}|{{.Health}}";
-        let containers = self.listed(stack, &["ps", "--format", format]).await?;
-        Some(Snapshot {
-            services,
-            containers,
-        })
-    }
-}
-
-/// The container ids of `listing`, one per line.
-fn ids_of(listing: &str) -> Vec<&str> {
-    listing
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect()
 }
 
 /// The command that removes by hand what [`ComposeStacks::clear_stale`] could not.
@@ -171,33 +178,35 @@ fn unremoved(project: &str) -> String {
 }
 
 impl ComposeStacks {
-    async fn remove(&self, project: &str) -> Option<()> {
-        let label = format!("label=com.docker.compose.project={project}");
-        let listing = self
-            .docker()
-            .arguments(["ps", "-a", "--filter", &label, "--filter", "status=created"])
-            .arguments(["--format", "{{.ID}}"]);
-        let listing = Self::output_of(listing).await?;
-        self.delete(ids_of(&listing)).await
+    /// Delete every container of `project` that was created and never started.
+    async fn remove(&self, project: &ProjectName) -> Option<()> {
+        let filter = Filter::project(project)
+            .matching("status", "created")
+            .including_stopped();
+        let listed = self.engine.list(&filter, LIST_TIMEOUT).await.ok()?;
+        let identifiers = listed.into_iter().filter_map(|summary| summary.id);
+        delete_each(&self.engine, identifiers.collect()).await
     }
+}
 
-    async fn delete(&self, ids: Vec<&str>) -> Option<()> {
-        let removal = self
-            .docker()
-            .arguments(["rm"])
-            .arguments(ids.iter().copied());
-        match ids.as_slice() {
-            [] => Some(()),
-            _ => Self::output_of(removal).await.map(drop),
-        }
+/// Delete every one of `identifiers`, or `None` when one could not be.
+async fn delete_each(engine: &Engine, identifiers: Vec<String>) -> Option<()> {
+    let mut removed = Some(());
+    for identifier in identifiers {
+        let deleted = engine.delete(&identifier, LIST_TIMEOUT).await;
+        let deleted = deleted.ok();
+        removed = removed.and(deleted);
     }
+    removed
 }
 
 impl StackRunner for ComposeStacks {
     async fn clear_stale(&self, stack: &StackName) -> Result<(), InstallError> {
-        let project = format!("aegis-{stack}");
+        let project = ProjectName::for_stack(stack)
+            .map_err(|failure| InstallError::Run(Reason::new(&failure)))?;
         let removed = self.remove(&project).await;
-        removed.ok_or_else(|| InstallError::Run(Reason::new(&unremoved(&project))))
+        let failed = || InstallError::Run(Reason::new(&unremoved(&project.to_string())));
+        removed.ok_or_else(failed)
     }
 
     async fn is_running(&self, stack: &StackName) -> Result<bool, InstallError> {
@@ -206,26 +215,16 @@ impl StackRunner for ComposeStacks {
     }
 
     async fn start(&self, stack: &StackName, key: Option<&AuthKey>) -> Result<(), InstallError> {
+        let program = self.program.as_ref();
+        let program = program.map_err(|missing| InstallError::Run(Reason::new(missing)))?;
         let deploy = request(&self.directory, stack, key).await;
         let deploy = deploy.map_err(InstallError::Run)?;
         let secrets = SecretPorts::new(SopsDecrypt::default(), TmpfsStore::from_environment());
         let values = HostValues::of_this_user().await;
         let values = values.map_err(|failure| InstallError::Run(Reason::new(&failure)))?;
-        let docker =
-            DockerCompose::with_program(&self.program, &self.directory).with_host_values(values);
+        let docker = DockerCompose::with_program(program, &self.directory).with_host_values(values);
         let compose = DecryptingCompose::new(docker, secrets, &self.directory);
         let done = compose.converge(&deploy).await;
         done.map_err(|failure| InstallError::Run(failure.reason().clone()))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ids_of;
-
-    #[test]
-    fn blank_lines_and_padding_are_not_container_ids() {
-        assert_eq!(ids_of("3f2a9c\n\n  b71d04 \n"), ["3f2a9c", "b71d04"]);
-        assert_eq!(ids_of(""), Vec::<&str>::new());
     }
 }

@@ -5,12 +5,13 @@ use aegis_application::{ProcessOutput, Reason};
 
 /// The environment Compose inherits from the agent, and nothing else, so `COMPOSE_FILE`,
 /// `COMPOSE_PROJECT_NAME` and the like in the agent's environment cannot change what runs.
-pub const COMPOSE_INHERITED: [&str; 9] = [
+pub const COMPOSE_INHERITED: [&str; 10] = [
     "PATH",
     "HOME",
     "DOCKER_HOST",
     "DOCKER_CONTEXT",
     "DOCKER_CONFIG",
+    "DOCKER_CLI_PLUGIN_DIRS",
     "DOCKER_CERT_PATH",
     "DOCKER_TLS_VERIFY",
     "XDG_RUNTIME_DIR",

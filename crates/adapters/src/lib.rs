@@ -7,6 +7,7 @@ mod applying_compose;
 pub mod cli;
 pub mod compare;
 pub mod compose;
+mod compose_program;
 mod decrypting;
 mod docker_backup;
 mod docker_census;
@@ -16,6 +17,13 @@ mod docker_hosting;
 mod docker_projects;
 mod docker_rejoin;
 mod docker_state;
+/// The adapters' Docker Engine API client. Public only because the workspace lints forbid
+/// crate-visible items in a private module: nothing in it can be built or called from outside.
+#[doc(hidden)]
+pub mod engine;
+#[cfg(test)]
+#[path = "../tests/fake_engine/mod.rs"]
+pub mod fake_engine;
 mod filesystem;
 mod fingerprints;
 mod fs_vault;
@@ -53,6 +61,7 @@ mod tokio_runtime;
 mod whois;
 
 pub use applying_compose::ApplyingCompose;
+pub use compose_program::{ComposeMissing, compose_program_or_name, find_compose_program};
 pub use decrypting::{DecryptingCompose, SecretPorts};
 pub use docker_backup::DockerBackup;
 pub use docker_census::DockerCensus;
@@ -62,6 +71,7 @@ pub use docker_hosting::DockerHosting;
 pub use docker_projects::{DockerProjects, DockerPurger};
 pub use docker_rejoin::DockerRejoin;
 pub use docker_state::DockerStateProbe;
+pub use engine::{DockerEndpointError, docker_socket_from_environment};
 pub use filesystem::FsRepo;
 pub use fingerprints::FingerprintFiles;
 pub use fs_vault::{FsVault, SPOOL_PREFIX, SystemCalendar};

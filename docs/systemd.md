@@ -6,10 +6,10 @@
 |------|------|-------|
 | `aegis-agent.service` | the `ghcr.io/jaoppb/aegis-agent` image | Docker, `tailscaled` |
 | `aegis-controller.service` | the `ghcr.io/jaoppb/aegis-controller` image | Docker, `tailscaled` |
-| `aegis-agent-native.service` | `/usr/bin/aegis-agent` | Docker, `tailscaled`, `git`, `docker compose` on the `PATH`, and a user `aegis` in the `docker` group |
+| `aegis-agent-native.service` | `/usr/bin/aegis-agent` | Docker, `tailscaled`, `git`, `docker-compose` on the `PATH`, and a user `aegis` in the `docker` group |
 | `aegis-controller-native.service` | `/usr/bin/aegis-controller` | `tailscaled`, and `git` on the `PATH` |
 
-Prefer the container units: they ship the `docker` version pinned by `flake.lock`. Install either variant of a role, never both. Docker is the only supported container runtime (rootful daemon); Podman is not supported.
+Prefer the container units: they ship the `docker-compose` version pinned by `flake.lock`. Install either variant of a role, never both. Docker is the only supported container runtime (rootful daemon); Podman is not supported.
 
 ## Install
 
@@ -61,7 +61,7 @@ Upgrading from an env file: move `AEGIS_TS_CLIENT_ID` and `AEGIS_TS_CLIENT_SECRE
 
 The container units drop every capability, set `no-new-privileges`, mount the root filesystem read-only (plus a small `/tmp` tmpfs) and mount only what the role needs: the Docker socket and the credentials directory for the agent, the Tailscale socket (read-only) and a state directory. `--rm` and a removal in `ExecStartPre` keep the name free after a crash.
 
-The agent's Docker socket is the host's root: anyone who controls the agent controls the host. That is inherent to driving `docker compose`, so the agent's isolation is only as strong as its access to the daemon.
+The agent's Docker socket is the host's root: anyone who controls the agent controls the host. That is inherent to driving the Docker daemon, so the agent's isolation is only as strong as its access to the daemon.
 
 The native units sandbox the process with systemd. The controller runs as the fixed user `aegis-controller` (created by the Arch packages through `sysusers.d`; elsewhere `useradd --system aegis-controller`), which must be the Tailscale operator, `tailscale set --operator=aegis-controller`, because `tailscaled` gives the TLS certificate only to root and the operator ([controller.md](controller.md#https)); the container unit runs as root in the container and needs nothing. It has a private `StateDirectory` (`/var/lib/aegis-controller`), which also holds the event history when the env file sets `AEGIS_STATE_DIR=/var/lib/aegis-controller/state` ([controller.md](controller.md#event-history-and-drift)). The agent runs as the user `aegis` in the `docker` group and, for the same reason (it serves TLS with its own certificate), must be the Tailscale operator: `tailscale set --operator=aegis` (the container unit runs as root and needs nothing). **Tailscale has one operator per node**, so on a host that runs the native controller and the native agent both units run as one user: add a drop-in for the controller with `User=aegis` and `Group=aegis` and make `aegis` the operator, or the other way round. It runs in the `docker` group, with its checkout under `/var/lib/aegis` and `XDG_RUNTIME_DIR` at `/run/aegis-agent` for decrypted secrets.
 

@@ -1,4 +1,4 @@
-//! The `docker` CLI adapter of the [`Rejoin`] port.
+//! The Engine API adapter of the [`Rejoin`] port.
 //!
 //! A container that joins a sidecar with `network_mode: service:<sidecar>` is created with the
 //! network mode `container:<sidecar id>`. A restart of the sidecar keeps that id but gives it a
@@ -6,101 +6,83 @@
 //! on a dead one. Only containers of the project whose network mode names the sidecar are ever
 //! restarted.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
-use aegis_application::{
-    Execute, ProcessRequest, Program, Reason, Rejoin, Surroundings, tailscale_service_of,
-};
+use aegis_application::{Clock, Reason, Rejoin, tailscale_service_of};
 use aegis_domain::{ProjectName, TailnetNode};
+use bollard::models::ContainerInspectResponse;
 
-use crate::cli;
-use crate::tokio_runtime::TokioRunner;
+use crate::engine::{self, Engine, Filter, Inspected};
+use crate::tokio_runtime::TokioClock;
 
-/// How long one `docker` call may take.
+/// How long one call may take.
 const DOCKER_TIMEOUT: Duration = Duration::from_mins(2);
 
-/// What `docker inspect` prints for each container, one line each.
-const FORMAT: &str = "{{.Id}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{.HostConfig.NetworkMode}}|{{.State.StartedAt}}";
-
 /// Restarts the containers that joined a stale namespace of a sidecar, with the local Docker
-/// daemon, rootless or rootful: the socket comes from the inherited `DOCKER_HOST`.
+/// daemon, rootless or rootful: the socket comes from `DOCKER_HOST`.
 #[derive(Debug, Clone)]
-pub struct DockerRejoin<Run = TokioRunner> {
-    program: String,
-    runner: Run,
+pub struct DockerRejoin<Time = TokioClock> {
+    engine: Engine<Time>,
 }
 
 impl Default for DockerRejoin {
     fn default() -> Self {
-        Self::with_program("docker")
+        Self {
+            engine: Engine::from_environment(),
+        }
     }
 }
 
 impl DockerRejoin {
-    /// A rejoin that runs the `program` executable.
+    /// A rejoin on the daemon listening on the unix socket at `socket`.
     #[must_use]
-    pub fn with_program<Name: Into<String>>(program: Name) -> Self {
-        Self::with_runner(program, TokioRunner::default())
-    }
-}
-
-impl<Run> DockerRejoin<Run> {
-    /// A rejoin that runs the `program` executable with `runner`.
-    #[must_use]
-    pub fn with_runner<Name: Into<String>>(program: Name, runner: Run) -> Self {
+    pub fn with_socket<Socket: Into<PathBuf>>(socket: Socket) -> Self {
         Self {
-            program: program.into(),
-            runner,
+            engine: Engine::listening_on(socket),
         }
     }
 }
 
-impl<Run: Execute> DockerRejoin<Run> {
-    async fn docker(&self, arguments: &[&str]) -> Result<String, Reason> {
-        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
-        let request = ProcessRequest::new(Program::new(&self.program), surroundings);
-        let request = request.arguments(arguments.iter().copied());
-        let output = self.runner.execute(&request, DOCKER_TIMEOUT).await?;
-        cli::succeeded(&output, "docker")?;
-        Ok(String::from_utf8_lossy(output.stdout()).into_owned())
+impl<Time> DockerRejoin<Time> {
+    /// The same rejoin, with `clock` deciding when a call has taken too long.
+    #[must_use]
+    pub fn with_clock<Other>(self, clock: Other) -> DockerRejoin<Other> {
+        DockerRejoin {
+            engine: self.engine.with_clock(clock),
+        }
     }
+}
 
+impl<Time: Clock + Sync> DockerRejoin<Time> {
     async fn members(&self, project: &ProjectName) -> Result<Vec<Member>, Reason> {
-        let label = format!("label=com.docker.compose.project={project}");
-        let listed = self.docker(&["ps", "-q", "--filter", &label]).await?;
-        let identifiers: Vec<&str> = listed.split_whitespace().collect();
-        match identifiers.as_slice() {
-            [] => Ok(Vec::new()),
-            _ => self.inspect(&identifiers).await,
-        }
-    }
-
-    async fn inspect(&self, identifiers: &[&str]) -> Result<Vec<Member>, Reason> {
-        let mut arguments = vec!["inspect", "--format", FORMAT];
-        arguments.extend_from_slice(identifiers);
-        let inspected = self.docker(&arguments).await?;
-        Ok(inspected.lines().filter_map(Member::parse).collect())
-    }
-
-    async fn restart(&self, identifiers: &[&str]) -> Result<(), Reason> {
-        let mut arguments = vec!["restart"];
-        arguments.extend_from_slice(identifiers);
-        self.docker(&arguments).await.map(drop)
+        let filter = Filter::project(project);
+        let described = self.engine.described(&filter, DOCKER_TIMEOUT).await?;
+        Ok(described.iter().filter_map(Member::read_from).collect())
     }
 }
 
-impl<Run: Execute> Rejoin for DockerRejoin<Run> {
+/// Restart every one of `identifiers`, then report the first that could not be.
+async fn restart<Time: Clock + Sync>(
+    engine: &Engine<Time>,
+    identifiers: &[&str],
+) -> Result<(), Reason> {
+    let mut outcome = Ok(());
+    for identifier in identifiers {
+        outcome = outcome.and(engine.restart(identifier, DOCKER_TIMEOUT).await);
+    }
+    Ok(outcome?)
+}
+
+impl<Time: Clock + Sync> Rejoin for DockerRejoin<Time> {
     async fn rejoin(&self, project: &ProjectName, node: &TailnetNode) -> Result<(), Reason> {
         let members = self.members(project).await?;
         let stale = stale_identifiers(&members, &owner_of(node));
-        match stale.as_slice() {
-            [] => Ok(()),
-            _ => self.restart(&stale).await,
-        }
+        restart(&self.engine, &stale).await
     }
 }
 
-/// One running container of the project (`docker ps -q` lists only those), as `docker inspect` describes it.
+/// One running container of the project.
 struct Member {
     identifier: String,
     service: String,
@@ -109,15 +91,18 @@ struct Member {
 }
 
 impl Member {
-    /// The container a line describes, or `None` when the line is malformed.
-    fn parse(line: &str) -> Option<Self> {
-        let fields: Vec<&str> = line.split('|').collect();
-        let [identifier, service, network, started] = <[&str; 4]>::try_from(fields).ok()?;
-        Some(Self {
-            identifier: identifier.to_owned(),
+    /// The container a description stands for, or `None` when it has no service.
+    fn read_from(described: &ContainerInspectResponse) -> Option<Self> {
+        let service = Inspected::label(described, engine::SERVICE_LABEL);
+        let host = described.host_config.as_ref();
+        let network = host.and_then(|host| host.network_mode.clone());
+        let state = described.state.as_ref();
+        let started = state.and_then(|state| state.started_at.as_deref());
+        (!service.is_empty()).then(|| Self {
+            identifier: described.id.clone().unwrap_or_default(),
             service: service.to_owned(),
-            network: network.to_owned(),
-            started: sortable(started),
+            network: network.unwrap_or_default(),
+            started: sortable(started.unwrap_or_default()),
         })
     }
 }

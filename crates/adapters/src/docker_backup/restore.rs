@@ -1,4 +1,4 @@
-//! The `docker` CLI side of a restore: look at a volume, keep its data in a safety volume, replace
+//! The Docker side of a restore: look at a volume, keep its data in a safety volume, replace
 //! it with a spooled archive, put the old data back and wait for a stack to be healthy.
 //!
 //! Like a backup, every step runs in a throw-away container with no network, and only the exit
@@ -7,11 +7,12 @@
 use std::path::Path;
 use std::time::Duration;
 
-use aegis_application::{Content, Execute, Patience, ProcessRequest, Reason, RestoreDocker};
+use aegis_application::{Clock, Content, Execute, Patience, Reason, RestoreDocker};
 use aegis_domain::{HostPath, ProjectName};
+use bollard::models::ContainerInspectResponse;
 
-use super::{ARCHIVE_TIMEOUT, CONTROL_TIMEOUT, DockerBackup};
-use crate::cli;
+use super::{CONTROL_TIMEOUT, DockerBackup};
+use crate::engine::{Filter, Inspected, Throwaway};
 
 /// Where the volumes and the spool folder are mounted in the container.
 const DATA: &str = "/aegis-data";
@@ -56,37 +57,6 @@ impl Spooled {
     }
 }
 
-/// What a throw-away container does: the mounts it gets, the script it runs and the file name the
-/// script is told about.
-struct Chore<'chore> {
-    mounts: Vec<String>,
-    script: &'chore str,
-    argument: Option<&'chore str>,
-}
-
-impl<'chore> Chore<'chore> {
-    const fn running(script: &'chore str) -> Self {
-        Self {
-            mounts: Vec::new(),
-            script,
-            argument: None,
-        }
-    }
-
-    fn mounting(self, mount: String) -> Self {
-        let mut mounts = self.mounts;
-        mounts.push(mount);
-        Self { mounts, ..self }
-    }
-
-    fn told(self, argument: &'chore str) -> Self {
-        Self {
-            argument: Some(argument),
-            ..self
-        }
-    }
-}
-
 /// What a look at the containers of a stack found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Standing {
@@ -103,24 +73,22 @@ impl Standing {
     }
 }
 
-/// What one container says: its state, its exit code and its health, in that order.
-fn judge(line: &str) -> Result<Standing, Reason> {
-    let mut words = line.split_whitespace();
-    let status = words.next();
-    let code = words.next();
-    let health = words.next();
-    match (status, health) {
-        (_, Some("unhealthy")) => Err(Reason::new(&"a container is unhealthy")),
-        (Some("running"), None | Some("healthy")) => Ok(Standing::Healthy),
-        (Some("exited"), _) if code == Some("0") => Ok(Standing::Healthy),
-        (Some("exited" | "dead"), _) => Err(Reason::new(&"a container stopped")),
+/// What one container says about its stack.
+fn judge(described: &ContainerInspectResponse) -> Result<Standing, Reason> {
+    let status = Inspected::status(described);
+    let health = Inspected::health(described);
+    match (status.as_str(), health.as_str()) {
+        (_, "unhealthy") => Err(Reason::new(&"a container is unhealthy")),
+        ("running", "none" | "healthy") => Ok(Standing::Healthy),
+        ("exited", _) if Inspected::exit_code(described) == 0 => Ok(Standing::Healthy),
+        ("exited" | "dead", _) => Err(Reason::new(&"a container stopped")),
         _ => Ok(Standing::Waiting),
     }
 }
 
 /// The standing of the stack: healthy when every container is.
-async fn worst_of<Run: Execute + Sync>(
-    docker: &DockerBackup<Run>,
+async fn worst_of<Run: Execute + Sync, Time: Clock + Sync>(
+    docker: &DockerBackup<Run, Time>,
     containers: &[String],
 ) -> Result<Standing, Reason> {
     let mut standing = Standing::Healthy;
@@ -132,8 +100,8 @@ async fn worst_of<Run: Execute + Sync>(
 
 /// Look at the stack until it is healthy, which ends with an error when a container is not going to
 /// be.
-async fn settle<Run: Execute + Sync>(
-    docker: &DockerBackup<Run>,
+async fn settle<Run: Execute + Sync, Time: Clock + Sync>(
+    docker: &DockerBackup<Run, Time>,
     project: &ProjectName,
 ) -> Result<(), Reason> {
     while docker.standing(project).await? == Standing::Waiting {
@@ -143,8 +111,8 @@ async fn settle<Run: Execute + Sync>(
 }
 
 /// Delete the half-filled safety volume of a copy that failed, and give the copy's result back.
-async fn clean_after<Run: Execute + Sync>(
-    docker: &DockerBackup<Run>,
+async fn clean_after<Run: Execute + Sync, Time: Clock + Sync>(
+    docker: &DockerBackup<Run, Time>,
     safety: &str,
     copied: Result<(), Reason>,
 ) -> Result<(), Reason> {
@@ -158,36 +126,15 @@ fn expired() -> Reason {
     Reason::new(&"the stack was still not healthy when the wait ended")
 }
 
-impl<Run: Execute + Sync> DockerBackup<Run> {
+impl<Run: Execute + Sync, Time: Clock + Sync> DockerBackup<Run, Time> {
     fn image_of(&self) -> Result<&str, Reason> {
         let named = self.image.as_deref();
         named.ok_or_else(|| Reason::new(&"AEGIS_BACKUP_IMAGE is not set"))
     }
 
-    /// The `docker run` of a throw-away container that does `chore`.
-    fn container(&self, chore: &Chore<'_>) -> Result<ProcessRequest, Reason> {
-        let image = self.image_of()?;
-        let request = self
-            .request()
-            .arguments(["run", "--rm", "--network", "none"]);
-        let request = request.arguments(["--entrypoint", "sh"]);
-        let request = chore
-            .mounts
-            .iter()
-            .fold(request, |each, mount| each.arguments(["-v", mount]));
-        let request = request.arguments([image, "-c", chore.script, "sh"]);
-        Ok(request.arguments(chore.argument))
-    }
-
-    async fn exit_code_of(&self, request: &ProcessRequest, limit: Duration) -> Result<i32, Reason> {
-        let output = self.runner.execute(request, limit).await?;
-        let code = output.exit().exit_code();
-        code.ok_or_else(|| Reason::new(&"docker was ended by a signal"))
-    }
-
-    async fn run_container(&self, chore: &Chore<'_>) -> Result<(), Reason> {
-        let request = self.container(chore)?;
-        self.run(&request, ARCHIVE_TIMEOUT).await
+    /// A throw-away container that runs `script`.
+    fn chore(&self, script: &str) -> Result<Throwaway, Reason> {
+        Ok(Throwaway::new(self.image_of()?, "sh").arguments(["-c", script, "sh"]))
     }
 
     async fn find_content(
@@ -196,42 +143,26 @@ impl<Run: Execute + Sync> DockerBackup<Run> {
     ) -> Result<Content, Reason> {
         let name = volume_name(source);
         self.require(&name).await?;
-        let chore = Chore::running(EMPTY).mounting(format!("{name}:{DATA}:ro"));
-        let request = self.container(&chore)?;
-        match self.exit_code_of(&request, CONTROL_TIMEOUT).await? {
+        let job = self.chore(EMPTY)?.binding(format!("{name}:{DATA}:ro"));
+        let finished = self.engine.run(&job, CONTROL_TIMEOUT).await?;
+        match finished.code() {
             0 => Ok(Content::Empty),
             1 => Ok(Content::Occupied),
             _ => Err(Reason::new(&"docker could not look into the volume")),
         }
     }
 
-    async fn volume_exists(&self, name: &str) -> Result<bool, Reason> {
-        let request = self.request().arguments(["volume", "inspect", name]);
-        match self.exit_code_of(&request, CONTROL_TIMEOUT).await? {
-            0 => Ok(true),
-            1 => Ok(false),
-            _ => Err(Reason::new(&"docker could not look for the volume")),
-        }
-    }
-
     async fn containers_of(&self, project: &ProjectName) -> Result<Vec<String>, Reason> {
-        let request =
-            self.request()
-                .arguments(["compose", "-p", project.as_str(), "ps", "-a", "-q"]);
-        let output = self.runner.execute(&request, CONTROL_TIMEOUT).await?;
-        cli::succeeded(&output, "docker")?;
-        let text = String::from_utf8_lossy(output.stdout()).into_owned();
-        Ok(text.split_whitespace().map(str::to_owned).collect())
+        let filter = Filter::project(project).including_stopped();
+        let listed = self.engine.list(&filter, CONTROL_TIMEOUT).await?;
+        Ok(listed
+            .into_iter()
+            .filter_map(|summary| summary.id)
+            .collect())
     }
 
     async fn state_of(&self, container: &str) -> Result<Standing, Reason> {
-        let format = "{{.State.Status}} {{.State.ExitCode}} {{if .State.Health}}{{.State.Health.Status}}{{end}}";
-        let request = self
-            .request()
-            .arguments(["inspect", "-f", format, container]);
-        let output = self.runner.execute(&request, CONTROL_TIMEOUT).await?;
-        cli::succeeded(&output, "docker")?;
-        judge(&String::from_utf8_lossy(output.stdout()))
+        judge(&self.engine.inspect(container, CONTROL_TIMEOUT).await?)
     }
 
     async fn standing(&self, project: &ProjectName) -> Result<Standing, Reason> {
@@ -242,7 +173,7 @@ impl<Run: Execute + Sync> DockerBackup<Run> {
     }
 }
 
-impl<Run: Execute + Sync> RestoreDocker for DockerBackup<Run> {
+impl<Run: Execute + Sync, Time: Clock + Sync> RestoreDocker for DockerBackup<Run, Time> {
     async fn content(&self, source: &aegis_application::VolumeSource) -> Result<Content, Reason> {
         self.find_content(source).await
     }
@@ -251,23 +182,27 @@ impl<Run: Execute + Sync> RestoreDocker for DockerBackup<Run> {
         &self,
         source: &aegis_application::VolumeSource,
     ) -> Result<bool, Reason> {
-        self.volume_exists(&source.safety_name()).await
+        let name = source.safety_name();
+        Ok(self.engine.has_volume(&name, CONTROL_TIMEOUT).await?)
     }
 
     async fn verify(&self, spool: &HostPath) -> Result<(), Reason> {
         let spooled = Spooled::from_spool(spool)?;
-        let chore = Chore::running(VERIFY).mounting(format!("{}:{INPUT}:ro", spooled.folder));
-        self.run_container(&chore.told(&spooled.file)).await
+        let job = self
+            .chore(VERIFY)?
+            .arguments([spooled.file.as_str()])
+            .binding(format!("{}:{INPUT}:ro", spooled.folder));
+        self.succeed(&job).await
     }
 
     async fn keep_copy(&self, source: &aegis_application::VolumeSource) -> Result<(), Reason> {
         let safety = source.safety_name();
-        let created = self.request().arguments(["volume", "create", &safety]);
-        self.run(&created, CONTROL_TIMEOUT).await?;
-        let chore = Chore::running(COPY_ASIDE)
-            .mounting(format!("{}:{SOURCE}:ro", volume_name(source)))
-            .mounting(format!("{safety}:{TARGET}"));
-        let copied = self.run_container(&chore).await;
+        self.engine.create_volume(&safety, CONTROL_TIMEOUT).await?;
+        let job = self
+            .chore(COPY_ASIDE)?
+            .binding(format!("{}:{SOURCE}:ro", volume_name(source)))
+            .binding(format!("{safety}:{TARGET}"));
+        let copied = self.succeed(&job).await;
         clean_after(self, &safety, copied).await
     }
 
@@ -277,17 +212,20 @@ impl<Run: Execute + Sync> RestoreDocker for DockerBackup<Run> {
         spool: &HostPath,
     ) -> Result<(), Reason> {
         let spooled = Spooled::from_spool(spool)?;
-        let chore = Chore::running(FILL)
-            .mounting(format!("{}:{DATA}", volume_name(source)))
-            .mounting(format!("{}:{INPUT}:ro", spooled.folder));
-        self.run_container(&chore.told(&spooled.file)).await
+        let job = self
+            .chore(FILL)?
+            .arguments([spooled.file.as_str()])
+            .binding(format!("{}:{DATA}", volume_name(source)))
+            .binding(format!("{}:{INPUT}:ro", spooled.folder));
+        self.succeed(&job).await
     }
 
     async fn put_back(&self, source: &aegis_application::VolumeSource) -> Result<(), Reason> {
-        let chore = Chore::running(PUT_BACK)
-            .mounting(format!("{}:{DATA}", volume_name(source)))
-            .mounting(format!("{}:{SOURCE}:ro", source.safety_name()));
-        self.run_container(&chore).await
+        let job = self
+            .chore(PUT_BACK)?
+            .binding(format!("{}:{DATA}", volume_name(source)))
+            .binding(format!("{}:{SOURCE}:ro", source.safety_name()));
+        self.succeed(&job).await
     }
 
     async fn drop_copy(&self, source: &aegis_application::VolumeSource) -> Result<(), Reason> {
@@ -300,9 +238,8 @@ impl<Run: Execute + Sync> RestoreDocker for DockerBackup<Run> {
     }
 }
 
-impl<Run: Execute + Sync> DockerBackup<Run> {
+impl<Run: Execute + Sync, Time: Clock + Sync> DockerBackup<Run, Time> {
     async fn discard(&self, volume: &str) -> Result<(), Reason> {
-        let request = self.request().arguments(["volume", "rm", volume]);
-        self.run(&request, CONTROL_TIMEOUT).await
+        Ok(self.engine.remove_volume(volume, CONTROL_TIMEOUT).await?)
     }
 }
