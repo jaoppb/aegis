@@ -78,6 +78,15 @@ impl<Time: Clock + Sync> Engine<Time> {
         .await
     }
 
+    /// Restart the container `identifier`.
+    pub(crate) async fn restart(&self, identifier: &str, limit: Duration) -> Result<(), Fault> {
+        let identifier = identifier.to_owned();
+        self.ask(limit, |docker| async move {
+            docker.restart_container(&identifier, None).await
+        })
+        .await
+    }
+
     /// The description of every container `filter` selects.
     pub(crate) async fn described(
         &self,
