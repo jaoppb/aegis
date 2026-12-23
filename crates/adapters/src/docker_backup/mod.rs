@@ -1,19 +1,21 @@
-//! The `docker` CLI adapter of the [`BackupDocker`] port.
+//! The Docker adapter of the [`BackupDocker`] port: Compose stops and starts a stack, and the
+//! Engine API does the rest.
 //!
 //! A volume is copied by a throw-away container with no network that mounts the volume read-only
 //! and the backup folder, and pipes `tar` through `age`. Only the exit status of a command is ever
 //! reported: its output can hold the data of the volume, so it is never read into a message.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aegis_application::{
-    ArchiveJob, BackupDocker, Execute, ProcessRequest, Program, Reason, Surroundings,
+    ArchiveJob, BackupDocker, Clock, Execute, ProcessRequest, Program, Reason, Surroundings,
 };
-use aegis_domain::{ArgWord, PreCommand, ProjectName};
+use aegis_domain::{ArgWord, PreCommand, ProjectName, ServiceName};
 
 use crate::cli;
-use crate::tokio_runtime::TokioRunner;
+use crate::engine::{self, Engine, Exec, Filter, Throwaway};
+use crate::tokio_runtime::{TokioClock, TokioRunner};
 
 mod restore;
 
@@ -31,13 +33,23 @@ const OUT_MOUNT: &str = "/out";
 /// about by the arguments after it. A failure of `tar` fails the script.
 const SCRIPT: &str = "umask 077; set -eu -o pipefail; tar -C /data -cf - . | age \"$@\"";
 
-/// Runs the backup commands with the local Docker daemon, rootless or rootful: the socket comes
-/// from the inherited `DOCKER_HOST`.
+/// The label of a container's place among those of its service.
+const NUMBER_LABEL: &str = "com.docker.compose.container-number";
+
+/// The compose program and what runs it.
 #[derive(Debug, Clone)]
-pub struct DockerBackup<Run = TokioRunner> {
+struct Compose<Run> {
     program: String,
-    image: Option<String>,
     runner: Run,
+}
+
+/// Runs the backup commands with the local Docker daemon, rootless or rootful: the socket comes
+/// from `DOCKER_HOST`.
+#[derive(Debug, Clone)]
+pub struct DockerBackup<Run = TokioRunner, Time = TokioClock> {
+    compose: Compose<Run>,
+    engine: Engine<Time>,
+    image: Option<String>,
 }
 
 impl Default for DockerBackup {
@@ -47,7 +59,7 @@ impl Default for DockerBackup {
 }
 
 impl DockerBackup {
-    /// A backup that runs the `program` executable.
+    /// A backup that runs the `program` executable for Compose.
     #[must_use]
     pub fn with_program<Name: Into<String>>(program: Name) -> Self {
         Self::with_runner(program, TokioRunner::default())
@@ -55,13 +67,25 @@ impl DockerBackup {
 }
 
 impl<Run> DockerBackup<Run> {
-    /// A backup that runs the `program` executable with `runner`.
+    /// A backup that runs the `program` executable with `runner` for Compose.
     #[must_use]
     pub fn with_runner<Name: Into<String>>(program: Name, runner: Run) -> Self {
         Self {
-            program: program.into(),
+            compose: Compose {
+                program: program.into(),
+                runner,
+            },
+            engine: Engine::from_environment(),
             image: None,
-            runner,
+        }
+    }
+
+    /// The same backup on the daemon listening on the unix socket at `socket`.
+    #[must_use]
+    pub fn on_socket<Socket: Into<PathBuf>>(self, socket: Socket) -> Self {
+        Self {
+            engine: Engine::at(socket),
+            ..self
         }
     }
 
@@ -80,53 +104,79 @@ impl<Run> DockerBackup<Run> {
     pub fn with_image_from(self, image: Option<String>) -> Self {
         Self { image, ..self }
     }
-
-    fn request(&self) -> ProcessRequest {
-        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
-        ProcessRequest::new(Program::new(&self.program), surroundings)
-    }
 }
 
-impl<Run: Execute> DockerBackup<Run> {
-    async fn run(&self, request: &ProcessRequest, limit: Duration) -> Result<(), Reason> {
-        let output = self.runner.execute(request, limit).await?;
+impl<Run: Execute, Time: Clock + Sync> DockerBackup<Run, Time> {
+    async fn compose(&self, project: &ProjectName, verb: &str) -> Result<(), Reason> {
+        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
+        let request = ProcessRequest::new(Program::new(&self.compose.program), surroundings);
+        let request = request.arguments(["compose", "-p", project.as_str(), verb]);
+        let output = self
+            .compose
+            .runner
+            .execute(&request, CONTROL_TIMEOUT)
+            .await?;
         cli::succeeded(&output, "docker")
     }
 
-    async fn compose(&self, project: &ProjectName, rest: &[&str]) -> Result<(), Reason> {
-        let request = self
-            .request()
-            .arguments(["compose", "-p", project.as_str()]);
-        let request = request.arguments(rest.iter().copied());
-        self.run(&request, CONTROL_TIMEOUT).await
+    /// The container of `service` with the lowest number among the running ones.
+    async fn serving(
+        &self,
+        project: &ProjectName,
+        service: &ServiceName,
+    ) -> Result<String, Reason> {
+        let label = format!("{}={service}", engine::SERVICE_LABEL);
+        let filter = Filter::project(project).matching("label", label);
+        let mut listed = self.engine.list(&filter, CONTROL_TIMEOUT).await?;
+        listed.sort_by_key(|summary| {
+            let labels = summary.labels.as_ref();
+            let number = labels.and_then(|labels| labels.get(NUMBER_LABEL));
+            number.and_then(|number| number.parse::<u32>().ok())
+        });
+        let found = listed.into_iter().find_map(|summary| summary.id);
+        found.ok_or_else(|| Reason::new(&format!("`{service}` has no running container")))
     }
 
-    /// Whether the volume exists, because `docker run -v` would create an empty one.
+    /// Whether the volume exists, because a mount would create an empty one.
     async fn require(&self, volume: &str) -> Result<(), Reason> {
-        let request = self.request().arguments(["volume", "inspect", volume]);
-        let found = self.run(&request, CONTROL_TIMEOUT).await;
-        found.map_err(|_| Reason::new(&format!("the volume `{volume}` does not exist")))
+        let found = self.engine.has_volume(volume, CONTROL_TIMEOUT).await;
+        let exists = found.is_ok_and(|exists| exists);
+        let missing = || Reason::new(&format!("the volume `{volume}` does not exist"));
+        exists.then_some(()).ok_or_else(missing)
+    }
+
+    /// Run `job`, whose command must succeed; what it wrote is never reported.
+    async fn succeed(&self, job: &Throwaway) -> Result<(), Reason> {
+        let finished = self.engine.run(job, ARCHIVE_TIMEOUT).await?;
+        exited_zero(finished.code())
     }
 }
 
-impl<Run: Execute + Sync> BackupDocker for DockerBackup<Run> {
+/// A [`Reason`] naming the exit code `code` unless it is zero.
+fn exited_zero(code: i64) -> Result<(), Reason> {
+    let failed = || Reason::new(&format!("the command exited with {code}"));
+    (code == 0).then_some(()).ok_or_else(failed)
+}
+
+impl<Run: Execute + Sync, Time: Clock + Sync> BackupDocker for DockerBackup<Run, Time> {
     async fn run_pre_command(
         &self,
         project: &ProjectName,
         command: &PreCommand,
     ) -> Result<(), Reason> {
+        let container = self.serving(project, command.service()).await?;
         let words = command.argv().iter().map(ArgWord::as_str);
-        let mut rest = vec!["exec", "-T", command.service().as_str()];
-        rest.extend(words);
-        self.compose(project, &rest).await
+        let exec = Exec::new(container, words.map(str::to_owned).collect());
+        let code = self.engine.execute(&exec, CONTROL_TIMEOUT).await?;
+        exited_zero(code)
     }
 
     async fn stop(&self, project: &ProjectName) -> Result<(), Reason> {
-        self.compose(project, &["stop"]).await
+        self.compose(project, "stop").await
     }
 
     async fn start(&self, project: &ProjectName) -> Result<(), Reason> {
-        self.compose(project, &["start"]).await
+        self.compose(project, "start").await
     }
 
     async fn archive(&self, job: &ArchiveJob) -> Result<(), Reason> {
@@ -135,8 +185,7 @@ impl<Run: Execute + Sync> BackupDocker for DockerBackup<Run> {
             .as_deref()
             .ok_or_else(|| Reason::new(&"AEGIS_BACKUP_IMAGE is not set"))?;
         self.require(&volume_of(job)).await?;
-        let request = copy_request(self.request(), job, image)?;
-        self.run(&request, ARCHIVE_TIMEOUT).await
+        self.succeed(&copy_job(job, image)?).await
     }
 }
 
@@ -146,26 +195,20 @@ fn volume_of(job: &ArchiveJob) -> String {
     format!("{}_{}", source.project(), source.volume())
 }
 
-/// `docker run` of the copy: the volume read-only, the folder of the file, and the keys as
+/// The container of the copy: the volume read-only, the folder of the file, and the keys as
 /// arguments of `age`.
-fn copy_request(
-    request: ProcessRequest,
-    job: &ArchiveJob,
-    image: &str,
-) -> Result<ProcessRequest, Reason> {
+fn copy_job(job: &ArchiveJob, image: &str) -> Result<Throwaway, Reason> {
     let output = Path::new(job.output().as_str());
     let folder = output.parent().and_then(Path::to_str);
     let file = output.file_name().and_then(std::ffi::OsStr::to_str);
     let (Some(folder), Some(file)) = (folder, file) else {
         return Err(Reason::new(&"the archive has no folder or no file name"));
     };
-    let mounts = [
-        format!("{}:{DATA_MOUNT}:ro", volume_of(job)),
-        format!("{folder}:{OUT_MOUNT}"),
-    ];
-    let request = request.arguments(["run", "--rm", "--network", "none", "--entrypoint", "sh"]);
-    let request = request.arguments(["-v", &mounts[0], "-v", &mounts[1], image]);
-    let request = request.arguments(["-c", SCRIPT, "sh", "-o", &format!("{OUT_MOUNT}/{file}")]);
+    let target = format!("{OUT_MOUNT}/{file}");
     let keys = job.recipients().iter().flat_map(|key| ["-r", key.as_str()]);
-    Ok(request.arguments(keys))
+    Ok(Throwaway::new(image, "sh")
+        .binding(format!("{}:{DATA_MOUNT}:ro", volume_of(job)))
+        .binding(format!("{folder}:{OUT_MOUNT}"))
+        .arguments(["-c", SCRIPT, "sh", "-o", &target])
+        .arguments(keys))
 }

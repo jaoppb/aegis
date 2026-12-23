@@ -17,6 +17,7 @@ use crate::tokio_runtime::TokioClock;
 
 mod containers;
 mod endpoint;
+mod exec;
 mod fault;
 mod throwaway;
 mod volumes;
@@ -25,6 +26,7 @@ pub(crate) use containers::{
     Filter, PROJECT_LABEL, SERVICE_LABEL, exit_code, health, image, label, status,
 };
 pub use endpoint::{DockerEndpointError, docker_socket_from_environment};
+pub(crate) use exec::Exec;
 pub(crate) use fault::Fault;
 pub(crate) use throwaway::Throwaway;
 

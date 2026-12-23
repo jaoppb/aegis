@@ -1,9 +1,8 @@
-//! The restore side of the Docker adapter against a fake `docker` executable. The fake keeps the
-//! volumes as directories, plays every throw-away container by running its script with the real
-//! `sh`, `tar`, `cp` and `find` on those directories, and answers `compose ps` and `inspect` from
-//! files the test writes.
+//! The restore side of the Docker adapter against a fake daemon that keeps the volumes as
+//! directories and plays every throw-away container by running its script with the real `sh`,
+//! `tar`, `cp` and `find` on those directories. It answers the containers of a stack from files
+//! the test writes.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
@@ -12,51 +11,17 @@ use aegis_adapters::DockerBackup;
 use aegis_application::{Content, Patience, RestoreDocker, VolumeSource};
 use aegis_domain::{HostPath, ProjectName, StackName, VolumeName};
 
+pub mod fake_engine;
 pub mod temp_root;
+pub mod volume_daemon;
+use fake_engine::FakeEngine;
 use temp_root::TempRoot;
-
-#[cfg(test)]
-const FAKE: &str = r#"#!/bin/sh
-echo "$*" >> "$ROOT/log"
-case "$1" in
-  volume)
-    case "$2" in
-      inspect) [ -d "$ROOT/volumes/$3" ]; exit $? ;;
-      create) mkdir -p "$ROOT/volumes/$3"; exit 0 ;;
-      rm) [ -d "$ROOT/volumes/$3" ] && rm -rf "$ROOT/volumes/$3"; exit $? ;;
-    esac ;;
-  compose)
-    case "$4" in
-      ps) cat "$ROOT/ids" 2>/dev/null; exit 0 ;;
-      *) exit 0 ;;
-    esac ;;
-  inspect) cat "$ROOT/state-$4"; exit 0 ;;
-  run)
-    shift 6
-    exprs=""
-    while [ "$1" = "-v" ]; do
-      spec=$2; src=${spec%%:*}; rest=${spec#*:}; dst=${rest%%:*}
-      case "$src" in
-        /*) host=$src ;;
-        *) host="$ROOT/volumes/$src"; mkdir -p "$host" ;;
-      esac
-      exprs="$exprs -e s#$dst#$host#g"
-      shift 2
-    done
-    shift
-    script=$2; shift 3
-    if [ -f "$ROOT/fail-on" ]; then
-      case "$script" in *"$(cat "$ROOT/fail-on")"*) echo "SECRET-DATA" >&2; exit 3 ;; esac
-    fi
-    exec sh -c "$(printf '%s' "$script" | sed $exprs)" sh "$@"
-    ;;
-esac
-"#;
+use volume_daemon::volume_daemon;
 
 #[cfg(test)]
 struct Setup {
     root: TempRoot,
-    program: PathBuf,
+    daemon: FakeEngine,
 }
 
 #[cfg(test)]
@@ -66,20 +31,19 @@ async fn setup(name: &str) -> Setup {
         .await
         .unwrap();
     tokio::fs::create_dir_all(root.join("spool")).await.unwrap();
-    let script = FAKE.replace("$ROOT", &root.display().to_string());
-    let program = root.join("docker");
-    tokio::fs::write(&program, script).await.unwrap();
-    let executable = std::fs::Permissions::from_mode(0o755);
-    tokio::fs::set_permissions(&program, executable)
-        .await
-        .unwrap();
-    Setup { root, program }
+    let daemon = volume_daemon(&format!("rs-{name}"), &root);
+    Setup { root, daemon }
 }
 
 #[cfg(test)]
 impl Setup {
     fn docker(&self) -> DockerBackup {
-        DockerBackup::with_program(self.program.display().to_string()).with_image("backup:1")
+        self.bare().with_image("backup:1")
+    }
+
+    /// The adapter with no backup image.
+    fn bare(&self) -> DockerBackup {
+        DockerBackup::with_program("/nonexistent/aegis-compose").on_socket(self.daemon.socket())
     }
 
     fn volume(&self, name: &str) -> PathBuf {
@@ -115,10 +79,6 @@ impl Setup {
         assert!(made.success());
         std::fs::remove_dir_all(&content).unwrap();
         HostPath::new(path.display().to_string()).unwrap()
-    }
-
-    fn log(&self) -> String {
-        std::fs::read_to_string(self.root.join("log")).unwrap_or_default()
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -285,7 +245,7 @@ async fn body_of_a_stack_without_containers_is_not_healthy() {
 async fn body_of_nothing_runs_without_a_backup_image_and_the_output_of_a_command_is_never_reported()
 {
     let world = setup("image").await;
-    let bare = DockerBackup::with_program(world.program.display().to_string());
+    let bare = world.bare();
     let reason = bare.verify(&world.spool("f", "t")).await.unwrap_err();
     assert!(reason.to_string().contains("AEGIS_BACKUP_IMAGE"));
     world.put(LIVE, "old=x");
@@ -293,7 +253,7 @@ async fn body_of_nothing_runs_without_a_backup_image_and_the_output_of_a_command
     let spool = world.spool("f", "t");
     let failed = world.docker().fill(&source(), &spool).await.unwrap_err();
     assert!(!failed.to_string().contains("SECRET-DATA"), "{failed}");
-    assert!(!world.log().contains("SECRET-DATA"));
+    assert!(!world.daemon.log().contains("SECRET-DATA"));
 }
 
 #[cfg(test)]

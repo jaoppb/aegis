@@ -1,6 +1,6 @@
 //! `aegis restore` end to end on real sockets: the operator logic and the client, the controller's
 //! operator-guarded proxy routes, the agent's restore routes and the Docker adapter against a fake
-//! `docker` that plays its containers with the real `sh` and `tar`. Archives are encrypted with
+//! daemon that plays its containers with the real `sh` and `tar`. Archives are encrypted with
 //! the `age` crate and decrypted by the pipeline of the command.
 
 #[path = "names/mod.rs"]
@@ -8,7 +8,6 @@ pub mod names;
 
 use std::future::{Future, ready};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -30,43 +29,11 @@ use aegis_domain::{HostName, Login, Logins, PeerIdentity, StackName, VolumeName}
 use axum::Router;
 use tokio::net::TcpListener;
 
+pub mod fake_engine;
 pub mod temp_root;
+pub mod volume_daemon;
 use temp_root::TempRoot;
-
-#[cfg(test)]
-const FAKE: &str = r#"#!/bin/sh
-echo "$*" >> "$ROOT/log"
-case "$1" in
-  volume)
-    case "$2" in
-      inspect) [ -d "$ROOT/volumes/$3" ]; exit $? ;;
-      create) mkdir -p "$ROOT/volumes/$3"; exit 0 ;;
-      rm) [ -d "$ROOT/volumes/$3" ] && rm -rf "$ROOT/volumes/$3"; exit $? ;;
-    esac ;;
-  compose)
-    case "$4" in
-      ps) cat "$ROOT/ids" 2>/dev/null; exit 0 ;;
-      *) exit 0 ;;
-    esac ;;
-  inspect) cat "$ROOT/state-$4"; exit 0 ;;
-  run)
-    shift 6
-    exprs=""
-    while [ "$1" = "-v" ]; do
-      spec=$2; src=${spec%%:*}; rest=${spec#*:}; dst=${rest%%:*}
-      case "$src" in
-        /*) host=$src ;;
-        *) host="$ROOT/volumes/$src"; mkdir -p "$host" ;;
-      esac
-      exprs="$exprs -e s#$dst#$host#g"
-      shift 2
-    done
-    shift
-    script=$2; shift 3
-    exec sh -c "$(printf '%s' "$script" | sed $exprs)" sh "$@"
-    ;;
-esac
-"#;
+use volume_daemon::{compose_program, volume_daemon};
 
 #[cfg(test)]
 const COMPOSE: &str = "services:\n  web:\n    image: nginx:1.27\n    volumes:\n      - data:/data\nvolumes:\n  data: {}\n";
@@ -226,18 +193,6 @@ fn encrypt(plain: &[u8], recipient: &str, target: &Path) {
 }
 
 #[cfg(test)]
-async fn write_docker(root: &Path) -> PathBuf {
-    let script = FAKE.replace("$ROOT", &root.display().to_string());
-    let program = root.join("docker");
-    tokio::fs::write(&program, script).await.unwrap();
-    let executable = std::fs::Permissions::from_mode(0o755);
-    tokio::fs::set_permissions(&program, executable)
-        .await
-        .unwrap();
-    program
-}
-
-#[cfg(test)]
 async fn write_checkout(root: &Path, recipient: &str) -> PathBuf {
     let checkout = root.join("checkout");
     let stack = checkout.join("hosts/box/vault");
@@ -277,8 +232,13 @@ fn poller(root: &Path) -> Arc<Poller<aegis_adapters::GitFollower>> {
 #[cfg(test)]
 async fn start_agent(root: &Path, recipient: &str) -> Hub {
     let checkout = write_checkout(root, recipient).await;
-    let docker = write_docker(root).await;
-    let docker = DockerBackup::with_program(docker.display().to_string()).with_image("backup:1");
+    let program = compose_program(root);
+    let label = root.file_name().unwrap().to_string_lossy();
+    let daemon = volume_daemon(&label.replace("aegis-restore-api", "ra"), root);
+    let docker = DockerBackup::with_program(program.display().to_string())
+        .on_socket(daemon.socket())
+        .with_image("backup:1");
+    SERVING.with_borrow_mut(|held| held.push(daemon));
     let source = FsRepo::new(&checkout);
     let repository = Repository::new(source, SerdeStackParser::offline(), SopsCheck);
     let host = HostName::new("box").unwrap();
@@ -300,6 +260,10 @@ async fn start_controller(hub: &Hub, root: &Path, login: &'static str) -> ApiCli
 }
 
 thread_local! {
+    /// The daemons of this test, which serve as long as their sockets exist.
+    static SERVING: std::cell::RefCell<Vec<fake_engine::FakeEngine>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+
     /// The scratch directories of this test: the agent's tasks may still write when the test body is
     /// done, so they are removed when the thread ends, after the runtime has dropped them.
     static SCRATCH: std::cell::RefCell<Vec<TempRoot>> = const { std::cell::RefCell::new(Vec::new()) };
