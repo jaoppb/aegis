@@ -97,6 +97,7 @@ fn runtime() -> tokio::runtime::Runtime {
 fn keygen(root: &Path) -> (PathBuf, String) {
     let identity = root.join("identity.txt");
     let output = Command::new("age-keygen")
+        .arg("-pq=false")
         .arg("-o")
         .arg(&identity)
         .stderr(Stdio::piped())

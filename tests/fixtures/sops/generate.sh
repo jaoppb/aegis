@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 rm -f ./*.key ./*.enc.* ./*.plain
-age-keygen -o first.key 2>/dev/null
-age-keygen -o second.key 2>/dev/null
+age-keygen -pq=false -o first.key 2>/dev/null
+age-keygen -pq=false -o second.key 2>/dev/null
 first="$(age-keygen -y first.key)"
 second="$(age-keygen -y second.key)"
 
@@ -97,7 +97,7 @@ creation_rules:
       - age: ["${first}"]
       - age: ["${second}"]
 RULES
-for name in a.env a.yaml a.ini; do
+for name in a.env a.yaml a.ini a.json; do
     sops --config "${work}/.sops.yaml" encrypt "${work}/${name}" >"groups.enc.${name#a.}"
 done
 
