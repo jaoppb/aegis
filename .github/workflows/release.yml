@@ -227,9 +227,12 @@ jobs:
         with:
           github_access_token: ${{ github.token }}
 
-      - name: Build the static binaries and the dashboard's files
+      # A tag from before the controller embedded the dashboard archives its files too.
+      - name: Build the static binaries
         run: |
-          for package in aegis aegis-controller aegis-agent aegis-web; do
+          packages=(aegis aegis-controller aegis-agent)
+          [ -f crates/controller/build.rs ] || packages+=(aegis-web)
+          for package in "${packages[@]}"; do
             nix build ".#${package}" --out-link "result-${package}"
           done
 

@@ -5,7 +5,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   build: {
-    // The controller serves dist/ (AEGIS_WEB_DIR): the shell's CSP allows no inline script or style.
+    // The controller serves dist/ (embedded in its binary): the shell's CSP allows no inline script or style.
     assetsInlineLimit: 0,
   },
   oxc: {

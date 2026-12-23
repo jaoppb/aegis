@@ -6,13 +6,13 @@
 |---------|----------|
 | `aegis` | the `aegis` CLI, its shell completions and man pages |
 | `aegis-agent` | `aegis-agent`, its two systemd units, `agent.env.example`, the user `aegis` (in the `docker` group) and `/var/lib/aegis` |
-| `aegis-controller` | `aegis-controller`, its two systemd units, `controller.env.example` and the [dashboard](controller.md#dashboard)'s files in `/usr/share/aegis/web` |
+| `aegis-controller` | `aegis-controller`, its two systemd units and `controller.env.example`; the binary embeds the [dashboard](controller.md#dashboard) |
 
 | PKGBUILD | Packages | Source |
 |----------|----------|--------|
 | `contrib/arch/aegis-bin` | `aegis-bin`, `aegis-agent-bin`, `aegis-controller-bin` | the static musl binaries of a release (x86_64 and aarch64) |
-| `contrib/arch/aegis` | `aegis`, `aegis-agent`, `aegis-controller` | the source tarball of a release, built with `cargo` (and the dashboard with `pnpm`) |
-| `contrib/arch/aegis-git` | `aegis-git`, `aegis-agent-git`, `aegis-controller-git` | the head of `main`, built with `cargo` (and the dashboard with `pnpm`) |
+| `contrib/arch/aegis` | `aegis`, `aegis-agent`, `aegis-controller` | the source tarball of a release, built with `cargo` (after the dashboard it embeds, with `pnpm`) |
+| `contrib/arch/aegis-git` | `aegis-git`, `aegis-agent-git`, `aegis-controller-git` | the head of `main`, built with `cargo` (after the dashboard it embeds, with `pnpm`) |
 
 The three flavours provide and conflict with each other: install one flavour of a role at a time.
 
@@ -37,6 +37,8 @@ The PKGBUILDs of `aegis` and `aegis-bin` name the release in `pkgver` and its ch
 4. `just arch-pr X.Y.Z` opens a `chore/arch-X.Y.Z` pull request with the checksums, which brings `main` in line with the AUR. It is opened with the release GitHub App token, so the required checks run on it. Merge it.
 
 A release candidate gets no PKGBUILD, no publish and no pull request. A failed push is retried by re-running the `arch-pkgbuilds` job or running `release.yml` again with `workflow_dispatch` and the existing tag: the update, the AUR publish (an unchanged package is not pushed again) and the pull request are all idempotent. A rerun takes the publish tooling from `main`, so a fix to it needs no new version.
+
+Do not dispatch `release.yml` again for a release older than 0.5.0 without care: its `arch-pkgbuilds` job takes the PKGBUILDs from `main`, which no longer install the dashboard's files, so those controller packages would have no dashboard (their binaries do not embed it).
 
 A pull request that touches the release flow runs the same workflow as a rehearsal, whose `rehearsal` job checks the PKGBUILDs and previews the AUR publish with `--dry-run` (it shows each diff and pushes nothing, with no key).
 

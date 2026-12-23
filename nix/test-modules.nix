@@ -94,6 +94,8 @@ let
   nativeWeb = config.systemd.services.aegis-controller.environment;
   dashboardOff = (controllerWith { dashboard.enable = false; }).systemd.services.aegis-controller.environment;
   containerWeb = (controllerWith { mode = "container"; }).virtualisation.oci-containers.containers.aegis-controller.environment;
+  containerOff = (controllerWith { mode = "container"; dashboard.enable = false; }).virtualisation.oci-containers.containers.aegis-controller.environment;
+  removedPackage = controllerWith { dashboard.package = pkgs.hello; };
   refused = c: builtins.any (a: !a.assertion) c.assertions;
   split = both { agentUser = "aegis"; controllerUser = "aegis-controller"; };
   shared = both { agentUser = "aegis"; controllerUser = "aegis"; };
@@ -101,9 +103,11 @@ in
 assert refused split;
 assert !(refused shared);
 assert builtins.elem "--operator=aegis" shared.services.tailscale.extraSetFlags;
-assert nixpkgs.lib.hasSuffix "-aegis-web-${(builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package.version}/share/aegis/web" nativeWeb.AEGIS_WEB_DIR;
-assert !(dashboardOff ? AEGIS_WEB_DIR);
-assert !(containerWeb ? AEGIS_WEB_DIR);
+assert !(nativeWeb ? AEGIS_DASHBOARD);
+assert dashboardOff.AEGIS_DASHBOARD == "off";
+assert !(containerWeb ? AEGIS_DASHBOARD);
+assert containerOff.AEGIS_DASHBOARD == "off";
+assert refused removedPackage;
 assert config.systemd.services.aegis-controller.serviceConfig.User == "aegis-controller";
 assert config.users.users.aegis-controller.isSystemUser;
 assert builtins.elem "--operator=aegis-controller" config.services.tailscale.extraSetFlags;

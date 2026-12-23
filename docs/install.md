@@ -104,7 +104,7 @@ First it finds the `aegis` user (creating it with `--create-user`), reads its ui
 5. Sets `AEGIS_RESERVED` on the agent to the stacks it installed, so the agent keeps deploying them from
    the repository.
 
-The controller image serves the [dashboard](controller.md#dashboard) at `/` from its own copy of the files (the image sets `AEGIS_WEB_DIR`), so the rendered controller stack sets nothing for it; add `AEGIS_WEB_DIR=` (empty) to `aegis/controller/controller.env` to turn it off.
+The controller image serves the [dashboard](controller.md#dashboard) its binary embeds at `/`, so the rendered controller stack sets nothing for it; add `AEGIS_DASHBOARD=off` to `aegis/controller/controller.env` to turn it off.
 
 Before step 4 it hands everything it wrote (`/var/lib/aegis`, the checkout, the stacks) to the `aegis` user and writes
 `/etc/tmpfiles.d/aegis.conf` (`d /run/aegis-agent 0700 aegis aegis -`), which it applies with

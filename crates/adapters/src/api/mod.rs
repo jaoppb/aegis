@@ -34,5 +34,5 @@ pub use nodes::node_routes;
 pub use server::{
     ListenAddress, Operated, Routes, ServeError, serve, serve_controller, serve_controller_for,
 };
-pub use shell::{Shell, ShellError};
+pub use shell::{EmbeddedFile, Shell};
 pub use volume_route::VolumeRoute;

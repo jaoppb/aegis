@@ -135,7 +135,8 @@ severity = "error"
 [rules.no-sync-io]
 exclude_files = [
     "crates/adapters/src/api/restoring.rs",
-    "crates/adapters/src/api/shell/files.rs",
+    # The build script that embeds the dashboard: cargo runs it, outside any async runtime.
+    "crates/controller/build.rs",
     "crates/adapters/src/operator/identity.rs",
     "crates/adapters/tests/docker_restore.rs",
     "crates/adapters/tests/openapi.rs",

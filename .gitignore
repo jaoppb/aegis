@@ -13,6 +13,8 @@ lefthook-local.yml
 spdd/prompt/
 node_modules/
 
+# The built dashboard the release copies into the controller crate before publishing
+crates/controller/dashboard/
 # The layout tests of web/ (just web-layout-check)
 web/test-results/
 web/playwright-report/
