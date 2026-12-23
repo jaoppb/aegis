@@ -20,6 +20,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Changed
 
+- The controller and the agent ask `tailscaled` through its local API instead of running the `tailscale` CLI, so the images, the native services and the NixOS modules no longer ship or need it; the daemon is still required, its socket defaults to `/var/run/tailscale/tailscaled.sock` and the new `AEGIS_TAILSCALE_SOCKET` (NixOS `settings.tailscaleSocket`) names another one (#36, #403)
 - **Breaking:** the controller binary embeds the dashboard (the `dashboard` cargo feature, on by default) and serves it with no setting; `AEGIS_DASHBOARD=off` replaces `AEGIS_WEB_DIR`, and the image, the Arch packages, the release archive, the systemd unit and the NixOS module no longer ship its files (#385, #392)
 - The controller reads the tailnet's approvals of advertised routes and exit nodes after each look at the repository, at most once a minute, not only when `GET /v1/fleet` is served, so an "approval waiting" log line can appear with nobody reading the fleet; it also announces every change of the fleet answer on an internal channel, for the dashboard's coming push (#394, #395)
 - **Breaking:** the controller now sets the tags of a running node's device to the ones git declares, within `AEGIS_ENROLL_TAGS`, after each look at git, and lists a node it cannot retag in `aegis status`, the dashboard and the `drift` of `GET /v1/fleet`, with the new reasons `tags_not_allowed` and `tags_not_applied`, which an older client rejects (#367, #388)

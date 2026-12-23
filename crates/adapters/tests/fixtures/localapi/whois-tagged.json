@@ -1,0 +1,13 @@
+{
+  "Node": {
+    "ID": 1111111111111111,
+    "Name": "web-1.tail1234.ts.net.",
+    "Addresses": ["100.64.0.1/32"],
+    "Tags": ["tag:aegis-agent"]
+  },
+  "UserProfile": {
+    "ID": 2222222222222222,
+    "LoginName": "tagged-devices",
+    "DisplayName": "Tagged Devices"
+  }
+}

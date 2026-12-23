@@ -7,6 +7,9 @@ rec {
     lib.mapAttrs (_: value: if builtins.isList value then lib.concatStringsSep "," value else toString value)
       (lib.filterAttrs (_: value: value != null && value != [ ]) values);
 
+  # Where the socket of `tailscaled` lives: the directory a unit reads and a container mounts.
+  tailscaleDirectory = socket: if socket == null then "/var/run/tailscale" else builtins.dirOf socket;
+
   mkSetting = type: description: lib.mkOption { type = lib.types.nullOr type; inherit description; default = null; };
 
   # Options every role has: the service switch, how it runs, who runs it and where its secrets are.
@@ -22,7 +25,7 @@ rec {
       type = lib.types.package;
       default = pkgs."aegis-${role}-image";
       defaultText = lib.literalExpression "pkgs.aegis-${role}-image";
-      description = "The image Nix builds for the ${role}: it ships the pinned `docker`, `sops` and `tailscale` (container mode).";
+      description = "The image Nix builds for the ${role}: it ships the pinned `docker` and `sops` (container mode).";
     };
     mode = lib.mkOption {
       type = lib.types.enum [ "native" "container" ];

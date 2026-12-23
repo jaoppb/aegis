@@ -86,6 +86,9 @@ pub enum ServeError {
     /// The client for the controller could not be built.
     #[error("cannot build the controller client: {0}")]
     Client(#[from] super::ClientError),
+    /// There is no client for the local `tailscaled`.
+    #[error(transparent)]
+    Tailscale(#[from] crate::tailscale::LocalApiError),
 }
 
 /// The address a server listens on, normally an address of the tailnet interface.
@@ -137,7 +140,7 @@ fn peer_of(request: &Request) -> Result<PeerAddress, Refusal> {
 }
 
 /// The refusal of a peer the guard does not let through. The reason a lookup failed is never
-/// part of it: it can hold what `tailscale` printed.
+/// part of it: it can hold what `tailscaled` answered.
 fn refusal_of(error: &AccessError) -> Refusal {
     match error {
         AccessError::Denied => not_admitted(),
@@ -487,8 +490,8 @@ where
 
 /// The node's tailnet certificate; a server does not start without it.
 pub(super) async fn tls_for() -> Result<TlsServing, ServeError> {
-    let certificates = TailscaleCertificates::new();
-    Ok(TlsServing::start(&TailscaleStatus::new(), certificates).await?)
+    let certificates = TailscaleCertificates::new()?;
+    Ok(TlsServing::start(&TailscaleStatus::new()?, certificates).await?)
 }
 
 pub(super) fn listen_from(variable: Result<String, VarError>) -> Result<ListenAddress, ServeError> {

@@ -66,7 +66,7 @@ package_aegis-agent-git() {
     -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 contrib/systemd/agent.env.example -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
-  # The native unit runs as the user aegis, which needs the docker group to drive Compose and is the Tailscale operator (`tailscale set --operator=aegis`, for `tailscale cert`).
+  # The native unit runs as the user aegis, which needs the docker group to drive Compose and is the Tailscale operator (`tailscale set --operator=aegis`, for the TLS certificate).
   printf 'u aegis - "Aegis agent" /var/lib/aegis\nm aegis docker\n' |
     install -Dm644 /dev/stdin "$pkgdir/usr/lib/sysusers.d/aegis-agent.conf"
   printf 'd /etc/aegis 0755 root root -\nd /etc/aegis/credentials 0700 root root -\nd /var/lib/aegis 0750 aegis aegis -\n' |
@@ -84,7 +84,7 @@ package_aegis-controller-git() {
     -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 contrib/systemd/controller.env.example -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
-  # The native unit runs as the user aegis-controller (the Tailscale operator, for `tailscale cert`) with its own StateDirectory.
+  # The native unit runs as the user aegis-controller (the Tailscale operator, for the TLS certificate) with its own StateDirectory.
   printf 'u aegis-controller - "Aegis controller" /var/lib/aegis-controller\n' |
     install -Dm644 /dev/stdin "$pkgdir/usr/lib/sysusers.d/aegis-controller.conf"
   printf 'd /etc/aegis 0755 root root -\nd /etc/aegis/credentials 0700 root root -\n' |

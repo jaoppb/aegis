@@ -1,0 +1,9 @@
+{
+  "Version": "1.104.6",
+  "BackendState": "Running",
+  "Self": {
+    "DNSName": "ctl.tail1.ts.net.",
+    "TailscaleIPs": ["100.64.0.7"]
+  },
+  "Peer": null
+}

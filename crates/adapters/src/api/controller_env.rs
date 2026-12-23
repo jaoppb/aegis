@@ -607,13 +607,11 @@ fn read_tailscale(hub: &Hub, desks: &EnrollDesks) {
 }
 
 /// Who may call the controller as an operator, and the names an operator must dial it by.
-fn operated(settings: &Settings) -> Operated<TailscaleWhois> {
-    let names = Remembered::new(TailscaleStatus::new());
-    Operated::new(
-        TailscaleWhois::new(),
-        settings.watch.operators.clone(),
-        names,
-    )
+fn operated(settings: &Settings) -> Result<Operated<TailscaleWhois>, ServeError> {
+    let names = Remembered::new(TailscaleStatus::new()?);
+    let whois = TailscaleWhois::new()?;
+    let operators = settings.watch.operators.clone();
+    Ok(Operated::new(whois, operators, names))
 }
 
 async fn serve(settings: Settings) -> Result<(), ServeError> {
@@ -625,7 +623,7 @@ async fn serve(settings: Settings) -> Result<(), ServeError> {
     } = prepare(&settings).await?;
     let poller = settings.poller();
     read_tailscale(&hub, &settings.serving.enroll);
-    let operated = operated(&settings);
+    let operated = operated(&settings)?;
     let routes = with_shell(
         routes_for(settings.serving.enroll, &hub, &poller),
         secured.shell,
