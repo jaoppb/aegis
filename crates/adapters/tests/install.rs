@@ -1,5 +1,5 @@
 //! The install adapters: real `age-keygen`, `sops` and `git` where the machine has them, a fake
-//! `docker` that records how it was run, and the rendered stacks checked by the real validator.
+//! compose program that records how it was run beside a fake Engine API, and the rendered stacks checked by the real validator.
 
 use std::future::{Future, ready};
 use std::os::unix::fs::PermissionsExt;
@@ -18,7 +18,9 @@ use aegis_domain::{
     HostName, HostPath, ImagePins, ImageRef, RepoPath, Secret, StackName, TailnetTag, TailnetTags,
 };
 
+pub mod fake_engine;
 pub mod temp_root;
+use fake_engine::{FakeEngine, Reply, containers_reply, filters};
 use temp_root::TempRoot;
 
 #[cfg(test)]
@@ -203,6 +205,7 @@ struct Fake {
     log: PathBuf,
     program: PathBuf,
     _root: Option<TempRoot>,
+    daemon: Option<FakeEngine>,
 }
 
 #[cfg(test)]
@@ -220,7 +223,19 @@ impl Fake {
             log,
             program,
             _root: None,
+            daemon: None,
         }
+    }
+
+    fn serving(self, daemon: FakeEngine) -> Self {
+        Self {
+            daemon: Some(daemon),
+            ..self
+        }
+    }
+
+    fn daemon(&self) -> &FakeEngine {
+        self.daemon.as_ref().unwrap()
     }
 
     fn keeping(self, root: TempRoot) -> Self {
@@ -243,15 +258,26 @@ impl Fake {
 mod compose {
     use super::*;
 
-    fn stacks(body: &str) -> (Fake, ComposeStacks) {
+    /// A compose program running `body`, and a daemon answering with `handler`.
+    fn stacks_on<Handler>(body: &str, handler: Handler) -> (Fake, ComposeStacks)
+    where
+        Handler: Fn(&fake_engine::Received) -> Reply + Send + Sync + 'static,
+    {
         let root = scratch("compose");
         let directory = root.join("stacks/aegis/agent");
         block_on(tokio::fs::create_dir_all(&directory)).unwrap();
         let text = "services:\n  agent:\n    image: \"x:1\"\n";
         block_on(tokio::fs::write(directory.join("compose.yaml"), text)).unwrap();
         let fake = Fake::install(&root, body);
-        let runner = ComposeStacks::with_program(fake.program(), root.join("stacks"));
-        (fake.keeping(root), runner)
+        let name = root.file_name().unwrap().to_string_lossy();
+        let daemon = FakeEngine::start(&name.replace("aegis-install", "in"), handler);
+        let runner = ComposeStacks::with_program(fake.program(), root.join("stacks"))
+            .on_socket(daemon.socket());
+        (fake.keeping(root).serving(daemon), runner)
+    }
+
+    fn stacks(body: &str) -> (Fake, ComposeStacks) {
+        stacks_on(body, |call| containers_reply(call, &[]).unwrap())
     }
 
     fn agent() -> StackName {
@@ -281,77 +307,101 @@ mod compose {
         assert!(fake.logged().contains("KEY:unset"));
     }
 
-    fn listing(rows: &str) -> String {
-        format!(
-            "case \" $* \" in\n*\" config \"*) echo agent;;\n*\" ps \"*) printf '%s' '{rows}';;\nesac"
-        )
+    /// A stack that declares `agent` and has a container of it for every `state|health` row.
+    fn listing(rows: &[&str]) -> (Fake, ComposeStacks) {
+        let containers: Vec<serde_json::Value> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| described(index, row))
+            .collect();
+        stacks_on("echo agent", move |call| {
+            containers_reply(call, &containers).unwrap()
+        })
+    }
+
+    fn described(index: usize, row: &str) -> serde_json::Value {
+        let (status, health) = row.split_once('|').unwrap();
+        let mut more = serde_json::json!({});
+        if !health.is_empty() {
+            more = serde_json::json!({ "State": { "Health": { "Status": health } } });
+        }
+        fake_engine::container(&format!("c{index}"), "agent", status, &more)
     }
 
     #[test]
     fn a_stack_whose_services_all_run_is_running() {
-        let (fake, runner) = stacks(&listing("agent|running|\n"));
+        let (fake, runner) = listing(&["running|"]);
         assert!(block_on(runner.is_running(&agent())).unwrap());
         assert!(!fake.logged().contains(" up "));
     }
 
     #[test]
     fn a_healthy_service_counts_as_running() {
-        let (_fake, runner) = stacks(&listing("agent|running|healthy\n"));
+        let (_fake, runner) = listing(&["running|healthy"]);
         assert!(block_on(runner.is_running(&agent())).unwrap());
     }
 
     #[test]
     fn a_service_that_is_still_starting_is_not_running() {
-        let (_fake, runner) = stacks(&listing("agent|running|starting\n"));
+        let (_fake, runner) = listing(&["running|starting"]);
         assert!(!block_on(runner.is_running(&agent())).unwrap());
     }
 
     #[test]
     fn an_exited_or_missing_service_is_not_running() {
-        let (_fake, exited) = stacks(&listing("agent|exited|\n"));
+        let (_fake, exited) = listing(&["exited|"]);
         assert!(!block_on(exited.is_running(&agent())).unwrap());
-        let (_fake, missing) = stacks(&listing(""));
+        let (_fake, missing) = listing(&[]);
         assert!(!block_on(missing.is_running(&agent())).unwrap());
     }
 
-    /// A fake `docker` that lists the leftover `Created` container of a failed recreate for the
-    /// project label filter and everything else as empty, and logs every call.
-    fn leftover(ids: &str, remove: &str) -> String {
-        format!(
-            "case \" $* \" in\n*\" compose \"*) exit 0;;\n*\" ps \"*) printf '%s' '{ids}';;\n*\" rm \"*) {remove};;\nesac"
-        )
+    /// A daemon that lists the leftover `Created` containers `ids` of a failed recreate and
+    /// answers their deletion with `removal`.
+    fn leftover(ids: &'static [&'static str], removal: u16) -> (Fake, ComposeStacks) {
+        stacks_on("exit 0", move |call| {
+            if call.method == "DELETE" {
+                return Reply::Json(removal, serde_json::Value::Null);
+            }
+            let listed = ids.iter().map(|id| serde_json::json!({ "Id": id }));
+            Reply::ok(serde_json::Value::Array(listed.collect()))
+        })
+    }
+
+    fn deletions(fake: &Fake) -> Vec<String> {
+        let lines = fake.daemon().lines().into_iter();
+        lines.filter(|line| line.starts_with("DELETE")).collect()
     }
 
     #[test]
     fn the_created_containers_of_a_failed_recreate_are_removed() {
-        let (fake, runner) = stacks(&leftover("3f2a9c\nb71d04\n", "exit 0"));
+        let (fake, runner) = leftover(&["3f2a9c", "b71d04"], 204);
         block_on(runner.clear_stale(&agent())).unwrap();
-        let logged = fake.logged();
-        assert!(logged.contains("label=com.docker.compose.project=aegis-agent"));
-        assert!(logged.contains("status=created"));
-        assert!(logged.contains("ARGS:rm 3f2a9c b71d04"), "{logged}");
+        let asked = filters(&fake.daemon().received()[0]);
+        assert_eq!(asked["label"], ["com.docker.compose.project=aegis-agent"]);
+        assert_eq!(asked["status"], ["created"]);
+        let removed = ["DELETE /containers/3f2a9c?", "DELETE /containers/b71d04?"];
+        assert_eq!(deletions(&fake), removed);
     }
 
     #[test]
     fn a_stack_without_leftovers_removes_nothing() {
-        let (fake, runner) = stacks(&leftover("", "exit 0"));
+        let (fake, runner) = leftover(&[], 204);
         block_on(runner.clear_stale(&agent())).unwrap();
-        assert!(!fake.logged().contains("ARGS:rm"));
+        assert!(deletions(&fake).is_empty());
     }
 
     #[test]
     fn only_created_containers_are_ever_selected() {
-        let (fake, runner) = stacks(&leftover("3f2a9c\n", "exit 0"));
+        let (fake, runner) = leftover(&["3f2a9c"], 204);
         block_on(runner.clear_stale(&agent())).unwrap();
-        let logged = fake.logged();
-        assert!(!logged.contains("status=running"));
-        assert!(!logged.contains("status=exited"));
-        assert!(!logged.contains("rm -f"));
+        let asked = filters(&fake.daemon().received()[0]);
+        assert_eq!(asked["status"], ["created"]);
+        assert!(!fake.daemon().log().contains("force=true"));
     }
 
     #[test]
     fn a_failed_removal_names_the_command_that_fixes_it() {
-        let (_fake, runner) = stacks(&leftover("3f2a9c\n", "exit 1"));
+        let (_fake, runner) = leftover(&["3f2a9c"], 409);
         let failure = block_on(runner.clear_stale(&agent()))
             .unwrap_err()
             .to_string();

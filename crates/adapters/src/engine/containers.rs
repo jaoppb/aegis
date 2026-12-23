@@ -87,6 +87,15 @@ impl<Time: Clock + Sync> Engine<Time> {
         .await
     }
 
+    /// Delete the container `identifier`, which must not be running.
+    pub(crate) async fn delete(&self, identifier: &str, limit: Duration) -> Result<(), Fault> {
+        let identifier = identifier.to_owned();
+        self.ask(limit, |docker| async move {
+            docker.remove_container(&identifier, None).await
+        })
+        .await
+    }
+
     /// The description of every container `filter` selects.
     pub(crate) async fn described(
         &self,
