@@ -30,6 +30,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
+- An interrupted stack that was applied again, or could not be recovered, is now logged; both lines were silently dropped (#396, #PR)
 - The repository audit in CI now checks the merge settings and rulesets, which it silently skipped: pushes to `main` run `just repo-check` and `just ruleset-check` with a token of a dedicated GitHub App, whose secrets are in the `repo-audit` environment, and pull requests say that they do not check them (#369, #383)
 - The dashboard's target commit no longer overflows its tiles and header: the full id is cut with an ellipsis, with a button that copies it, and rows switch to columns from 1024px so tablets no longer scroll sideways; a `Web Layout Check` job tests the layout in a browser (#380, #386)
 - A release no longer fails when ghcr.io answers an image push or a manifest creation with a transient error such as `unknown blob`: each is retried, five attempts with a backoff (#376, #384)
