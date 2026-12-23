@@ -322,3 +322,12 @@ fn approvals_and_the_tailnet_name_send_their_own_parts() {
         assert_eq!(sent, ["approvals", "served"]);
     });
 }
+
+#[test]
+fn an_idle_stream_sends_a_comment_within_the_keep_alive() {
+    runtime().block_on(async {
+        let (_world, mut stream) = watched("stream-beat").await;
+        let beat = tokio::time::timeout(Duration::from_secs(17), stream.answer.chunk()).await;
+        assert_eq!(beat.unwrap().unwrap().unwrap().as_ref(), b":\n\n");
+    });
+}
