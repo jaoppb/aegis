@@ -8,7 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
-- The controller and the agent report why they did not start as a readable `Error:` line instead of the internal error name, and a tailnet with HTTPS Certificates turned off is named with the setting to turn on (#419, #PR)
+- The controller and the agent report why they did not start as a readable `Error:` line instead of the internal error name, and a tailnet with HTTPS Certificates turned off is named with the setting to turn on (#419, #426)
 
 ## [0.5.0-rc.1] - 2026-12-23
 
