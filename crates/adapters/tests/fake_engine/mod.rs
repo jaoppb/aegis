@@ -1,6 +1,9 @@
-//! A fake Docker Engine API: an HTTP server on a unix socket that answers what the test tells it to
-//! and records every request. It runs on a thread of its own, so it serves whatever runtime the
+//! A fake Docker Engine API on a unix socket.
+//!
+//! An HTTP server answers what the test tells it to and records every request. It runs on a thread of its own, so it serves whatever runtime the
 //! test blocks on, or none.
+
+#![cfg(test)]
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -29,11 +32,17 @@ pub struct Received {
 
 impl Received {
     /// `METHOD path?query`.
+    ///
+    /// # Panics
+    ///
+    /// When the test harness cannot serve or a test misuses it.
+    #[must_use]
     pub fn line(&self) -> String {
         format!("{} {}?{}", self.method, self.path, self.query)
     }
 
     /// The segments of the path.
+    #[must_use]
     pub fn segments(&self) -> Vec<&str> {
         self.path
             .split('/')
@@ -57,16 +66,19 @@ pub enum Reply {
 
 impl Reply {
     /// `200` with `body`.
-    pub fn ok(body: Value) -> Self {
+    #[must_use]
+    pub fn found(body: Value) -> Self {
         Self::Json(200, body)
     }
 
     /// An error answer of status `code`.
+    #[must_use]
     pub fn status(code: u16, message: &str) -> Self {
         Self::Json(code, json!({ "message": message }))
     }
 
     /// `204`.
+    #[must_use]
     pub fn empty() -> Self {
         Self::Json(204, Value::Null)
     }
@@ -89,6 +101,10 @@ pub struct FakeEngine {
 
 impl FakeEngine {
     /// Serve `handler` on a socket named after `label`.
+    ///
+    /// # Panics
+    ///
+    /// When the test harness cannot serve or a test misuses it.
     pub fn start<Answering>(label: &str, handler: Answering) -> Self
     where
         Answering: Fn(&Received) -> Reply + Send + Sync + 'static,
@@ -105,22 +121,52 @@ impl FakeEngine {
         Self { socket, received }
     }
 
+    /// A daemon that lists and describes `containers` and knows nothing else.
+    ///
+    /// # Panics
+    ///
+    /// When the test harness cannot serve or a test misuses it.
+    #[must_use]
+    pub fn running(label: &str, containers: Vec<Value>) -> Self {
+        Self::start(label, move |call| answered(call, &containers))
+    }
+
     /// Where it listens.
+    ///
+    /// # Panics
+    ///
+    /// When the test harness cannot serve or a test misuses it.
+    #[must_use]
     pub fn socket(&self) -> PathBuf {
         PathBuf::from(&self.socket)
     }
 
     /// Every request but the version handshake, in order.
+    ///
+    /// # Panics
+    ///
+    /// When the test harness cannot serve or a test misuses it.
+    #[must_use]
     pub fn received(&self) -> Vec<Received> {
         self.received.lock().unwrap().clone()
     }
 
     /// [`Received::line`] of every request.
+    ///
+    /// # Panics
+    ///
+    /// When the test harness cannot serve or a test misuses it.
+    #[must_use]
     pub fn lines(&self) -> Vec<String> {
         self.received().iter().map(Received::line).collect()
     }
 
     /// Every request as one text, bodies included.
+    ///
+    /// # Panics
+    ///
+    /// When the test harness cannot serve or a test misuses it.
+    #[must_use]
     pub fn log(&self) -> String {
         let received = self.received();
         let each = received
@@ -145,7 +191,7 @@ fn serve(listener: std::os::unix::net::UnixListener, served: Served) {
 /// `path` without its leading `/v1.47`.
 fn unversioned(path: &str) -> &str {
     let rest = path.strip_prefix("/v1.");
-    let after = rest.and_then(|rest| rest.find('/').and_then(|at| rest.get(at..)));
+    let after = rest.and_then(|rest| rest.find('/').and_then(|slash| rest.get(slash..)));
     after.unwrap_or(path)
 }
 
@@ -236,13 +282,18 @@ fn attached_response() -> Response {
         .unwrap()
 }
 
-/// A container as `inspect` describes it: identifier, service and status, with the rest of the
-/// description merged from `more`.
-pub fn container(identifier: &str, service: &str, status: &str, more: &Value) -> Value {
+/// A running container as `inspect` describes it: its identifier and service, with the rest of
+/// the description, its status included, merged from `more`.
+///
+/// # Panics
+///
+/// When the test harness cannot serve or a test misuses it.
+#[must_use]
+pub fn container(identifier: &str, service: &str, more: &Value) -> Value {
     let mut described = json!({
         "Id": identifier,
         "Config": { "Image": "", "Labels": { "com.docker.compose.service": service } },
-        "State": { "Status": status, "ExitCode": 0 },
+        "State": { "Status": "running", "ExitCode": 0 },
         "HostConfig": {},
     });
     merge(&mut described, more);
@@ -259,11 +310,20 @@ fn merge(into: &mut Value, from: &Value) {
     }
 }
 
+fn answered(call: &Received, containers: &[Value]) -> Reply {
+    containers_reply(call, containers).unwrap_or_else(|| Reply::status(404, "unknown"))
+}
+
 /// The answers of a daemon that runs `containers`: `list` answers all of their ids, and inspecting
 /// one answers its description. `None` for any other request.
+///
+/// # Panics
+///
+/// When the test harness cannot serve or a test misuses it.
+#[must_use]
 pub fn containers_reply(call: &Received, containers: &[Value]) -> Option<Reply> {
     match (call.method.as_str(), call.segments().as_slice()) {
-        ("GET", ["containers", "json"]) => Some(Reply::ok(listing(containers))),
+        ("GET", ["containers", "json"]) => Some(Reply::found(listing(containers))),
         ("GET", ["containers", identifier, "json"]) => Some(described(identifier, containers)),
         _ => None,
     }
@@ -280,11 +340,16 @@ fn described(identifier: &str, containers: &[Value]) -> Reply {
     let found = containers.iter().find(|each| each["Id"] == identifier);
     found.map_or_else(
         || Reply::status(404, "no such container"),
-        |container| Reply::ok(container.clone()),
+        |container| Reply::found(container.clone()),
     )
 }
 
 /// The `filters` of a list request as a map.
+///
+/// # Panics
+///
+/// When the test harness cannot serve or a test misuses it.
+#[must_use]
 pub fn filters(call: &Received) -> HashMap<String, Vec<String>> {
     let found = call.query.split('&').find_map(|each| {
         each.strip_prefix("filters=")
@@ -295,6 +360,11 @@ pub fn filters(call: &Received) -> HashMap<String, Vec<String>> {
 
 /// The answers of a daemon that runs a throw-away container ending with `code`, after writing
 /// `stderr`. `None` for any other request.
+///
+/// # Panics
+///
+/// When the test harness cannot serve or a test misuses it.
+#[must_use]
 pub fn throwaway_reply(call: &Received, code: i64, stderr: &str) -> Option<Reply> {
     match (call.method.as_str(), call.segments().as_slice()) {
         ("POST", ["containers", "create"]) => {
@@ -303,7 +373,9 @@ pub fn throwaway_reply(call: &Received, code: i64, stderr: &str) -> Option<Reply
         ("POST", ["containers", "tmp1", "start"]) | ("DELETE", ["containers", "tmp1"]) => {
             Some(Reply::empty())
         }
-        ("POST", ["containers", "tmp1", "wait"]) => Some(Reply::ok(json!({ "StatusCode": code }))),
+        ("POST", ["containers", "tmp1", "wait"]) => {
+            Some(Reply::found(json!({ "StatusCode": code })))
+        }
         ("GET", ["containers", "tmp1", "logs"]) => Some(Reply::Stderr(stderr.to_owned())),
         _ => None,
     }

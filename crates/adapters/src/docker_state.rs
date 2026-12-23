@@ -37,7 +37,7 @@ impl DockerStateProbe {
     #[must_use]
     pub fn with_socket<Socket: Into<PathBuf>>(socket: Socket) -> Self {
         Self {
-            engine: Engine::at(socket),
+            engine: Engine::listening_on(socket),
         }
     }
 }

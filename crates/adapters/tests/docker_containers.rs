@@ -40,12 +40,12 @@ fn described(identifier: usize, line: &str) -> Value {
     let [service, image, status, health, exit] = <[&str; 5]>::try_from(fields).unwrap();
     let mut more = json!({
         "Config": { "Image": image },
-        "State": { "ExitCode": exit.parse::<i64>().unwrap() },
+        "State": { "Status": status, "ExitCode": exit.parse::<i64>().unwrap() },
     });
     if health != "none" {
         more["State"]["Health"] = json!({ "Status": health });
     }
-    container(&format!("c{identifier}"), service, status, &more)
+    container(&format!("c{identifier}"), service, &more)
 }
 
 #[cfg(test)]

@@ -28,7 +28,7 @@ fn line(fields: [&str; 4]) -> Value {
         "HostConfig": { "NetworkMode": network },
         "State": { "StartedAt": started },
     });
-    container(identifier, service, "running", &more)
+    container(identifier, service, &more)
 }
 
 #[cfg(test)]

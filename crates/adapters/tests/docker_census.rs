@@ -27,6 +27,7 @@ fn a_moved_adapter_works_with_an_empty_path() {
     assert!(status.success());
 }
 
+#[cfg(test)]
 fn census_of_an_empty_daemon() {
     let daemon = FakeEngine::start("census", |call| containers_reply(call, &[]).unwrap());
     let project = ProjectName::for_stack(&StackName::new("web").unwrap()).unwrap();

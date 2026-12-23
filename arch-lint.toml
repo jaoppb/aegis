@@ -132,6 +132,9 @@ severity = "error"
 # by a synchronous walk the async caller wraps in `spawn_blocking`.
 # The `TempRoot` test guard (`tests/temp_root/mod.rs` of `adapters` and `cli`) removes its scratch
 # path in a `Drop`, which cannot await, with one unlink.
+# The `docker-compose` lookup (`compose_program.rs`) stats a few fixed paths while a process builds
+# its adapters, most of them before its runtime starts. The fake daemon of the volume tests
+# (`tests/volume_daemon`) answers on a thread of its own and plays containers with blocking calls.
 [rules.no-sync-io]
 exclude_files = [
     "crates/adapters/src/api/restoring.rs",
@@ -144,6 +147,8 @@ exclude_files = [
     "crates/adapters/tests/temp_root/mod.rs",
     "crates/cli/tests/temp_root/mod.rs",
     "crates/adapters/src/secret_variable.rs",
+    "crates/adapters/src/compose_program.rs",
+    "crates/adapters/tests/volume_daemon/mod.rs",
     "crates/adapters/src/filesystem.rs",
     "crates/adapters/src/operator/checkout.rs",
     "crates/adapters/tests/filesystem.rs",

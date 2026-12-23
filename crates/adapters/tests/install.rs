@@ -314,18 +314,21 @@ mod compose {
             .enumerate()
             .map(|(index, row)| described(index, row))
             .collect();
-        stacks_on("echo agent", move |call| {
-            containers_reply(call, &containers).unwrap()
-        })
+        stacks_on("echo agent", serving(containers))
+    }
+
+    /// The answers of a daemon that runs `containers`.
+    fn serving(
+        containers: Vec<serde_json::Value>,
+    ) -> impl Fn(&fake_engine::Received) -> Reply + Send + Sync + 'static {
+        move |call| containers_reply(call, &containers).unwrap()
     }
 
     fn described(index: usize, row: &str) -> serde_json::Value {
         let (status, health) = row.split_once('|').unwrap();
-        let mut more = serde_json::json!({});
-        if !health.is_empty() {
-            more = serde_json::json!({ "State": { "Health": { "Status": health } } });
-        }
-        fake_engine::container(&format!("c{index}"), "agent", status, &more)
+        let mut more = serde_json::json!({ "State": { "Status": status } });
+        more["State"]["Health"] = serde_json::json!({ "Status": health });
+        fake_engine::container(&format!("c{index}"), "agent", &more)
     }
 
     #[test]
@@ -358,13 +361,23 @@ mod compose {
     /// A daemon that lists the leftover `Created` containers `ids` of a failed recreate and
     /// answers their deletion with `removal`.
     fn leftover(ids: &'static [&'static str], removal: u16) -> (Fake, ComposeStacks) {
-        stacks_on("exit 0", move |call| {
-            if call.method == "DELETE" {
-                return Reply::Json(removal, serde_json::Value::Null);
-            }
-            let listed = ids.iter().map(|id| serde_json::json!({ "Id": id }));
-            Reply::ok(serde_json::Value::Array(listed.collect()))
-        })
+        stacks_on("exit 0", removing(ids, removal))
+    }
+
+    /// The answers of a daemon that lists `ids` and answers a deletion with `removal`.
+    fn removing(
+        ids: &'static [&'static str],
+        removal: u16,
+    ) -> impl Fn(&fake_engine::Received) -> Reply + Send + Sync + 'static {
+        move |call| answer_removal(call, ids, removal)
+    }
+
+    fn answer_removal(call: &fake_engine::Received, ids: &[&str], removal: u16) -> Reply {
+        let listed = ids.iter().map(|each| serde_json::json!({ "Id": each }));
+        match call.method.as_str() {
+            "DELETE" => Reply::Json(removal, serde_json::Value::Null),
+            _ => Reply::found(serde_json::Value::Array(listed.collect())),
+        }
     }
 
     fn deletions(fake: &Fake) -> Vec<String> {
@@ -387,7 +400,7 @@ mod compose {
     fn a_stack_without_leftovers_removes_nothing() {
         let (fake, runner) = leftover(&[], 204);
         block_on(runner.clear_stale(&agent())).unwrap();
-        assert!(deletions(&fake).is_empty());
+        assert_eq!(deletions(&fake), Vec::<String>::new());
     }
 
     #[test]

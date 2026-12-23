@@ -17,7 +17,10 @@ mod docker_hosting;
 mod docker_projects;
 mod docker_rejoin;
 mod docker_state;
-mod engine;
+/// The adapters' Docker Engine API client. Public only because the workspace lints forbid
+/// crate-visible items in a private module: nothing in it can be built or called from outside.
+#[doc(hidden)]
+pub mod engine;
 #[cfg(test)]
 #[path = "../tests/fake_engine/mod.rs"]
 pub mod fake_engine;
@@ -58,7 +61,7 @@ mod tokio_runtime;
 mod whois;
 
 pub use applying_compose::ApplyingCompose;
-pub use compose_program::{ComposeMissing, find_compose_program};
+pub use compose_program::{ComposeMissing, compose_program_or_name, find_compose_program};
 pub use decrypting::{DecryptingCompose, SecretPorts};
 pub use docker_backup::DockerBackup;
 pub use docker_census::DockerCensus;

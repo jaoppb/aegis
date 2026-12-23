@@ -12,7 +12,7 @@ use aegis_application::{Clock, Projects, Purger, Reason, SafePath, SidecarImages
 use aegis_domain::{Detail, Leftover, Leftovers, ProjectName, Remains, Tombstone};
 use bollard::models::{ContainerSummary, Volume};
 
-use crate::engine::{Engine, Fault, Filter, PROJECT_LABEL, Throwaway};
+use crate::engine::{Engine, Fault, Filter, Finished, PROJECT_LABEL, Throwaway};
 use crate::tokio_runtime::TokioClock;
 
 /// How long one Docker query or delete may take.
@@ -29,7 +29,7 @@ struct Container {
 }
 
 impl Container {
-    fn of(summary: ContainerSummary) -> Self {
+    fn listed(summary: ContainerSummary) -> Self {
         let mut labels = summary.labels.unwrap_or_default();
         Self {
             identifier: summary.id.unwrap_or_default(),
@@ -46,7 +46,7 @@ struct Labelled {
 }
 
 impl Labelled {
-    fn of(volume: Volume) -> Self {
+    fn listed(volume: Volume) -> Self {
         let mut labels = volume.labels;
         Self {
             volume: volume.name,
@@ -99,7 +99,7 @@ impl DockerProjects {
     #[must_use]
     pub fn on_socket<Socket: Into<PathBuf>>(self, socket: Socket) -> Self {
         Self {
-            engine: Engine::at(socket),
+            engine: Engine::listening_on(socket),
             ..self
         }
     }
@@ -126,13 +126,13 @@ impl<Time: Clock + Sync> DockerProjects<Time> {
             .including_stopped();
         let listed = self.engine.list(&filter, DOCKER_TIMEOUT).await;
         let listed = listed.map_err(|fault| fault.quoted())?;
-        Ok(listed.into_iter().map(Container::of).collect())
+        Ok(listed.into_iter().map(Container::listed).collect())
     }
 
     async fn volumes(&self) -> Result<Vec<Labelled>, Reason> {
         let listed = self.engine.volumes(PROJECT_LABEL, DOCKER_TIMEOUT).await;
         let listed = listed.map_err(|fault| fault.quoted())?;
-        Ok(listed.into_iter().map(Labelled::of).collect())
+        Ok(listed.into_iter().map(Labelled::listed).collect())
     }
 }
 
@@ -211,7 +211,7 @@ impl DockerPurger {
     #[must_use]
     pub fn with_socket<Socket: Into<PathBuf>>(socket: Socket) -> Self {
         Self {
-            engine: Engine::at(socket),
+            engine: Engine::listening_on(socket),
         }
     }
 }
@@ -223,16 +223,18 @@ impl<Time: Clock + Sync> DockerPurger<Time> {
         let listed = listed.map_err(|fault| fault.quoted())?;
         Ok(listed.into_iter().map(|volume| volume.name).collect())
     }
+}
 
-    /// Remove every one of `names`, then report the first that could not be.
-    async fn remove_named(&self, names: &[String]) -> Result<(), Reason> {
-        let mut outcome = Ok(());
-        for name in names {
-            let removed = self.engine.remove_volume(name, DOCKER_TIMEOUT).await;
-            outcome = outcome.and(removed);
-        }
-        outcome.map_err(|fault: Fault| fault.quoted())
+/// Remove every one of `names`, then report the first that could not be.
+async fn remove_named<Time: Clock + Sync>(
+    engine: &Engine<Time>,
+    names: &[String],
+) -> Result<(), Reason> {
+    let mut outcome = Ok(());
+    for name in names {
+        outcome = outcome.and(engine.remove_volume(name, DOCKER_TIMEOUT).await);
     }
+    outcome.map_err(|fault: Fault| fault.quoted())
 }
 
 fn plain_volume(name: &str) -> Result<(), Reason> {
@@ -246,7 +248,7 @@ impl<Time: Clock + Sync> Purger for DockerPurger<Time> {
     async fn remove_volumes(&self, tombstone: &Tombstone) -> Result<(), Reason> {
         let names = self.labelled_volumes(tombstone.project()).await?;
         names.iter().try_for_each(|name| plain_volume(name))?;
-        self.remove_named(&names).await
+        remove_named(&self.engine, &names).await
     }
 
     async fn remove_path(&self, tombstone: &Tombstone, path: &SafePath) -> Result<(), Reason> {
@@ -258,15 +260,20 @@ impl<Time: Clock + Sync> Purger for DockerPurger<Time> {
             .reading_stderr();
         let finished = self.engine.run(&job, DOCKER_TIMEOUT).await;
         let finished = finished.map_err(|fault| fault.quoted())?;
-        let failed = || {
-            Reason::new(&format!(
-                "the container exited with {}: {}",
-                finished.code(),
-                finished.stderr().trim()
-            ))
-        };
-        (finished.code() == 0).then_some(()).ok_or_else(failed)
+        exited_zero(&finished)
     }
+}
+
+/// A [`Reason`] with the exit code and what the command wrote, unless it exited with zero.
+fn exited_zero(finished: &Finished) -> Result<(), Reason> {
+    let failed = || {
+        Reason::new(&format!(
+            "the container exited with {}: {}",
+            finished.code(),
+            finished.stderr().trim()
+        ))
+    };
+    (finished.code() == 0).then_some(()).ok_or_else(failed)
 }
 
 #[cfg(test)]

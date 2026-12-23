@@ -41,16 +41,24 @@ fn listed(call: &Received, agents: &[&str]) -> Value {
 /// A Docker that knows a tailscale sidecar and the `agents` of `aegis-demo`.
 #[cfg(test)]
 fn daemon(name: &str, agents: &'static [&'static str]) -> FakeEngine {
-    FakeEngine::start(&format!("ho-{name}"), move |call| {
-        match (call.method.as_str(), call.segments().as_slice()) {
-            ("GET", ["containers", "json"]) => Reply::ok(listed(call, agents)),
-            ("GET", ["containers", identifier, "json"]) => Reply::ok(described(identifier)),
-            ("POST", ["containers", "create"]) => {
-                Reply::Json(201, json!({ "Id": "helper", "Warnings": [] }))
-            }
-            _ => Reply::empty(),
+    FakeEngine::start(&format!("ho-{name}"), knowing(agents))
+}
+
+#[cfg(test)]
+fn knowing(agents: &'static [&'static str]) -> impl Fn(&Received) -> Reply + Send + Sync + 'static {
+    move |call| answer(call, agents)
+}
+
+#[cfg(test)]
+fn answer(call: &Received, agents: &[&str]) -> Reply {
+    match (call.method.as_str(), call.segments().as_slice()) {
+        ("GET", ["containers", "json"]) => Reply::found(listed(call, agents)),
+        ("GET", ["containers", identifier, "json"]) => Reply::found(described(identifier)),
+        ("POST", ["containers", "create"]) => {
+            Reply::Json(201, json!({ "Id": "helper", "Warnings": [] }))
         }
-    })
+        _ => Reply::empty(),
+    }
 }
 
 #[cfg(test)]

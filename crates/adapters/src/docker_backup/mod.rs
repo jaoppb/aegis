@@ -12,6 +12,7 @@ use aegis_application::{
     ArchiveJob, BackupDocker, Clock, Execute, ProcessRequest, Program, Reason, Surroundings,
 };
 use aegis_domain::{ArgWord, PreCommand, ProjectName, ServiceName};
+use bollard::models::ContainerSummary;
 
 use crate::cli;
 use crate::compose_program::compose_program_or_name;
@@ -85,7 +86,7 @@ impl<Run> DockerBackup<Run> {
     #[must_use]
     pub fn on_socket<Socket: Into<PathBuf>>(self, socket: Socket) -> Self {
         Self {
-            engine: Engine::at(socket),
+            engine: Engine::listening_on(socket),
             ..self
         }
     }
@@ -129,11 +130,7 @@ impl<Run: Execute, Time: Clock + Sync> DockerBackup<Run, Time> {
         let label = format!("{}={service}", engine::SERVICE_LABEL);
         let filter = Filter::project(project).matching("label", label);
         let mut listed = self.engine.list(&filter, CONTROL_TIMEOUT).await?;
-        listed.sort_by_key(|summary| {
-            let labels = summary.labels.as_ref();
-            let number = labels.and_then(|labels| labels.get(NUMBER_LABEL));
-            number.and_then(|number| number.parse::<u32>().ok())
-        });
+        listed.sort_by_key(number_of);
         let found = listed.into_iter().find_map(|summary| summary.id);
         found.ok_or_else(|| Reason::new(&format!("`{service}` has no running container")))
     }
@@ -151,6 +148,13 @@ impl<Run: Execute, Time: Clock + Sync> DockerBackup<Run, Time> {
         let finished = self.engine.run(job, ARCHIVE_TIMEOUT).await?;
         exited_zero(finished.code())
     }
+}
+
+/// The place of a container among those of its service.
+fn number_of(summary: &ContainerSummary) -> Option<u32> {
+    let labels = summary.labels.as_ref();
+    let number = labels.and_then(|labels| labels.get(NUMBER_LABEL));
+    number.and_then(|number| number.parse().ok())
 }
 
 /// A [`Reason`] naming the exit code `code` unless it is zero.

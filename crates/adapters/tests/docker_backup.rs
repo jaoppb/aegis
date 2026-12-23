@@ -127,6 +127,11 @@ async fn compose_commands() {
     docker.run_pre_command(&project(), &pre).await.unwrap();
     docker.stop(&project()).await.unwrap();
     docker.start(&project()).await.unwrap();
+    assert_compose_and_exec(&world).await;
+}
+
+#[cfg(test)]
+async fn assert_compose_and_exec(world: &Setup) {
     let log = world.log().await;
     let calls = ["-p aegis-vault stop", "-p aegis-vault start"];
     assert!(mentions(&log, &calls), "{log}");

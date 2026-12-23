@@ -12,7 +12,7 @@ use aegis_domain::{HostPath, ProjectName};
 use bollard::models::ContainerInspectResponse;
 
 use super::{CONTROL_TIMEOUT, DockerBackup};
-use crate::engine::{self, Filter, Throwaway};
+use crate::engine::{Filter, Inspected, Throwaway};
 
 /// Where the volumes and the spool folder are mounted in the container.
 const DATA: &str = "/aegis-data";
@@ -75,12 +75,12 @@ impl Standing {
 
 /// What one container says about its stack.
 fn judge(described: &ContainerInspectResponse) -> Result<Standing, Reason> {
-    let status = engine::status(described);
-    let health = engine::health(described);
+    let status = Inspected::status(described);
+    let health = Inspected::health(described);
     match (status.as_str(), health.as_str()) {
         (_, "unhealthy") => Err(Reason::new(&"a container is unhealthy")),
         ("running", "none" | "healthy") => Ok(Standing::Healthy),
-        ("exited", _) if engine::exit_code(described) == 0 => Ok(Standing::Healthy),
+        ("exited", _) if Inspected::exit_code(described) == 0 => Ok(Standing::Healthy),
         ("exited" | "dead", _) => Err(Reason::new(&"a container stopped")),
         _ => Ok(Standing::Waiting),
     }

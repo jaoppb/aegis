@@ -74,9 +74,9 @@ mod tests {
 
     #[test]
     fn a_tcp_or_ssh_docker_host_is_refused() {
-        for host in ["tcp://10.0.0.1:2376", "ssh://me@host", "npipe:////./pipe/x"] {
-            assert_eq!(socket_of(Some(host), None), Err(DockerEndpointError::Host));
-        }
+        let hosts = ["tcp://10.0.0.1:2376", "ssh://me@host", "npipe:////./pipe/x"];
+        let found = hosts.map(|host| socket_of(Some(host), None));
+        assert_eq!(found, [const { Err(DockerEndpointError::Host) }; 3]);
     }
 
     #[test]

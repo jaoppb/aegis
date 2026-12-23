@@ -14,7 +14,7 @@ use bollard::models::ContainerInspectResponse;
 
 use crate::cli;
 use crate::compose_program::{ComposeMissing, find_compose_program};
-use crate::engine::{self, Engine, Filter};
+use crate::engine::{self, Engine, Filter, Inspected};
 use crate::tokio_runtime::TokioRunner;
 use crate::{
     DecryptingCompose, DockerCompose, HostValues, SecretPorts, SerdeStackParser, SopsDecrypt,
@@ -64,7 +64,7 @@ impl ComposeStacks {
     #[must_use]
     pub fn on_socket<Socket: Into<PathBuf>>(self, socket: Socket) -> Self {
         Self {
-            engine: Engine::at(socket),
+            engine: Engine::listening_on(socket),
             ..self
         }
     }
@@ -140,10 +140,10 @@ impl ComposeStacks {
 
 /// Whether `container` is a running one of `service`, healthy where it has a check.
 fn runs(container: &ContainerInspectResponse, service: &str) -> bool {
-    let own = engine::label(container, ONE_OFF_LABEL) != "True";
-    let named = engine::label(container, engine::SERVICE_LABEL) == service;
-    let settled = matches!(engine::health(container).as_str(), "none" | "healthy");
-    own && named && settled && engine::status(container) == "running"
+    let own = Inspected::label(container, ONE_OFF_LABEL) != "True";
+    let named = Inspected::label(container, engine::SERVICE_LABEL) == service;
+    let settled = matches!(Inspected::health(container).as_str(), "none" | "healthy");
+    own && named && settled && Inspected::status(container) == "running"
 }
 
 /// The services of a stack, one name per line, and its containers.
@@ -160,8 +160,8 @@ impl Snapshot {
             .lines()
             .filter(|name| !name.is_empty())
             .collect();
-        let up = |name: &&str| self.containers.iter().any(|each| runs(each, name));
-        !wanted.is_empty() && wanted.iter().all(up)
+        let is_up = |name: &&str| self.containers.iter().any(|each| runs(each, name));
+        !wanted.is_empty() && wanted.iter().all(is_up)
     }
 }
 
@@ -184,13 +184,20 @@ impl ComposeStacks {
             .matching("status", "created")
             .including_stopped();
         let listed = self.engine.list(&filter, LIST_TIMEOUT).await.ok()?;
-        let mut removed = Some(());
-        for identifier in listed.into_iter().filter_map(|summary| summary.id) {
-            let deleted = self.engine.delete(&identifier, LIST_TIMEOUT).await;
-            removed = removed.and(deleted.ok());
-        }
-        removed
+        let identifiers = listed.into_iter().filter_map(|summary| summary.id);
+        delete_each(&self.engine, identifiers.collect()).await
     }
+}
+
+/// Delete every one of `identifiers`, or `None` when one could not be.
+async fn delete_each(engine: &Engine, identifiers: Vec<String>) -> Option<()> {
+    let mut removed = Some(());
+    for identifier in identifiers {
+        let deleted = engine.delete(&identifier, LIST_TIMEOUT).await;
+        let deleted = deleted.ok();
+        removed = removed.and(deleted);
+    }
+    removed
 }
 
 impl StackRunner for ComposeStacks {

@@ -108,7 +108,7 @@ mod tests {
     use aegis_domain::{HostName, HostPath};
 
     use super::*;
-    use crate::fake_engine::{FakeEngine, Reply, container, containers_reply};
+    use crate::fake_engine::{FakeEngine, Received, Reply, container};
     use crate::temp_root::TempRoot;
     use crate::{DockerCensus, FingerprintFiles, FsRepo, HostValues, SerdeStackParser, SopsCheck};
 
@@ -160,9 +160,7 @@ mod tests {
         write_stack(&root).await;
         let repository = repository_of(&root);
         // A daemon that is there and has no such volume: the whole depth of a backup round runs.
-        let volumes = FakeEngine::start(&format!("up-{name}"), |_| {
-            Reply::status(404, "no such volume")
-        });
+        let volumes = FakeEngine::start(&format!("up-{name}"), no_volume);
         let docker = DockerBackup::with_program("/nonexistent/aegis-compose")
             .on_socket(volumes.socket())
             .with_image("img");
@@ -192,18 +190,21 @@ mod tests {
         let [service, image, state, exit, hash] = <[&str; 5]>::try_from(fields).unwrap();
         let more = serde_json::json!({
             "Config": { "Image": image, "Labels": { "com.docker.compose.config-hash": hash } },
-            "State": { "ExitCode": exit.parse::<i64>().unwrap() },
+            "State": { "Status": state, "ExitCode": exit.parse::<i64>().unwrap() },
         });
-        container(&format!("c{identifier}"), service, state, &more)
+        container(&format!("c{identifier}"), service, &more)
     }
 
     /// A daemon that runs the containers `lines` stand for.
     fn fake_listing(name: &str, lines: &[&str]) -> FakeEngine {
         let each = lines.iter().flat_map(|line| line.lines()).enumerate();
         let containers: Vec<_> = each.map(|(index, line)| listed(index, line)).collect();
-        FakeEngine::start(name, move |call| {
-            containers_reply(call, &containers).unwrap()
-        })
+        FakeEngine::running(name, containers)
+    }
+
+    /// A daemon that knows no volume.
+    fn no_volume(_call: &Received) -> Reply {
+        Reply::status(404, "no such volume")
     }
 
     const NODE: &str = "tags = [\"tag:app\"]\n[nodes.web]\nroutes = [{ service = \"app\", port = 80 }]\ncerts = [\"app\"]\n";

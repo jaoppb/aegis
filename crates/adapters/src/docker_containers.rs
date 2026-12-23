@@ -16,7 +16,7 @@ use bollard::models::ContainerInspectResponse;
 use crate::COMPOSE_FILE;
 use crate::cli;
 use crate::compose_program::compose_program_or_name;
-use crate::engine::{self, Engine, Filter};
+use crate::engine::{self, Engine, Filter, Inspected};
 use crate::markers::Markers;
 use crate::tokio_runtime::{TokioClock, TokioRunner};
 
@@ -73,7 +73,7 @@ impl<Run> DockerContainers<Run> {
     #[must_use]
     pub fn on_socket<Socket: Into<PathBuf>>(self, socket: Socket) -> Self {
         Self {
-            engine: Engine::at(socket),
+            engine: Engine::listening_on(socket),
             ..self
         }
     }
@@ -93,7 +93,7 @@ impl<Run: Execute, Time: Clock + Sync> DockerContainers<Run, Time> {
     async fn inspected(&self, project: &ProjectName) -> Result<Vec<Member>, Reason> {
         let filter = Filter::project(project).including_stopped();
         let described = self.engine.described(&filter, DOCKER_TIMEOUT).await?;
-        Ok(described.iter().map(Member::of).collect())
+        Ok(described.iter().map(Member::read_from).collect())
     }
 }
 
@@ -196,15 +196,15 @@ struct Condition {
 }
 
 impl Member {
-    fn of(described: &ContainerInspectResponse) -> Self {
+    fn read_from(described: &ContainerInspectResponse) -> Self {
         Self {
-            service: engine::label(described, engine::SERVICE_LABEL).to_owned(),
-            image: engine::image(described).to_owned(),
+            service: Inspected::label(described, engine::SERVICE_LABEL).to_owned(),
+            image: Inspected::image(described).to_owned(),
             condition: Condition {
-                status: engine::status(described),
-                exit: engine::exit_code(described),
+                status: Inspected::status(described),
+                exit: Inspected::exit_code(described),
             },
-            health: engine::health(described),
+            health: Inspected::health(described),
         }
     }
 

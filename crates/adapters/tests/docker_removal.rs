@@ -82,8 +82,8 @@ fn volume(name: &str, project: &str) -> Value {
 fn daemon(name: &str, containers: Vec<Value>, volumes: Vec<Value>) -> FakeEngine {
     FakeEngine::start(&format!("dr-{name}"), move |call| {
         match (call.method.as_str(), call.segments().as_slice()) {
-            ("GET", ["containers", "json"]) => Reply::ok(Value::Array(containers.clone())),
-            ("GET", ["volumes"]) => Reply::ok(json!({ "Volumes": volumes })),
+            ("GET", ["containers", "json"]) => Reply::found(Value::Array(containers.clone())),
+            ("GET", ["volumes"]) => Reply::found(json!({ "Volumes": volumes })),
             ("DELETE", ["volumes", _]) => Reply::empty(),
             _ => throwaway_reply(call, 0, "").unwrap(),
         }

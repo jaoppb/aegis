@@ -5,6 +5,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use aegis_application::Clock;
+use bollard::Docker;
+use bollard::errors::Error;
 use bollard::models::{ContainerCreateBody, HostConfig};
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, CreateImageOptionsBuilder, LogsOptionsBuilder,
@@ -12,16 +14,16 @@ use bollard::query_parameters::{
 };
 use futures_util::{StreamExt, TryStreamExt};
 
-use super::{Engine, Fault};
+use super::{Engine, Errors, Fault, Finished, Named, Throwaway, Timed};
 
 /// How long removing a finished or abandoned container may take.
 const REMOVE_LIMIT: Duration = Duration::from_mins(2);
 
-/// What to run: the image, the command and the mounts.
-#[derive(Debug, Clone)]
-pub(crate) struct Throwaway {
-    body: ContainerCreateBody,
-    reads_stderr: bool,
+impl Named {
+    /// The container `name` made from `body`.
+    pub(crate) const fn new(name: String, body: ContainerCreateBody) -> Self {
+        Self { name, body }
+    }
 }
 
 impl Throwaway {
@@ -39,7 +41,7 @@ impl Throwaway {
         };
         Self {
             body,
-            reads_stderr: false,
+            errors: Errors::Ignored,
         }
     }
 
@@ -62,21 +64,14 @@ impl Throwaway {
     }
 
     /// The same, keeping what a failed command wrote on its standard error.
-    pub(crate) fn reading_stderr(mut self) -> Self {
-        self.reads_stderr = true;
+    pub(crate) const fn reading_stderr(mut self) -> Self {
+        self.errors = Errors::Read;
         self
     }
 
     fn image(&self) -> &str {
         self.body.image.as_deref().unwrap_or_default()
     }
-}
-
-/// How a throw-away container ended.
-#[derive(Debug, Clone)]
-pub(crate) struct Finished {
-    code: i64,
-    stderr: String,
 }
 
 impl Finished {
@@ -101,49 +96,28 @@ impl<Time: Clock + Sync> Engine<Time> {
     /// Run `job` to its end, within `limit`, and remove its container however it ends.
     pub(crate) async fn run(&self, job: &Throwaway, limit: Duration) -> Result<Finished, Fault> {
         let made = OnceLock::new();
-        let done = self.bounded(limit, self.attempt(job, &made, limit)).await;
-        if let Some(identifier) = made.get() {
-            self.remove(identifier).await.ok();
-        }
+        let done = self
+            .bounded(limit, self.attempt(Timed { job, limit }, &made))
+            .await;
+        remove_made(self, made.get()).await;
         done?
     }
 
-    async fn attempt(
-        &self,
-        job: &Throwaway,
-        made: &OnceLock<String>,
-        limit: Duration,
-    ) -> Result<Finished, Fault> {
-        let identifier = self.create(job, limit).await?;
+    async fn attempt(&self, run: Timed<'_>, made: &OnceLock<String>) -> Result<Finished, Fault> {
+        let Timed { job, limit } = run;
+        let identifier = create_or_pull(self, job, limit).await?;
         let identifier = made.get_or_init(|| identifier);
         self.start(identifier, limit).await?;
         let code = self.wait(identifier, limit).await?;
-        let wanted = code != 0 && job.reads_stderr;
-        let stderr = if wanted {
-            self.stderr_of(identifier, limit).await?
-        } else {
-            String::new()
-        };
+        let wanted = (code != 0 && job.errors == Errors::Read).then_some(limit);
+        let stderr = kept_stderr(self, identifier, wanted).await?;
         Ok(Finished { code, stderr })
     }
 
-    /// The identifier of a new container for `job`, pulling its image first when it is missing.
-    async fn create(&self, job: &Throwaway, limit: Duration) -> Result<String, Fault> {
-        match self.create_once(job, limit).await {
-            Err(fault) if fault.is_missing() => {
-                self.pull(job.image(), limit).await?;
-                self.create_once(job, limit).await
-            }
-            made => made,
-        }
-    }
-
     async fn create_once(&self, job: &Throwaway, limit: Duration) -> Result<String, Fault> {
-        let body = job.body.clone();
-        let made = self.ask(limit, |docker| async move {
-            docker.create_container(None, body).await
-        });
-        Ok(made.await?.id)
+        let docker = self.client().await?;
+        let made = docker.create_container(None, job.body.clone());
+        Ok(self.answer(limit, made).await?.id)
     }
 
     /// Pull `image` with no credentials.
@@ -153,68 +127,44 @@ impl<Time: Clock + Sync> Engine<Time> {
             Some(tag) => options.tag(tag),
             None => options,
         };
-        let options = options.build();
-        self.ask(limit, |docker| {
-            docker
-                .create_image(Some(options), None, None)
-                .try_for_each(|_| std::future::ready(Ok(())))
-        })
-        .await
+        let docker = self.client().await?;
+        let pulled = docker.create_image(Some(options.build()), None, None);
+        let pulled = pulled.try_for_each(|_| std::future::ready(Ok(())));
+        self.answer(limit, pulled).await
     }
 
-    /// Create the container `name` from `body` and start it, removing it when it cannot start.
-    pub(crate) async fn launch(
-        &self,
-        name: &str,
-        body: ContainerCreateBody,
-        limit: Duration,
-    ) -> Result<(), Fault> {
-        let options = CreateContainerOptionsBuilder::new().name(name).build();
-        let made = self.ask(limit, |docker| async move {
-            docker.create_container(Some(options), body).await
-        });
-        let identifier = made.await?.id;
+    /// Create the container `named` and start it, removing it when it cannot start.
+    pub(crate) async fn launch(&self, named: Named, limit: Duration) -> Result<(), Fault> {
+        let options = CreateContainerOptionsBuilder::new()
+            .name(&named.name)
+            .build();
+        let docker = self.client().await?;
+        let made = docker.create_container(Some(options), named.body);
+        let identifier = self.answer(limit, made).await?.id;
         let started = self.start(&identifier, limit).await;
-        if started.is_err() {
-            self.remove(&identifier).await.ok();
-        }
-        started
+        remove_unstarted(self, &identifier, started).await
     }
 
     /// Start the container `identifier`.
     async fn start(&self, identifier: &str, limit: Duration) -> Result<(), Fault> {
-        let identifier = identifier.to_owned();
-        self.ask(limit, |docker| async move {
-            docker.start_container(&identifier, None).await.map(drop)
-        })
-        .await
+        let docker = self.client().await?;
+        let started = docker.start_container(identifier, None);
+        self.answer(limit, started).await.map(drop)
     }
 
     async fn wait(&self, identifier: &str, limit: Duration) -> Result<i64, Fault> {
-        let identifier = identifier.to_owned();
-        let waited = self.ask(limit, |docker| async move {
-            let mut answers = std::pin::pin!(docker.wait_container(&identifier, None));
-            match answers.next().await {
-                Some(Ok(answer)) => Ok(Some(answer.status_code)),
-                Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => {
-                    Ok(Some(code))
-                }
-                Some(Err(error)) => Err(error),
-                None => Ok(None),
-            }
-        });
+        let docker = self.client().await?;
+        let waited = self.answer(limit, first_exit(&docker, identifier));
         waited.await?.ok_or(Fault::Failed)
     }
 
     async fn stderr_of(&self, identifier: &str, limit: Duration) -> Result<String, Fault> {
-        let identifier = identifier.to_owned();
         let options = LogsOptionsBuilder::new().stderr(true).build();
-        let frames = self.ask(limit, |docker| {
-            docker
-                .logs(&identifier, Some(options))
-                .try_collect::<Vec<_>>()
-        });
-        let frames = frames.await?;
+        let docker = self.client().await?;
+        let frames = docker
+            .logs(identifier, Some(options))
+            .try_collect::<Vec<_>>();
+        let frames = self.answer(limit, frames).await?;
         let bytes: Vec<u8> = frames
             .iter()
             .flat_map(|frame| frame.as_ref().to_vec())
@@ -224,12 +174,67 @@ impl<Time: Clock + Sync> Engine<Time> {
 
     /// Remove the container `identifier`, running or not.
     async fn remove(&self, identifier: &str) -> Result<(), Fault> {
-        let identifier = identifier.to_owned();
         let options = RemoveContainerOptionsBuilder::new().force(true).build();
-        self.ask(REMOVE_LIMIT, |docker| async move {
-            docker.remove_container(&identifier, Some(options)).await
-        })
-        .await
+        let docker = self.client().await?;
+        let removed = docker.remove_container(identifier, Some(options));
+        self.answer(REMOVE_LIMIT, removed).await
+    }
+}
+
+/// Remove the container that was made, when one was.
+async fn remove_made<Time: Clock + Sync>(engine: &Engine<Time>, made: Option<&String>) {
+    if let Some(identifier) = made {
+        engine.remove(identifier).await.ok();
+    }
+}
+
+/// The identifier of a new container for `job`, pulling its image first when it is missing.
+async fn create_or_pull<Time: Clock + Sync>(
+    engine: &Engine<Time>,
+    job: &Throwaway,
+    limit: Duration,
+) -> Result<String, Fault> {
+    match engine.create_once(job, limit).await {
+        Err(fault) if fault.is_missing() => {
+            engine.pull(job.image(), limit).await?;
+            engine.create_once(job, limit).await
+        }
+        made => made,
+    }
+}
+
+/// What the container wrote on standard error, read only when `wanted` gives a limit.
+async fn kept_stderr<Time: Clock + Sync>(
+    engine: &Engine<Time>,
+    identifier: &str,
+    wanted: Option<Duration>,
+) -> Result<String, Fault> {
+    let Some(limit) = wanted else {
+        return Ok(String::new());
+    };
+    engine.stderr_of(identifier, limit).await
+}
+
+/// `started`, after removing the container that could not start.
+async fn remove_unstarted<Time: Clock + Sync>(
+    engine: &Engine<Time>,
+    identifier: &str,
+    started: Result<(), Fault>,
+) -> Result<(), Fault> {
+    if started.is_err() {
+        engine.remove(identifier).await.ok();
+    }
+    started
+}
+
+/// The exit code the daemon answers the wait for `identifier` with, if it answers one.
+async fn first_exit(docker: &Docker, identifier: &str) -> Result<Option<i64>, Error> {
+    let mut answers = std::pin::pin!(docker.wait_container(identifier, None));
+    match answers.next().await {
+        Some(Ok(answer)) => Ok(Some(answer.status_code)),
+        Some(Err(Error::DockerContainerWaitError { code, .. })) => Ok(Some(code)),
+        Some(Err(error)) => Err(error),
+        None => Ok(None),
     }
 }
 

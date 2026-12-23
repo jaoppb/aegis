@@ -13,7 +13,7 @@ use aegis_application::{Clock, Reason, Rejoin, tailscale_service_of};
 use aegis_domain::{ProjectName, TailnetNode};
 use bollard::models::ContainerInspectResponse;
 
-use crate::engine::{self, Engine, Filter};
+use crate::engine::{self, Engine, Filter, Inspected};
 use crate::tokio_runtime::TokioClock;
 
 /// How long one call may take.
@@ -39,7 +39,7 @@ impl DockerRejoin {
     #[must_use]
     pub fn with_socket<Socket: Into<PathBuf>>(socket: Socket) -> Self {
         Self {
-            engine: Engine::at(socket),
+            engine: Engine::listening_on(socket),
         }
     }
 }
@@ -58,25 +58,27 @@ impl<Time: Clock + Sync> DockerRejoin<Time> {
     async fn members(&self, project: &ProjectName) -> Result<Vec<Member>, Reason> {
         let filter = Filter::project(project);
         let described = self.engine.described(&filter, DOCKER_TIMEOUT).await?;
-        Ok(described.iter().filter_map(Member::of).collect())
+        Ok(described.iter().filter_map(Member::read_from).collect())
     }
+}
 
-    /// Restart every one of `identifiers`, then report the first that could not be.
-    async fn restart(&self, identifiers: &[&str]) -> Result<(), Reason> {
-        let mut outcome = Ok(());
-        for identifier in identifiers {
-            let restarted = self.engine.restart(identifier, DOCKER_TIMEOUT).await;
-            outcome = outcome.and(restarted);
-        }
-        Ok(outcome?)
+/// Restart every one of `identifiers`, then report the first that could not be.
+async fn restart<Time: Clock + Sync>(
+    engine: &Engine<Time>,
+    identifiers: &[&str],
+) -> Result<(), Reason> {
+    let mut outcome = Ok(());
+    for identifier in identifiers {
+        outcome = outcome.and(engine.restart(identifier, DOCKER_TIMEOUT).await);
     }
+    Ok(outcome?)
 }
 
 impl<Time: Clock + Sync> Rejoin for DockerRejoin<Time> {
     async fn rejoin(&self, project: &ProjectName, node: &TailnetNode) -> Result<(), Reason> {
         let members = self.members(project).await?;
         let stale = stale_identifiers(&members, &owner_of(node));
-        self.restart(&stale).await
+        restart(&self.engine, &stale).await
     }
 }
 
@@ -90,8 +92,8 @@ struct Member {
 
 impl Member {
     /// The container a description stands for, or `None` when it has no service.
-    fn of(described: &ContainerInspectResponse) -> Option<Self> {
-        let service = engine::label(described, engine::SERVICE_LABEL);
+    fn read_from(described: &ContainerInspectResponse) -> Option<Self> {
+        let service = Inspected::label(described, engine::SERVICE_LABEL);
         let host = described.host_config.as_ref();
         let network = host.and_then(|host| host.network_mode.clone());
         let state = described.state.as_ref();

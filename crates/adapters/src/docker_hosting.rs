@@ -8,7 +8,7 @@ use aegis_application::{Clock, DeployRequest, Hosting, Reason};
 use aegis_domain::ProjectName;
 use bollard::models::{ContainerCreateBody, ContainerInspectResponse, HostConfig};
 
-use crate::engine::{self, Engine, Filter};
+use crate::engine::{self, Engine, Filter, Inspected, Named};
 use crate::markers::Markers;
 use crate::tokio_runtime::TokioClock;
 
@@ -62,7 +62,7 @@ impl DockerHosting {
     #[must_use]
     pub fn on_socket<Socket: Into<PathBuf>>(self, socket: Socket) -> Self {
         Self {
-            engine: Engine::at(socket),
+            engine: Engine::listening_on(socket),
             ..self
         }
     }
@@ -129,7 +129,7 @@ impl<Time: Clock + Sync> DockerHosting<Time> {
 
     async fn describe(&self, identifier: &str) -> Result<Option<Own>, Reason> {
         let described = self.engine.inspect(identifier, DOCKER_TIMEOUT).await?;
-        Ok(Own::of(identifier, &described))
+        Ok(Own::read_from(identifier, &described))
     }
 
     async fn already_running(&self, name: &str) -> Result<bool, Reason> {
@@ -142,8 +142,8 @@ impl<Time: Clock + Sync> DockerHosting<Time> {
 
     async fn start(&self, own: &Own, request: &DeployRequest) -> Result<(), Reason> {
         let helper = helper(own, request, &self.files);
-        let name = helper_name(request);
-        Ok(self.engine.launch(&name, helper, DOCKER_TIMEOUT).await?)
+        let named = Named::new(helper_name(request), helper);
+        Ok(self.engine.launch(named, DOCKER_TIMEOUT).await?)
     }
 }
 
@@ -241,12 +241,12 @@ struct Own {
 
 impl Own {
     /// The container `identifier` that `described` is, or `None` when it is in no Compose project.
-    fn of(identifier: &str, described: &ContainerInspectResponse) -> Option<Self> {
-        let project = engine::label(described, engine::PROJECT_LABEL);
+    fn read_from(identifier: &str, described: &ContainerInspectResponse) -> Option<Self> {
+        let project = Inspected::label(described, engine::PROJECT_LABEL);
         (!project.is_empty()).then(|| Self {
             identifier: identifier.to_owned(),
             project: project.to_owned(),
-            image: engine::image(described).to_owned(),
+            image: Inspected::image(described).to_owned(),
         })
     }
 }
@@ -283,15 +283,15 @@ mod tests {
         );
     }
 
+    fn described(labels: &serde_json::Value) -> ContainerInspectResponse {
+        let config = serde_json::json!({ "Image": "image:1", "Labels": labels });
+        serde_json::from_value(serde_json::json!({ "Config": config })).unwrap()
+    }
+
     #[test]
     fn a_container_outside_a_compose_project_is_not_the_agent_stack() {
-        let described = |labels: serde_json::Value| {
-            let config = serde_json::json!({ "Image": "image:1", "Labels": labels });
-            let value = serde_json::json!({ "Config": config });
-            serde_json::from_value::<ContainerInspectResponse>(value).unwrap()
-        };
         let labelled = serde_json::json!({ "com.docker.compose.project": "demo" });
-        assert!(Own::of("abc", &described(serde_json::json!({}))).is_none());
-        assert!(Own::of("abc", &described(labelled)).is_some());
+        assert!(Own::read_from("abc", &described(&serde_json::json!({}))).is_none());
+        assert!(Own::read_from("abc", &described(&labelled)).is_some());
     }
 }

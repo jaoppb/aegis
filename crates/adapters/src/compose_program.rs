@@ -35,8 +35,7 @@ impl Places<'_> {
     fn directories(&self) -> Vec<PathBuf> {
         let mut directories: Vec<PathBuf> = self
             .path
-            .map(|path| std::env::split_paths(path).collect())
-            .unwrap_or_default();
+            .map_or_else(Vec::new, |path| std::env::split_paths(path).collect());
         let user = self.config.map(PathBuf::from);
         let fallback = || self.home.map(|home| Path::new(home).join(".docker"));
         let user = user.or_else(fallback);
@@ -90,7 +89,7 @@ pub fn find_compose_program() -> Result<String, ComposeMissing> {
 /// The `docker-compose` program, or its bare name when it was not found, so that running it says
 /// it is missing.
 #[must_use]
-pub(crate) fn compose_program_or_name() -> String {
+pub fn compose_program_or_name() -> String {
     find_compose_program().unwrap_or_else(|_| COMPOSE_PROGRAM.to_owned())
 }
 

@@ -10,7 +10,7 @@ use aegis_application::{
 use aegis_domain::{ImageRef, ProjectName, ServiceName};
 use bollard::models::ContainerInspectResponse;
 
-use crate::engine::{self, Engine, Filter};
+use crate::engine::{self, Engine, Filter, Inspected};
 use crate::tokio_runtime::TokioClock;
 
 /// How long one call of the probe may take.
@@ -39,7 +39,7 @@ impl DockerCensus {
     #[must_use]
     pub fn with_socket<Socket: Into<PathBuf>>(socket: Socket) -> Self {
         Self {
-            engine: Engine::at(socket),
+            engine: Engine::listening_on(socket),
         }
     }
 }
@@ -66,16 +66,19 @@ impl<Time: Clock + Sync> Inventory for DockerCensus<Time> {
 
 /// The container a description stands for, or `None` when it belongs to no valid service.
 fn container(described: &ContainerInspectResponse) -> Option<Container> {
-    let service = engine::label(described, engine::SERVICE_LABEL);
+    let service = Inspected::label(described, engine::SERVICE_LABEL);
     let service = ServiceName::new(service).ok()?;
-    let state = state_of(&engine::status(described), engine::exit_code(described));
+    let state = state_of(
+        &Inspected::status(described),
+        Inspected::exit_code(described),
+    );
     let made = Container::new(service, state);
-    let made = match ImageRef::new(engine::image(described)) {
+    let made = match ImageRef::new(Inspected::image(described)) {
         Ok(image) => made.from_image(image),
         Err(_) => made,
     };
     Some(
-        match ConfigHash::new(engine::label(described, HASH_LABEL)) {
+        match ConfigHash::new(Inspected::label(described, HASH_LABEL)) {
             Ok(hash) => made.hashed(hash),
             Err(_) => made,
         },
@@ -104,7 +107,7 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
-    fn web(labels: Value) -> ContainerInspectResponse {
+    fn web(labels: &Value) -> ContainerInspectResponse {
         described(json!({
             "Config": { "Image": "nginx:1", "Labels": labels },
             "State": { "Status": "running", "ExitCode": 0 },
@@ -117,7 +120,7 @@ mod tests {
             "com.docker.compose.service": "web",
             "com.docker.compose.config-hash": "abc123",
         });
-        let found = container(&web(labels)).unwrap();
+        let found = container(&web(&labels)).unwrap();
         let wanted = Container::new(ServiceName::new("web").unwrap(), ServiceState::Running)
             .from_image(ImageRef::new("nginx:1").unwrap())
             .hashed(ConfigHash::new("abc123").unwrap());
@@ -126,12 +129,12 @@ mod tests {
 
     #[test]
     fn a_container_without_a_service_label_is_dropped() {
-        assert_eq!(container(&web(json!({}))), None);
+        assert_eq!(container(&web(&json!({}))), None);
     }
 
     #[test]
     fn a_container_without_a_hash_label_has_none() {
         let labels = json!({ "com.docker.compose.service": "db" });
-        assert_eq!(container(&web(labels)).unwrap().hash(), None);
+        assert_eq!(container(&web(&labels)).unwrap().hash(), None);
     }
 }

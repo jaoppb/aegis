@@ -1,10 +1,14 @@
-//! A fake daemon that keeps volumes as directories and plays every throw-away container by running
-//! its script with the real shell on those directories, so what a copy or a restore does to the
-//! data is real. Beside it, a fake compose program that logs its arguments.
+//! A fake daemon that keeps volumes as directories.
+//!
+//! It plays every throw-away container by running its script with the real shell on those
+//! directories, so what a copy or a restore does to the data is real. Beside it, a fake compose
+//! program logs its arguments.
 //!
 //! The daemon reads the container states from the files `ids` (one per line) and `state-<id>`
 //! (`status exit-code [health]`), fails a script that contains the text of the file `fail-on`, and
 //! exits an exec with the number in the file `exec-exit`.
+
+#![cfg(test)]
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
@@ -29,6 +33,11 @@ struct Ended {
 }
 
 /// The daemon over the files below `root`.
+///
+/// # Panics
+///
+/// When the files cannot be read or written.
+#[must_use]
 pub fn volume_daemon(label: &str, root: &Path) -> FakeEngine {
     let root = root.to_path_buf();
     let made: Mutex<Made> = Mutex::default();
@@ -39,6 +48,11 @@ pub fn volume_daemon(label: &str, root: &Path) -> FakeEngine {
 }
 
 /// A compose program in `root` that appends its arguments to the file `log`.
+///
+/// # Panics
+///
+/// When the files cannot be read or written.
+#[must_use]
 pub fn compose_program(root: &Path) -> PathBuf {
     let program = root.join("docker-compose");
     let script = format!("#!/bin/sh\necho \"$*\" >> {}\n", root.join("log").display());
@@ -52,13 +66,20 @@ fn answer(call: &Received, root: &Path, made: &mut Made) -> Reply {
     match call.segments().as_slice() {
         ["volumes", rest @ ..] => volumes(call, rest, &root.join("volumes")),
         ["containers", "create"] => create(call, made),
-        ["containers", "json"] => Reply::ok(listing(root)),
+        ["containers", "json"] => Reply::found(listing(root)),
         ["containers", identifier, "exec"] if !identifier.is_empty() => {
             Reply::Json(201, json!({ "Id": "exec1" }))
         }
-        ["containers", identifier, rest @ ..] => container(call, identifier, rest, root, made),
+        ["containers", identifier, rest @ ..] => {
+            let asked = Asked {
+                call,
+                identifier,
+                rest,
+            };
+            container(&asked, root, made)
+        }
         ["exec", _, "start"] => Reply::Attached,
-        ["exec", _, "json"] => Reply::ok(exec_state(root)),
+        ["exec", _, "json"] => Reply::found(exec_state(root)),
         _ => Reply::status(404, "unknown"),
     }
 }
@@ -87,7 +108,7 @@ fn volumes(call: &Received, rest: &[&str], folder: &Path) -> Reply {
             std::fs::create_dir_all(folder.join(name)).unwrap();
             Reply::Json(201, volume(name))
         }
-        ("GET", [name]) if folder.join(name).is_dir() => Reply::ok(volume(name)),
+        ("GET", [name]) if folder.join(name).is_dir() => Reply::found(volume(name)),
         ("DELETE", [name]) if folder.join(name).is_dir() => {
             std::fs::remove_dir_all(folder.join(name)).unwrap();
             Reply::empty()
@@ -102,42 +123,46 @@ fn create(call: &Received, made: &mut Made) -> Reply {
     Reply::Json(201, json!({ "Id": identifier, "Warnings": [] }))
 }
 
-fn container(
-    call: &Received,
-    identifier: &str,
-    rest: &[&str],
-    root: &Path,
-    made: &mut Made,
-) -> Reply {
-    if let Some(body) = made.bodies.get(identifier).cloned() {
-        return throwaway(call, identifier, rest, root, &body, made);
+/// A request about one container: which, and what is asked of it.
+struct Asked<'call> {
+    call: &'call Received,
+    identifier: &'call str,
+    rest: &'call [&'call str],
+}
+
+fn container(asked: &Asked<'_>, root: &Path, made: &mut Made) -> Reply {
+    if let Some(body) = made.bodies.get(asked.identifier).cloned() {
+        return throwaway(asked, &body, Life { root, made });
     }
-    match (call.method.as_str(), rest) {
-        ("GET", ["json"]) => Reply::ok(described(identifier, root)),
+    match (asked.call.method.as_str(), asked.rest) {
+        ("GET", ["json"]) => Reply::found(described(asked.identifier, root)),
         _ => Reply::status(404, "no such container"),
     }
 }
 
-fn throwaway(
-    call: &Received,
-    identifier: &str,
-    rest: &[&str],
-    root: &Path,
-    body: &Value,
-    made: &mut Made,
-) -> Reply {
-    match (call.method.as_str(), rest) {
-        ("POST", ["start"]) => {
-            made.ended.insert(identifier.to_owned(), play(body, root));
-            Reply::empty()
-        }
+/// The life of a throw-away container, started by playing its command.
+struct Life<'made> {
+    root: &'made Path,
+    made: &'made mut Made,
+}
+
+fn throwaway(asked: &Asked<'_>, body: &Value, mut life: Life<'_>) -> Reply {
+    let identifier = asked.identifier;
+    match (asked.call.method.as_str(), asked.rest) {
+        ("POST", ["start"]) => start(identifier, body, &mut life),
         ("POST", ["wait"]) => {
-            let code = made.ended[identifier].code;
-            Reply::ok(json!({ "StatusCode": code }))
+            let code = life.made.ended[identifier].code;
+            Reply::found(json!({ "StatusCode": code }))
         }
-        ("GET", ["logs"]) => Reply::Stderr(made.ended[identifier].stderr.clone()),
+        ("GET", ["logs"]) => Reply::Stderr(life.made.ended[identifier].stderr.clone()),
         _ => Reply::empty(),
     }
+}
+
+fn start(identifier: &str, body: &Value, life: &mut Life<'_>) -> Reply {
+    let ended = play(body, life.root);
+    life.made.ended.insert(identifier.to_owned(), ended);
+    Reply::empty()
 }
 
 /// Every `text` of the command with each mount target replaced by the directory behind it.
@@ -164,15 +189,19 @@ fn play(body: &Value, root: &Path) -> Ended {
     }
 }
 
+/// What goes where the target of `mount` was, before `piece`.
+fn put_before<'mount>(piece: &str, mount: &'mount Mount) -> &'mount str {
+    let named = piece.starts_with(|next: char| next.is_alphanumeric() || "-_.".contains(next));
+    if named { &mount.target } else { &mount.host }
+}
+
 /// `text` with every whole path of `mount`'s target replaced: a target that is only the start of a
 /// name, as `/data` in `/out/data-7`, stays.
 fn on_the_host(text: &str, mount: &Mount) -> String {
     let mut pieces = text.split(&mount.target);
     let first = pieces.next().unwrap_or_default().to_owned();
     pieces.fold(first, |replaced, piece| {
-        let named = piece.starts_with(|next: char| next.is_alphanumeric() || "-_.".contains(next));
-        let put = if named { &mount.target } else { &mount.host };
-        replaced + put + piece
+        replaced + put_before(piece, mount) + piece
     })
 }
 
@@ -209,7 +238,7 @@ fn strings(value: &Value) -> Vec<&str> {
 /// The containers of the stack, from the file `ids`.
 fn listing(root: &Path) -> Value {
     let ids = std::fs::read_to_string(root.join("ids")).unwrap_or_default();
-    let each = ids.split_whitespace().map(|id| json!({ "Id": id }));
+    let each = ids.split_whitespace().map(|each| json!({ "Id": each }));
     Value::Array(each.collect())
 }
 

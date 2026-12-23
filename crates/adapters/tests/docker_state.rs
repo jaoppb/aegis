@@ -14,7 +14,7 @@ use serde_json::json;
 
 pub mod fake_engine;
 pub mod temp_root;
-use fake_engine::{FakeEngine, Reply, throwaway_reply};
+use fake_engine::{FakeEngine, Received, Reply, throwaway_reply};
 
 /// A daemon whose throw-away container ends with `code`.
 #[cfg(test)]
@@ -27,17 +27,24 @@ fn fake(name: &str, code: i64) -> FakeEngine {
 /// A daemon that knows the image only after it was pulled.
 #[cfg(test)]
 fn without_image(name: &str) -> FakeEngine {
-    let pulled = Arc::new(AtomicBool::new(false));
-    FakeEngine::start(&format!("st-{name}"), move |call| {
-        if call.path == "/images/create" {
-            pulled.store(true, Ordering::SeqCst);
-            return Reply::ok(json!({ "status": "Downloaded" }));
-        }
-        if call.path == "/containers/create" && !pulled.load(Ordering::SeqCst) {
-            return Reply::status(404, "No such image");
-        }
-        throwaway_reply(call, 0, "").unwrap()
-    })
+    FakeEngine::start(&format!("st-{name}"), pulling(Arc::default()))
+}
+
+#[cfg(test)]
+fn pulling(pulled: Arc<AtomicBool>) -> impl Fn(&Received) -> Reply + Send + Sync + 'static {
+    move |call| lacking(call, &pulled)
+}
+
+#[cfg(test)]
+fn lacking(call: &Received, pulled: &AtomicBool) -> Reply {
+    if call.path == "/images/create" {
+        pulled.store(true, Ordering::SeqCst);
+        return Reply::found(json!({ "status": "Downloaded" }));
+    }
+    if call.path == "/containers/create" && !pulled.load(Ordering::SeqCst) {
+        return Reply::status(404, "No such image");
+    }
+    throwaway_reply(call, 0, "").unwrap()
 }
 
 /// A clock whose limit for the whole run has passed.
@@ -52,6 +59,15 @@ impl Clock for Impatient {
         let short = limit.min(Duration::from_millis(500));
         tokio::time::timeout(short, work).await.map_err(|_| Elapsed)
     }
+}
+
+/// A container whose wait is never answered.
+#[cfg(test)]
+fn never_waits(call: &Received) -> Reply {
+    if call.path.ends_with("/wait") {
+        return Reply::Silence;
+    }
+    throwaway_reply(call, 0, "").unwrap()
 }
 
 #[cfg(test)]
@@ -160,12 +176,7 @@ fn a_throwaway_container_whose_image_is_missing_is_pulled_then_created() {
 #[test]
 fn a_throwaway_container_is_removed_when_the_call_times_out() {
     runtime().block_on(async {
-        let daemon = FakeEngine::start("st-slow", |call| {
-            if call.path.ends_with("/wait") {
-                return Reply::Silence;
-            }
-            throwaway_reply(call, 0, "").unwrap()
-        });
+        let daemon = FakeEngine::start("st-slow", never_waits);
         let probe = DockerStateProbe::with_socket(daemon.socket()).with_clock(Impatient);
         let error = probe.probe(&location()).await.unwrap_err();
         assert!(error.to_string().contains("did not answer"), "{error}");
