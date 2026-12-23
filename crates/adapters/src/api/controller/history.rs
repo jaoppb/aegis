@@ -82,11 +82,16 @@ fn event_status(entry: &Entry, moment: Moment) -> EventStatus {
     }
 }
 
-/// Keep `entries` in the history.
-pub(super) async fn keep(chronicle: &SqliteChronicle, entries: &Entries) {
-    if !entries.is_empty() && chronicle.append(entries).await.is_err() {
+/// Keep `entries` in the history. Whether any was stored.
+pub(super) async fn keep(chronicle: &SqliteChronicle, entries: &Entries) -> bool {
+    if entries.is_empty() {
+        return false;
+    }
+    let stored = chronicle.append(entries).await.is_ok();
+    if !stored {
         tracing::warn!("the event history could not be written");
     }
+    stored
 }
 
 /// The newest `shown` events of `host`, or of every host, as the wire shows them. A history that

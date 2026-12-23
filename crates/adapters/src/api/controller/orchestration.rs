@@ -14,7 +14,7 @@ use futures_util::FutureExt;
 use tokio::sync::OwnedMutexGuard;
 use tracing::Instrument;
 
-use super::{Shared, describe, history, kind_of};
+use super::{FleetPart, Shared, describe, history, kind_of};
 use crate::logging::Tracing;
 
 /// The sync use case, wired to the controller's state.
@@ -74,8 +74,15 @@ impl Claims for Ledger {
     fn take_in(&self, observation: Observation) -> Option<Order> {
         let mapped = self.0.mapped();
         let mut book = self.0.book();
+        let before = book.fleet.clone();
         book.fleet.observe(observation);
-        book.fleet.order(&mapped)
+        let changed = book.fleet != before;
+        let order = book.fleet.order(&mapped);
+        drop(book);
+        self.0
+            .changes
+            .announce(changed.then_some(FleetPart::Target));
+        order
     }
 
     fn target(&self) -> Result<CommitSha, Unsyncable> {
@@ -88,7 +95,9 @@ impl Claims for Ledger {
 
     fn settle(&self, host: &HostName, answer: Answer<StatusReport>) {
         let entries = history::entries_of(host, &answer, history::now());
-        self.0.book().settle(host, answer);
+        let changed = self.0.book().settle(host, answer);
+        let part = changed.then(|| FleetPart::Host(host.clone()));
+        self.0.changes.announce(part);
         self.0.remember(entries);
     }
 
@@ -102,7 +111,9 @@ impl Claims for Ledger {
     }
 
     fn lapse(&self, host: &HostName, failure: CallFailure) {
-        self.0.book().lapse(host, &failure);
+        let changed = self.0.book().lapse(host, &failure);
+        let part = changed.then(|| FleetPart::Host(host.clone()));
+        self.0.changes.announce(part);
     }
 }
 

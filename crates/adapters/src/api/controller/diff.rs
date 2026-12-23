@@ -58,17 +58,15 @@ impl Tailnet {
         self.name.get()
     }
 
-    /// The name of the tailnet, when it can be learned.
-    pub(super) async fn name(&self) -> Option<TailnetName> {
-        match self.name.get() {
-            Some(known) => Some(known.clone()),
-            None => self.learn().await,
-        }
+    /// Ask Tailscale for the name. Whether this call is the one that learned it.
+    pub(super) async fn learn(&self) -> bool {
+        let learned = self.asked().await;
+        learned.is_some_and(|name| self.name.set(name).is_ok())
     }
 
-    async fn learn(&self) -> Option<TailnetName> {
-        let learned = self.reader.get()?.tailnet().await.ok()?;
-        Some(self.name.get_or_init(|| learned).clone())
+    /// What Tailscale says the tailnet is called, when there is a reader and it answers.
+    async fn asked(&self) -> Option<TailnetName> {
+        self.reader.get()?.tailnet().await.ok()
     }
 }
 
@@ -266,8 +264,8 @@ fn node_override(asked: &TaggedNode, tailnet: &TailnetName) -> NodeOverride {
 }
 
 /// The overrides Aegis renders for the nodes of the stack, when the target declares it active.
-async fn overrides(known: &Known, names: &Tailnet) -> DiffOverrides {
-    let learned = names.name().await;
+async fn overrides(known: &Known, shared: &Shared) -> DiffOverrides {
+    let learned = shared.tailnet_name().await;
     let source = learned
         .as_ref()
         .map_or(TailnetSource::Placeholder, |_| TailnetSource::Tailscale);
@@ -308,8 +306,7 @@ where
     let subject = address.into_inner().subject()?;
     let known = diffing.shared.known(subject)?;
     let composes = DiffComposes::new(desired(&known), running(&known, &*diffing.files).await);
-    let tailnet = &diffing.shared.memory.observed.tailnet;
-    let overrides = overrides(&known, tailnet).await;
+    let overrides = overrides(&known, &diffing.shared).await;
     let contents = DiffContents::new(composes, overrides);
     Ok(Json(StackDiff::new(
         commits(&known),

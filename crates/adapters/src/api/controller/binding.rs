@@ -13,8 +13,8 @@ use aegis_application::{
 use aegis_domain::{DesiredState, HostName, NodeLabel, StackName};
 use axum::http::StatusCode;
 
-use super::Shared;
 use super::vigil::Who;
+use super::{FleetPart, Shared};
 use crate::api::refusal::Refusal;
 use crate::logging::Tracing;
 
@@ -121,6 +121,7 @@ impl Binding {
 
     fn note(&self, who: Who<'_>, reason: RefusalReason) {
         self.shared.vigil().refuse(who, reason);
+        self.shared.changes.announce([FleetPart::Refusals]);
     }
 }
 

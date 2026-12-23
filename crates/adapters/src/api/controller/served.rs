@@ -6,7 +6,7 @@ use aegis_api::version_1::{Served, ServedNode, ServedRoute};
 use aegis_application::Goal;
 use aegis_domain::{Host, HostName, RepoPath, Route, Stack, StackState, TailnetName, TailnetNode};
 
-use super::Shared;
+use super::{FleetPart, Shared};
 
 /// The stack whose nodes are listed, and the tailnet they are reached in.
 #[derive(Clone, Copy)]
@@ -44,7 +44,15 @@ impl Shared {
 
     /// Learn the name of the tailnet while it is unknown, so the fleet can list what is served.
     pub(super) async fn learn_tailnet(&self) {
-        let _name = self.memory.observed.tailnet.name().await;
+        let _name = self.tailnet_name().await;
+    }
+
+    /// The name of the tailnet, when it is known or can be learned now.
+    pub(super) async fn tailnet_name(&self) -> Option<TailnetName> {
+        let tailnet = &self.memory.observed.tailnet;
+        let learned = tailnet.cached().is_none() && tailnet.learn().await;
+        self.changes.announce(learned.then_some(FleetPart::Served));
+        tailnet.cached().cloned()
     }
 }
 

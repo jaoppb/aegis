@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use super::*;
 
 #[cfg(test)]
+mod fleet_changes;
+#[cfg(test)]
 mod served;
 
 /// A tailnet whose devices are `list`, and the bodies of the retags it took.
