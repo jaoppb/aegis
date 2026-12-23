@@ -360,7 +360,8 @@ mod compose {
         let fake = Fake::install(&root, body);
         let name = root.file_name().unwrap().to_string_lossy();
         let daemon = FakeEngine::start(&name.replace("aegis-install", "in"), handler);
-        let runner = ComposeStacks::with_program(fake.program(), root.join("stacks"))
+        let key = root.join("config/sops/age/keys.txt");
+        let runner = ComposeStacks::with_program(fake.program(), root.join("stacks"), key)
             .on_socket(daemon.socket());
         (fake.keeping(root).serving(daemon), runner)
     }
@@ -387,6 +388,32 @@ mod compose {
                     .lines()
                     .any(|line| line.starts_with("ARGS:") && line.contains("tskey"))
         );
+    }
+
+    /// `secret` encrypted to the key install generates below `root`, as the controller's
+    /// credentials in the rendered stack.
+    fn controller_stack(root: &Path, secret: &str) {
+        let key = block_on(host_in(root).ensure_age_key()).unwrap();
+        let plain = Secret::new(secret);
+        let sealed = block_on(SopsEncrypt::new().encrypt(&plain, key.recipient())).unwrap();
+        let directory = root.join("stacks/aegis/controller");
+        block_on(tokio::fs::create_dir_all(&directory)).unwrap();
+        let text = "services:\n  controller:\n    image: \"x:1\"\n    env_file: controller.env\n";
+        block_on(tokio::fs::write(directory.join("compose.yaml"), text)).unwrap();
+        let file = directory.join("controller.env");
+        block_on(tokio::fs::write(file, sealed.as_str())).unwrap();
+    }
+
+    #[test]
+    fn a_stack_is_started_with_the_installs_own_age_key_whatever_the_environment_says() {
+        let root = scratch("own-key");
+        controller_stack(&root, "TS_OAUTH_CLIENT_ID=abc\n");
+        let fake = Fake::install(&root, "exit 0");
+        let key = root.join("config/sops/age/keys.txt");
+        let runner = ComposeStacks::with_program(fake.program(), root.join("stacks"), key);
+        let stack = StackName::new("controller").unwrap();
+        block_on(runner.start(&stack, None)).unwrap();
+        assert!(fake.logged().contains("up -d"), "{}", fake.logged());
     }
 
     #[test]

@@ -100,6 +100,7 @@ First it finds the `aegis` user (creating it with `--create-user`), reads its ui
    `--stacks`: a Tailscale sidecar with the `tailscale-state` volume `aegis install` probes (the stacks of `hosts/` use `tailscale-state-<hostname>` per node), and the Aegis container sharing its network.
 4. Mints a single-use, pre-authorized, tagged key for each sidecar whose state volume is empty, and runs
    `docker compose up -d` for each stack. The controller starts first so the agent can report to it.
+   It decrypts the secrets of those stacks with the key of step 1, whatever `SOPS_AGE_KEY_FILE`, `XDG_CONFIG_HOME` or `HOME` of the user running it say.
    The rendered agent takes `AEGIS_HOST_UID`, `AEGIS_HOST_GID`, `AEGIS_HOST_HOME`, `AEGIS_HOST_DOCKER_SOCKET` and `AEGIS_HOST_RUNTIME_DIR` from the environment of Compose (`${AEGIS_HOST_HOME:-}` and the like), which is how stacks name host-specific paths ([agent.md](agent.md#host-specific-paths-and-ids)). `aegis install` sets them for its `docker compose up` from its own environment, defaulting the uid and gid to those of the user running `aegis install` and `AEGIS_HOST_HOME` to its `HOME`. Set `AEGIS_HOST_DOCKER_SOCKET` (and `AEGIS_HOST_RUNTIME_DIR`) when you run a rootless daemon. The agent then keeps passing them to every stack it deploys, so a later `aegis/agent` redeploy sees the same values.
 5. Sets `AEGIS_RESERVED` on the agent to the stacks it installed, so the agent keeps deploying them from
    the repository.
