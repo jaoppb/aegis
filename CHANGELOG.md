@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- A YAML or JSON secret with several `key_groups`, as `sops` 3.13 writes it (with an empty `hc_vault` list in each group), is decrypted instead of refused as not age-only. A group without an `age` entry is now refused (#414).
+
 ## [0.5.0-rc.1] - 2026-12-23
 
 ### Upgrading

@@ -44,24 +44,33 @@ fn is_empty_value(value: &Value) -> bool {
     value.is_null() || value.as_sequence().is_some_and(Vec::is_empty)
 }
 
+fn is_empty_foreign_key(name: &str, value: &Value) -> bool {
+    FOREIGN_KEYS.contains(&name) && is_empty_value(value)
+}
+
+/// A key group with an `age` entry and nothing else but empty foreign lists, as `sops` writes
+/// them in YAML and JSON.
+fn group_is_age_only(group: &Value) -> bool {
+    let allowed = |(key, value): (&Value, &Value)| {
+        key.as_str()
+            .is_some_and(|name| name == "age" || is_empty_foreign_key(name, value))
+    };
+    let map = group.as_mapping();
+    map.is_some_and(|map| map.contains_key("age") && map.iter().all(allowed))
+}
+
 /// A `key_groups` list of which every group holds age recipients only.
 fn groups_are_age_only(groups: &Value) -> bool {
-    let age_only = |group: &Value| {
-        let keys = group
-            .as_mapping()
-            .map(|map| map.keys().all(|key| key.as_str() == Some("age")));
-        keys.unwrap_or(false)
-    };
     groups
         .as_sequence()
-        .is_some_and(|list| list.iter().all(age_only))
+        .is_some_and(|list| list.iter().all(group_is_age_only))
 }
 
 fn metadata_entry_is_age_only(key: &Value, value: &Value) -> bool {
     match key.as_str() {
         Some("key_groups") => groups_are_age_only(value),
         Some(name) if METADATA_KEYS.contains(&name) => true,
-        Some(name) => FOREIGN_KEYS.contains(&name) && is_empty_value(value),
+        Some(name) => is_empty_foreign_key(name, value),
         None => false,
     }
 }
