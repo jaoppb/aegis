@@ -1,31 +1,65 @@
-//! The state probe against a fake `docker` executable that exits as told.
+//! The state probe against a fake Engine API that ends its throw-away container as told, and the
+//! life of such a container: pulled when its image is missing, removed however it ends.
 
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use aegis_adapters::DockerStateProbe;
-use aegis_application::{SidecarImages, StateLocation, StateProbe, StateVolume, TAILSCALE_IMAGE};
+use aegis_application::{
+    Clock, Elapsed, SidecarImages, StateLocation, StateProbe, StateVolume, TAILSCALE_IMAGE,
+};
 use aegis_domain::{ImagePins, ImageRef, ProjectName, StackName, VolumeName};
+use serde_json::json;
 
+pub mod fake_engine;
 pub mod temp_root;
-use temp_root::TempRoot;
+use fake_engine::{FakeEngine, Reply, throwaway_reply};
+
+/// A daemon whose throw-away container ends with `code`.
+#[cfg(test)]
+fn fake(name: &str, code: i64) -> FakeEngine {
+    FakeEngine::start(&format!("st-{name}"), move |call| {
+        throwaway_reply(call, code, "boom").unwrap()
+    })
+}
+
+/// A daemon that knows the image only after it was pulled.
+#[cfg(test)]
+fn without_image(name: &str) -> FakeEngine {
+    let pulled = Arc::new(AtomicBool::new(false));
+    FakeEngine::start(&format!("st-{name}"), move |call| {
+        if call.path == "/images/create" {
+            pulled.store(true, Ordering::SeqCst);
+            return Reply::ok(json!({ "status": "Downloaded" }));
+        }
+        if call.path == "/containers/create" && !pulled.load(Ordering::SeqCst) {
+            return Reply::status(404, "No such image");
+        }
+        throwaway_reply(call, 0, "").unwrap()
+    })
+}
+
+/// A clock whose limit for the whole run has passed.
+struct Impatient;
+
+impl Clock for Impatient {
+    async fn timeout<Work>(&self, limit: Duration, work: Work) -> Result<Work::Output, Elapsed>
+    where
+        Work: std::future::Future + Send,
+        Work::Output: Send,
+    {
+        let short = limit.min(Duration::from_millis(500));
+        tokio::time::timeout(short, work).await.map_err(|_| Elapsed)
+    }
+}
 
 #[cfg(test)]
-async fn fake(name: &str, exit_code: i32) -> (TempRoot, PathBuf, PathBuf) {
-    let root = TempRoot::new(name);
-    tokio::fs::create_dir_all(&root).await.unwrap();
-    let log = root.join("log");
-    let script = format!(
-        "#!/bin/sh\necho \"$*\" >> {}\nexit {exit_code}\n",
-        log.display()
-    );
-    let program = root.join("docker");
-    tokio::fs::write(&program, script).await.unwrap();
-    let executable = std::fs::Permissions::from_mode(0o755);
-    tokio::fs::set_permissions(&program, executable)
-        .await
-        .unwrap();
-    (root, program, log)
+fn removed(daemon: &FakeEngine) -> bool {
+    daemon
+        .received()
+        .iter()
+        .any(|call| call.method == "DELETE" && call.path == "/containers/tmp1")
 }
 
 #[cfg(test)]
@@ -46,32 +80,34 @@ fn location() -> StateLocation {
 #[test]
 fn a_state_file_in_the_volume_means_the_node_has_joined() {
     runtime().block_on(async {
-        let (_root, program, log) = fake("populated", 0).await;
-        let probe = DockerStateProbe::with_program(program.display().to_string());
+        let daemon = fake("populated", 0);
+        let probe = DockerStateProbe::with_socket(daemon.socket());
         assert_eq!(probe.probe(&location()).await, Ok(StateVolume::Populated));
-        let ran = tokio::fs::read_to_string(log).await.unwrap();
+        let ran = daemon.log();
         assert!(
-            ran.contains("-v aegis-vaultwarden_tailscale-state-vaultwarden:/var/lib/tailscale:ro"),
+            ran.contains("aegis-vaultwarden_tailscale-state-vaultwarden:/var/lib/tailscale:ro"),
             "{ran}"
         );
         assert!(ran.contains(TAILSCALE_IMAGE), "{ran}");
+        assert!(ran.contains("\"NetworkMode\":\"none\""), "{ran}");
         assert!(
-            ran.contains("--network none")
-                && ran.contains("-s /var/lib/tailscale/tailscaled.state")
+            ran.contains("\"-s\",\"/var/lib/tailscale/tailscaled.state\""),
+            "{ran}"
         );
+        assert!(removed(&daemon));
     });
 }
 
 #[test]
 fn the_probe_runs_the_tailscale_image_the_sidecar_is_pinned_to() {
     runtime().block_on(async {
-        let (_root, program, log) = fake("pinned", 0).await;
-        let probe = DockerStateProbe::with_program(program.display().to_string());
+        let daemon = fake("pinned", 0);
+        let probe = DockerStateProbe::with_socket(daemon.socket());
         let pinned = ImageRef::new("registry.local/tailscale:v9.9.9").unwrap();
         let images = SidecarImages::from_pins(ImagePins::none().with_tailscale(pinned));
         let location = location().with_images(images);
         assert_eq!(probe.probe(&location).await, Ok(StateVolume::Populated));
-        let ran = tokio::fs::read_to_string(log).await.unwrap();
+        let ran = daemon.log();
         assert!(ran.contains("registry.local/tailscale:v9.9.9"), "{ran}");
         assert!(!ran.contains(TAILSCALE_IMAGE), "{ran}");
     });
@@ -80,8 +116,8 @@ fn the_probe_runs_the_tailscale_image_the_sidecar_is_pinned_to() {
 #[test]
 fn no_state_file_means_the_node_has_never_joined() {
     runtime().block_on(async {
-        let (_root, program, _) = fake("empty", 1).await;
-        let probe = DockerStateProbe::with_program(program.display().to_string());
+        let daemon = fake("empty", 1);
+        let probe = DockerStateProbe::with_socket(daemon.socket());
         assert_eq!(probe.probe(&location()).await, Ok(StateVolume::Empty));
     });
 }
@@ -89,18 +125,61 @@ fn no_state_file_means_the_node_has_never_joined() {
 #[test]
 fn a_docker_failure_is_an_error_and_never_an_empty_volume() {
     runtime().block_on(async {
-        let (_root, program, _) = fake("broken", 125).await;
-        let probe = DockerStateProbe::with_program(program.display().to_string());
+        let daemon = fake("broken", 125);
+        let probe = DockerStateProbe::with_socket(daemon.socket());
         let error = probe.probe(&location()).await.unwrap_err();
         assert!(error.to_string().contains("125"), "{error}");
+        assert!(removed(&daemon));
     });
 }
 
 #[test]
 fn a_missing_docker_is_an_error() {
     runtime().block_on(async {
-        let probe = DockerStateProbe::with_program("/nonexistent/aegis-docker");
+        let probe = DockerStateProbe::with_socket("/nonexistent/docker.sock");
         assert!(probe.probe(&location()).await.is_err());
+    });
+}
+
+#[test]
+fn a_throwaway_container_whose_image_is_missing_is_pulled_then_created() {
+    runtime().block_on(async {
+        let daemon = without_image("pull");
+        let probe = DockerStateProbe::with_socket(daemon.socket());
+        assert_eq!(probe.probe(&location()).await, Ok(StateVolume::Populated));
+        let paths: Vec<String> = daemon
+            .received()
+            .into_iter()
+            .map(|call| call.path)
+            .collect();
+        let wanted = ["/containers/create", "/images/create", "/containers/create"];
+        assert_eq!(&paths[..3], &wanted);
+    });
+}
+
+#[test]
+fn a_throwaway_container_is_removed_when_the_call_times_out() {
+    runtime().block_on(async {
+        let daemon = FakeEngine::start("st-slow", |call| {
+            if call.path.ends_with("/wait") {
+                return Reply::Silence;
+            }
+            throwaway_reply(call, 0, "").unwrap()
+        });
+        let probe = DockerStateProbe::with_socket(daemon.socket()).with_clock(Impatient);
+        let error = probe.probe(&location()).await.unwrap_err();
+        assert!(error.to_string().contains("did not answer"), "{error}");
+        assert!(removed(&daemon));
+    });
+}
+
+#[test]
+fn a_daemon_that_never_answers_becomes_a_reason_once_the_limit_passes() {
+    runtime().block_on(async {
+        let daemon = FakeEngine::start("st-mute", |_| Reply::Silence);
+        let probe = DockerStateProbe::with_socket(daemon.socket()).with_clock(Impatient);
+        let error = probe.probe(&location()).await.unwrap_err();
+        assert!(error.to_string().contains("did not answer"), "{error}");
     });
 }
 

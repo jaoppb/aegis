@@ -1,82 +1,73 @@
-//! The `docker run` adapter of the [`StateProbe`] port: looks for the node identity in a
-//! sidecar state volume of a project.
+//! The Engine API adapter of the [`StateProbe`] port: looks for the node identity in a sidecar
+//! state volume of a project.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use aegis_application::{
-    Execute, ProcessRequest, Program, Reason, STATE_DIRECTORY, STATE_FILE, StateLocation,
-    StateProbe, StateVolume, Surroundings,
+    Clock, Reason, STATE_DIRECTORY, STATE_FILE, StateLocation, StateProbe, StateVolume,
 };
 
-use crate::cli;
-use crate::tokio_runtime::TokioRunner;
+use crate::engine::{Engine, Throwaway};
+use crate::tokio_runtime::TokioClock;
 
 /// How long the probe may take; it may have to pull the sidecar image first.
 const PROBE_TIMEOUT: Duration = Duration::from_mins(5);
 
 /// What `test -s` exits with when the file is missing or empty.
-const NOT_FOUND: i32 = 1;
+const NOT_FOUND: i64 = 1;
 
 /// Inspects the state volume with a throw-away container, rootless or rootful: the socket comes
-/// from the inherited `DOCKER_HOST`. The container has no network and mounts the volume read-only.
+/// from `DOCKER_HOST`. The container has no network and mounts the volume read-only.
 #[derive(Debug, Clone)]
-pub struct DockerStateProbe<Run = TokioRunner> {
-    program: String,
-    runner: Run,
+pub struct DockerStateProbe<Time = TokioClock> {
+    engine: Engine<Time>,
 }
 
 impl Default for DockerStateProbe {
     fn default() -> Self {
-        Self::with_program("docker")
+        Self {
+            engine: Engine::from_environment(),
+        }
     }
 }
 
 impl DockerStateProbe {
-    /// A probe that runs the `program` executable.
+    /// A probe of the daemon listening on the unix socket at `socket`.
     #[must_use]
-    pub fn with_program<Name: Into<String>>(program: Name) -> Self {
-        Self::with_runner(program, TokioRunner::default())
-    }
-}
-
-impl<Run> DockerStateProbe<Run> {
-    /// A probe that runs the `program` executable with `runner`.
-    #[must_use]
-    pub fn with_runner<Name: Into<String>>(program: Name, runner: Run) -> Self {
+    pub fn with_socket<Socket: Into<PathBuf>>(socket: Socket) -> Self {
         Self {
-            program: program.into(),
-            runner,
+            engine: Engine::at(socket),
         }
     }
+}
 
-    fn request(&self, location: &StateLocation) -> ProcessRequest {
-        let (project, volume) = (location.project(), location.volume());
-        let volume = format!("{project}_{volume}:{STATE_DIRECTORY}:ro");
-        let file = format!("{STATE_DIRECTORY}/{STATE_FILE}");
-        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
-        let request = ProcessRequest::new(Program::new(&self.program), surroundings);
-        let arguments = ["run", "--rm", "--network", "none", "--entrypoint", "test"];
-        request.arguments(arguments).arguments([
-            "-v",
-            &volume,
-            location.images().tailscale(),
-            "-s",
-            &file,
-        ])
+impl<Time> DockerStateProbe<Time> {
+    /// The same probe, with `clock` deciding when a call has taken too long.
+    #[must_use]
+    pub fn with_clock<Other>(self, clock: Other) -> DockerStateProbe<Other> {
+        DockerStateProbe {
+            engine: self.engine.with_clock(clock),
+        }
     }
 }
 
-impl<Run: Execute> StateProbe for DockerStateProbe<Run> {
+/// The `test -s` of the state file in the volume of `location`, mounted read-only.
+fn job(location: &StateLocation) -> Throwaway {
+    let (project, volume) = (location.project(), location.volume());
+    let file = format!("{STATE_DIRECTORY}/{STATE_FILE}");
+    Throwaway::new(location.images().tailscale(), "test")
+        .binding(format!("{project}_{volume}:{STATE_DIRECTORY}:ro"))
+        .arguments(["-s", &file])
+}
+
+impl<Time: Clock + Sync> StateProbe for DockerStateProbe<Time> {
     async fn probe(&self, location: &StateLocation) -> Result<StateVolume, Reason> {
-        let request = self.request(location);
-        let output = self.runner.execute(&request, PROBE_TIMEOUT).await?;
-        match output.exit().exit_code() {
-            Some(0) => Ok(StateVolume::Populated),
-            Some(NOT_FOUND) => Ok(StateVolume::Empty),
-            other => Err(Reason::new(&format!(
-                "the state check exited with {}",
-                other.map_or_else(|| "a signal".to_owned(), |code| code.to_string())
-            ))),
+        let finished = self.engine.run(&job(location), PROBE_TIMEOUT).await?;
+        match finished.code() {
+            0 => Ok(StateVolume::Populated),
+            NOT_FOUND => Ok(StateVolume::Empty),
+            other => Err(Reason::new(&format!("the state check exited with {other}"))),
         }
     }
 }
