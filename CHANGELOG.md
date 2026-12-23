@@ -8,7 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
-- `aegis restore` can open backups when the agent is not root, as `aegis install` runs it: the copy container hands each archive to the owner of the backup folder, older root-owned ones included, after the stack's next backup; the backup image now also needs `stat` and `chown` (#416, #PR)
+- `aegis restore` can open backups when the agent is not root, as `aegis install` runs it: the copy container hands each archive to the owner of the backup folder, older root-owned ones included, after the stack's next backup; the backup image now also needs `stat` and `chown` (#416, #425)
 
 ## [0.5.0-rc.1] - 2026-12-23
 
