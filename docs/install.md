@@ -6,7 +6,7 @@ GHCR images. After that, upgrades are git commits. To render the base stacks aga
 
 ## Before you run it
 
-The host needs `docker` with the compose plugin, `git`, `age` (for `age-keygen`) and `sops` 3.9 or later on
+The host needs a Docker daemon on a unix socket, `docker-compose` (on the `PATH` or installed as a Docker CLI plugin), `git`, `age` (for `age-keygen`) and `sops` 3.9 or later on
 the `PATH`, and `systemd-tmpfiles` (systemd) for the agent's runtime directory. Run it as root (`sudo` is enough): it
 creates files and changes owners. Everything Aegis owns on the host belongs to a dedicated `aegis` system user, see
 [The `aegis` user](#the-aegis-user). The age key lands in that user's home, `/var/lib/aegis/home/.config/sops/age/keys.txt`

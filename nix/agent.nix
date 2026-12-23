@@ -19,11 +19,7 @@ let
   } // cfg.extraEnvironment;
 
   # The CLIs the agent shells out to: the versions nixpkgs pins, like the image's `runtimeClis`.
-  cliPath = with pkgs; [ docker-client sops git openssh ];
-  # `docker compose` is a CLI plugin: point the client at the one nixpkgs ships.
-  dockerConfig = pkgs.writeTextDir "config.json" (builtins.toJSON {
-    cliPluginsExtraDirs = [ "${pkgs.docker-compose}/libexec/docker/cli-plugins" ];
-  });
+  cliPath = with pkgs; [ docker-compose sops git openssh ];
   image = cfg.image;
   credentials = lib.optionalAttrs (cfg.ageKeyFile != null) { age-key = cfg.ageKeyFile; };
 in
@@ -123,7 +119,8 @@ in
         environment = environment // {
           HOME = cfg.stateDirectory;
           XDG_RUNTIME_DIR = "/run/aegis-agent";
-          DOCKER_CONFIG = "${dockerConfig}";
+          # Where `docker-compose` finds the buildx plugin it builds with.
+          DOCKER_CLI_PLUGIN_DIRS = "${pkgs.docker-buildx}/libexec/docker/cli-plugins";
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
         } // cfg.extraEnvironment;
         # Whoever can use the Docker socket controls the host: the docker group is the trust boundary.

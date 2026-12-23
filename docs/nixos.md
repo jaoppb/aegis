@@ -38,7 +38,7 @@ Both roles have the same options under `services.aegis-agent` and `services.aegi
 | Option | Meaning |
 |--------|---------|
 | `enable` | Run the role. |
-| `mode` | `native` (default): a hardened systemd service running the Nix-built static binary, with `docker`, `sops`, `git` and `ssh` of nixpkgs on its `PATH`. `container`: the Nix-built image, run by `virtualisation.oci-containers` with Docker (Podman is not supported) and the options of the container units in [systemd.md](systemd.md). |
+| `mode` | `native` (default): a hardened systemd service running the Nix-built static binary, with `docker-compose`, `sops`, `git` and `ssh` of nixpkgs on its `PATH`. `container`: the Nix-built image, run by `virtualisation.oci-containers` with Docker (Podman is not supported) and the options of the container units in [systemd.md](systemd.md). |
 | `package`, `image` | The binary (native) and the image (container). |
 | `settings.*` | The non-secret `AEGIS_*` variables, typed: see [agent.md](agent.md) and [controller.md](controller.md) for each. Lists join with commas; `controller.settings.agents` is an attribute set of host to URL. |
 | `environmentFile` | A path read by systemd (or Docker) at start, never copied into the Nix store: written by sops-nix, agenix or by hand. Prefer the credential options below for secrets: a variable here is in the unit environment. |

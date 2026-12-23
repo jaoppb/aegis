@@ -25,7 +25,6 @@
       # container images so a release ships the versions CI tested against. `tailscale` is not one:
       # the adapters ask `tailscaled` on its socket, so only the devShell has the CLI (live tests).
       runtimeClis = pkgs: with pkgs; [
-        docker-client
         docker-compose
         sops
         git
@@ -177,7 +176,11 @@
             Env = [
               "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
               "HOME=/var/lib/aegis/home"
-            ];
+            ]
+            # `docker-compose` builds with BuildKit only through the buildx plugin; nixpkgs has
+            # it look in the directories of this variable. No `docker` client is shipped.
+            ++ pkgs.lib.optional (name == "aegis-agent")
+              "DOCKER_CLI_PLUGIN_DIRS=${pkgs.docker-buildx}/libexec/docker/cli-plugins";
             Labels = {
               "org.opencontainers.image.source" = "https://github.com/jaoppb/aegis";
               "org.opencontainers.image.licenses" = "Apache-2.0";
@@ -250,9 +253,9 @@
               pnpm
               # `systemd-analyze verify` for the units in contrib/systemd (just units-check).
               systemd
-              # The adapters' `docker` and `sops` CLIs come from `runtimeClis`, the same pinned
-              # versions the container images ship; the devShell adds the engine, and the
-              # `tailscale` CLI the ignored live tests drive.
+              # The adapters' `docker-compose` and `sops` CLIs come from `runtimeClis`, the same
+              # pinned versions the container images ship; the devShell adds the engine and its
+              # `docker` client, and the `tailscale` CLI, which the ignored live tests drive.
               docker
               tailscale
               age

@@ -32,7 +32,7 @@ command = ["sqlite3", "/data/db.sqlite3", ".backup '/data/db.backup.sqlite3'"]
 | `schedule.every` | yes | The time between two backups: a count and a unit (`s`, `m`, `h` or `d`), at least `1m`, such as `30m`, `24h` or `7d`. |
 | `schedule.keep` | yes | How many archives of each volume to keep, at least `1`. |
 | `consistency.stop` | no | `true` stops the stack's services for the copy and starts them again afterwards. Default `false`. |
-| `consistency.pre_command` | no | `service` and `command` (a list of words): a command run with `docker compose exec` in that running service before the copy. |
+| `consistency.pre_command` | no | `service` and `command` (a list of words): a command the agent runs through the Docker Engine API (an exec without a terminal) in that running service before the copy. |
 
 Unknown keys are an error, blamed on the table that holds them (`backup.schedule: unknown field ...`). `aegis validate` and the agent reject a stack whose `volumes` lists a volume `compose.yaml` does not declare or one Aegis injects for a tailnet node (`tailscale-state-<hostname>`, whose state is not data to keep), and a `pre_command` whose `service` `compose.yaml` does not define. A volume you mark `external: true` has no `aegis-<stack>_` name, so it cannot be backed up this way.
 
@@ -136,7 +136,7 @@ You can also restore without the command. You need the archive and an `age` iden
 
 5. Check the data in the app, then `aegis status`.
 
-`crates/adapters/tests/docker_backup.rs` runs this round trip with the real `tar` and `age`: it backs a volume up, decrypts the archive with a generated key and compares the restored files with the originals. `crates/adapters/tests/restore_api.rs` runs `aegis restore` end to end (controller, agent and a fake `docker`) with encrypted archives, including the rollback.
+`crates/adapters/tests/docker_backup.rs` runs this round trip with the real `tar` and `age`: it backs a volume up, decrypts the archive with a generated key and compares the restored files with the originals. `crates/adapters/tests/restore_api.rs` runs `aegis restore` end to end (controller, agent and a fake Docker daemon) with encrypted archives, including the rollback.
 
 ## Limits
 
