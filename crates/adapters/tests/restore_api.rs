@@ -143,7 +143,10 @@ fn route(volume: &str) -> VolumeRoute {
 /// The recipient and the identity file text of a fresh key.
 #[cfg(test)]
 fn keypair() -> (String, String) {
-    let made = Command::new("age-keygen").output().unwrap();
+    let made = Command::new("age-keygen")
+        .arg("-pq=false")
+        .output()
+        .unwrap();
     let identity = String::from_utf8(made.stdout).unwrap();
     let public = String::from_utf8(made.stderr).unwrap();
     let recipient = identity

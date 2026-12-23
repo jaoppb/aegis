@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 rm -f ./*.key ./*.enc.* ./*.plain
-age-keygen -o first.key 2>/dev/null
-age-keygen -o second.key 2>/dev/null
+age-keygen -pq=false -o first.key 2>/dev/null
+age-keygen -pq=false -o second.key 2>/dev/null
 first="$(age-keygen -y first.key)"
 second="$(age-keygen -y second.key)"
 
