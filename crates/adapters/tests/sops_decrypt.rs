@@ -95,6 +95,38 @@ fn every_format_is_decrypted_by_its_extension() {
 }
 
 #[test]
+fn key_group_files_written_by_sops_are_decrypted_in_every_format() {
+    runtime().block_on(async {
+        let sandbox = Sandbox::new("groups").await;
+        let keys = format!("{FIRST_KEY}{SECOND_KEY}");
+        tokio::fs::write(sandbox.key(), keys).await.unwrap();
+        let yaml = include_str!("../../../tests/fixtures/sops/groups.enc.yaml");
+        decrypts(&sandbox, "a.yaml", yaml).await;
+        let json = include_str!("../../../tests/fixtures/sops/groups.enc.json");
+        decrypts(&sandbox, "a.json", json).await;
+        let dotenv = include_str!("../../../tests/fixtures/sops/groups.enc.env");
+        decrypts(&sandbox, "a.env", dotenv).await;
+        let ini = include_str!("../../../tests/fixtures/sops/groups.enc.ini");
+        decrypts(&sandbox, "a.ini", ini).await;
+    });
+}
+
+#[test]
+fn a_key_group_needs_age_and_holds_only_empty_foreign_lists_besides() {
+    runtime().block_on(async {
+        let group = |entry: &str| format!("sops: {{age: [], key_groups: [{entry}]}}\n");
+        assert_refused("j.yaml", &group("{}")).await;
+        assert_refused("k.yaml", &group("{hc_vault: []}")).await;
+        assert_refused("l.yaml", &group("{age: [], kms: [{arn: x}]}")).await;
+        assert_refused("m.yaml", &group("{age: [], hckms: []}")).await;
+        assert_refused("n.yaml", &group("{age: [], pgp: {}}")).await;
+        assert_refused("o.yaml", &group("{age: [], 1: []}")).await;
+        let empty = "{age: [], kms: null, gcp_kms: [], azure_kv: [], hc_vault: [], pgp: []}";
+        accepted("empty.yaml", &group(empty)).await;
+    });
+}
+
+#[test]
 fn every_key_of_the_file_is_tried() {
     runtime().block_on(async {
         let sandbox = Sandbox::new("several").await;
