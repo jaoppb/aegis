@@ -14,7 +14,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Added
 
-- The dashboard opens what a running stack serves: an `Open` control on its row and a `Served at` list on its Stack screen link every route of its nodes in a new tab, from a new `served` list of `GET /v1/fleet` (#381, #PR)
+- The dashboard opens what a running stack serves: an `Open` control on its row and a `Served at` list on its Stack screen link every route of its nodes in a new tab, from a new `served` list of `GET /v1/fleet` (#381, #391)
 
 ### Changed
 
