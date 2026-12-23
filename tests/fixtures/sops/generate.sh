@@ -97,7 +97,7 @@ creation_rules:
       - age: ["${first}"]
       - age: ["${second}"]
 RULES
-for name in a.env a.yaml a.ini; do
+for name in a.env a.yaml a.ini a.json; do
     sops --config "${work}/.sops.yaml" encrypt "${work}/${name}" >"groups.enc.${name#a.}"
 done
 
