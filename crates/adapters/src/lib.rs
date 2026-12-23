@@ -16,6 +16,10 @@ mod docker_hosting;
 mod docker_projects;
 mod docker_rejoin;
 mod docker_state;
+mod engine;
+#[cfg(test)]
+#[path = "../tests/fake_engine/mod.rs"]
+pub mod fake_engine;
 mod filesystem;
 mod fingerprints;
 mod fs_vault;
@@ -62,6 +66,7 @@ pub use docker_hosting::DockerHosting;
 pub use docker_projects::{DockerProjects, DockerPurger};
 pub use docker_rejoin::DockerRejoin;
 pub use docker_state::DockerStateProbe;
+pub use engine::{DockerEndpointError, docker_socket_from_environment};
 pub use filesystem::FsRepo;
 pub use fingerprints::FingerprintFiles;
 pub use fs_vault::{FsVault, SPOOL_PREFIX, SystemCalendar};

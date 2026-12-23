@@ -30,6 +30,7 @@ aegis-adapters = { path = "crates/adapters", package = "aegis-gitops-adapters", 
 age = { version = "=0.13.0", default-features = false, features = ["legacy-decrypt"] }
 arch-lint = "=0.11.0"
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+bollard = { version = "=0.22.0", default-features = false, features = ["pipe"] }
 clap = { version = "=4.6.10", default-features = false, features = ["error-context", "help", "std", "suggestions", "usage"] }
 clap_complete = { version = "=4.6.12", default-features = false }
 clap_mangen = { version = "=0.3.4", default-features = false }
