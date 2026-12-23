@@ -1,34 +1,41 @@
-//! The `docker` CLI adapter of the [`Containers`] port: reads the images and the health of the
-//! containers of a Compose project and pins the images of a stack back after a failed upgrade.
+//! The Docker adapter of the [`Containers`] port: reads the images and the health of the
+//! containers of a Compose project through the Engine API, and pins the images of a stack back
+//! with Compose after a failed upgrade.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use aegis_application::{
-    Applied, Containers, DeployRequest, Execute, ExitCode, Health, ImageReference, Images,
+    Applied, Clock, Containers, DeployRequest, Execute, ExitCode, Health, ImageReference, Images,
     Interruptions, ProcessRequest, Program, Reason, ServiceImage, ServiceState, ServiceStates,
     ServiceStatus, ServiceStatuses, Surroundings,
 };
 use aegis_domain::{CommitSha, ProjectName, ServiceName};
+use bollard::models::ContainerInspectResponse;
 
 use crate::COMPOSE_FILE;
 use crate::cli;
+use crate::engine::{self, Engine, Filter};
 use crate::markers::Markers;
-use crate::tokio_runtime::TokioRunner;
+use crate::tokio_runtime::{TokioClock, TokioRunner};
 
-/// How long one `docker` call may take.
+/// How long one Docker call may take.
 const DOCKER_TIMEOUT: Duration = Duration::from_mins(5);
 
-/// What `docker inspect` prints for each container, one line each.
-const FORMAT: &str = "{{index .Config.Labels \"com.docker.compose.service\"}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.State.ExitCode}}";
+/// The compose program and what runs it.
+#[derive(Debug, Clone)]
+struct Compose<Run> {
+    program: String,
+    runner: Run,
+}
 
 /// Inspects and repairs the containers of a project with the local Docker daemon, rootless or
-/// rootful: the socket comes from the inherited `DOCKER_HOST`.
+/// rootful: the socket comes from `DOCKER_HOST`.
 #[derive(Debug, Clone)]
-pub struct DockerContainers<Run = TokioRunner> {
-    program: String,
+pub struct DockerContainers<Run = TokioRunner, Time = TokioClock> {
     checkout: PathBuf,
-    runner: Run,
+    compose: Compose<Run>,
+    engine: Engine<Time>,
     markers: Option<Markers>,
 }
 
@@ -42,7 +49,7 @@ impl DockerContainers {
 
 impl<Run> DockerContainers<Run> {
     /// Containers of the stacks of the checkout at `checkout`, with the `program` executable run
-    /// by `runner`.
+    /// by `runner` for Compose.
     #[must_use]
     pub fn with_runner<Name: Into<String>, Directory: Into<PathBuf>>(
         program: Name,
@@ -50,13 +57,27 @@ impl<Run> DockerContainers<Run> {
         runner: Run,
     ) -> Self {
         Self {
-            program: program.into(),
             checkout: checkout.into(),
-            runner,
+            compose: Compose {
+                program: program.into(),
+                runner,
+            },
+            engine: Engine::from_environment(),
             markers: None,
         }
     }
 
+    /// The same containers, read from the daemon listening on the unix socket at `socket`.
+    #[must_use]
+    pub fn on_socket<Socket: Into<PathBuf>>(self, socket: Socket) -> Self {
+        Self {
+            engine: Engine::at(socket),
+            ..self
+        }
+    }
+}
+
+impl<Run, Time> DockerContainers<Run, Time> {
     /// The same containers whose stacks are also behind when the commit `markers` record as
     /// applied is not the desired one.
     #[must_use]
@@ -64,43 +85,17 @@ impl<Run> DockerContainers<Run> {
         self.markers = Some(markers);
         self
     }
-
-    fn process(&self) -> ProcessRequest {
-        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
-        ProcessRequest::new(Program::new(&self.program), surroundings)
-    }
 }
 
-impl<Run: Execute> DockerContainers<Run> {
-    async fn docker(&self, request: &ProcessRequest) -> Result<String, Reason> {
-        let output = self.runner.execute(request, DOCKER_TIMEOUT).await?;
-        cli::succeeded(&output, "docker")?;
-        Ok(String::from_utf8_lossy(output.stdout()).into_owned())
-    }
-
+impl<Run: Execute, Time: Clock + Sync> DockerContainers<Run, Time> {
     async fn inspected(&self, project: &ProjectName) -> Result<Vec<Member>, Reason> {
-        let label = format!("label=com.docker.compose.project={project}");
-        let listed = self
-            .process()
-            .arguments(["ps", "-a", "-q", "--filter", &label]);
-        let printed = self.docker(&listed).await?;
-        let identifiers: Vec<&str> = printed.split_whitespace().collect();
-        match identifiers.as_slice() {
-            [] => Ok(Vec::new()),
-            _ => self.inspect(&identifiers).await,
-        }
-    }
-
-    async fn inspect(&self, identifiers: &[&str]) -> Result<Vec<Member>, Reason> {
-        let inspect = self.process().arguments(["inspect", "--format", FORMAT]);
-        let lines = self
-            .docker(&inspect.arguments(identifiers.iter().copied()))
-            .await?;
-        Ok(lines.lines().filter_map(Member::parse).collect())
+        let filter = Filter::project(project).including_stopped();
+        let described = self.engine.described(&filter, DOCKER_TIMEOUT).await?;
+        Ok(described.iter().map(Member::of).collect())
     }
 }
 
-impl<Run: Execute> Containers for DockerContainers<Run> {
+impl<Run: Execute, Time: Clock + Sync> Containers for DockerContainers<Run, Time> {
     async fn images(&self, project: &ProjectName) -> Result<Images, Reason> {
         let members = self.inspected(project).await?;
         Ok(members.iter().filter_map(Member::image).collect())
@@ -114,21 +109,29 @@ impl<Run: Execute> Containers for DockerContainers<Run> {
     async fn pin(&self, request: &DeployRequest, images: &Images) -> Result<(), Reason> {
         let directory = self.checkout.join(request.target().directory().as_str());
         let project = request.target().project().to_string();
+        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
+        let process = ProcessRequest::new(Program::new(&self.compose.program), surroundings);
         let arguments = ["compose", "-p", &project, "-f", COMPOSE_FILE];
-        let process = self.process().in_directory(directory).arguments(arguments);
+        let process = process.in_directory(directory).arguments(arguments);
         let process = process.arguments(["-f", "-", "up", "-d"]);
-        self.docker(&process.input(pinned(images))).await.map(drop)
+        let process = process.input(pinned(images));
+        let output = self
+            .compose
+            .runner
+            .execute(&process, DOCKER_TIMEOUT)
+            .await?;
+        cli::succeeded(&output, "docker")
     }
 }
 
-impl<Run: Execute> ServiceStates for DockerContainers<Run> {
+impl<Run: Execute, Time: Clock + Sync> ServiceStates for DockerContainers<Run, Time> {
     async fn states(&self, project: &ProjectName) -> Result<ServiceStatuses, Reason> {
         let members = self.inspected(project).await?;
         Ok(members.iter().filter_map(Member::status).collect())
     }
 }
 
-impl<Run: Execute> Interruptions for DockerContainers<Run> {
+impl<Run: Execute, Time: Clock + Sync> Interruptions for DockerContainers<Run, Time> {
     async fn applied(&self, project: &ProjectName, commit: &CommitSha) -> Result<Applied, Reason> {
         let members = self.inspected(project).await?;
         let cut = applied_of(&members);
@@ -176,7 +179,7 @@ pub fn pinned(images: &Images) -> String {
     format!("services:\n{}", entries.collect::<String>())
 }
 
-/// One container of the project, as `docker inspect` describes it.
+/// One container of the project, as the daemon describes it.
 struct Member {
     service: String,
     image: String,
@@ -191,19 +194,16 @@ struct Condition {
 }
 
 impl Member {
-    /// The container a line describes, or `None` when the line is malformed.
-    fn parse(line: &str) -> Option<Self> {
-        let fields: Vec<&str> = line.split('|').collect();
-        let [service, image, status, health, exit] = <[&str; 5]>::try_from(fields).ok()?;
-        Some(Self {
-            service: service.to_owned(),
-            image: image.to_owned(),
+    fn of(described: &ContainerInspectResponse) -> Self {
+        Self {
+            service: engine::label(described, engine::SERVICE_LABEL).to_owned(),
+            image: engine::image(described).to_owned(),
             condition: Condition {
-                status: status.to_owned(),
-                exit: exit.parse().ok()?,
+                status: engine::status(described),
+                exit: engine::exit_code(described),
             },
-            health: health.to_owned(),
-        })
+            health: engine::health(described),
+        }
     }
 
     /// The service and the state of its container.

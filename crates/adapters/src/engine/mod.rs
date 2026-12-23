@@ -22,7 +22,7 @@ mod throwaway;
 mod volumes;
 
 pub(crate) use containers::{
-    Filter, PROJECT_LABEL, SERVICE_LABEL, exit_code, image, label, status,
+    Filter, PROJECT_LABEL, SERVICE_LABEL, exit_code, health, image, label, status,
 };
 pub use endpoint::{DockerEndpointError, docker_socket_from_environment};
 pub(crate) use fault::Fault;

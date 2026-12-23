@@ -1,8 +1,7 @@
-//! The containers adapter against a fake `docker` executable that lists and inspects fixed
-//! containers and records every call and every override it is given.
+//! The containers adapter against a fake Engine API that lists and describes fixed containers, and
+//! a fake compose program that records every call and the override it is given.
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 
 use aegis_adapters::DockerContainers;
 use aegis_application::{
@@ -10,32 +9,68 @@ use aegis_application::{
     Interruptions, Reason, ServiceImage, ServiceStates, Target,
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, ServiceName, StackName};
+use serde_json::{Value, json};
 
+pub mod fake_engine;
 pub mod temp_root;
+use fake_engine::{FakeEngine, container, containers_reply};
 use temp_root::TempRoot;
 
-/// A fake `docker` that answers `ps` with one id, `inspect` with `lines`, and logs every call and
-/// the standard input of `compose`.
+/// A checkout, a compose program that logs its arguments and input, and a daemon.
 #[cfg(test)]
-async fn fake(name: &str, lines: &[&str]) -> (TempRoot, PathBuf) {
+struct World {
+    root: TempRoot,
+    daemon: FakeEngine,
+}
+
+#[cfg(test)]
+impl World {
+    fn boxes(&self) -> DockerContainers {
+        let program = self.root.join("docker-compose");
+        let runner = aegis_adapters::TokioRunner::default();
+        DockerContainers::with_runner(program.to_string_lossy(), &self.root, runner)
+            .on_socket(self.daemon.socket())
+    }
+}
+
+/// The container a `service|image|status|health|exit` line stands for.
+#[cfg(test)]
+fn described(identifier: usize, line: &str) -> Value {
+    let fields: Vec<&str> = line.split('|').collect();
+    let [service, image, status, health, exit] = <[&str; 5]>::try_from(fields).unwrap();
+    let mut more = json!({
+        "Config": { "Image": image },
+        "State": { "ExitCode": exit.parse::<i64>().unwrap() },
+    });
+    if health != "none" {
+        more["State"]["Health"] = json!({ "Status": health });
+    }
+    container(&format!("c{identifier}"), service, status, &more)
+}
+
+#[cfg(test)]
+async fn fake(name: &str, lines: &[&str]) -> World {
     let root = TempRoot::new(&format!("boxes-{name}"));
     tokio::fs::create_dir_all(root.join("stack")).await.unwrap();
-    let inspected = root.join("inspect");
-    tokio::fs::write(&inspected, lines.join("\n"))
-        .await
-        .unwrap();
     let script = format!(
-        "#!/bin/sh\necho \"$*\" >> {log}\ncase \"$1\" in\n  ps) echo aaaa ;;\n  inspect) cat {inspected} ;;\n  compose) cat >> {log} ;;\nesac\n",
-        log = root.join("log").display(),
-        inspected = inspected.display()
+        "#!/bin/sh\necho \"$*\" >> {log}\ncat >> {log}\n",
+        log = root.join("log").display()
     );
-    let program = root.join("docker");
+    let program = root.join("docker-compose");
     tokio::fs::write(&program, script).await.unwrap();
     let executable = std::fs::Permissions::from_mode(0o755);
     tokio::fs::set_permissions(&program, executable)
         .await
         .unwrap();
-    (root, program)
+    let containers: Vec<Value> = lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| described(index, line))
+        .collect();
+    let daemon = FakeEngine::start(&format!("bx-{name}"), move |call| {
+        containers_reply(call, &containers).unwrap()
+    });
+    World { root, daemon }
 }
 
 #[cfg(test)]
@@ -50,12 +85,8 @@ fn commit() -> CommitSha {
 
 #[cfg(test)]
 async fn health_of(name: &str, lines: &[&str]) -> Health {
-    let (root, program) = fake(name, lines).await;
-    let boxes = DockerContainers::with_runner(
-        program.to_string_lossy(),
-        &root,
-        aegis_adapters::TokioRunner::default(),
-    );
+    let world = fake(name, lines).await;
+    let boxes = world.boxes();
     boxes.health(&project()).await.unwrap()
 }
 
@@ -116,9 +147,8 @@ fn an_unhealthy_check_fails_the_upgrade() {
 #[test]
 fn images_are_read_per_service() {
     block_on(async {
-        let (root, program) = fake("images", &["agent|agent:2|running|none|0"]).await;
-        let runner = aegis_adapters::TokioRunner::default();
-        let boxes = DockerContainers::with_runner(program.to_string_lossy(), &root, runner);
+        let world = fake("images", &["agent|agent:2|running|none|0"]).await;
+        let boxes = world.boxes();
         let images = boxes.images(&project()).await.unwrap();
         let service = ServiceName::new("agent").unwrap();
         let expected = ServiceImage::new(service, ImageReference::new("agent:2"));
@@ -129,9 +159,8 @@ fn images_are_read_per_service() {
 #[test]
 fn pinning_brings_the_stack_up_with_an_override_of_the_old_images() {
     block_on(async {
-        let (root, program) = fake("pin", &[]).await;
-        let runner = aegis_adapters::TokioRunner::default();
-        let boxes = DockerContainers::with_runner(program.to_string_lossy(), &root, runner);
+        let world = fake("pin", &[]).await;
+        let boxes = world.boxes();
         let target = Target::new(project(), RepoPath::new("stack").unwrap());
         let commit = CommitSha::new("abcdef1").unwrap();
         let request = DeployRequest::new(target, commit, BuiltServices::default());
@@ -141,7 +170,9 @@ fn pinning_brings_the_stack_up_with_an_override_of_the_old_images() {
             ImageReference::new("agent:1"),
         )]);
         boxes.pin(&request, &before).await.unwrap();
-        let log = tokio::fs::read_to_string(root.join("log")).await.unwrap();
+        let log = tokio::fs::read_to_string(world.root.join("log"))
+            .await
+            .unwrap();
         assert!(log.contains("compose -p aegis-agent -f compose.yaml -f - up -d"));
         assert!(log.contains("services:\n  agent:\n    image: \"agent:1\""));
     });
@@ -158,12 +189,8 @@ fn block_on<Output>(future: impl std::future::Future<Output = Output>) -> Output
 
 #[cfg(test)]
 async fn applied_of(name: &str, lines: &[&str]) -> Applied {
-    let (root, program) = fake(name, lines).await;
-    let boxes = DockerContainers::with_runner(
-        program.to_string_lossy(),
-        &root,
-        aegis_adapters::TokioRunner::default(),
-    );
+    let world = fake(name, lines).await;
+    let boxes = world.boxes();
     boxes.applied(&project(), &commit()).await.unwrap()
 }
 
@@ -212,19 +239,14 @@ fn a_project_without_containers_has_nothing_to_recover() {
 
 #[cfg(test)]
 async fn applied_with_record(name: &str, recorded: Option<&str>, desired: &str) -> Applied {
-    let (root, program) = fake(name, &["agent|agent:2|running|none|0"]).await;
-    let markers = aegis_adapters::Markers::new(root.join("state"));
+    let world = fake(name, &["agent|agent:2|running|none|0"]).await;
+    let markers = aegis_adapters::Markers::new(world.root.join("state"));
     if let Some(sha) = recorded {
         markers
             .record_applied(&project(), &CommitSha::new(sha).unwrap())
             .await;
     }
-    let boxes = DockerContainers::with_runner(
-        program.to_string_lossy(),
-        &root,
-        aegis_adapters::TokioRunner::default(),
-    )
-    .with_markers(markers);
+    let boxes = world.boxes().with_markers(markers);
     let desired = CommitSha::new(desired).unwrap();
     boxes.applied(&project(), &desired).await.unwrap()
 }
@@ -256,17 +278,15 @@ fn a_lost_record_does_not_make_running_containers_behind() {
 #[test]
 fn a_commit_that_was_rolled_back_is_not_applied_again_by_recovery() {
     block_on(async {
-        let (root, program) = fake("rolled", &["agent|agent:2|running|none|0"]).await;
-        let markers = aegis_adapters::Markers::new(root.join("state"));
+        let world = fake("rolled", &["agent|agent:2|running|none|0"]).await;
+        let markers = aegis_adapters::Markers::new(world.root.join("state"));
         let old = CommitSha::new("1111111").unwrap();
         let new = CommitSha::new("2222222").unwrap();
         markers.record_applied(&project(), &old).await;
         let held =
             aegis_adapters::Marker::new(project(), new.clone(), aegis_adapters::Kind::Rollback);
         markers.write(&held).await;
-        let runner = aegis_adapters::TokioRunner::default();
-        let boxes = DockerContainers::with_runner(program.to_string_lossy(), &root, runner)
-            .with_markers(markers);
+        let boxes = world.boxes().with_markers(markers);
         assert_eq!(
             boxes.applied(&project(), &new).await.unwrap(),
             Applied::Complete
@@ -282,9 +302,8 @@ fn the_service_states_name_each_container_and_its_exit_code() {
             "vpn-routes|r:1|created|none|0",
             "job|j:1|exited|none|3",
         ];
-        let (root, program) = fake("states", &lines).await;
-        let runner = aegis_adapters::TokioRunner::default();
-        let boxes = DockerContainers::with_runner(program.to_string_lossy(), &root, runner);
+        let world = fake("states", &lines).await;
+        let boxes = world.boxes();
         let statuses = boxes.states(&project()).await.unwrap();
         let failed: Vec<String> = statuses
             .as_slice()

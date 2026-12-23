@@ -134,3 +134,15 @@ pub(crate) fn exit_code(container: &ContainerInspectResponse) -> i32 {
     let code = state.and_then(|state| state.exit_code).unwrap_or_default();
     i32::try_from(code).unwrap_or(i32::MAX)
 }
+
+/// The health of a container: `none` when it has no check.
+pub(crate) fn health(container: &ContainerInspectResponse) -> String {
+    let state = container.state.as_ref();
+    let health = state.and_then(|state| state.health.as_ref());
+    let status = health.and_then(|health| health.status);
+    let word = status.map(|status| status.to_string()).unwrap_or_default();
+    if word.is_empty() {
+        return "none".to_owned();
+    }
+    word
+}
