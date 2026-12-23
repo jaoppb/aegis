@@ -1,0 +1,65 @@
+services:
+  tailscale:
+    image: "@@TAILSCALE@@"
+    restart: unless-stopped
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    environment:
+      TS_AUTHKEY: "${AEGIS_TS_AUTHKEY:-}"
+      TS_HOSTNAME: "jao-server-aegis-controller"
+      TS_USERSPACE: "false"
+      TS_ACCEPT_DNS: "true"
+      TS_STATE_DIR: "/var/lib/tailscale"
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TS_EXTRA_ARGS: "--operator=aegis"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "tailscale --socket=/var/run/tailscale/tailscaled.sock status --json | grep -q '\"BackendState\": \"Running\"'"
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    volumes:
+      - "tailscale-state:/var/lib/tailscale"
+      - "socket:/var/run/tailscale"
+    configs:
+      - source: passwd
+        target: /etc/passwd
+      - source: group
+        target: /etc/group
+  controller:
+    image: "ghcr.io/jaoppb/aegis-controller:0.3.0"
+    restart: unless-stopped
+    init: true
+    user: "964:964"
+    network_mode: "service:tailscale"
+    depends_on:
+      tailscale:
+        condition: service_healthy
+    env_file:
+      - "controller.env"
+    environment:
+      AEGIS_LISTEN: "0.0.0.0:7480"
+      AEGIS_ENROLL_TAGS: "tag:app"
+      AEGIS_REPO_URL: "git@github.com:me/infra.git"
+      AEGIS_WORKDIR: "/var/lib/aegis/work/repo"
+      AEGIS_AGENTS: "jao-server=https://jao-server-aegis-agent.tailnet.ts.net:7480"
+      AEGIS_OPERATORS: "ada@example.com"
+    volumes:
+      - "socket:/var/run/tailscale"
+      - "/var/lib/aegis/ssh:/var/lib/aegis/home/.ssh:ro"
+    configs:
+      - source: passwd
+        target: /etc/passwd
+      - source: group
+        target: /etc/group
+volumes:
+  "tailscale-state": {}
+  socket: {}
+configs:
+  passwd:
+    content: "root:x:0:0:root:/var/lib/aegis/home:/sbin/nologin\naegis:x:964:964:aegis:/var/lib/aegis/home:/sbin/nologin\n"
+  group:
+    content: "root:x:0:\naegis:x:964:\n"

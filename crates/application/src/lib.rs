@@ -103,9 +103,9 @@ pub use install::{
     ACCOUNT_NAME, AccountPolicy, AgeRecipient, AgentAccount, AgentEndpoint, AgentEndpoints,
     AgentUrl, CONTAINER_HOME, CREATE_COMMAND, ControllerChoice, ControllerSetup, ControllerUrl,
     CreateUser, Existing, FileText, Fix, Fixes, Handover, HostAccount, HostFiles, HostIdentity,
-    HostKey, HostSide, ImageTag, Install, InstallError, InstallPlan, InstallReport, Joined,
-    Outcomes, RenderedFile, RepoUrl, STATE_ROOT, SecretEncryptor, Sources, StackOutcome,
-    StackRunner, Written,
+    HostKey, HostSide, HostVariables, ImageTag, Install, InstallError, InstallPlan, InstallReport,
+    Joined, Outcomes, RenderedFile, RepoUrl, RootlessDaemon, STATE_ROOT, SecretEncryptor, Sources,
+    StackOutcome, StackRunner, Written,
 };
 pub use link::{LinkWatch, Presence, TailnetLink};
 pub use loader::load_desired_state;

@@ -1,0 +1,77 @@
+services:
+  tailscale:
+    image: "@@TAILSCALE@@"
+    restart: unless-stopped
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    environment:
+      TS_AUTHKEY: "${AEGIS_TS_AUTHKEY:-}"
+      TS_HOSTNAME: "jao-server-aegis-agent"
+      TS_USERSPACE: "false"
+      TS_ACCEPT_DNS: "true"
+      TS_STATE_DIR: "/var/lib/tailscale"
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TS_EXTRA_ARGS: "--operator=aegis"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "tailscale --socket=/var/run/tailscale/tailscaled.sock status --json | grep -q '\"BackendState\": \"Running\"'"
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    volumes:
+      - "tailscale-state:/var/lib/tailscale"
+      - "socket:/var/run/tailscale"
+    configs:
+      - source: passwd
+        target: /etc/passwd
+      - source: group
+        target: /etc/group
+  agent:
+    image: "ghcr.io/jaoppb/aegis-agent:0.3.0"
+    restart: unless-stopped
+    init: true
+    user: "964:964"
+    group_add:
+      - "963"
+    network_mode: "service:tailscale"
+    depends_on:
+      tailscale:
+        condition: service_healthy
+    environment:
+      AEGIS_HOST: "jao-server"
+      AEGIS_LISTEN: "0.0.0.0:7480"
+      AEGIS_CHECKOUT: "/var/lib/aegis/repo"
+      AEGIS_STATE: "/var/lib/aegis/state"
+      AEGIS_CONTROLLER: "https://jao-server-aegis-controller.tailnet.ts.net:7480"
+      AEGIS_RESERVED: "agent,controller"
+      SOPS_AGE_KEY_FILE: "/etc/aegis/age.txt"
+      XDG_RUNTIME_DIR: "/run/aegis-agent"
+      AEGIS_HOST_UID: "${AEGIS_HOST_UID:-}"
+      AEGIS_HOST_GID: "${AEGIS_HOST_GID:-}"
+      AEGIS_HOST_HOME: "${AEGIS_HOST_HOME:-}"
+      AEGIS_HOST_DOCKER_SOCKET: "${AEGIS_HOST_DOCKER_SOCKET:-}"
+      AEGIS_HOST_RUNTIME_DIR: "${AEGIS_HOST_RUNTIME_DIR:-}"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"
+      - "/var/lib/aegis/repo:/var/lib/aegis/repo"
+      - "/var/lib/aegis/state:/var/lib/aegis/state"
+      - "/var/lib/aegis/home/.config/sops/age/keys.txt:/etc/aegis/age.txt:ro"
+      - "/run/aegis-agent:/run/aegis-agent"
+      - "socket:/var/run/tailscale"
+      - "/var/lib/aegis/ssh:/var/lib/aegis/home/.ssh:ro"
+    configs:
+      - source: passwd
+        target: /etc/passwd
+      - source: group
+        target: /etc/group
+volumes:
+  "tailscale-state": {}
+  socket: {}
+configs:
+  passwd:
+    content: "root:x:0:0:root:/var/lib/aegis/home:/sbin/nologin\naegis:x:964:964:aegis:/var/lib/aegis/home:/sbin/nologin\n"
+  group:
+    content: "root:x:0:\naegis:x:964:\n"

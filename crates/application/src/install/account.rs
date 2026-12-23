@@ -6,7 +6,7 @@ use std::future::Future;
 
 use aegis_domain::HostPath;
 
-use super::{HostKey, HostSide, InstallError};
+use super::{HostKey, HostSide, InstallError, RootlessDaemon};
 use crate::owner::{GroupId, OwnerId};
 
 /// The name of the user and of its group.
@@ -22,12 +22,25 @@ pub const CONTAINER_HOME: &str = "/var/lib/aegis/home";
 pub const CREATE_COMMAND: &str = "useradd --system --user-group --home-dir /var/lib/aegis \
                                   --shell /usr/sbin/nologin aegis";
 
-/// The user and the groups the agent and the controller run with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The `user:` of a service on a rootless daemon: root of its user namespace, which on the host
+/// is the user who runs the daemon.
+const NAMESPACE_ROOT: &str = "0:0";
+
+/// How the agent reaches the Docker daemon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DockerReach {
+    /// A rootful daemon, whose socket this group owns.
+    Group(GroupId),
+    /// A rootless daemon run by the `aegis` user.
+    Rootless(RootlessDaemon),
+}
+
+/// The user the agent and the controller run with, and how the agent reaches Docker.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentAccount {
     owner: OwnerId,
     group: GroupId,
-    docker: GroupId,
+    docker: DockerReach,
 }
 
 impl AgentAccount {
@@ -38,7 +51,17 @@ impl AgentAccount {
         Self {
             owner,
             group,
-            docker,
+            docker: DockerReach::Group(docker),
+        }
+    }
+
+    /// The user `owner` of group `group`, who runs the rootless `daemon`.
+    #[must_use]
+    pub const fn rootless(owner: OwnerId, group: GroupId, daemon: RootlessDaemon) -> Self {
+        Self {
+            owner,
+            group,
+            docker: DockerReach::Rootless(daemon),
         }
     }
 
@@ -60,16 +83,38 @@ impl AgentAccount {
         self.group.number().to_string()
     }
 
-    /// The `user:` of a service, `uid:gid`.
+    /// The user and the group as `uid:gid`, as `chown` takes them.
     #[must_use]
     pub fn user(&self) -> String {
         format!("{}:{}", self.owner.number(), self.group.number())
     }
 
-    /// The `group_add:` entry that reaches the Docker socket.
+    /// The `user:` of a service: [`Self::user`], or root of the user namespace on a rootless
+    /// daemon.
     #[must_use]
-    pub fn docker_group(&self) -> String {
-        self.docker.number().to_string()
+    pub fn service_user(&self) -> String {
+        match self.docker {
+            DockerReach::Group(_) => self.user(),
+            DockerReach::Rootless(_) => NAMESPACE_ROOT.to_owned(),
+        }
+    }
+
+    /// The `group_add:` entry that reaches the socket of a rootful daemon.
+    #[must_use]
+    pub fn docker_group(&self) -> Option<String> {
+        match &self.docker {
+            DockerReach::Group(group) => Some(group.number().to_string()),
+            DockerReach::Rootless(_) => None,
+        }
+    }
+
+    /// The rootless daemon the agent talks to, when the host has one.
+    #[must_use]
+    pub const fn rootless_daemon(&self) -> Option<&RootlessDaemon> {
+        match &self.docker {
+            DockerReach::Group(_) => None,
+            DockerReach::Rootless(daemon) => Some(daemon),
+        }
     }
 
     /// The `/etc/passwd` of the images: root, and this user with the home the images have.
