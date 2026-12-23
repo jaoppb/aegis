@@ -4,6 +4,7 @@ members = [
     "crates/api",
     "crates/domain",
     "crates/application",
+    "crates/sops",
     "crates/adapters",
     "crates/cli",
     "crates/controller",
@@ -26,22 +27,27 @@ publish = true
 aegis-api = { path = "crates/api", package = "aegis-gitops-api", version = "=0.4.0" }
 aegis-domain = { path = "crates/domain", package = "aegis-gitops-domain", version = "=0.4.0" }
 aegis-application = { path = "crates/application", package = "aegis-gitops-application", version = "=0.4.0" }
+aegis-sops = { path = "crates/sops", package = "aegis-gitops-sops", version = "=0.4.0" }
 aegis-adapters = { path = "crates/adapters", package = "aegis-gitops-adapters", version = "=0.4.0" }
-age = { version = "=0.13.0", default-features = false, features = ["legacy-decrypt"] }
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
+age = { version = "=0.13.0", default-features = false, features = ["armor", "legacy"] }
 arch-lint = "=0.11.0"
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
+bech32 = { version = "=0.12.0", default-features = false, features = ["alloc"] }
 bollard = { version = "=0.22.0", default-features = false, features = ["pipe"] }
 clap = { version = "=4.6.10", default-features = false, features = ["error-context", "help", "std", "suggestions", "usage"] }
 clap_complete = { version = "=4.6.12", default-features = false }
 clap_mangen = { version = "=0.3.4", default-features = false }
 futures-util = { version = "=0.3.34", default-features = false, features = ["alloc"] }
+getrandom = { version = "=0.4.3", default-features = false }
 hmac = { version = "=0.13.0", default-features = false }
 proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
 regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode"] }
 reqwest = { version = "=0.13.5", default-features = false, features = ["form", "json", "rustls-no-provider", "stream"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 semver = { version = "=1.0.28", default-features = false, features = ["std"] }
-sha2 = { version = "=0.11.3", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false, features = ["zeroize"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 utoipa = { version = "=6.0.0", default-features = false, features = ["macros"] }
@@ -53,6 +59,7 @@ thiserror = "=2.0.21"
 tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 toml = "=1.2.3"
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["env-filter", "fmt", "json", "registry", "std"] }
 

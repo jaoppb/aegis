@@ -26,7 +26,6 @@
       # the adapters ask `tailscaled` on its socket, so only the devShell has the CLI (live tests).
       runtimeClis = pkgs: with pkgs; [
         docker-compose
-        sops
         git
         openssh
       ];
@@ -158,7 +157,7 @@
           inherit name;
           tag = workspaceVersion;
           contents = [ binary pkgs.cacert ] ++ runtimeClis pkgs;
-          # sops and compose write temporary files. OpenSSH looks its own uid up before anything
+          # compose writes temporary files. OpenSSH looks its own uid up before anything
           # else, so the image needs a user database: root, with the HOME the daemons run in.
           # `aegis install` mounts a passwd and group that name the host's `aegis` user over
           # these two files, and runs the containers as that uid, which the image does not know in
@@ -253,10 +252,12 @@
               pnpm
               # `systemd-analyze verify` for the units in contrib/systemd (just units-check).
               systemd
-              # The adapters' `docker-compose` and `sops` CLIs come from `runtimeClis`, the same
-              # pinned versions the container images ship; the devShell adds the engine and its
-              # `docker` client, and the `tailscale` CLI, which the ignored live tests drive.
+              # The adapters' `docker-compose` comes from `runtimeClis`, at the same pinned version
+              # the container images ship; the devShell adds the engine, its `docker` client and
+              # the tools the live tests drive: `sops` and `age` check Aegis's files, `tailscale`
+              # the daemon.
               docker
+              sops
               tailscale
               age
               # Workflow lint (actionlint runs shellcheck on `run:` blocks).

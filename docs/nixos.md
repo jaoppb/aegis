@@ -38,7 +38,7 @@ Both roles have the same options under `services.aegis-agent` and `services.aegi
 | Option | Meaning |
 |--------|---------|
 | `enable` | Run the role. |
-| `mode` | `native` (default): a hardened systemd service running the Nix-built static binary, with `docker-compose`, `sops`, `git` and `ssh` of nixpkgs on its `PATH`. `container`: the Nix-built image, run by `virtualisation.oci-containers` with Docker (Podman is not supported) and the options of the container units in [systemd.md](systemd.md). |
+| `mode` | `native` (default): a hardened systemd service running the Nix-built static binary, with `docker-compose`, `git` and `ssh` of nixpkgs on its `PATH`. `container`: the Nix-built image, run by `virtualisation.oci-containers` with Docker (Podman is not supported) and the options of the container units in [systemd.md](systemd.md). |
 | `package`, `image` | The binary (native) and the image (container). |
 | `settings.*` | The non-secret `AEGIS_*` variables, typed: see [agent.md](agent.md) and [controller.md](controller.md) for each. Lists join with commas; `controller.settings.agents` is an attribute set of host to URL. |
 | `environmentFile` | A path read by systemd (or Docker) at start, never copied into the Nix store: written by sops-nix, agenix or by hand. Prefer the credential options below for secrets: a variable here is in the unit environment. |
@@ -64,4 +64,4 @@ The agent's Docker socket is the host's root: see Hardening in [systemd.md](syst
 
 ## Checks
 
-`nix flake check` builds two checks. `nixos-agent` is a `nixosTest` that boots a VM, enables `services.aegis-agent` from the module and waits for the agent to listen as the user `aegis` (it needs KVM). `nixos-modules` evaluates the controller in native mode and both roles in container mode, and checks that both services native under two users are refused.
+`nix flake check` builds two checks. `nixos-agent` is a `nixosTest` that boots a VM, enables `services.aegis-agent` from the module and checks that the agent serves TLS as the user `aegis` without restarting (it needs KVM). The VM joins no tailnet: a fake `tailscaled` gives the agent its name and a certificate made for the test. `nixos-modules` evaluates the controller in native mode and both roles in container mode, and checks that both services native under two users are refused.

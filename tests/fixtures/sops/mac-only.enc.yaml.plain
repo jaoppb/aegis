@@ -1,0 +1,31 @@
+# top comment
+string: hello
+integer: 42
+negative: -7
+float: 3.5
+large_float: 1e+21
+small_float: 1e-06
+negative_zero: -0
+yes_flag: true
+no_flag: false
+nothing: null
+empty: ""
+moment: 2024-01-02T03:04:05Z
+list:
+    - a
+    - name: one
+      # trailing
+      value: 2
+nested:
+    inner:
+        multi: |
+            line one
+            line two
+        unicode: café
+kept_unencrypted: 7
+text_unencrypted: plain
+flags_unencrypted:
+    - true
+    - 1.5
+empty_map: {}
+empty_list: []

@@ -25,7 +25,7 @@ makepkg -si
 
 `makepkg` builds the packages of the PKGBUILD; install the ones you need with `pacman -U` instead of `-i` to pick roles. For a clean build use `extra-x86_64-build` from `devtools`.
 
-A package installs the units of [systemd.md](systemd.md) under `/usr/lib/systemd/system` and enables none of them. Pick the container or the native variant of a role, copy its env example from `/usr/share/doc/<package>/` to `/etc/aegis/`, mode `0600`, and follow [systemd.md](systemd.md#install) from its step 2. The native agent needs `docker`, `docker-compose`, `sops`, `tailscale` and `git`, which the package depends on.
+A package installs the units of [systemd.md](systemd.md) under `/usr/lib/systemd/system` and enables none of them. Pick the container or the native variant of a role, copy its env example from `/usr/share/doc/<package>/` to `/etc/aegis/`, mode `0600`, and follow [systemd.md](systemd.md#install) from its step 2. The native agent needs `docker`, `docker-compose`, `tailscale` and `git`, which the package depends on.
 
 ## Releasing
 

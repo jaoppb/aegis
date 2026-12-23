@@ -1,0 +1,57 @@
+#ENC[AES256_GCM,data:2uOIyrlMjX6QbyB4,iv:NdM+n/Oo4IwTWpMIcfHWPm5EoSa1Nhx+noP73DqOzi0=,tag:2wMvUEQn+XW4QHugnKv8og==,type:comment]
+string: ENC[AES256_GCM,data:09T8BjE=,iv:bSh73UxyFDFq6Prz9A1WimUacwmq+l4WGmRvbIZaI6A=,tag:UWOvni0eMmZfQwsRx45U3w==,type:str]
+integer: ENC[AES256_GCM,data:KsY=,iv:NrOgZft8FY8skEvWxHGbFKvAm8JyGblS0Mc6Gt5RPL0=,tag:WzZMjigoppL03zhyi6yb3A==,type:int]
+negative: ENC[AES256_GCM,data:Z3M=,iv:a3FRlYReKCV3FMSFyyKVSRQWW3ZiDQ3B3H7WxMMBlbw=,tag:uaoi0uj/4QAWmqaCJb//NQ==,type:int]
+float: ENC[AES256_GCM,data:VKnz,iv:+VobCKCK1Qdg/aicJZAvsd/t1qR1IY6d6zGj88whqnE=,tag:ezkmqO4z9bhD++pCcvXqIg==,type:float]
+large_float: ENC[AES256_GCM,data:xCFulmtXUuOqqSMSRo9rRgFVrNxz/g==,iv:DWE0IwkjutyIGCvaPY1txI60kTjoBDCHWunBO72Rx9Y=,tag:d4fNscGZ3XzEgCvvGPwosg==,type:float]
+small_float: ENC[AES256_GCM,data:txAwGmfwB4A=,iv:PY6z1enTv3R7388jPV/6pX1i9S0MkA6ncdFI4pLBtgA=,tag:SWg/1qWIDpaM/Psj1cpiXw==,type:float]
+negative_zero: ENC[AES256_GCM,data:tEY=,iv:kgIpOaNbmQ673ruF+eav/odKz0KFh4WiAnEWR/xBBec=,tag:jwQKfQ3E++8AVjr+aFvPrg==,type:float]
+yes_flag: ENC[AES256_GCM,data:Gr5xrQ==,iv:bsl91XtJ4As9F+il+hAeptJsVV5XVC7DmU8K1JWR+yE=,tag:EgZAaMHLMk+gXD//DFY65g==,type:bool]
+no_flag: ENC[AES256_GCM,data:dLziffE=,iv:3du9RomUEHv0RN8nw9M0tN9nxacGsl8hicpKC/jKNcs=,tag:xDaHELCUYxeBZqHWvp7wRQ==,type:bool]
+nothing: null
+empty: ""
+moment: ENC[AES256_GCM,data:vOlhU2Q5wgKAPvZ7iMBea+tHmrw=,iv:Az/vI+7YLM6LXX0RXrrRTwEW3Kr+x22p/pQ7zkUABX4=,tag:JUUdR98gIHyt3VbxIBaVdQ==,type:time]
+list:
+    - ENC[AES256_GCM,data:Bw==,iv:3AoM/y2uMZT4cucvrD7zP6AM6fizR5uGw3aUiBH4WBM=,tag:OwEOSJwMDkNDbQdDp/TvhA==,type:str]
+    - name: ENC[AES256_GCM,data:q/cT,iv:j126kNvnaKChczSclvp+lNnucsZG2QoqAG9J/+/xiBo=,tag:q36p/jmPHQFVD/Z2pTAPqg==,type:str]
+      value: ENC[AES256_GCM,data:3g==,iv:bs95vEle9MWX++tKao84uekAEA4XkccQdnOYUhTDJHM=,tag:eTYEGreFnfSt7HpU9jfFPw==,type:int] #ENC[AES256_GCM,data:FXRVeGT5g0eR,iv:vkm8JbIXUiArF4bvp5/0VTzkKGVvNdNcQH8SquIigXg=,tag:iNTAG3Eauciuj6DDu+VYKQ==,type:comment]
+nested:
+    inner:
+        multi: ENC[AES256_GCM,data:VjRkv4gk2IiIhgjy1V0aCZ9y,iv:HtVfOFPW4+FFHEVBubL7dt8LaLpmxG3+DzYBOZghqy4=,tag:S/vV6nSuj9g6fGsX79uI8g==,type:str]
+        unicode: ENC[AES256_GCM,data:dFxljpU=,iv:NQnN9S03qCFbEk7cUrwqRF7bRcfiKxx6FAJ+vT0/K8M=,tag:3I8DEvOdlKzjJmYLHLoItQ==,type:str]
+kept_unencrypted: 7
+text_unencrypted: plain
+flags_unencrypted:
+    - true
+    - 1.5
+empty_map: {}
+empty_list: []
+sops:
+    key_groups:
+        - age:
+            - enc: |
+                -----BEGIN AGE ENCRYPTED FILE-----
+                YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB0Zm5pSmZEWVhUVk9xS044
+                dDlERzJ6V25Hd1o2QlArSksvTkdqRTIzeTE0CmRGcloxUXR6Uk1RdDYrOVJYeTh1
+                YVJvT0I4UEw0TDR3b2JneC9nN0FJejAKLS0tIENPNUNBczJRSkVvYUFMNm8zV3J5
+                d2JOS0lGMjBrTlhvNk1GMnRaRTRFSFkKGJzWlu01y+mohwW9nsip+BWQDy8GVzJR
+                DM4VTjwpa170uiEChWdYUv44KgLv8qatGx5sTebfqJenMy7QUJS7EUE=
+                -----END AGE ENCRYPTED FILE-----
+              recipient: age19mvpgzzzu64jcpnhfqsm55pzv9092ylfyc7z86z6ut5zv8ucm94s4kyssv
+          hc_vault: []
+        - age:
+            - enc: |
+                -----BEGIN AGE ENCRYPTED FILE-----
+                YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBDMG9VS0svWTZOaU4xTGg3
+                MmtrVTVFaVk5Ykdlb2w4cTAyWmdoaGd4cWk4CkJoNHJQY3NzSkFzNTgyR0xnYlIr
+                bkl3OXpobENScWtGenNVeHY0M3c1RjAKLS0tIFJua0k3Zkh1NXJPcjhCRDVyMGVu
+                TFN6MTBYeHNuOEhaalB0YmFCNG9NRjAKRJgU416vI/78Mi+Yj4AwEko/mYmDQ6fv
+                yvy61tupP7LGUHdegmvKlzqYOijles/BIPlNKW7DTYoNMNVLh4Q0Yy0=
+                -----END AGE ENCRYPTED FILE-----
+              recipient: age1qxpqr3ugy3sm3e655t6kvu5nr5lhwy9rxlwsqlzwhrn5282pzqms99q58v
+          hc_vault: []
+    lastmodified: "2026-12-23T15:30:45Z"
+    mac: ENC[AES256_GCM,data:AgH7C/RrJWVHBLkQF94tKx+TcOypQP9IYqEYZFEcqeKXxbcPHVQtoY6B9wK4GNu+7u8QS5ZR/giyMQNgJH4kp67tG3xA6JJ2hu3haC9ZauqthHNEUChYehO0aLDiIZzltYV4NGx1NE7bnutiUcTVStvdM8Cb4pEsvfh5n97K2gg=,iv:rcEreg7ToZ5gBJQmIxrMsyPneGCzZhDVcu3lPM1Dl5g=,tag:ZSrTieFXTU1pjjTQ9eRCSQ==,type:str]
+    shamir_threshold: 2
+    unencrypted_suffix: _unencrypted
+    version: 3.13.3

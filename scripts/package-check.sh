@@ -27,4 +27,4 @@ done
 PATH="${path}" bash -c '! command -v node && ! command -v pnpm' >/dev/null
 PATH="${path}" cargo package --locked --allow-dirty \
     --package aegis-gitops-api --package aegis-gitops-domain --package aegis-gitops-application \
-    --package aegis-gitops-adapters --package aegis-gitops-controller
+    --package aegis-gitops-sops --package aegis-gitops-adapters --package aegis-gitops-controller

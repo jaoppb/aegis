@@ -25,7 +25,7 @@ rec {
       type = lib.types.package;
       default = pkgs."aegis-${role}-image";
       defaultText = lib.literalExpression "pkgs.aegis-${role}-image";
-      description = "The image Nix builds for the ${role}: it ships the pinned `docker-compose` and `sops` (container mode).";
+      description = "The image Nix builds for the ${role}: it ships the pinned `docker-compose` (container mode).";
     };
     mode = lib.mkOption {
       type = lib.types.enum [ "native" "container" ];

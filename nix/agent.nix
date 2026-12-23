@@ -19,7 +19,7 @@ let
   } // cfg.extraEnvironment;
 
   # The CLIs the agent shells out to: the versions nixpkgs pins, like the image's `runtimeClis`.
-  cliPath = with pkgs; [ docker-compose sops git openssh ];
+  cliPath = with pkgs; [ docker-compose git openssh ];
   image = cfg.image;
   credentials = lib.optionalAttrs (cfg.ageKeyFile != null) { age-key = cfg.ageKeyFile; };
 in

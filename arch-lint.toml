@@ -16,6 +16,10 @@ name = "application"
 paths = ["crates/application/**"]
 
 [[scopes]]
+name = "sops"
+paths = ["crates/sops/**"]
+
+[[scopes]]
 name = "adapters"
 paths = ["crates/adapters/**"]
 
@@ -36,14 +40,14 @@ paths = ["crates/agent/**"]
 [[restrict-use]]
 name = "domain-is-innermost"
 scope = "domain"
-deny = ["aegis_application::**", "aegis_adapters::**", "aegis_api::**", "aegis::**", "aegis_controller::**", "aegis_agent::**"]
+deny = ["aegis_sops::**", "aegis_application::**", "aegis_adapters::**", "aegis_api::**", "aegis::**", "aegis_controller::**", "aegis_agent::**"]
 message = "domain must not depend on any other layer"
 severity = "error"
 
 [[restrict-use]]
 name = "application-depends-on-domain-only"
 scope = "application"
-deny = ["aegis_adapters::**", "aegis_api::**", "aegis::**", "aegis_controller::**", "aegis_agent::**"]
+deny = ["aegis_sops::**", "aegis_adapters::**", "aegis_api::**", "aegis::**", "aegis_controller::**", "aegis_agent::**"]
 message = "application may depend only on domain and declares ports (traits) for adapters"
 severity = "error"
 
@@ -66,6 +70,19 @@ deny = [
     "tokio::**", "reqwest::**", "hyper::**", "axum::**", "clap::**",
 ]
 message = "the api crate holds serde wire types and their utoipa schema derive only: no other Aegis crate, no IO and no HTTP stack"
+severity = "error"
+
+# The SOPS format library is pure: no other Aegis crate, no IO and no async runtime.
+[[restrict-use]]
+name = "sops-is-pure"
+scope = "sops"
+deny = [
+    "aegis_domain::**", "aegis_application::**", "aegis_adapters::**", "aegis_api::**", "aegis::**",
+    "aegis_controller::**", "aegis_agent::**",
+    "std::fs::**", "std::net::**", "std::process::**", "std::env::**",
+    "tokio::**", "reqwest::**", "hyper::**", "axum::**", "clap::**",
+]
+message = "the sops crate is a pure library: no other Aegis crate, no IO, no environment and no runtime"
 severity = "error"
 
 # The binaries are bin-only crates today, so Cargo already blocks these edges; the rules are
