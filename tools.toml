@@ -56,6 +56,7 @@ items = [
     { title = "v0.3.0", description = "Fleet: verified multi-host operation, host enrollment, raw cert export, event history", state = "closed" },
     { title = "v0.4.0", description = "Web dashboard: stable controller API contract and the TypeScript UI", state = "closed" },
     { title = "v0.5.0", description = "Reach and native adapters: public ACME domains, CLI adapters replaced by native/FFI ones", state = "open" },
+    { title = "v0.6.0", description = "Identity: a distinct visual identity for Aegis and its web dashboard", state = "open" },
 ]
 
 [github.issue_templates]
