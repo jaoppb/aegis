@@ -64,4 +64,4 @@ The agent's Docker socket is the host's root: see Hardening in [systemd.md](syst
 
 ## Checks
 
-`nix flake check` builds two checks. `nixos-agent` is a `nixosTest` that boots a VM, enables `services.aegis-agent` from the module and waits for the agent to listen as the user `aegis` (it needs KVM). `nixos-modules` evaluates the controller in native mode and both roles in container mode, and checks that both services native under two users are refused.
+`nix flake check` builds two checks. `nixos-agent` is a `nixosTest` that boots a VM, enables `services.aegis-agent` from the module and checks that the agent serves TLS as the user `aegis` without restarting (it needs KVM). The VM joins no tailnet: a fake `tailscaled` gives the agent its name and a certificate made for the test. `nixos-modules` evaluates the controller in native mode and both roles in container mode, and checks that both services native under two users are refused.
