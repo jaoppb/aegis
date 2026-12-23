@@ -15,6 +15,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Added
 
+- The dashboard follows the fleet as it changes instead of reading it every 15 s: a new `GET /v1/fleet/changes` (server-sent events, operators only) pushes a snapshot and then each part that changes, and the dashboard says whether it is live or reconnecting (#356, #400)
 - The dashboard opens what a running stack serves: an `Open` control on its row and a `Served at` list on its Stack screen link every route of its nodes in a new tab, from a new `served` list of `GET /v1/fleet` (#381, #391)
 
 ### Changed

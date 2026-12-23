@@ -9,7 +9,7 @@ use utoipa::openapi::extensions::Extensions;
 use utoipa::openapi::{RefOr, Schema};
 use utoipa::{Modify, OpenApi};
 
-use super::{diff, events, markers, restore, sync, updates, webhook};
+use super::{diff, events, markers, restore, stream, sync, updates, webhook};
 use crate::api::{enroll, nodes, server};
 
 /// The routes of the controller, grouped by who calls them with the tags `operator`, `agent` and
@@ -33,6 +33,7 @@ use crate::api::{enroll, nodes, server};
         sync::sync_host,
         diff::diff,
         events::list,
+        stream::changes,
         restore::list,
         restore::read,
         restore::restore,

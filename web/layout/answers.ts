@@ -72,7 +72,6 @@ const diff: StackDiff = {
 
 const answers: Readonly<Record<string, unknown>> = {
   "/v1/events": { events, next_cursor: null },
-  "/v1/fleet": fleet,
   "/v1/hosts/jao-server/stacks/monitoring/diff": diff,
   "/v1/hosts/jao-server/stacks/vaultwarden/diff": diff,
   "/v1/updates": { bumps: [], services: [] },
@@ -89,8 +88,37 @@ const answer = async (route: Route): Promise<void> => {
   await route.fulfill({ json: body });
 };
 
-/** Answer every `/v1` request of `page` from the fleet above. */
-const stubController = async (page: Page): Promise<void> => {
+/**
+ * Answer the stream of the fleet's changes with its snapshot, on a stream that stays open: a
+ * fulfilled route would end the response. `ends` closes it after the snapshot and refuses the
+ * requests that follow, which is a controller that stopped.
+ */
+const streamFleet = ({ snapshot, ends }: { readonly snapshot: string; readonly ends: boolean }): void => {
+  const original = globalThis.fetch.bind(globalThis);
+  let opened = 0;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    if (!String(input).startsWith("/v1/fleet/changes")) {
+      return await original(input, init);
+    }
+    opened += 1;
+    if (ends && opened > 1) {
+      throw new TypeError("Failed to fetch");
+    }
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller: ReadableStreamDefaultController<Uint8Array>): void => {
+        controller.enqueue(new TextEncoder().encode(`data: ${snapshot}\n\n`));
+        if (ends) {
+          controller.close();
+        }
+      },
+    });
+    return new Response(body, { headers: { "content-type": "text/event-stream" } });
+  };
+};
+
+/** Answer every `/v1` request of `page` from the fleet above; `ends` breaks the stream. */
+const stubController = async (page: Page, { ends = false } = {}): Promise<void> => {
+  await page.addInitScript(streamFleet, { ends, snapshot: JSON.stringify({ fleet, kind: "snapshot" }) });
   await page.route("**/v1/**", answer);
 };
 

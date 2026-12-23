@@ -1,5 +1,6 @@
 //! Version 1 of the controller-agent API, served under the `/v1` path prefix.
 
+mod changes;
 mod diff;
 mod enroll;
 mod events;
@@ -15,6 +16,7 @@ mod sync;
 mod updates;
 mod webhook;
 
+pub use changes::{FLEET_CHANGES_PATH, FleetChange};
 pub use diff::{
     ComposeText, DiffCommits, DiffComposes, DiffContents, DiffOverrides, Difference,
     DifferenceKind, NodeOverride, REDACTED, STACK_DIFF_PATH, StackDiff, TailnetSource,

@@ -228,9 +228,9 @@ const hostStacks = (fleet: Fleet, host: Host): readonly StackLine[] => [
   ...rejectedStacks(fleet, host.host),
 ];
 
-/** One event of a host as an Event entry. */
-const eventLine = (event: Schemas["EventStatus"]): EventEntryProps => ({
-  age: ageOf(event.seconds_ago),
+/** One event of a host as an Event entry, `elapsed` seconds after its age was true. */
+const eventLine = (event: Schemas["EventStatus"], elapsed: number): EventEntryProps => ({
+  age: ageOf(event.seconds_ago + elapsed),
   commit: event.commit ?? "-",
   duration: durationOf(event.took_ms),
   host: event.host,
@@ -238,9 +238,9 @@ const eventLine = (event: Schemas["EventStatus"]): EventEntryProps => ({
   stack: event.stack ?? "-",
 });
 
-/** The recorded events of one host, newest first. */
-const hostEvents = (fleet: Fleet, host: string): readonly EventEntryProps[] =>
-  (fleet.events ?? []).filter((event) => event.host === host).map(eventLine);
+/** The recorded events of one host, newest first, `elapsed` seconds older than the fleet says. */
+const hostEvents = (fleet: Fleet, host: string, elapsed: number): readonly EventEntryProps[] =>
+  (fleet.events ?? []).filter((event) => event.host === host).map((event) => eventLine(event, elapsed));
 
 /** The stack updates Aegis put into git, as stack rows of the Image updates panel. */
 const updateLines = (fleet: Fleet, updates: Updates): readonly StackLine[] =>

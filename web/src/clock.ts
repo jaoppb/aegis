@@ -20,4 +20,13 @@ const millisecondsPerSecond = 1000;
 /** The seconds from `then` to `now`, never below zero. */
 const secondsBetween = (then: number, now: number): number => Math.max(0, (now - then) / millisecondsPerSecond);
 
-export { secondsBetween, useNow };
+/** The whole seconds since `then`, 0 while it or the clock is unknown. */
+const useElapsed = (then: number | undefined): number => {
+  const now = useNow();
+  if (then === undefined || now === 0) {
+    return 0;
+  }
+  return Math.floor(secondsBetween(then, now));
+};
+
+export { secondsBetween, useElapsed, useNow };

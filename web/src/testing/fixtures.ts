@@ -1,6 +1,9 @@
 // The fleet of the Figma frames, and a fetch stub that answers the dashboard's requests from it.
 import { vi } from "vitest";
 import type { EventPage, Fleet, StackDiff, SyncAnswer, Updates } from "../api.ts";
+import { type Feed, snapshotStream } from "./feed.ts";
+
+const changesPath = "/v1/fleet/changes";
 
 const fleet: Fleet = {
   events: [
@@ -112,9 +115,17 @@ const synced: SyncAnswer = {
   ],
 };
 
-/** An answer of the stub: a JSON body with a status, one the test gives later, or no answer at all. */
+/**
+ * An answer of the stub: a JSON body with a status, one the test gives later, a stream the test
+ * writes, or no answer at all. A 200 body for the fleet's changes is its snapshot, on a stream
+ * that stays open.
+ */
 type Answer =
-  { readonly status: number; readonly body: unknown } | { readonly later: Promise<Response> } | "never" | "unreachable";
+  | { readonly status: number; readonly body: unknown }
+  | { readonly later: Promise<Response> }
+  | { readonly feed: Feed }
+  | "never"
+  | "unreachable";
 
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json" }, status });
@@ -130,7 +141,25 @@ const never = async (): Promise<Response> => await new Promise<Response>(keepWai
 
 const problem = (status: number, kind: string, detail: string): Answer => ({ body: { detail, kind, status }, status });
 
-/** Stub fetch: `answers` maps a request ("GET /v1/fleet") to its answer; anything else is a 404 problem. */
+/** The response an answer of JSON, a later one or a stream gives to a request of `path`. */
+const respond = async (
+  answer: Exclude<Answer, string>,
+  path: string,
+  signal: AbortSignal | null | undefined,
+): Promise<Response> => {
+  if ("later" in answer) {
+    return await answer.later;
+  }
+  if ("feed" in answer) {
+    return answer.feed.open(signal);
+  }
+  if (path === changesPath && answer.status === ok) {
+    return snapshotStream(answer.body, signal);
+  }
+  return json(answer.status, answer.body);
+};
+
+/** Stub fetch: `answers` maps a request ("GET /v1/updates") to its answer; anything else is a 404 problem. */
 const stubFetch = (answers: Readonly<Record<string, Answer>>): ReturnType<typeof vi.fn> => {
   const stub = vi.fn(async (input: string, init?: RequestInit): Promise<Response> => {
     const path = input.split("?")[0] ?? input;
@@ -141,10 +170,7 @@ const stubFetch = (answers: Readonly<Record<string, Answer>>): ReturnType<typeof
     if (answer === "unreachable") {
       throw new TypeError("Failed to fetch");
     }
-    if ("later" in answer) {
-      return await answer.later;
-    }
-    return json(answer.status, answer.body);
+    return await respond(answer, path, init?.signal);
   });
   vi.stubGlobal("fetch", stub);
   return stub;
@@ -152,7 +178,7 @@ const stubFetch = (answers: Readonly<Record<string, Answer>>): ReturnType<typeof
 
 /** The usual answers: the fleet, its updates and a sync. */
 const fleetAnswers = (fleetBody: Fleet = fleet): Readonly<Record<string, Answer>> => ({
-  "GET /v1/fleet": { body: fleetBody, status: ok },
+  "GET /v1/fleet/changes": { body: fleetBody, status: ok },
   "GET /v1/updates": { body: updates, status: ok },
   "POST /v1/syncs": { body: synced, status: ok },
 });
