@@ -41,7 +41,7 @@ Every error the controller and the agent answer is an [RFC 9457](https://www.rfc
 
 - `type` is always `about:blank` and `title` is the phrase of the status. The meaning is in `kind`.
 - `kind` is a closed word, one per reason a client could act on differently, named for the cause and not for the status. Switch on it, never on `detail`.
-- `detail` is for a person. It is a fixed text, or a message Aegis built from the names in the request; it never holds what `tailscale`, `sops`, `docker` or `git` printed.
+- `detail` is for a person. It is a fixed text, or a message Aegis built from the names in the request; it never holds what `tailscale`, `docker` or `git` printed.
 - A `429`, and the agent's `409` for `busy`, also carry `Retry-After`.
 - A caller that no route admits gets `403` with `not_admitted` on every path, also one that no route has, so it learns nothing about the routes.
 

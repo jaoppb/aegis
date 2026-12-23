@@ -17,7 +17,7 @@ let
   } // cfg.extraEnvironment;
 
   # The CLIs the agent shells out to: the versions nixpkgs pins, like the image's `runtimeClis`.
-  cliPath = with pkgs; [ docker-client sops tailscale git openssh ];
+  cliPath = with pkgs; [ docker-client tailscale git openssh ];
   # `docker compose` is a CLI plugin: point the client at the one nixpkgs ships.
   dockerConfig = pkgs.writeTextDir "config.json" (builtins.toJSON {
     cliPluginsExtraDirs = [ "${pkgs.docker-compose}/libexec/docker/cli-plugins" ];

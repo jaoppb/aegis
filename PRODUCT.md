@@ -11,7 +11,7 @@ The v0.1.0 interface is a CLI. The web dashboard (a separate TypeScript app, #32
 ## Stack
 
 - **Core:** Rust, domain-driven (Cargo workspace, domain / application / adapters layers), with boundaries enforced by `arch-lint` as in `jaoppb/tools`.
-- **Adapters (v0.1.0):** shell out to the `docker compose`, `sops` and `tailscale` CLIs behind ports. Minting Tailscale keys uses the Tailscale HTTP API, because the CLI cannot mint keys. Later these become Go FFI adapters or native Rust subsets, with no change to the domain.
+- **Adapters (v0.1.0):** shell out to the `docker compose` and `tailscale` CLIs behind ports, and read and write SOPS files natively (age only, `crates/sops`; v0.1.0 shelled out to `sops`). Minting Tailscale keys uses the Tailscale HTTP API, because the CLI cannot mint keys. Later these become Go FFI adapters or native Rust subsets, with no change to the domain.
 - **UI:** a separate TypeScript web app talking to the controller's HTTP API. It is not part of the MVP, but the API boundary exists from day one.
 - **Toolchain:** Nix flake devShell, `just`, Lefthook, GitHub Actions, issue and repository rules from `jaoppb/tools`.
 
@@ -82,7 +82,7 @@ The tailscale sidecar and Caddy boilerplate that each stack used to hand-write i
 - Self-upgrade handoff: a bad agent release could stop reconciling, including the fix for itself. Needs a health-checked rollback.
 - Migration: hand-made tailnet nodes must be deleted before Aegis mints new ones, or hostnames become `vaultwarden-1` and certs and bookmarks break.
 - Committing back to git for updates gives the controller write access to the repo. A leaked token can deploy anything. The write remote and a repository-scoped GitHub token are optional and separate from the read key, and the controller only writes branches and pull requests (never the followed branch directly); protect that branch ([docs/updates.md](docs/updates.md#committing-a-bump)).
-- Parsing CLI output in the v0.1.0 adapters is brittle across docker, sops and tailscale versions. The flake needs to pin them.
+- Parsing CLI output in the v0.1.0 adapters is brittle across docker and tailscale versions; the native SOPS reader must keep up with the SOPS format, which its MAC check and `sops` fixtures guard. The flake needs to pin them.
 - Losing an age key makes that host's secrets unrecoverable unless a backup recipient is configured.
 
 ## Brand Commitments
