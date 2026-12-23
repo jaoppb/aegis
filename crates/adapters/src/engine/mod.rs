@@ -18,10 +18,15 @@ use crate::tokio_runtime::TokioClock;
 mod containers;
 mod endpoint;
 mod fault;
+mod throwaway;
+mod volumes;
 
-pub(crate) use containers::{Filter, SERVICE_LABEL, exit_code, image, label, status};
+pub(crate) use containers::{
+    Filter, PROJECT_LABEL, SERVICE_LABEL, exit_code, image, label, status,
+};
 pub use endpoint::{DockerEndpointError, docker_socket_from_environment};
 pub(crate) use fault::Fault;
+pub(crate) use throwaway::Throwaway;
 
 /// bollard's own request timeout, in seconds: above every limit a call is given, so only the
 /// [`Clock`] decides.

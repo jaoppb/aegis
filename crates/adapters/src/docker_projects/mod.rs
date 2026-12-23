@@ -8,60 +8,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use aegis_application::{
-    Execute, ProcessOutput, ProcessRequest, Program, Projects, Purger, Reason, SafePath,
-    SidecarImages, Surroundings,
-};
+use aegis_application::{Clock, Projects, Purger, Reason, SafePath, SidecarImages};
 use aegis_domain::{Detail, Leftover, Leftovers, ProjectName, Remains, Tombstone};
+use bollard::models::{ContainerSummary, Volume};
 
-use crate::cli;
-use crate::tokio_runtime::TokioRunner;
+use crate::engine::{Engine, Fault, Filter, PROJECT_LABEL, Throwaway};
+use crate::tokio_runtime::TokioClock;
 
 /// How long one Docker query or delete may take.
 const DOCKER_TIMEOUT: Duration = Duration::from_mins(5);
 
-/// The label Compose puts on everything a project creates.
-const PROJECT_LABEL: &str = "com.docker.compose.project";
-
 /// The label of the directory Compose was run from.
 const DIRECTORY_LABEL: &str = "com.docker.compose.project.working_dir";
-
-/// The `docker` executable and the runner that starts it in the sandbox the adapters share.
-#[derive(Debug, Clone)]
-struct Docker<Run> {
-    program: String,
-    runner: Run,
-}
-
-fn failure(output: &ProcessOutput) -> Reason {
-    let stderr = String::from_utf8_lossy(output.stderr());
-    Reason::new(&format!(
-        "docker exited with {}: {}",
-        output.exit(),
-        stderr.trim()
-    ))
-}
-
-impl<Run: Execute> Docker<Run> {
-    /// A run of `docker` with `arguments`.
-    fn request<Texts>(&self, arguments: Texts) -> ProcessRequest
-    where
-        Texts: IntoIterator,
-        Texts::Item: Into<String>,
-    {
-        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
-        ProcessRequest::new(Program::new(&self.program), surroundings).arguments(arguments)
-    }
-
-    async fn succeed(&self, request: ProcessRequest) -> Result<ProcessOutput, Reason> {
-        let output = self.runner.execute(&request, DOCKER_TIMEOUT).await?;
-        output
-            .exit()
-            .succeeded()
-            .then_some(output.clone())
-            .ok_or_else(|| failure(&output))
-    }
-}
 
 /// One container of a compose project.
 struct Container {
@@ -70,18 +28,15 @@ struct Container {
     directory: String,
 }
 
-fn parse_containers(text: &str) -> Vec<Container> {
-    let rows = text.lines().map(|line| line.splitn(3, '\t'));
-    let fields = rows.map(|mut parts| (parts.next(), parts.next(), parts.next()));
-    fields
-        .filter_map(|(identifier, project, directory)| {
-            Some(Container {
-                identifier: identifier?.to_owned(),
-                project: project?.to_owned(),
-                directory: directory?.to_owned(),
-            })
-        })
-        .collect()
+impl Container {
+    fn of(summary: ContainerSummary) -> Self {
+        let mut labels = summary.labels.unwrap_or_default();
+        Self {
+            identifier: summary.id.unwrap_or_default(),
+            project: labels.remove(PROJECT_LABEL).unwrap_or_default(),
+            directory: labels.remove(DIRECTORY_LABEL).unwrap_or_default(),
+        }
+    }
 }
 
 /// A volume and the project it belongs to.
@@ -90,13 +45,14 @@ struct Labelled {
     project: String,
 }
 
-fn parse_volumes(text: &str) -> Vec<Labelled> {
-    let rows = text.lines().filter_map(|line| line.split_once('\t'));
-    rows.map(|(volume, project)| Labelled {
-        volume: volume.to_owned(),
-        project: project.to_owned(),
-    })
-    .collect()
+impl Labelled {
+    fn of(volume: Volume) -> Self {
+        let mut labels = volume.labels;
+        Self {
+            volume: volume.name,
+            project: labels.remove(PROJECT_LABEL).unwrap_or_default(),
+        }
+    }
 }
 
 /// What counts as this host's: containers started from under `scope`, and not the agent's own.
@@ -120,42 +76,18 @@ impl Scope {
 
 /// Reads the projects of the host from the labels on its containers and volumes.
 #[derive(Debug, Clone)]
-pub struct DockerProjects<Run = TokioRunner> {
-    docker: Docker<Run>,
+pub struct DockerProjects<Time = TokioClock> {
+    engine: Engine<Time>,
     scope: Scope,
 }
 
 impl DockerProjects {
-    /// Projects started from under `directory`, the host's directory in the checkout, with the
-    /// `docker` from the `PATH`.
+    /// Projects started from under `directory`, the host's directory in the checkout, on the
+    /// daemon `DOCKER_HOST` names.
     #[must_use]
     pub fn new<Directory: Into<PathBuf>>(directory: Directory) -> Self {
-        Self::with_program("docker", directory)
-    }
-
-    /// The same with the `program` executable.
-    #[must_use]
-    pub fn with_program<Name: Into<String>, Directory: Into<PathBuf>>(
-        program: Name,
-        directory: Directory,
-    ) -> Self {
-        Self::with_runner(program, directory, TokioRunner::default())
-    }
-}
-
-impl<Run> DockerProjects<Run> {
-    /// The same with the `program` executable, run by `runner`.
-    #[must_use]
-    pub fn with_runner<Name: Into<String>, Directory: Into<PathBuf>>(
-        program: Name,
-        directory: Directory,
-        runner: Run,
-    ) -> Self {
         Self {
-            docker: Docker {
-                program: program.into(),
-                runner,
-            },
+            engine: Engine::from_environment(),
             scope: Scope {
                 directory: directory.into(),
                 own_container: None,
@@ -163,6 +95,17 @@ impl<Run> DockerProjects<Run> {
         }
     }
 
+    /// The same projects, read from the daemon listening on the unix socket at `socket`.
+    #[must_use]
+    pub fn on_socket<Socket: Into<PathBuf>>(self, socket: Socket) -> Self {
+        Self {
+            engine: Engine::at(socket),
+            ..self
+        }
+    }
+}
+
+impl<Time> DockerProjects<Time> {
     /// The same projects, never counting the container `identifier` or its project: it is the
     /// agent itself. An empty `identifier` excludes nothing.
     #[must_use]
@@ -176,31 +119,20 @@ impl<Run> DockerProjects<Run> {
     }
 }
 
-impl<Run: Execute> DockerProjects<Run> {
+impl<Time: Clock + Sync> DockerProjects<Time> {
     async fn containers(&self) -> Result<Vec<Container>, Reason> {
-        let format = format!(
-            "{{{{.ID}}}}\t{{{{.Label \"{PROJECT_LABEL}\"}}}}\t{{{{.Label \"{DIRECTORY_LABEL}\"}}}}"
-        );
-        let label = format!("label={PROJECT_LABEL}");
-        let arguments = ["ps", "-a", "--no-trunc", "--filter", &label];
-        let request = self
-            .docker
-            .request(arguments)
-            .arguments(["--format", &format]);
-        let output = self.docker.succeed(request).await?;
-        Ok(parse_containers(&String::from_utf8_lossy(output.stdout())))
+        let filter = Filter::default()
+            .matching("label", PROJECT_LABEL)
+            .including_stopped();
+        let listed = self.engine.list(&filter, DOCKER_TIMEOUT).await;
+        let listed = listed.map_err(|fault| fault.quoted())?;
+        Ok(listed.into_iter().map(Container::of).collect())
     }
 
     async fn volumes(&self) -> Result<Vec<Labelled>, Reason> {
-        let format = format!("{{{{.Name}}}}\t{{{{.Label \"{PROJECT_LABEL}\"}}}}");
-        let label = format!("label={PROJECT_LABEL}");
-        let arguments = ["volume", "ls", "--filter", &label];
-        let request = self
-            .docker
-            .request(arguments)
-            .arguments(["--format", &format]);
-        let output = self.docker.succeed(request).await?;
-        Ok(parse_volumes(&String::from_utf8_lossy(output.stdout())))
+        let listed = self.engine.volumes(PROJECT_LABEL, DOCKER_TIMEOUT).await;
+        let listed = listed.map_err(|fault| fault.quoted())?;
+        Ok(listed.into_iter().map(Labelled::of).collect())
     }
 }
 
@@ -240,7 +172,7 @@ fn leftover(project: &str, volumes: &[&str]) -> Option<Leftover> {
     Some(Leftover::new(name, Remains::new(lines.collect())))
 }
 
-impl<Run: Execute> Projects for DockerProjects<Run> {
+impl<Time: Clock + Sync> Projects for DockerProjects<Time> {
     async fn leftovers(&self) -> Result<Leftovers, Reason> {
         let containers = self.containers().await?;
         let volumes = self.volumes().await?;
@@ -248,16 +180,18 @@ impl<Run: Execute> Projects for DockerProjects<Run> {
     }
 }
 
-/// Deletes the data of a purged stack with the `docker` CLI: its labelled volumes, and its host
+/// Deletes the data of a purged stack with the Engine API: its labelled volumes, and its host
 /// paths through a throw-away container, which also reaches files a rootless daemon owns.
 #[derive(Debug, Clone)]
-pub struct DockerPurger<Run = TokioRunner> {
-    docker: Docker<Run>,
+pub struct DockerPurger<Time = TokioClock> {
+    engine: Engine<Time>,
 }
 
 impl Default for DockerPurger {
     fn default() -> Self {
-        Self::with_program("docker")
+        Self {
+            engine: Engine::from_environment(),
+        }
     }
 }
 
@@ -273,45 +207,31 @@ const REMOVE_SCRIPT: &str = "set -f; IFS=/; p=\"$2\"; for s in $1; do [ -z \"$s\
 const HOST_ROOT: &str = "/host";
 
 impl DockerPurger {
-    /// A purger that runs the `program` executable.
+    /// A purger on the daemon listening on the unix socket at `socket`.
     #[must_use]
-    pub fn with_program<Name: Into<String>>(program: Name) -> Self {
-        Self::with_runner(program, TokioRunner::default())
-    }
-}
-
-impl<Run> DockerPurger<Run> {
-    /// A purger that runs the `program` executable with `runner`.
-    #[must_use]
-    pub fn with_runner<Name: Into<String>>(program: Name, runner: Run) -> Self {
+    pub fn with_socket<Socket: Into<PathBuf>>(socket: Socket) -> Self {
         Self {
-            docker: Docker {
-                program: program.into(),
-                runner,
-            },
+            engine: Engine::at(socket),
         }
     }
 }
 
-impl<Run: Execute> DockerPurger<Run> {
+impl<Time: Clock + Sync> DockerPurger<Time> {
     async fn labelled_volumes(&self, project: &ProjectName) -> Result<Vec<String>, Reason> {
-        let label = format!("label={PROJECT_LABEL}={project}");
-        let request = self
-            .docker
-            .request(["volume", "ls", "--quiet", "--filter"])
-            .argument(label);
-        let output = self.docker.succeed(request).await?;
-        let text = String::from_utf8_lossy(output.stdout());
-        Ok(text.lines().map(str::to_owned).collect())
+        let label = format!("{PROJECT_LABEL}={project}");
+        let listed = self.engine.volumes(&label, DOCKER_TIMEOUT).await;
+        let listed = listed.map_err(|fault| fault.quoted())?;
+        Ok(listed.into_iter().map(|volume| volume.name).collect())
     }
 
+    /// Remove every one of `names`, then report the first that could not be.
     async fn remove_named(&self, names: &[String]) -> Result<(), Reason> {
-        let request =
-            (!names.is_empty()).then(|| self.docker.request(["volume", "rm"]).arguments(names));
-        match request {
-            Some(request) => self.docker.succeed(request).await.map(drop),
-            None => Ok(()),
+        let mut outcome = Ok(());
+        for name in names {
+            let removed = self.engine.remove_volume(name, DOCKER_TIMEOUT).await;
+            outcome = outcome.and(removed);
         }
+        outcome.map_err(|fault: Fault| fault.quoted())
     }
 }
 
@@ -322,7 +242,7 @@ fn plain_volume(name: &str) -> Result<(), Reason> {
         .ok_or_else(|| Reason::new(&"a volume has an unusable name"))
 }
 
-impl<Run: Execute> Purger for DockerPurger<Run> {
+impl<Time: Clock + Sync> Purger for DockerPurger<Time> {
     async fn remove_volumes(&self, tombstone: &Tombstone) -> Result<(), Reason> {
         let names = self.labelled_volumes(tombstone.project()).await?;
         names.iter().try_for_each(|name| plain_volume(name))?;
@@ -330,15 +250,22 @@ impl<Run: Execute> Purger for DockerPurger<Run> {
     }
 
     async fn remove_path(&self, tombstone: &Tombstone, path: &SafePath) -> Result<(), Reason> {
-        let host = format!("/:{HOST_ROOT}");
-        let sandbox = ["run", "--rm", "--network", "none", "--entrypoint", "sh"];
-        let request = self.docker.request(sandbox).arguments(["-v", &host]);
         let images = SidecarImages::from_pins(tombstone.images().clone());
-        let request = request
-            .argument(images.tailscale())
-            .arguments(["-c", REMOVE_SCRIPT]);
-        let request = request.arguments(["sh", path.path().as_str(), HOST_ROOT]);
-        self.docker.succeed(request).await.map(drop)
+        let job = Throwaway::new(images.tailscale(), "sh")
+            .binding(format!("/:{HOST_ROOT}"))
+            .arguments(["-c", REMOVE_SCRIPT])
+            .arguments(["sh", path.path().as_str(), HOST_ROOT])
+            .reading_stderr();
+        let finished = self.engine.run(&job, DOCKER_TIMEOUT).await;
+        let finished = finished.map_err(|fault| fault.quoted())?;
+        let failed = || {
+            Reason::new(&format!(
+                "the container exited with {}: {}",
+                finished.code(),
+                finished.stderr().trim()
+            ))
+        };
+        (finished.code() == 0).then_some(()).ok_or_else(failed)
     }
 }
 

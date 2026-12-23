@@ -292,3 +292,19 @@ pub fn filters(call: &Received) -> HashMap<String, Vec<String>> {
     });
     found.unwrap_or_default()
 }
+
+/// The answers of a daemon that runs a throw-away container ending with `code`, after writing
+/// `stderr`. `None` for any other request.
+pub fn throwaway_reply(call: &Received, code: i64, stderr: &str) -> Option<Reply> {
+    match (call.method.as_str(), call.segments().as_slice()) {
+        ("POST", ["containers", "create"]) => {
+            Some(Reply::Json(201, json!({ "Id": "tmp1", "Warnings": [] })))
+        }
+        ("POST", ["containers", "tmp1", "start"]) | ("DELETE", ["containers", "tmp1"]) => {
+            Some(Reply::empty())
+        }
+        ("POST", ["containers", "tmp1", "wait"]) => Some(Reply::ok(json!({ "StatusCode": code }))),
+        ("GET", ["containers", "tmp1", "logs"]) => Some(Reply::Stderr(stderr.to_owned())),
+        _ => None,
+    }
+}
