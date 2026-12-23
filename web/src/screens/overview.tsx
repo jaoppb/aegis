@@ -5,6 +5,7 @@ import { secondsBetween, useNow } from "../clock.ts";
 import { Button } from "../components/button.tsx";
 import { ErrorBanner } from "../components/error-banner.tsx";
 import { SkeletonRow } from "../components/skeleton-row.tsx";
+import { StreamState } from "../components/stream-state.tsx";
 import { bannerOf } from "../errors.ts";
 import { attentionLines, type Figures, figuresOf, hostLines, targetOf, updateLines } from "../fleet.ts";
 import { ageOf } from "../format.ts";
@@ -16,30 +17,44 @@ import { failedHosts, mappedHosts } from "./sync-actions.ts";
 /** The guide to the repository layout, the next step from an empty fleet. */
 const layoutDocs = "https://github.com/jaoppb/aegis/blob/main/docs/migrating-from-compose.md";
 
-/** The Image updates panel's data: read when the panel mounts (again after each sync), hidden while unreadable. */
-const useUpdates = (): Updates => {
-  const [updates, setUpdates] = useState<Updates>({ services: [] });
+/** The updates on screen and the target commit they were read for. */
+interface ReadUpdates {
+  readonly target: string | undefined;
+  readonly updates: Updates;
+}
+
+/** The Image updates panel's data: read when the panel mounts and when the target commit changes, hidden while unreadable. */
+const useUpdates = (target: string | undefined): Updates => {
+  const [read, setRead] = useState<ReadUpdates>({ target, updates: { services: [] } });
   useEffect(() => {
-    const read = async (): Promise<void> => {
+    const load = async (): Promise<void> => {
       const outcome = await getUpdates();
       if (outcome.ok) {
-        setUpdates(outcome.answer);
+        setRead({ target, updates: outcome.answer });
       }
     };
-    void read();
-  }, []);
-  return updates;
+    void load();
+  }, [target]);
+  return read.updates;
 };
 
-const subtitleOf = (view: FleetView, now: number): string => {
-  const parts = [`target ${targetOf(view.fleet ?? { hosts: [] }) ?? "none yet"}`];
-  if (view.checkedAt !== undefined && now > 0) {
-    parts.push(`checked ${ageOf(secondsBetween(view.checkedAt, now))}`);
+/** How current the fleet is: live, or how long ago a broken stream last told anything. */
+const wordsOf = (view: FleetView, now: number): string => {
+  if (!view.isStale) {
+    return "live";
   }
-  if (view.isStale) {
-    parts.push("could not refresh, retrying");
+  if (view.updatedAt === undefined || now === 0) {
+    return "reconnecting";
   }
-  return parts.join(" · ");
+  return `reconnecting, last update ${ageOf(secondsBetween(view.updatedAt, now))}`;
+};
+
+/** The banner of a broken stream, over the fleet it last sent. */
+const Stale = ({ view }: { readonly view: FleetView }): VNode | null => {
+  if (view.failure === undefined) {
+    return null;
+  }
+  return <ErrorBanner {...bannerOf(view.failure, { label: "Retry", onClick: view.retry })} />;
 };
 
 /** A tile's tone: the state colour when `isWell` says how things stand, plain otherwise. */
@@ -133,7 +148,7 @@ const Failed = ({ view }: { readonly view: FleetView }): VNode => (
 /** The panels below the hosts: the stacks that need attention and the image updates. */
 const Panels = ({ fleet }: { readonly fleet: Fleet }): VNode => {
   const attention = attentionLines(fleet);
-  const bumps = updateLines(fleet, useUpdates());
+  const bumps = updateLines(fleet, useUpdates(targetOf(fleet)));
   return (
     <>
       {attention.length > 0 && <SectionLabel>Needs attention</SectionLabel>}
@@ -164,7 +179,14 @@ const FleetOverview = ({ fleet, view }: { readonly fleet: Fleet; readonly view: 
   const syncing = useSyncing();
   const now = useNow();
   return (
-    <Page action={<SyncAll fleet={fleet} />} subtitle={subtitleOf(view, now)} title="Fleet">
+    <Page
+      action={<SyncAll fleet={fleet} />}
+      subtitle={
+        <StreamState isLive={!view.isStale} target={targetOf(fleet) ?? "none yet"} words={wordsOf(view, now)} />
+      }
+      title="Fleet"
+    >
+      <Stale view={view} />
       <SyncFailures />
       <Tiles figures={figuresOf(fleet)} target={targetOf(fleet)} />
       <SectionLabel>Hosts</SectionLabel>

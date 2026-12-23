@@ -6,12 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use aegis_adapters::api::{FleetChanges, FleetPart};
 use aegis_adapters::tailscale::TailscaleApi;
-use aegis_application::{Approvals, Enrolled};
-use aegis_domain::TailnetName;
+use aegis_application::Approvals;
 use serde_json::{Value, json};
 
 use super::super::*;
-use super::{TAGGED, fake_tailnet, listed, retagging};
+use super::{TAGGED, desk_of, fake_tailnet, listed, retagging};
 
 /// How long the channel must stay silent before the parts gathered are all there are.
 #[cfg(test)]
@@ -195,22 +194,6 @@ fn an_announced_event_can_be_read() {
     });
 }
 
-/// A desk that mints a key for anybody who is let through.
-#[cfg(test)]
-struct Desk;
-
-#[cfg(test)]
-impl SidecarEnroller for Desk {
-    fn enroll(
-        &self,
-        _request: &EnrollmentRequest,
-    ) -> impl Future<Output = Result<Grant, EnrollError>> + Send {
-        let tailnet = TailnetName::new("example.ts.net").unwrap();
-        let key = aegis_application::AuthKey::new("tskey-minted");
-        ready(Ok(Grant::new(tailnet, Enrolled::Minted(key))))
-    }
-}
-
 /// Ask for a node of a stack the desired state does not place on `h`.
 #[cfg(test)]
 async fn refused_enrolment(desk: &str) -> StatusCode {
@@ -218,12 +201,6 @@ async fn refused_enrolment(desk: &str) -> StatusCode {
         json!({ "stack": "ghost", "hostname": "ghost", "tags": ["tag:app"], "state": "empty" });
     let call = reqwest::Client::new().post(format!("{desk}/v1/enrollments"));
     call.json(&wish).send().await.unwrap().status()
-}
-
-#[cfg(test)]
-async fn desk_of(hub: &Hub) -> String {
-    let desk = enroll_routes(Desk, hub.binding());
-    serve(desk.layer(Extension(agent_of("h")))).await
 }
 
 /// A world that has loaded its commit and heard from its agent, with an enrolment desk.

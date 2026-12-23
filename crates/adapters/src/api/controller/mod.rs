@@ -17,6 +17,7 @@ mod markers;
 mod orchestration;
 mod restore;
 mod served;
+mod stream;
 mod sync;
 mod tagging;
 mod updates;
@@ -649,7 +650,8 @@ impl Hub {
                     .merge(self.update_routes())
                     .merge(self.restore_routes())
                     .merge(self.marker_routes())
-                    .merge(self.event_routes()),
+                    .merge(self.event_routes())
+                    .merge(self.stream_routes()),
             )
     }
 
@@ -693,6 +695,12 @@ impl Hub {
     /// served behind the operator check.
     pub fn event_routes(&self) -> Router {
         events::routes(Arc::clone(&self.shared))
+    }
+
+    /// `GET /v1/fleet/changes`, which streams the fleet and each part of it that changes (see
+    /// [`aegis_api::version_1::FleetChange`]). It is to be served behind the operator check.
+    pub fn stream_routes(&self) -> Router {
+        stream::routes(Arc::clone(&self.shared))
     }
 
     /// `GET /v1/updates`, which answers the [`aegis_api::version_1::UpdatesStatus`] of the last

@@ -9,8 +9,10 @@ import { SkeletonRow } from "../components/skeleton-row.tsx";
 import { bannerOf } from "../errors.ts";
 import { eventLine } from "../fleet.ts";
 import { isSyncing, useFleet, useSyncing } from "../state.ts";
+import { NewEvents } from "./new-events.tsx";
 import { EmptyCard, Page, Rows } from "./parts.tsx";
 import { mappedHosts } from "./sync-actions.ts";
+import { newestUnseen } from "./unseen.ts";
 
 /** How many events a page holds. */
 const pageSize = 50;
@@ -69,37 +71,97 @@ type History =
       readonly events: readonly Schemas["EventStatus"][];
       readonly cursor: string | undefined;
       readonly isLoadingMore: boolean;
+      /** Whether older pages were asked for, so the list must not move by itself. */
+      readonly isPaged: boolean;
+      /** When the first page was read. */
+      readonly readAt: number;
     };
 
-/** The history after reading one more page onto `events`. */
-const afterPage = (events: readonly Schemas["EventStatus"][], outcome: Outcome<EventPage>): History => {
+/** The first page as an answer gives it. */
+const firstPage = (outcome: Outcome<EventPage>): History => {
   if (!outcome.ok) {
     return { failure: outcome.failure, status: "failed" };
   }
   const cursor = outcome.answer.next_cursor ?? undefined;
-  return { cursor, events: [...events, ...outcome.answer.events], isLoadingMore: false, status: "ready" };
+  const { events } = outcome.answer;
+  return { cursor, events, isLoadingMore: false, isPaged: false, readAt: Date.now(), status: "ready" };
+};
+
+/** The history after reading one more page onto `before`. */
+const afterPage = (before: History & { status: "ready" }, outcome: Outcome<EventPage>): History => {
+  if (!outcome.ok) {
+    return { failure: outcome.failure, status: "failed" };
+  }
+  const cursor = outcome.answer.next_cursor ?? undefined;
+  const events = [...before.events, ...outcome.answer.events];
+  return { ...before, cursor, events, isLoadingMore: false };
 };
 
 const pageOf = async (filters: Filters, cursor: string | undefined): Promise<Outcome<EventPage>> =>
   await getEvents({ cursor, host: filters.host, limit: pageSize, result: filters.result });
 
-/** Read the first page when mounted, and older ones on demand; the parent remounts it for new filters. */
-const useHistory = (filters: Filters): { readonly history: History; readonly older: () => void } => {
+interface Reading {
+  readonly history: History;
+  readonly older: () => void;
+  /** Read the first page again, keeping the list until it arrives. */
+  readonly newest: () => void;
+  /** Whether newer events wait while older pages are on screen. */
+  readonly isBehind: boolean;
+}
+
+/** The moment of the newest event the pushed fleet has and the list lacks. */
+const useUnseen = (history: History, filters: Filters): number | undefined => {
+  const { fleet, at } = useFleet();
+  if (history.status !== "ready" || fleet === undefined || at === undefined) {
+    return undefined;
+  }
+  return newestUnseen(history, fleet, at, filters);
+};
+
+/**
+ * Read the first page when mounted, older ones on demand, and the first again when the fleet shows a
+ * newer event while no older page is on screen; the parent remounts it for new filters.
+ */
+const useHistory = (filters: Filters): Reading => {
   const [history, setHistory] = useState<History>({ status: "loading" });
   useEffect(() => {
-    const load = async (): Promise<void> => setHistory(afterPage([], await pageOf(filters, undefined)));
+    const load = async (): Promise<void> => setHistory(firstPage(await pageOf(filters, undefined)));
     void load();
   }, [filters]);
+  const unseen = useUnseen(history, filters);
+  const isPaged = history.status === "ready" && history.isPaged;
+  const refresh = useCallback(
+    async (isForced: boolean): Promise<void> => {
+      const outcome = await pageOf(filters, undefined);
+      setHistory((last) => {
+        const isHeld = !isForced && last.status === "ready" && last.isPaged;
+        if (!outcome.ok || isHeld) {
+          return last;
+        }
+        return firstPage(outcome);
+      });
+    },
+    [filters],
+  );
+  useEffect(() => {
+    if (unseen !== undefined && !isPaged) {
+      void refresh(false);
+    }
+  }, [unseen, isPaged, refresh]);
   const older = useCallback((): void => {
     if (history.status !== "ready" || history.cursor === undefined || history.isLoadingMore) {
       return;
     }
     const before = history;
-    setHistory({ ...before, isLoadingMore: true });
-    const load = async (): Promise<void> => setHistory(afterPage(before.events, await pageOf(filters, before.cursor)));
+    setHistory({ ...before, isLoadingMore: true, isPaged: true });
+    const load = async (): Promise<void> => {
+      const outcome = await pageOf(filters, before.cursor);
+      setHistory(afterPage({ ...before, isPaged: true }, outcome));
+    };
     void load();
   }, [history, filters]);
-  return { history, older };
+  const newest = useCallback((): void => void refresh(true), [refresh]);
+  return { history, isBehind: isPaged && unseen !== undefined, newest, older };
 };
 
 /** A select's value for an optional filter: the prefixed value, or the prefix's "all". */
@@ -191,25 +253,21 @@ const eventKey = (event: Schemas["EventStatus"]): string =>
   [event.host, event.seconds_ago, event.stack, event.result, event.commit].join(":");
 
 const Pages = ({
-  events,
-  cursor,
-  isLoadingMore,
+  history,
+  isBehind,
+  newest,
   older,
-}: {
-  readonly events: readonly Schemas["EventStatus"][];
-  readonly cursor: string | undefined;
-  readonly isLoadingMore: boolean;
-  readonly older: () => void;
-}): VNode => (
+}: Reading & { readonly history: History & { status: "ready" } }): VNode => (
   <>
+    <NewEvents isBehind={isBehind} isBusy={history.isLoadingMore} newest={newest} />
     <Rows>
-      {events.map((event) => (
-        <EventEntry key={eventKey(event)} {...eventLine(event)} />
+      {history.events.map((event) => (
+        <EventEntry key={eventKey(event)} {...eventLine(event, 0)} />
       ))}
     </Rows>
-    {cursor !== undefined && (
+    {history.cursor !== undefined && (
       <div className="self-start">
-        <Button busy={isLoadingMore} onClick={older} variant="secondary">
+        <Button busy={history.isLoadingMore} onClick={older} variant="secondary">
           Load older events
         </Button>
       </div>
@@ -219,7 +277,8 @@ const Pages = ({
 
 /** One reading of the history for `filters`; the screen remounts it for new filters or a retry. */
 const HistoryReading = ({ filters, retry }: { readonly filters: Filters; readonly retry: () => void }): VNode => {
-  const { history, older } = useHistory(filters);
+  const reading = useHistory(filters);
+  const { history } = reading;
   if (history.status === "loading") {
     return (
       <Rows>
@@ -236,7 +295,7 @@ const HistoryReading = ({ filters, retry }: { readonly filters: Filters; readonl
   if (history.events.length === 0) {
     return <NoEvents filters={filters} />;
   }
-  return <Pages cursor={history.cursor} events={history.events} isLoadingMore={history.isLoadingMore} older={older} />;
+  return <Pages {...reading} history={history} />;
 };
 
 /** The Events screen (Figma 9:1697): the reconcile history, newest first, filtered and paged. */

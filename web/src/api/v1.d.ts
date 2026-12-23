@@ -54,6 +54,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/fleet/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The changes of the fleet as they happen, for an operator. A request whose `Origin` is not the
+         *     controller is refused before the stream opens.
+         */
+        get: operations["fleet_changes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/health": {
         parameters: {
             query?: never;
@@ -434,6 +454,44 @@ export interface components {
             seconds_ago: number;
             /** Format: int64 */
             took_ms?: number | null;
+        };
+        /** @description One message of the stream of changes. */
+        FleetChange: {
+            /** @description What `GET /v1/fleet` answers an operator. */
+            fleet: components["schemas"]["ControllerStatus"];
+            /** @enum {string} */
+            kind: "snapshot";
+        } | {
+            /** @description All of its drift entries, tag drift included. */
+            drift: components["schemas"]["Drifted"][];
+            /** @enum {string} */
+            kind: "host";
+            /** @description Its status. */
+            status: components["schemas"]["HostStatus"];
+        } | {
+            /** @description Its newest events, the whole list. */
+            events: components["schemas"]["EventStatus"][];
+            /** @description The host. */
+            host: string;
+            /** @enum {string} */
+            kind: "events";
+        } | {
+            /** @enum {string} */
+            kind: "refusals";
+            /** @description All of them. */
+            refusals: components["schemas"]["Refused"][];
+        } | {
+            /** @description Why the tailnet could not be read, when it could not. */
+            approvals_unread?: string | null;
+            /** @enum {string} */
+            kind: "approvals";
+            /** @description The nodes that wait. */
+            pending_approvals: components["schemas"]["PendingApproval"][];
+        } | {
+            /** @enum {string} */
+            kind: "served";
+            /** @description All of them. */
+            served: components["schemas"]["Served"][];
         };
         /** @description The `title` and `status` of a problem, shown flat in [`Problem`]. */
         Heading: {
@@ -903,6 +961,56 @@ export interface operations {
                 };
             };
             /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check an operator's `Host` (`own_name_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    fleet_changes: {
+        parameters: {
+            query?: {
+                /** @description How many events each host shows. */
+                events?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A stream of server-sent events: a snapshot of the fleet, then one message for each part that changes, at most one batch a second, and a comment every 15 seconds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["FleetChange"];
+                };
+            };
+            /** @description The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The `Host` is not a name or address of the controller (`misdirected`). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;
