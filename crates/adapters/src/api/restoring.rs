@@ -173,6 +173,18 @@ fn chunks(file: tokio::fs::File) -> Body {
     Body::from_stream(futures_util::stream::unfold(file, step))
 }
 
+/// Why the file of an archive could not be opened, in a fixed text.
+fn unopened(error: &std::io::Error) -> Refusal {
+    let detail = match error.kind() {
+        std::io::ErrorKind::PermissionDenied => {
+            "the archive cannot be opened: the agent's user may not read it, the next backup of \
+the stack hands it over"
+        }
+        _ => "the archive cannot be opened",
+    };
+    Refusal::new(StatusCode::NOT_FOUND, ProblemKind::NoSuchArchive, &detail)
+}
+
 async fn read(
     State(restore): State<Arc<Restore>>,
     address: Named<ArchiveAddress>,
@@ -186,14 +198,7 @@ async fn read(
     drop(guard);
     let path = located.map_err(|error| refused(&error))?;
     let file = tokio::fs::File::open(path.as_str()).await;
-    let gone = |_| {
-        Refusal::new(
-            StatusCode::NOT_FOUND,
-            ProblemKind::NoSuchArchive,
-            &"the archive cannot be opened",
-        )
-    };
-    file.map(chunks).map_err(gone)
+    file.map(chunks).map_err(|error| unopened(&error))
 }
 
 /// The spool file of a restore, deleted when it goes out of scope.
@@ -328,7 +333,7 @@ mod tests {
     use aegis_api::version_1::{Problem, ProblemKind};
     use aegis_application::RestoreError;
 
-    use super::refused;
+    use super::{refused, unopened};
 
     fn problem_of(error: &RestoreError) -> Problem {
         refused(error).problem().clone()
@@ -356,6 +361,16 @@ mod tests {
         assert_eq!(kinds, expected);
         let statuses = [kept.status(), undeclared.status(), missing.status()];
         assert_eq!(statuses, [409, 404, 404]);
+    }
+
+    #[test]
+    fn an_archive_the_agent_may_not_read_is_told_apart_from_one_that_is_gone() {
+        let denied = unopened(&std::io::ErrorKind::PermissionDenied.into());
+        let gone = unopened(&std::io::ErrorKind::NotFound.into());
+        assert!(denied.problem().detail().contains("may not read it"));
+        assert_eq!(gone.problem().detail(), "the archive cannot be opened");
+        assert_eq!(denied.problem().kind(), ProblemKind::NoSuchArchive);
+        assert_eq!(denied.problem().status(), 404);
     }
 
     #[test]
