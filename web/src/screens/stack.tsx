@@ -10,6 +10,7 @@ import { bannerOf } from "../errors.ts";
 import { tagDrifts, tagReason } from "../fleet.ts";
 import { durationOf } from "../format.ts";
 import { hostPath } from "../route.ts";
+import { servedLinks } from "../served.ts";
 import { finishedKey, isSyncing, useFleet, useNavigation, useSyncing } from "../state.ts";
 import { CommitTile, EmptyCard, Page, Rows, SectionLabel, StatTile } from "./parts.tsx";
 
@@ -170,6 +171,39 @@ const stackTagDrifts = (fleet: Fleet | undefined, host: string, stack: string): 
   return tagDrifts(fleet, host).filter((drift) => drift.stack === `hosts/${host}/${stack}`);
 };
 
+/** The pages the running stack serves, each with the service it reaches. */
+const ServedAt = ({ host, stack }: Place): VNode | null => {
+  const { fleet } = useFleet();
+  const links = servedLinks(fleet ?? { hosts: [] }, `hosts/${host}/${stack}`);
+  if (links.length === 0) {
+    return null;
+  }
+  return (
+    <>
+      <SectionLabel>Served at</SectionLabel>
+      <ul aria-label="Served at" className="flex flex-col gap-2">
+        {links.map((link) => (
+          <li
+            className="border-border-default bg-bg-surface flex flex-col gap-2 rounded-md border px-4 py-3 md:flex-row md:items-center md:gap-4"
+            key={link.url}
+          >
+            <a
+              aria-label={`Open ${link.address} in a new tab`}
+              className="text-label text-accent-text outline-focus-ring md:w-col-380 min-w-0 rounded-sm font-mono wrap-anywhere hover:underline focus-visible:outline-2"
+              href={link.url}
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              {link.address}
+            </a>
+            <span className="text-label text-text-muted min-w-0 wrap-break-word">{link.service}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+};
+
 /** The nodes of the stack whose devices have other tags than git declares, and why. */
 const TagDriftList = ({ host, stack }: Place): VNode | null => {
   const { fleet } = useFleet();
@@ -219,6 +253,7 @@ const DiffBody = ({ diff, place }: { readonly diff: StackDiff; readonly place: P
           ))}
         </ul>
       )}
+      <ServedAt {...place} />
       <TagDriftList {...place} />
       <SectionLabel>Desired vs running, with the rendered override</SectionLabel>
       <DiffView desired={desired} override={overridePane(diff)} running={running} />

@@ -1,7 +1,7 @@
 import { fireEvent, screen, within } from "@testing-library/preact";
 import { describe, expect, it } from "vitest";
 import { violationsIn } from "../test-axe.ts";
-import { diff, fleetAnswers, problem, sameDiff, stubFetch, taggedFleet } from "../testing/fixtures.ts";
+import { diff, fleetAnswers, problem, sameDiff, servedFleet, stubFetch, taggedFleet } from "../testing/fixtures.ts";
 import { renderAt } from "../testing/render.tsx";
 
 const path = "/hosts/jao-server/stacks/vaultwarden";
@@ -69,5 +69,35 @@ describe("the stack diff screen of a node with other tags", () => {
     expect(list.textContent).toContain("a tag is outside AEGIS_ENROLL_TAGS");
     expect(list.textContent).not.toContain("photos");
     expect(await violationsIn(container)).toStrictEqual([]);
+  });
+});
+
+describe("where the stack is served", () => {
+  const answers = (stack: string): Parameters<typeof stubFetch>[0] => ({
+    ...fleetAnswers(servedFleet),
+    [`GET /v1/hosts/jao-server/stacks/${stack}/diff`]: { body: diff, status: ok },
+  });
+
+  it("lists each address with the service it reaches, opening in a new tab", async () => {
+    stubFetch(answers("monitoring"));
+    const { container } = renderAt("/hosts/jao-server/stacks/monitoring");
+    const list = await screen.findByRole("list", { name: "Served at" });
+    const links = within(list).getAllByRole("link");
+    expect(links.map((each) => each.textContent)).toStrictEqual([
+      "monitoring.example.ts.net/grafana",
+      "monitoring.example.ts.net/prometheus",
+    ]);
+    expect(links[0]?.getAttribute("aria-label")).toBe("Open monitoring.example.ts.net/grafana in a new tab");
+    expect(links[0]?.getAttribute("target")).toBe("_blank");
+    expect(links[0]?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(within(list).getByText("grafana")).toBeTruthy();
+    expect(await violationsIn(container)).toStrictEqual([]);
+  });
+
+  it("is absent for a stack that is not running", async () => {
+    stubFetch(answers("sharefile"));
+    renderAt("/hosts/jao-server/stacks/sharefile");
+    expect(await screen.findByRole("region", { name: "Desired (git, a1b2c3d)" })).toBeTruthy();
+    expect(screen.queryByText("Served at")).toBeNull();
   });
 });

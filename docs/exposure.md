@@ -11,6 +11,8 @@ routes = [{ service = "vaultwarden", port = 80 }]
 
 serves `https://vaultwarden.<tailnet>.ts.net`, proxied to the `vaultwarden` service on port 80.
 
+The dashboard links each running stack to the pages its nodes' `routes` serve, from the `served` list of `GET /v1/fleet` ([controller.md](controller.md#v1fleet-and-v1hostshoststatus)).
+
 ## The `nodes` table
 
 Each key of `[nodes]` is a node's hostname, a DNS label (lower-case letters, digits and inner `-`), served at `<hostname>.<tailnet>.ts.net`. The hostname does not have to be a service name. A node has these optional keys, and at least one must be set (`via` alone counts):

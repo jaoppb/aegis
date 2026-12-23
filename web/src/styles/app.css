@@ -32,6 +32,7 @@
   --spacing-col-240: 240px;
   --spacing-col-320: 320px;
   --spacing-col-380: 380px;
+  --spacing-served-panel: 320px;
 }
 
 /* Type that wraps without orphans where the browser can (impeccable audit, #353). */

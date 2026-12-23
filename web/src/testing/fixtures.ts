@@ -67,6 +67,35 @@ const taggedFleet: Fleet = {
     },
   ],
 };
+const served = (stack: string, node: string, path: string): NonNullable<Fleet["served"]>[number] => ({
+  host: "jao-server",
+  node,
+  path,
+  service: path.slice(1) || node,
+  stack: `hosts/jao-server/${stack}`,
+  url: `https://${node}.example.ts.net${path}`,
+});
+
+/**
+ * The fleet whose stacks serve pages: one route (vaultwarden, running), two on one node
+ * (monitoring, running), one of a failed stack (sharefile); pihole serves none.
+ */
+const servedFleet: Fleet = {
+  ...fleet,
+  hosts: fleet.hosts.map((host) => {
+    if (host.host !== "jao-server" || host.report === null || host.report === undefined) {
+      return host;
+    }
+    const monitoring = { details: [], directory: "hosts/jao-server/monitoring", state: "running" as const };
+    return { ...host, report: { ...host.report, stacks: [...host.report.stacks, monitoring] } };
+  }),
+  served: [
+    served("vaultwarden", "vault", "/"),
+    served("monitoring", "monitoring", "/grafana"),
+    served("monitoring", "monitoring", "/prometheus"),
+    served("sharefile", "files", "/"),
+  ],
+};
 const emptyFleet: Fleet = { hosts: [], target: { commit: "a1b2c3d", rejected: [] } };
 
 const updates: Updates = {
@@ -201,6 +230,7 @@ export {
   olderPage,
   problem,
   sameDiff,
+  servedFleet,
   stubFetch,
   synced,
   taggedFleet,

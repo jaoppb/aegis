@@ -12,6 +12,18 @@ const events: EventPage["events"] = [
   { commit: reported, host: "nas-01", result: "failed", seconds_ago: 130, stack: "sharefile", took_ms: 3400 },
 ];
 
+// A tailnet name longer than a phone is wide.
+const tailnet = "a-very-long-tailnet-name-that-does-not-fit-a-phone.ts.net";
+
+const served = (stack: string, path: string): NonNullable<Fleet["served"]>[number] => ({
+  host: "jao-server",
+  node: stack,
+  path,
+  service: stack,
+  stack: `hosts/jao-server/${stack}`,
+  url: `https://${stack}.${tailnet}${path}`,
+});
+
 const fleet: Fleet = {
   events,
   hosts: [
@@ -25,6 +37,7 @@ const fleet: Fleet = {
         stacks: [
           { details: [], directory: "hosts/jao-server/vaultwarden", state: "running" },
           { details: [], directory: "hosts/jao-server/sharefile", state: "failed" },
+          { details: [], directory: "hosts/jao-server/monitoring", state: "running" },
         ],
         took_ms: 820,
       },
@@ -37,6 +50,7 @@ const fleet: Fleet = {
     },
   ],
   refusals: [],
+  served: [served("vaultwarden", "/"), served("monitoring", "/grafana"), served("monitoring", "/prometheus")],
   target: { commit: target, rejected: [] },
 };
 
@@ -59,6 +73,7 @@ const diff: StackDiff = {
 const answers: Readonly<Record<string, unknown>> = {
   "/v1/events": { events, next_cursor: null },
   "/v1/fleet": fleet,
+  "/v1/hosts/jao-server/stacks/monitoring/diff": diff,
   "/v1/hosts/jao-server/stacks/vaultwarden/diff": diff,
   "/v1/updates": { bumps: [], services: [] },
 };
@@ -79,4 +94,4 @@ const stubController = async (page: Page): Promise<void> => {
   await page.route("**/v1/**", answer);
 };
 
-export { stubController, target };
+export { stubController, tailnet, target };

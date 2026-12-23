@@ -9,6 +9,7 @@ mod nodes;
 mod problem;
 mod reconcile;
 mod restore;
+mod served;
 mod status;
 mod sync;
 mod updates;
@@ -38,6 +39,7 @@ pub use restore::{
     RESTORATIONS_PATH, Restoration, RestoreOutcome, WAIT_HEADER, archive_path, archives_path,
     restorations_path,
 };
+pub use served::{Served, ServedNode, ServedRoute};
 pub use status::{
     Agent, ApprovalKind, Confirmation, ControllerStatus, Counted, DriftReason, Drifted,
     EVENTS_QUERY, EventResult, EventStatus, FLEET_PATH, HostStatus, InvalidCommit, PendingApproval,

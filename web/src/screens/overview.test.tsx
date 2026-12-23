@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/preact";
 import { describe, expect, it } from "vitest";
 import { violationsIn } from "../test-axe.ts";
-import { emptyFleet, fleetAnswers, problem, stubFetch } from "../testing/fixtures.ts";
+import { emptyFleet, fleetAnswers, problem, servedFleet, stubFetch, taggedFleet } from "../testing/fixtures.ts";
 import { renderAt } from "../testing/render.tsx";
 
 const hostsLabel = "Hosts";
@@ -87,5 +87,17 @@ describe("the overview's sync", () => {
     const reads = (path: string): number => stub.mock.calls.filter(([url]) => String(url).startsWith(path)).length;
     await waitFor(() => expect(reads("/v1/fleet")).toBe(2));
     expect(reads("/v1/updates")).toBe(2);
+  });
+});
+
+describe("the pages the overview links", () => {
+  it("links the tag drift and image update rows of a running stack, not a failed one", async () => {
+    stubFetch(fleetAnswers({ ...servedFleet, drift: taggedFleet.drift ?? [] }));
+    const { container } = renderAt("/");
+    const vault = "Open hosts/jao-server/vaultwarden at vault.example.ts.net/ in a new tab";
+    expect(await screen.findByText("Image updates")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: vault })).toHaveLength(2);
+    expect(screen.getAllByText("Open")).toHaveLength(2);
+    expect(await violationsIn(container)).toStrictEqual([]);
   });
 });

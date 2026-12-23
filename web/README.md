@@ -31,7 +31,8 @@ To take a design change: change Figma first, read the collections again through 
 `src/components/` holds one component per component of the Figma Components page (`1:47`), named after it and built from its design context:
 
 - Status badge, Button, Host row, Stack row, Event entry and Error banner;
-- Skeleton row, Diff view, App header, Sync result row, Theme toggle (`18:32`) and Copy button (`24:24`, built into `commit.tsx`).
+- Skeleton row, Diff view, App header, Sync result row, Theme toggle (`18:32`), Copy button (`24:24`, built into `commit.tsx`);
+- Open control (`25:409`) and Links panel (`25:410`), both in `open-control.tsx`.
 
 Their props are in `src/components/types.ts`.
 
@@ -45,7 +46,7 @@ Their props are in `src/components/types.ts`.
 `src/screens/` holds the Overview, Host, Stack diff, Events and Sync screens, built from their Figma frames (DESIGN.md header). Each has Default, Empty, Loading and Error states at desktop and narrow widths.
 
 - **Routes.** `src/route.ts` maps `/`, `/hosts/{host}`, `/hosts/{host}/stacks/{stack}`, `/events` and `/sync`, the paths the controller's shell serves `index.html` for. Same-origin link clicks move between screens without a reload (`history.pushState`), so the last sync result stays in memory.
-- **Fleet.** `src/polling.ts` reads `GET /v1/fleet` every 15 s while the tab is visible. A failed refetch keeps the last good answer and marks it stale. `src/fleet.ts` turns the answer into the rows and the badge words of DESIGN.md.
+- **Fleet.** `src/polling.ts` reads `GET /v1/fleet` every 15 s while the tab is visible. A failed refetch keeps the last good answer and marks it stale. `src/fleet.ts` turns the answer into the rows and the badge words of DESIGN.md, and `src/served.ts` gives a running stack the links of its served pages.
 - **Syncs.** `src/providers.tsx` runs one sync at a time. While it runs, every sync button is disabled and the affected host rows say Syncing; the fleet is read again once every host has answered.
 - **Stack diff.** `src/diff.ts` compares the desired and running compose texts line by line (longest common subsequence): a line only in git is added, a line only running is removed, each said in words to a screen reader. The override of each node sits below. The diff is read again once Sync stack answers.
 - **Events.** It reads the paged `GET /v1/events`: a first page of 50, a host select and a result select kept in the address (`?host=&result=`), and Load older events while there is a next cursor.

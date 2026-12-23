@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { attentionLines, figuresOf, hostEvents, hostLines, hostStacks, updateLines } from "./fleet.ts";
-import { fleet, taggedFleet, updates } from "./testing/fixtures.ts";
+import { fleet, servedFleet, taggedFleet, updates } from "./testing/fixtures.ts";
 
 describe("the fleet as rows", () => {
   it("gives each host the word of its state", () => {
@@ -68,8 +68,33 @@ describe("the figures, events and updates", () => {
   });
 
   it("turns the bumps into image update rows", () => {
-    expect(updateLines(updates).map((line) => [line.row.directory, line.row.status.label])).toStrictEqual([
+    expect(updateLines(fleet, updates).map((line) => [line.row.directory, line.row.status.label])).toStrictEqual([
       ["hosts/jao-server/vaultwarden", "Proposed"],
     ]);
+  });
+});
+
+describe("the served pages of a row", () => {
+  const linksOf = (lines: ReturnType<typeof hostStacks>): Readonly<Record<string, readonly string[]>> =>
+    Object.fromEntries(lines.map((line) => [line.stack, (line.row.links ?? []).map((link) => link.address)]));
+  const [host] = servedFleet.hosts;
+  if (host === undefined) {
+    throw new Error("the fixture has a host");
+  }
+
+  it("gives routes only to a running stack", () => {
+    expect(linksOf(hostStacks(servedFleet, host))).toStrictEqual({
+      monitoring: ["monitoring.example.ts.net/grafana", "monitoring.example.ts.net/prometheus"],
+      pihole: [],
+      sharefile: [],
+      vaultwarden: ["vault.example.ts.net/"],
+    });
+  });
+
+  it("keeps the routes of a running stack with tag drift, and gives them to its image update", () => {
+    const drifted = { ...servedFleet, drift: taggedFleet.drift ?? [] };
+    const attention = linksOf(attentionLines(drifted));
+    expect(attention).toMatchObject({ photos: [], vaultwarden: ["vault.example.ts.net/"] });
+    expect(linksOf(updateLines(servedFleet, updates))).toStrictEqual({ vaultwarden: ["vault.example.ts.net/"] });
   });
 });

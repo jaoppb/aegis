@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::reconcile::{ServiceDrift, StackStatus, StatusReport};
+use super::served::Served;
 
 /// The path of the fleet resource, served by the controller: `GET` answers with a
 /// [`ControllerStatus`](super::ControllerStatus), the whole fleet for an operator and the caller's
@@ -617,15 +618,21 @@ struct History {
 /// entries, kept in memory and forgotten when the controller restarts); a status without it
 /// (from an older controller) reads as having none.
 ///
+/// `served` lists the web pages the target's stacks serve, one entry per route, and is empty
+/// while the controller does not know the tailnet's name; a status without it (from an older
+/// controller) reads as having none.
+///
 /// An operator gets the whole fleet. An agent gets only its own host: the target with the
 /// rejected stacks of its host, its own `HostStatus` and its own refusals, and never `invalid` or
-/// `fetch_error`.
+/// `fetch_error`, and no `served` route.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ControllerStatus {
     target: Option<TargetStatus>,
     #[serde(flatten)]
     trouble: Trouble,
     hosts: Vec<HostStatus>,
+    #[serde(default)]
+    served: Vec<Served>,
 }
 
 impl ControllerStatus {
@@ -636,7 +643,20 @@ impl ControllerStatus {
             target,
             trouble: Trouble::default(),
             hosts,
+            served: Vec::new(),
         }
+    }
+
+    /// The same status with the web pages the target's stacks have `served`.
+    #[must_use]
+    pub fn with_served(self, served: Vec<Served>) -> Self {
+        Self { served, ..self }
+    }
+
+    /// The web pages the target's stacks serve.
+    #[must_use]
+    pub fn served(&self) -> &[Served] {
+        &self.served
     }
 
     /// The same status with the newest commit `invalid`.
@@ -792,7 +812,7 @@ mod tests {
         let json = serde_json::to_string(&status).unwrap();
         let expected = concat!(
             r#"{"target":null,"invalid":null,"fetch_error":"offline","refusals":[],"drift":[],"events":[],"pending_approvals":[],"approvals_unread":null,"#,
-            r#""hosts":[{"host":"jao-server","agent":"mapped","confirmation":"pending","report":null}]}"#
+            r#""hosts":[{"host":"jao-server","agent":"mapped","confirmation":"pending","report":null}],"served":[]}"#
         );
         assert_eq!(json, expected);
     }

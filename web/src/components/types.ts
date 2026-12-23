@@ -30,12 +30,21 @@ interface HostRowProps {
   readonly syncing?: boolean;
 }
 
+/** A web page a stack serves: its address without the scheme, the service behind it and the URL. */
+interface ServedLink {
+  readonly address: string;
+  readonly service: string;
+  readonly url: string;
+}
+
 interface StackRowProps {
   readonly directory: string;
   readonly href?: string;
   readonly status: StatusBadgeProps;
   readonly detail: string;
   readonly action?: Action;
+  /** The pages the stack serves, when it is running: the row has an Open control for them. */
+  readonly links?: readonly ServedLink[];
 }
 
 interface EventEntryProps {
@@ -97,6 +106,7 @@ export type {
   EventEntryProps,
   HostRowProps,
   Section,
+  ServedLink,
   StackRowProps,
   StatusBadgeProps,
   StatusKind,

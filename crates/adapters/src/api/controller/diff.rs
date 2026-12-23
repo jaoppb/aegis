@@ -53,8 +53,13 @@ impl Tailnet {
         drop(self.reader.set(reader));
     }
 
+    /// The name of the tailnet, when it has been learned: no call to Tailscale.
+    pub(super) fn cached(&self) -> Option<&TailnetName> {
+        self.name.get()
+    }
+
     /// The name of the tailnet, when it can be learned.
-    async fn name(&self) -> Option<TailnetName> {
+    pub(super) async fn name(&self) -> Option<TailnetName> {
         match self.name.get() {
             Some(known) => Some(known.clone()),
             None => self.learn().await,

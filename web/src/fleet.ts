@@ -3,6 +3,7 @@
 import type { Fleet, Schemas, Updates } from "./api.ts";
 import type { EventEntryProps, HostRowProps, StackRowProps, StatusBadgeProps, StatusKind } from "./components/types.ts";
 import { ageOf, attentionOf, durationOf, stacksOf } from "./format.ts";
+import { servedLinks } from "./served.ts";
 
 type Host = Schemas["HostStatus"];
 type Stack = Schemas["StackStatus"];
@@ -134,6 +135,12 @@ const targetOf = (fleet: Fleet): string | undefined => fleet.target?.commit;
 /** The rows of every host of the fleet. */
 const hostLines = (fleet: Fleet): readonly HostLine[] => fleet.hosts.map((host) => hostLine(host, targetOf(fleet)));
 
+/** `line` with the pages of its stack, unless the target rejects it. */
+const withLinks = (fleet: Fleet, line: StackLine): StackLine => ({
+  ...line,
+  row: { ...line.row, links: servedLinks(fleet, line.row.directory) },
+});
+
 const reportedLine = (stack: Stack, commit: string): StackLine => {
   const detail = stack.details[0] ?? `Up since ${commit}`;
   return {
@@ -212,12 +219,12 @@ const attentionLines = (fleet: Fleet): readonly StackLine[] => {
   const troubled = fleet.hosts
     .flatMap((host) => withTagDrift(fleet, host))
     .filter((line) => line.row.status.kind === "danger" || line.row.status.kind === "warn");
-  return [...troubled, ...rejectedStacks(fleet)];
+  return [...troubled.map((line) => withLinks(fleet, line)), ...rejectedStacks(fleet)];
 };
 
 /** The stacks of one host: what it reported or drifted, then what the target rejects of it. */
 const hostStacks = (fleet: Fleet, host: Host): readonly StackLine[] => [
-  ...withTagDrift(fleet, host),
+  ...withTagDrift(fleet, host).map((line) => withLinks(fleet, line)),
   ...rejectedStacks(fleet, host.host),
 ];
 
@@ -236,12 +243,14 @@ const hostEvents = (fleet: Fleet, host: string): readonly EventEntryProps[] =>
   (fleet.events ?? []).filter((event) => event.host === host).map(eventLine);
 
 /** The stack updates Aegis put into git, as stack rows of the Image updates panel. */
-const updateLines = (updates: Updates): readonly StackLine[] =>
-  (updates.bumps ?? []).map((bump) => ({
-    host: bump.host,
-    row: { detail: bump.detail, directory: `hosts/${bump.host}/${bump.stack}`, status: bumpBadge(bump.kind) },
-    stack: bump.stack,
-  }));
+const updateLines = (fleet: Fleet, updates: Updates): readonly StackLine[] =>
+  (updates.bumps ?? []).map((bump) =>
+    withLinks(fleet, {
+      host: bump.host,
+      row: { detail: bump.detail, directory: `hosts/${bump.host}/${bump.stack}`, status: bumpBadge(bump.kind) },
+      stack: bump.stack,
+    }),
+  );
 
 /** The figures of the stat tiles. */
 interface Figures {

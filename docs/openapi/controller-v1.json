@@ -1609,6 +1609,12 @@
                   "$ref": "#/components/schemas/HostStatus"
                 }
               },
+              "served": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Served"
+                }
+              },
               "target": {
                 "oneOf": [
                   {
@@ -1622,7 +1628,7 @@
             }
           }
         ],
-        "description": "The body of `GET /v1/fleet`.\n\nAbsent values are `null`, never left out. `target` is the last good commit and stays in force\nwhile `invalid` names a newer commit whose tree cannot be read, or `fetch_error` says the remote\ncannot be reached. `refusals` lists the requests for nodes the controller refused (at most 50\nentries, kept in memory and forgotten when the controller restarts); a status without it\n(from an older controller) reads as having none.\n\nAn operator gets the whole fleet. An agent gets only its own host: the target with the\nrejected stacks of its host, its own `HostStatus` and its own refusals, and never `invalid` or\n`fetch_error`."
+        "description": "The body of `GET /v1/fleet`.\n\nAbsent values are `null`, never left out. `target` is the last good commit and stays in force\nwhile `invalid` names a newer commit whose tree cannot be read, or `fetch_error` says the remote\ncannot be reached. `refusals` lists the requests for nodes the controller refused (at most 50\nentries, kept in memory and forgotten when the controller restarts); a status without it\n(from an older controller) reads as having none.\n\n`served` lists the web pages the target's stacks serve, one entry per route, and is empty\nwhile the controller does not know the tailnet's name; a status without it (from an older\ncontroller) reads as having none.\n\nAn operator gets the whole fleet. An agent gets only its own host: the target with the\nrejected stacks of its host, its own `HostStatus` and its own refusals, and never `invalid` or\n`fetch_error`, and no `served` route."
       },
       "Counted": {
         "type": "object",
@@ -2464,6 +2470,57 @@
           "controller",
           "agent"
         ]
+      },
+      "Served": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ServedNode"
+          },
+          {
+            "$ref": "#/components/schemas/ServedRoute"
+          }
+        ],
+        "description": "One HTTPS route of a tailnet node, and the address a browser opens it at."
+      },
+      "ServedNode": {
+        "type": "object",
+        "description": "The node a route is served on: shown flat in [`Served`].",
+        "required": [
+          "host",
+          "stack",
+          "node"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "stack": {
+            "type": "string"
+          }
+        }
+      },
+      "ServedRoute": {
+        "type": "object",
+        "description": "The route of a node: shown flat in [`Served`].",
+        "required": [
+          "service",
+          "path",
+          "url"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
       },
       "ServiceDrift": {
         "type": "object",
