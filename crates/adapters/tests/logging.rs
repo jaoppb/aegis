@@ -1,11 +1,13 @@
 //! The logging settings, and the events the tracing adapter writes for each decision.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use aegis_adapters::logging::{Defaults, Format, LoggingError, Tracing, settings};
 use aegis_application::{
-    Count, Event, Events, FailureKind, InstallEvent, Joined, LookEvent, PurgeKind, ReconcileEvent,
-    RecordKind, RenderEvent, SkipKind, SweepSkip, SyncEvent, Written,
+    Approval, ApprovalEvent, Count, Event, Events, FailureKind, InstallEvent, Joined, LookEvent,
+    PurgeKind, ReconcileEvent, RecordKind, RenderEvent, SkipKind, SweepSkip, SyncEvent,
+    TailnetCause, TailnetEvent, Written,
 };
 use aegis_domain::{CommitSha, HostName, NodeLabel, RepoPath, StackName, TombstoneError};
 use tracing::field::{Field, Visit};
@@ -19,17 +21,25 @@ use tracing_subscriber::layer::{Context, SubscriberExt};
 struct Seen {
     level: Level,
     target: String,
+    message: String,
     fields: Vec<String>,
 }
 
 #[cfg(test)]
 #[derive(Default)]
-struct Names(Vec<String>);
+struct Names {
+    message: String,
+    fields: Vec<String>,
+}
 
 #[cfg(test)]
 impl Visit for Names {
-    fn record_debug(&mut self, field: &Field, _value: &dyn std::fmt::Debug) {
-        self.0.push(field.name().to_owned());
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        let name = field.name();
+        let is_message = name == "message";
+        self.message
+            .extend(is_message.then(|| format!("{value:?}")));
+        self.fields.extend((!is_message).then(|| name.to_owned()));
     }
 }
 
@@ -46,7 +56,8 @@ impl<Sub: Subscriber> Layer<Sub> for Capture {
         self.0.lock().unwrap().push(Seen {
             level: *meta.level(),
             target: meta.target().to_owned(),
-            fields: names.0,
+            message: names.message,
+            fields: names.fields,
         });
     }
 }
@@ -180,6 +191,18 @@ fn removal_decisions_that_change_nothing_are_info() {
 }
 
 #[test]
+fn an_interrupted_stack_is_logged_whether_or_not_it_recovers() {
+    let recovered = ReconcileEvent::Recovered {
+        directory: directory(),
+    };
+    let failed = ReconcileEvent::RecoveryFailed {
+        directory: directory(),
+    };
+    assert_eq!(reconcile(recovered).level, Level::INFO);
+    assert_eq!(reconcile(failed).level, Level::WARN);
+}
+
+#[test]
 fn a_look_is_info_when_it_loads_and_a_warning_when_it_cannot() {
     let loaded = LookEvent::Loaded {
         commit: commit(),
@@ -248,4 +271,262 @@ fn install_decisions_are_info_with_the_stack() {
         assert_eq!(found.level, Level::INFO);
         assert!(found.fields.contains(&"stack".to_owned()));
     }
+}
+
+/// A function returning one sample of every variant of an event enum. The samples and an
+/// exhaustive match come from one list, so a new variant does not compile until it is listed.
+macro_rules! every {
+    ($name:ident, $kind:ident, $wrap:ident, $($variant:ident { $($field:ident: $value:expr),* }),+) => {
+        #[cfg(test)]
+        fn $name() -> Vec<Event> {
+            let listed = |event: &$kind| match event {
+                $($kind::$variant { .. })|+ => {}
+            };
+            let samples = vec![$($kind::$variant { $($field: $value),* }),+];
+            samples.iter().for_each(listed);
+            samples.into_iter().map(Event::$wrap).collect()
+        }
+    };
+}
+
+#[cfg(test)]
+fn host() -> HostName {
+    HostName::new("alpha").unwrap()
+}
+
+#[cfg(test)]
+fn node() -> NodeLabel {
+    NodeLabel::new("app").unwrap()
+}
+
+every!(
+    every_reconcile,
+    ReconcileEvent,
+    Reconcile,
+    Deployed {
+        directory: directory()
+    },
+    DeployFailed {
+        directory: directory()
+    },
+    Rejected {
+        directory: directory(),
+        violations: Count::new(1)
+    },
+    PurgeRefused {
+        directory: directory(),
+        reason: TombstoneError::Reserved
+    },
+    PurgeDeferred {
+        directory: directory()
+    },
+    NodeHeld {
+        directory: directory(),
+        node: node()
+    },
+    Purged {
+        directory: directory(),
+        outcome: PurgeKind::Purged
+    },
+    SweepSkipped {
+        cause: SweepSkip::Scoped
+    },
+    Swept {
+        projects: Count::new(1)
+    },
+    Recovered {
+        directory: directory()
+    },
+    RecoveryFailed {
+        directory: directory()
+    }
+);
+
+every!(
+    every_look,
+    LookEvent,
+    Look,
+    Loaded {
+        commit: commit(),
+        rejected: Count::new(1)
+    },
+    Unloadable {
+        commit: commit(),
+        violations: Count::new(1)
+    },
+    Unreachable {}
+);
+
+every!(
+    every_sync,
+    SyncEvent,
+    Sync,
+    Skipped {
+        host: host(),
+        kind: SkipKind::Running
+    },
+    Recorded { host: host() },
+    Failed {
+        host: host(),
+        kind: FailureKind::Timeout
+    }
+);
+
+every!(
+    every_install,
+    InstallEvent,
+    Install,
+    Prepared {
+        stack: stack(),
+        files: Written::Changed,
+        node: Joined::NewNode
+    },
+    StartSkipped { stack: stack() },
+    Started { stack: stack() }
+);
+
+every!(
+    every_render,
+    RenderEvent,
+    Render,
+    Rendered {
+        stack: stack(),
+        files: Written::Changed
+    },
+    RecordKept {
+        state: RecordKind::Created
+    }
+);
+
+every!(
+    every_approval,
+    ApprovalEvent,
+    Approval,
+    Waiting {
+        host: host(),
+        stack: stack(),
+        node: node(),
+        kind: Approval::Routes
+    }
+);
+
+every!(
+    every_tailnet,
+    TailnetEvent,
+    Tailnet,
+    MintFailed {
+        host: host(),
+        stack: stack(),
+        node: node(),
+        cause: TailnetCause::TagDenied
+    },
+    PurgeFailed {
+        host: host(),
+        node: node(),
+        cause: TailnetCause::TagDenied
+    },
+    Retagged {
+        host: host(),
+        stack: stack(),
+        node: node()
+    },
+    TagsNotAllowed {
+        host: host(),
+        stack: stack(),
+        node: node()
+    },
+    RetagFailed {
+        host: host(),
+        stack: stack(),
+        node: node(),
+        cause: TailnetCause::TagDenied
+    },
+    DevicesUnread {
+        cause: TailnetCause::TagDenied
+    },
+    ApprovalsUnread {
+        cause: TailnetCause::TagDenied
+    }
+);
+
+#[cfg(test)]
+fn every_event() -> Vec<Event> {
+    // A new kind of event does not compile until it is matched here; give it an `every!` list.
+    let listed = |event: &Event| match event {
+        Event::Reconcile(_)
+        | Event::Look(_)
+        | Event::Sync(_)
+        | Event::Install(_)
+        | Event::Render(_)
+        | Event::Approval(_)
+        | Event::Tailnet(_) => {}
+    };
+    let lists = [
+        every_reconcile,
+        every_look,
+        every_sync,
+        every_install,
+        every_render,
+        every_approval,
+        every_tailnet,
+    ];
+    let events: Vec<Event> = lists.iter().flat_map(|list| list()).collect();
+    events.iter().for_each(listed);
+    events
+}
+
+/// A log line as one row of the table: message, level and sorted field names.
+#[cfg(test)]
+fn row(message: &str, level: &str, mut fields: Vec<String>) -> String {
+    fields.sort();
+    format!("{message} | {level} | {}", fields.join(", "))
+}
+
+/// The backticked names of a `Fields` cell, leaving out what its parentheses explain.
+#[cfg(test)]
+fn documented_fields(cell: &str) -> Vec<String> {
+    let outside = cell
+        .split('(')
+        .enumerate()
+        .map(|(index, part)| match index {
+            0 => part,
+            _ => part.split_once(')').map_or("", |(_, after)| after),
+        });
+    let names = outside.collect::<String>();
+    names
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+fn documented_row(line: &str) -> String {
+    let mut cells = line.trim_matches('|').split('|').map(str::trim);
+    let (message, level) = (cells.next().unwrap(), cells.next().unwrap());
+    row(message, level, documented_fields(cells.next().unwrap()))
+}
+
+#[test]
+fn the_event_table_of_the_logging_document_is_what_the_adapter_writes() {
+    let document = include_str!("../../../docs/logging.md");
+    let section = document.split_once("## Events").unwrap().1;
+    let section = section.split_once("## Spans").unwrap().0;
+    let rows = section.lines().filter(|line| line.starts_with('|')).skip(2);
+    let documented: BTreeSet<String> = rows.map(documented_row).collect();
+    let logged: BTreeSet<String> = every_event()
+        .iter()
+        .map(|event| {
+            let found = seen(event);
+            let level = found.level.as_str().to_lowercase();
+            row(&found.message, &level, found.fields)
+        })
+        .collect();
+    let missing: Vec<_> = logged.difference(&documented).collect();
+    let extra: Vec<_> = documented.difference(&logged).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "docs/logging.md is stale.\nnot in the table: {missing:#?}\nnot logged: {extra:#?}"
+    );
 }
