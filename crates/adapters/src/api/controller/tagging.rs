@@ -1,6 +1,7 @@
 //! The pass that retags devices after each look at the repository: what the last one left drifted,
 //! and the events for the nodes that start to.
 
+use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use aegis_api::version_1::{DriftReason, Drifted};
@@ -9,7 +10,7 @@ use aegis_application::{
 };
 use aegis_domain::{HostName, RepoPath};
 
-use super::Shared;
+use super::{FleetPart, Shared};
 use crate::logging::Tracing;
 use crate::tailscale::TailscaleApi;
 
@@ -27,32 +28,42 @@ pub(super) struct Remembered {
 
 impl Remembered {
     /// Keep what a pass left, and announce the nodes that start to be drifted, or why the devices
-    /// cannot be read when that changes.
-    fn keep(&mut self, pass: Result<TagDrifts, TailnetError>) {
+    /// cannot be read when that changes. Answers the hosts whose entries of the status differ.
+    fn keep(&mut self, pass: Result<TagDrifts, TailnetError>) -> BTreeSet<HostName> {
         match pass {
             Ok(left) => self.keep_left(left),
             Err(error) => self.keep_unread(error.cause()),
         }
     }
 
-    fn keep_left(&mut self, left: TagDrifts) {
+    fn keep_left(&mut self, left: TagDrifts) -> BTreeSet<HostName> {
         left.iter()
             .filter(|each| !self.knows(each))
             .for_each(announce);
-        self.left = left;
+        let before = std::mem::replace(&mut self.left, left);
         self.unread = None;
+        differing(&before, &self.left)
     }
 
-    fn keep_unread(&mut self, cause: TailnetCause) {
+    /// The entries stay, so no host's differ.
+    fn keep_unread(&mut self, cause: TailnetCause) -> BTreeSet<HostName> {
         let changed = self.unread.replace(cause) != Some(cause);
         let event = Event::Tailnet(TailnetEvent::DevicesUnread { cause });
         changed.then(|| Tracing.record(&event));
+        BTreeSet::new()
     }
 
     /// Whether `drifted` was already left drifted for the same kind of reason.
     fn knows(&self, drifted: &TagDrift) -> bool {
         self.left.iter().any(|known| alike(known, drifted))
     }
+}
+
+/// The hosts whose entries of the status are not the same in `before` and `after`.
+fn differing(before: &TagDrifts, after: &TagDrifts) -> BTreeSet<HostName> {
+    let hosts = before.iter().chain(after.iter()).map(TagDrift::host);
+    let changed = hosts.filter(|host| entries(before, Some(host)) != entries(after, Some(host)));
+    changed.cloned().collect()
 }
 
 fn alike(known: &TagDrift, drifted: &TagDrift) -> bool {
@@ -127,7 +138,7 @@ impl Shared {
 
     /// The nodes the last pass left drifted, only of `host` when one is given.
     pub(super) fn tag_drift(&self, host: Option<&HostName>) -> Vec<Drifted> {
-        entries(&self.retagged(), host)
+        entries(&self.retagged().left, host)
     }
 }
 
@@ -139,11 +150,13 @@ async fn retag_from(shared: &Shared) {
         return;
     };
     let left = pass.converge(goal.outcome().state()).await;
-    shared.retagged().keep(left);
+    let changed = shared.retagged().keep(left);
+    let parts = changed.into_iter().map(FleetPart::Host);
+    shared.changes.announce(parts);
 }
 
-fn entries(remembered: &Remembered, host: Option<&HostName>) -> Vec<Drifted> {
-    let left = remembered.left.iter();
+fn entries(drifts: &TagDrifts, host: Option<&HostName>) -> Vec<Drifted> {
+    let left = drifts.iter();
     let own = left.filter(|each| host.is_none_or(|only| each.host() == only));
     own.map(entry_of).collect()
 }

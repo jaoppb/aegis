@@ -25,7 +25,9 @@ pub use agent::{
     serve_agent_for, serve_agent_from_env,
 };
 pub use client::{ApiClient, ClientError, Upload};
-pub use controller::{AgentAddress, Binding, Hub, Upkeep, controller_document};
+pub use controller::{
+    AgentAddress, Binding, FleetChanges, FleetPart, FleetParts, Hub, Upkeep, controller_document,
+};
 pub use controller_env::{REPOSITORY_REQUIRED, serve_controller_from_env};
 pub use enroll::{
     CLIENT_ID_VAR, CLIENT_SECRET_VAR, CONTROLLER_REQUIRED, ControllerDesk, enroll_routes,

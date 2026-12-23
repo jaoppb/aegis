@@ -7,6 +7,7 @@
 
 mod approvals;
 mod binding;
+mod changes;
 mod diff;
 mod document;
 mod drift;
@@ -24,6 +25,7 @@ mod webhook;
 
 pub use binding::Binding;
 pub(super) use binding::{mint_failed, purge_failed};
+pub use changes::{FleetChanges, FleetPart, FleetParts};
 pub use document::controller_document;
 
 use super::documented::{AgentCalls, AnyCalls, Malformed, TooLarge};
@@ -46,14 +48,16 @@ use aegis_api::version_1::{
     TargetStatus,
 };
 use aegis_application::{
-    Answer, Approvals, CallFailure, Caller, CommitFiles, Confirmed, Entries, FailureKind, Fleet,
-    Forge, Goal, Invalid, MintLimits, Notice, Observe, Publisher, Registry, Tagging, UpdateScan,
+    Answer, Approvals, CallFailure, Caller, CommitFiles, Confirmed, Entries, Entry, FailureKind,
+    Fleet, Forge, Goal, Invalid, MintLimits, Notice, Observe, Publisher, Registry, Tagging,
+    UpdateScan,
 };
 use aegis_domain::{CommitSha, HostName, HostNames, RepoPath, Secret};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, RawQuery, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
+use changes::Changes;
 use orchestration::{Orchestrator, Traced, orchestrator};
 use updates::Looked;
 pub use updates::Upkeep;
@@ -84,11 +88,16 @@ struct Book {
 
 impl Book {
     /// Keep what an agent reported, and count it as a confirmation when it is for the target.
-    fn record(&mut self, confirmed: &Confirmed<StatusReport>) {
-        self.fleet.acknowledge(confirmed.host(), confirmed.commit());
-        self.failures.remove(confirmed.host());
-        let host = confirmed.host().clone();
-        self.reports.insert(host, confirmed.report().clone());
+    /// Whether that changed what the status says of the host.
+    fn record(&mut self, confirmed: &Confirmed<StatusReport>) -> bool {
+        let host = confirmed.host();
+        let was_confirmed = self.fleet.is_confirmed(host);
+        self.fleet.acknowledge(host, confirmed.commit());
+        let newly_confirmed = was_confirmed != self.fleet.is_confirmed(host);
+        let recovered = self.failures.remove(host).is_some();
+        let report = confirmed.report().clone();
+        let previous = self.reports.insert(host.clone(), report);
+        newly_confirmed || recovered || previous.as_ref() != Some(confirmed.report())
     }
 
     /// The call to `host` is over, and a new one may start.
@@ -97,19 +106,30 @@ impl Book {
     }
 
     /// A probe of `host` failed: it no longer counts as confirmed, and the reason is kept.
-    fn lapse(&mut self, host: &HostName, failure: &CallFailure) {
+    /// Whether that changed what the status says of the host.
+    fn lapse(&mut self, host: &HostName, failure: &CallFailure) -> bool {
         self.release(host);
+        let was_confirmed = self.fleet.is_confirmed(host);
         self.fleet.lapse(host);
-        self.failures.insert(host.clone(), failure.to_string());
+        let failed_anew = self.fail(host, failure);
+        was_confirmed || failed_anew
     }
 
     /// The reconcile call to `host` ended: either its report counts, or the reason is kept.
-    fn settle(&mut self, host: &HostName, answer: Answer<StatusReport>) {
+    /// Whether that changed what the status says of the host.
+    fn settle(&mut self, host: &HostName, answer: Answer<StatusReport>) -> bool {
         self.release(host);
         match answer {
             Ok(confirmed) => self.record(&confirmed),
-            Err(failure) => drop(self.failures.insert(host.clone(), failure.to_string())),
+            Err(failure) => self.fail(host, &failure),
         }
+    }
+
+    /// Keep why the last call to `host` failed. Whether the reason differs from the one kept.
+    fn fail(&mut self, host: &HostName, failure: &CallFailure) -> bool {
+        let reason = failure.to_string();
+        let previous = self.failures.insert(host.clone(), reason.clone());
+        previous != Some(reason)
     }
 }
 
@@ -119,6 +139,8 @@ pub(super) struct Shared {
     agents: BTreeMap<HostName, ApiClient>,
     /// What the controller remembers besides the book.
     memory: Memory,
+    /// Where each change of what the fleet answer is built from is announced.
+    changes: Changes,
 }
 
 /// What the controller remembers in memory besides the book: the keys minted and the requests
@@ -213,6 +235,13 @@ impl Shared {
         opened.ok()
     }
 
+    /// Announce the events of each host `entries` are about.
+    fn announce_events(&self, entries: &Entries) {
+        let hosts: BTreeSet<&HostName> = entries.iter().map(Entry::host).collect();
+        let parts = hosts.into_iter().cloned().map(FleetPart::Events);
+        self.changes.announce(parts);
+    }
+
     /// Keep `entries` in the history in a task of its own, so a call never waits for the store.
     fn remember(self: &Arc<Self>, entries: Entries) {
         drop(tokio::spawn(store(Arc::clone(self), entries)));
@@ -292,7 +321,9 @@ async fn store(shared: Arc<Shared>, entries: Entries) {
         tracing::warn!("the event history is not open");
         return;
     };
-    history::keep(chronicle, &entries).await;
+    if history::keep(chronicle, &entries).await {
+        shared.announce_events(&entries);
+    }
 }
 
 /// The hosts and stacks whose last report differs from the target, among `hosts`.
@@ -365,7 +396,9 @@ fn accept(shared: &Shared, host: &HostName, report: StatusReport) -> Result<(), 
     let other = || malformed(&"the body names another host than the path");
     agreed.then_some(()).ok_or_else(other)?;
     let verified = shared.verify(report).map_err(|flaw| flawed(&flaw))?;
-    shared.book().record(&verified);
+    let changed = shared.book().record(&verified);
+    let part = changed.then(|| FleetPart::Host(host.clone()));
+    shared.changes.announce(part);
     Ok(())
 }
 
@@ -528,6 +561,7 @@ impl Hub {
                 wake: tokio::sync::Notify::new(),
                 history: tokio::sync::OnceCell::new(),
             },
+            changes: Changes::default(),
         };
         let shared = Arc::new(shared);
         let syncer = Arc::new(orchestrator(&shared));
@@ -556,6 +590,12 @@ impl Hub {
     /// /v1/hosts/{host}/stacks/{stack}/diff`. Without it the override shows a placeholder name.
     pub fn read_tailnet(&self, reader: TailscaleApi) {
         self.shared.memory.observed.tailnet.read_with(reader);
+    }
+
+    /// Subscribe to which parts of the `GET /v1/fleet` answer of an operator change from now on.
+    #[must_use]
+    pub fn changes(&self) -> FleetChanges {
+        self.shared.changes.subscribe()
     }
 
     /// How the routes of the sidecar enrolment and of the node deletion bind a request to the
@@ -704,11 +744,13 @@ impl Hub {
     /// Look at the repository once and tell the hosts that have not confirmed the newest good
     /// commit to converge to it. A failed fetch or an unreadable commit changes nothing that runs.
     /// Then give the devices whose tags differ from that commit the tags it declares, and learn
-    /// the name of the tailnet while it is unknown.
+    /// the name of the tailnet while it is unknown, and read the tailnet's approvals again when
+    /// the last reading is old.
     pub async fn tick<Obs: Observe + Sync>(&self, poller: &Obs) {
         self.syncer.poll(&Traced::new(poller)).await;
         self.shared.retag().await;
         self.shared.learn_tailnet().await;
+        let _reading = self.shared.approvals().await;
     }
 
     /// The routes that take webhooks, to be served on a listener of their own, outside the tailnet

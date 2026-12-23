@@ -12,7 +12,7 @@ use aegis_application::{
 };
 use aegis_domain::HostName;
 
-use super::Shared;
+use super::{FleetPart, Shared};
 use crate::logging::Tracing;
 use crate::tailscale::TailscaleApi;
 
@@ -20,7 +20,7 @@ use crate::tailscale::TailscaleApi;
 const FRESH_FOR: Duration = Duration::from_secs(60);
 
 /// What the tailnet said.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Reading {
     /// The nodes that wait for an approval.
     Waiting(Waitings),
@@ -66,6 +66,11 @@ impl Remembered {
         let taken = self.last.as_ref()?;
         let young = taken.when.elapsed() < FRESH_FOR;
         young.then(|| taken.reading.clone())
+    }
+
+    /// Whether `reading` says something else than the last one kept; the first one does.
+    fn differs(&self, reading: &Reading) -> bool {
+        self.last.as_ref().map(|taken| &taken.reading) != Some(reading)
     }
 
     /// Keep `reading`, and name the nodes that were not waiting before.
@@ -118,7 +123,12 @@ impl Shared {
     async fn reread(&self, reader: &Reader, goal: &Goal) -> Reading {
         let read = reader.waiting(goal.outcome().state()).await;
         let reading = read.map_or_else(|error| unread(&error), Reading::Waiting);
-        let fresh = self.remembered().keep(&reading);
+        let mut remembered = self.remembered();
+        let changed = remembered.differs(&reading);
+        let fresh = remembered.keep(&reading);
+        drop(remembered);
+        self.changes
+            .announce(changed.then_some(FleetPart::Approvals));
         fresh.iter().for_each(announce);
         reading
     }
@@ -180,5 +190,32 @@ impl Approving {
     /// Keep `reader`; the first one set stays.
     pub(super) fn set_reader(&self, reader: Reader) {
         drop(self.reader.set(reader));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aegis_application::{Placement, Waiting, Waitings};
+    use aegis_domain::{NodeLabel, StackName};
+
+    use super::{Approval, HostName, Reading, Remembered};
+
+    fn waiting(node: &str) -> Reading {
+        let host = HostName::new("h").unwrap();
+        let place = Placement::new(host, StackName::new("web").unwrap());
+        let node = NodeLabel::new(node).unwrap();
+        let each = Waiting::new(place, node, Approval::ExitNode);
+        Reading::Waiting(Waitings::new(vec![each]))
+    }
+
+    #[test]
+    fn only_a_reading_that_differs_from_the_last_one_is_a_change() {
+        let mut remembered = Remembered::default();
+        assert!(remembered.differs(&waiting("gate")));
+        drop(remembered.keep(&waiting("gate")));
+        assert!(!remembered.differs(&waiting("gate")));
+        assert!(remembered.differs(&waiting("door")));
+        assert!(remembered.differs(&Reading::Waiting(Waitings::default())));
+        assert!(remembered.differs(&Reading::Unread("the tailnet could not be read")));
     }
 }
