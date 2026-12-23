@@ -7,7 +7,8 @@ use std::time::Duration;
 use aegis_application::Clock;
 use bollard::models::{ContainerCreateBody, HostConfig};
 use bollard::query_parameters::{
-    CreateImageOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, LogsOptionsBuilder,
+    RemoveContainerOptionsBuilder,
 };
 use futures_util::{StreamExt, TryStreamExt};
 
@@ -161,8 +162,27 @@ impl<Time: Clock + Sync> Engine<Time> {
         .await
     }
 
+    /// Create the container `name` from `body` and start it, removing it when it cannot start.
+    pub(crate) async fn launch(
+        &self,
+        name: &str,
+        body: ContainerCreateBody,
+        limit: Duration,
+    ) -> Result<(), Fault> {
+        let options = CreateContainerOptionsBuilder::new().name(name).build();
+        let made = self.ask(limit, |docker| async move {
+            docker.create_container(Some(options), body).await
+        });
+        let identifier = made.await?.id;
+        let started = self.start(&identifier, limit).await;
+        if started.is_err() {
+            self.remove(&identifier).await.ok();
+        }
+        started
+    }
+
     /// Start the container `identifier`.
-    pub(crate) async fn start(&self, identifier: &str, limit: Duration) -> Result<(), Fault> {
+    async fn start(&self, identifier: &str, limit: Duration) -> Result<(), Fault> {
         let identifier = identifier.to_owned();
         self.ask(limit, |docker| async move {
             docker.start_container(&identifier, None).await.map(drop)
@@ -203,7 +223,7 @@ impl<Time: Clock + Sync> Engine<Time> {
     }
 
     /// Remove the container `identifier`, running or not.
-    pub(crate) async fn remove(&self, identifier: &str) -> Result<(), Fault> {
+    async fn remove(&self, identifier: &str) -> Result<(), Fault> {
         let identifier = identifier.to_owned();
         let options = RemoveContainerOptionsBuilder::new().force(true).build();
         self.ask(REMOVE_LIMIT, |docker| async move {

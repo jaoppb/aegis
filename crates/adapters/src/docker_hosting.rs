@@ -1,19 +1,18 @@
-//! The `docker` CLI adapter of the [`Hosting`] port: finds the container the agent runs in and
+//! The Engine API adapter of the [`Hosting`] port: finds the container the agent runs in and
 //! starts the detached helper that upgrades the agent's own stack.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use aegis_application::{
-    DeployRequest, Execute, Hosting, ProcessRequest, Program, Reason, Surroundings,
-};
+use aegis_application::{Clock, DeployRequest, Hosting, Reason};
 use aegis_domain::ProjectName;
+use bollard::models::{ContainerCreateBody, ContainerInspectResponse, HostConfig};
 
-use crate::cli;
+use crate::engine::{self, Engine, Filter};
 use crate::markers::Markers;
-use crate::tokio_runtime::TokioRunner;
+use crate::tokio_runtime::TokioClock;
 
-/// How long one `docker` call may take; starting the helper may pull nothing, the image is local.
+/// How long one call may take; starting the helper may pull nothing, the image is local.
 const DOCKER_TIMEOUT: Duration = Duration::from_mins(2);
 
 /// Where Docker bind-mounts the container's `hostname` file, and so tells the container its id.
@@ -25,9 +24,6 @@ const AGENT_SERVICE: &str = "agent";
 /// The length of a full container id.
 const IDENTIFIER_LENGTH: usize = 64;
 
-/// What `docker inspect` prints for the agent's container: its project and its image.
-const FORMAT: &str = "{{index .Config.Labels \"com.docker.compose.project\"}}|{{.Config.Image}}";
-
 /// The checkout the helper upgrades and the markers it writes.
 #[derive(Debug, Clone)]
 struct Files {
@@ -37,45 +33,42 @@ struct Files {
 
 /// Starts the helper in the local Docker daemon.
 ///
-/// The daemon is rootless or rootful: the socket comes from the inherited `DOCKER_HOST`. The helper runs the agent's own image with the agent's volumes, so it
-/// sees the same checkout and the same Docker socket.
+/// The daemon is rootless or rootful: the socket comes from `DOCKER_HOST`. The helper runs the
+/// agent's own image with the agent's volumes, so it sees the same checkout and the same Docker
+/// socket.
 #[derive(Debug, Clone)]
-pub struct DockerHosting<Run = TokioRunner> {
-    program: String,
+pub struct DockerHosting<Time = TokioClock> {
+    engine: Engine<Time>,
     files: Files,
-    runner: Run,
     mountinfo: PathBuf,
 }
 
 impl DockerHosting {
-    /// Hosting for an agent whose checkout is at `checkout`, with `docker` from the `PATH`.
+    /// Hosting for an agent whose checkout is at `checkout`, on the daemon `DOCKER_HOST` names.
     #[must_use]
     pub fn new<Directory: Into<PathBuf>>(checkout: Directory) -> Self {
-        Self::with_runner("docker", checkout, TokioRunner::default())
-    }
-}
-
-impl<Run> DockerHosting<Run> {
-    /// Hosting for an agent whose checkout is at `checkout`, with the `program` executable run by
-    /// `runner`.
-    #[must_use]
-    pub fn with_runner<Name: Into<String>, Directory: Into<PathBuf>>(
-        program: Name,
-        checkout: Directory,
-        runner: Run,
-    ) -> Self {
         let checkout = checkout.into();
         Self {
-            program: program.into(),
+            engine: Engine::from_environment(),
             files: Files {
                 markers: Markers::beside(&checkout),
                 checkout,
             },
-            runner,
             mountinfo: PathBuf::from(MOUNTINFO),
         }
     }
 
+    /// The same hosting on the daemon listening on the unix socket at `socket`.
+    #[must_use]
+    pub fn on_socket<Socket: Into<PathBuf>>(self, socket: Socket) -> Self {
+        Self {
+            engine: Engine::at(socket),
+            ..self
+        }
+    }
+}
+
+impl<Time> DockerHosting<Time> {
     /// The same hosting whose helper keeps its markers in `state`.
     #[must_use]
     pub fn with_state<Directory: Into<PathBuf>>(mut self, state: Directory) -> Self {
@@ -89,20 +82,9 @@ impl<Run> DockerHosting<Run> {
         self.mountinfo = path.into();
         self
     }
-
-    fn process(&self) -> ProcessRequest {
-        let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
-        ProcessRequest::new(Program::new(&self.program), surroundings)
-    }
 }
 
-impl<Run: Execute> DockerHosting<Run> {
-    async fn docker(&self, request: &ProcessRequest) -> Result<String, Reason> {
-        let output = self.runner.execute(request, DOCKER_TIMEOUT).await?;
-        cli::succeeded(&output, "docker")?;
-        Ok(String::from_utf8_lossy(output.stdout()).into_owned())
-    }
-
+impl<Time: Clock + Sync> DockerHosting<Time> {
     /// The agent's own container, or `None` when it does not run in one.
     ///
     /// Behind `network_mode: service:` the `hostname` file is the sidecar's, so it names only the
@@ -133,52 +115,39 @@ impl<Run: Execute> DockerHosting<Run> {
 
     /// The id of the `agent` service's container in `project`.
     async fn agent_of(&self, project: &str) -> Result<String, Reason> {
-        let project = format!("label=com.docker.compose.project={project}");
-        let service = format!("label=com.docker.compose.service={AGENT_SERVICE}");
-        let arguments = ["ps", "-q", "--no-trunc", "--filter", &project];
-        let listed = self
-            .docker(
-                &self
-                    .process()
-                    .arguments(arguments)
-                    .arguments(["--filter", &service]),
-            )
-            .await?;
+        let filter = Filter::default()
+            .matching("label", format!("{}={project}", engine::PROJECT_LABEL))
+            .matching(
+                "label",
+                format!("{}={AGENT_SERVICE}", engine::SERVICE_LABEL),
+            );
+        let listed = self.engine.list(&filter, DOCKER_TIMEOUT).await?;
+        let found = listed.into_iter().find_map(|summary| summary.id);
         let missing = || Reason::new(&"the agent's project has no running agent service");
-        listed.lines().next().map(str::to_owned).ok_or_else(missing)
+        found.ok_or_else(missing)
     }
 
     async fn describe(&self, identifier: &str) -> Result<Option<Own>, Reason> {
-        let arguments = ["inspect", "--format", FORMAT, identifier];
-        let printed = self.docker(&self.process().arguments(arguments)).await?;
-        Ok(Own::parse(identifier, printed.trim()))
+        let described = self.engine.inspect(identifier, DOCKER_TIMEOUT).await?;
+        Ok(Own::of(identifier, &described))
     }
 
-    async fn running(&self, name: &str) -> Result<bool, Reason> {
-        let filter = format!("name=^{name}$");
-        let arguments = ["ps", "-a", "-q", "--filter", &filter];
-        let listed = self.docker(&self.process().arguments(arguments)).await?;
-        Ok(!listed.trim().is_empty())
+    async fn already_running(&self, name: &str) -> Result<bool, Reason> {
+        let filter = Filter::default()
+            .matching("name", format!("^{name}$"))
+            .including_stopped();
+        let listed = self.engine.list(&filter, DOCKER_TIMEOUT).await?;
+        Ok(!listed.is_empty())
     }
 
     async fn start(&self, own: &Own, request: &DeployRequest) -> Result<(), Reason> {
-        let name = format!("aegis-handoff-{}", request.target().project());
-        let start = self
-            .process()
-            .arguments(["run", "-d", "--rm", "--name", &name]);
-        let start = start.arguments(forwarded());
-        let start = start.arguments(["--volumes-from", &own.identifier, &own.image]);
-        let start = start.arguments(handoff_arguments(request, &self.files));
-        self.docker(&start).await.map(drop)
-    }
-
-    async fn already_running(&self, request: &DeployRequest) -> Result<bool, Reason> {
-        let name = format!("aegis-handoff-{}", request.target().project());
-        self.running(&name).await
+        let helper = helper(own, request, &self.files);
+        let name = helper_name(request);
+        Ok(self.engine.launch(&name, helper, DOCKER_TIMEOUT).await?)
     }
 }
 
-impl<Run: Execute> Hosting for DockerHosting<Run> {
+impl<Time: Clock + Sync> Hosting for DockerHosting<Time> {
     async fn project(&self) -> Result<Option<ProjectName>, Reason> {
         let own = self.own().await?;
         Ok(own.and_then(|own| ProjectName::parse(&own.project)))
@@ -193,15 +162,35 @@ impl<Run: Execute> Hosting for DockerHosting<Run> {
 }
 
 /// Start the helper unless it already runs.
-async fn begin<Run: Execute>(
-    hosting: &DockerHosting<Run>,
+async fn begin<Time: Clock + Sync>(
+    hosting: &DockerHosting<Time>,
     own: &Own,
     request: &DeployRequest,
 ) -> Result<(), Reason> {
-    if hosting.already_running(request).await? {
+    if hosting.already_running(&helper_name(request)).await? {
         return Ok(());
     }
     hosting.start(own, request).await
+}
+
+fn helper_name(request: &DeployRequest) -> String {
+    format!("aegis-handoff-{}", request.target().project())
+}
+
+/// The helper: the agent's own image and volumes, removed by the daemon when it is done.
+fn helper(own: &Own, request: &DeployRequest, files: &Files) -> ContainerCreateBody {
+    let host = HostConfig {
+        volumes_from: Some(vec![own.identifier.clone()]),
+        auto_remove: Some(true),
+        ..HostConfig::default()
+    };
+    ContainerCreateBody {
+        image: Some(own.image.clone()),
+        cmd: Some(handoff_arguments(request, files)),
+        env: Some(forwarded()),
+        host_config: Some(host),
+        ..ContainerCreateBody::default()
+    }
 }
 
 /// An error when the stack exposes a node: the helper does not render the sidecar.
@@ -211,13 +200,12 @@ fn exposes_nothing(request: &DeployRequest) -> Result<(), Reason> {
     (!exposed).then_some(()).ok_or_else(|| Reason::new(&reason))
 }
 
-/// The `-e NAME=value` arguments that give the helper the host values of the agent
+/// The `NAME=value` variables that give the helper the host values of the agent
 /// (`AEGIS_HOST_*`) and its Docker socket, which a stack may name and Compose needs.
 fn forwarded() -> Vec<String> {
     let wanted = |name: &String| name.starts_with("AEGIS_HOST_") || name == "DOCKER_HOST";
     let set = std::env::vars().filter(|(name, _)| wanted(name));
-    set.flat_map(|(name, value)| ["-e".to_owned(), format!("{name}={value}")])
-        .collect()
+    set.map(|(name, value)| format!("{name}={value}")).collect()
 }
 
 /// The arguments of the helper: `handoff --project <p> --directory <d> --commit <c> --checkout
@@ -252,14 +240,13 @@ struct Own {
 }
 
 impl Own {
-    /// The container `identifier` that `printed` describes, or `None` when it is in no Compose
-    /// project.
-    fn parse(identifier: &str, printed: &str) -> Option<Self> {
-        let (project, image) = printed.split_once('|')?;
+    /// The container `identifier` that `described` is, or `None` when it is in no Compose project.
+    fn of(identifier: &str, described: &ContainerInspectResponse) -> Option<Self> {
+        let project = engine::label(described, engine::PROJECT_LABEL);
         (!project.is_empty()).then(|| Self {
             identifier: identifier.to_owned(),
             project: project.to_owned(),
-            image: image.to_owned(),
+            image: engine::image(described).to_owned(),
         })
     }
 }
@@ -298,7 +285,13 @@ mod tests {
 
     #[test]
     fn a_container_outside_a_compose_project_is_not_the_agent_stack() {
-        assert!(Own::parse("abc", "|image:1").is_none());
-        assert!(Own::parse("abc", "demo|image:1").is_some());
+        let described = |labels: serde_json::Value| {
+            let config = serde_json::json!({ "Image": "image:1", "Labels": labels });
+            let value = serde_json::json!({ "Config": config });
+            serde_json::from_value::<ContainerInspectResponse>(value).unwrap()
+        };
+        let labelled = serde_json::json!({ "com.docker.compose.project": "demo" });
+        assert!(Own::of("abc", &described(serde_json::json!({}))).is_none());
+        assert!(Own::of("abc", &described(labelled)).is_some());
     }
 }

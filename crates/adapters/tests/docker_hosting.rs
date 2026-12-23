@@ -1,65 +1,56 @@
-//! Finding the agent's own container behind a `network_mode: service:` sidecar, with Docker
-//! replaced by a script.
+//! Finding the agent's own container behind a `network_mode: service:` sidecar, and starting the
+//! handoff helper, against a fake Engine API.
 
 use std::future::Future;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use aegis_adapters::DockerHosting;
-use aegis_application::process::Argument;
-use aegis_application::{
-    BuiltServices, DeployRequest, Execute, Exit, Hosting, Printed, ProcessOutput, ProcessRequest,
-    Reason, Target,
-};
+use aegis_application::{BuiltServices, DeployRequest, Hosting, Target};
 use aegis_domain::{CommitSha, ProjectName, RepoPath};
+use serde_json::{Value, json};
 
+pub mod fake_engine;
 pub mod temp_root;
+use fake_engine::{FakeEngine, Received, Reply, filters};
 use temp_root::TempRoot;
 
 const SIDECAR: &str = "5555555555555555555555555555555555555555555555555555555555555555";
 const AGENT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-/// A Docker that knows a tailscale sidecar and an agent in the Compose project `aegis-demo`, and
-/// records every call.
+/// The description of the sidecar or the agent of the Compose project `aegis-demo`.
 #[cfg(test)]
-struct Sidecar {
-    agents: &'static str,
-    runs: Arc<Mutex<Vec<Vec<String>>>>,
+fn described(identifier: &str) -> Value {
+    let image = if identifier == SIDECAR {
+        "tailscale/tailscale:1"
+    } else {
+        "agent:1"
+    };
+    let labels = json!({ "com.docker.compose.project": "aegis-demo" });
+    json!({ "Id": identifier, "Config": { "Image": image, "Labels": labels } })
 }
 
+/// The containers a list answers: none by name (no helper runs), else the `agents`.
 #[cfg(test)]
-fn arguments(request: &ProcessRequest) -> Vec<String> {
-    let listed = request.argument_list().as_slice().iter();
-    listed.map(Argument::as_str).map(str::to_owned).collect()
-}
-
-#[cfg(test)]
-fn answer(arguments: &[String], agents: &'static str) -> &'static str {
-    let first = arguments.first().map(String::as_str);
-    let about_sidecar = arguments.iter().any(|each| each == SIDECAR);
-    match (first, about_sidecar) {
-        (Some("inspect"), true) => "aegis-demo|tailscale/tailscale:1",
-        (Some("inspect"), false) => "aegis-demo|agent:1",
-        (Some("ps"), _) if arguments.iter().any(|each| each.starts_with("name=")) => "",
-        (Some("ps"), _) => agents,
-        _ => "",
+fn listed(call: &Received, agents: &[&str]) -> Value {
+    if filters(call).contains_key("name") {
+        return json!([]);
     }
+    let each = agents.iter().map(|identifier| json!({ "Id": identifier }));
+    Value::Array(each.collect())
 }
 
+/// A Docker that knows a tailscale sidecar and the `agents` of `aegis-demo`.
 #[cfg(test)]
-impl Execute for Sidecar {
-    fn execute(
-        &self,
-        request: &ProcessRequest,
-        _limit: Duration,
-    ) -> impl Future<Output = Result<ProcessOutput, Reason>> + Send {
-        let arguments = arguments(request);
-        let printed = answer(&arguments, self.agents);
-        self.runs.lock().unwrap().push(arguments);
-        let printed = Printed::new(printed.as_bytes().to_vec());
-        let output = ProcessOutput::new(Exit::code(0), printed, Printed::default());
-        std::future::ready(Ok(output))
-    }
+fn daemon(name: &str, agents: &'static [&'static str]) -> FakeEngine {
+    FakeEngine::start(&format!("ho-{name}"), move |call| {
+        match (call.method.as_str(), call.segments().as_slice()) {
+            ("GET", ["containers", "json"]) => Reply::ok(listed(call, agents)),
+            ("GET", ["containers", identifier, "json"]) => Reply::ok(described(identifier)),
+            ("POST", ["containers", "create"]) => {
+                Reply::Json(201, json!({ "Id": "helper", "Warnings": [] }))
+            }
+            _ => Reply::empty(),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -73,21 +64,14 @@ fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
 
 /// A host whose `hostname` mount is the sidecar's, as behind `network_mode: service:tailscale`.
 #[cfg(test)]
-async fn behind_sidecar(
-    agents: &'static str,
-    name: &str,
-    runs: &Arc<Mutex<Vec<Vec<String>>>>,
-) -> (DockerHosting<Sidecar>, TempRoot) {
+async fn behind_sidecar(daemon: &FakeEngine, name: &str) -> (DockerHosting, TempRoot) {
     let mounts = format!(
         "1 2 3:4 /var/lib/docker/containers/{SIDECAR}/hostname /etc/hostname rw - ext4 /dev/sda rw"
     );
     let path = TempRoot::new(&format!("mountinfo-{name}"));
     tokio::fs::write(&path, mounts).await.unwrap();
-    let docker = Sidecar {
-        agents,
-        runs: Arc::clone(runs),
-    };
-    let hosting = DockerHosting::with_runner("docker", "/checkout", docker)
+    let hosting = DockerHosting::new("/checkout")
+        .on_socket(daemon.socket())
         .reading_mounts(path.to_path_buf());
     (hosting, path)
 }
@@ -103,22 +87,30 @@ fn request() -> DeployRequest {
 #[test]
 fn an_agent_behind_a_sidecar_runs_the_handoff_in_its_own_image() {
     block_on(async {
-        let calls = Arc::default();
-        let (hosting, _mounts) = behind_sidecar(AGENT, "handoff", &calls).await;
+        let daemon = daemon("handoff", &[AGENT]);
+        let (hosting, _mounts) = behind_sidecar(&daemon, "handoff").await;
         hosting.hand_off(&request()).await.unwrap();
-        let runs = calls.lock().unwrap().clone();
-        let started = runs
-            .iter()
-            .find(|run| run.first().map(String::as_str) == Some("run"));
-        let started = started.unwrap().join(" ");
-        assert!(started.contains(&format!("--volumes-from {AGENT} agent:1 handoff")));
+        let calls = daemon.received();
+        let create = calls.iter().find(|call| call.path == "/containers/create");
+        let create = create.unwrap();
+        assert!(create.query.starts_with("name=aegis-handoff-aegis-demo&"));
+        assert_eq!(create.body["Image"], "agent:1");
+        assert_eq!(create.body["Cmd"][0], "handoff");
+        assert_eq!(create.body["HostConfig"]["VolumesFrom"], json!([AGENT]));
+        assert_eq!(create.body["HostConfig"]["AutoRemove"], true);
+        assert!(
+            daemon
+                .lines()
+                .contains(&"POST /containers/helper/start?".to_owned())
+        );
     });
 }
 
 #[test]
 fn an_agent_behind_a_sidecar_reports_its_compose_project() {
     block_on(async {
-        let (hosting, _mounts) = behind_sidecar(AGENT, "project", &Arc::default()).await;
+        let daemon = daemon("project", &[AGENT]);
+        let (hosting, _mounts) = behind_sidecar(&daemon, "project").await;
         let project = hosting.project().await.unwrap();
         assert_eq!(project, Some(ProjectName::parse("aegis-demo").unwrap()));
     });
@@ -127,7 +119,8 @@ fn an_agent_behind_a_sidecar_reports_its_compose_project() {
 #[test]
 fn a_project_without_an_agent_service_refuses_the_handoff() {
     block_on(async {
-        let (hosting, _mounts) = behind_sidecar("", "missing", &Arc::default()).await;
+        let daemon = daemon("missing", &[]);
+        let (hosting, _mounts) = behind_sidecar(&daemon, "missing").await;
         assert!(hosting.hand_off(&request()).await.is_err());
     });
 }
