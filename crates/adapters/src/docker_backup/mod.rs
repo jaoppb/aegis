@@ -32,8 +32,19 @@ const DATA_MOUNT: &str = "/data";
 const OUT_MOUNT: &str = "/out";
 
 /// The script of the container: the archive of the volume, encrypted, to the file `age` is told
-/// about by the arguments after it. A failure of `tar` fails the script.
-const SCRIPT: &str = "umask 077; set -eu -o pipefail; tar -C /data -cf - . | age \"$@\"";
+/// about by the arguments after it, the first of which are `-o` and that file. A failure of `tar`
+/// fails the script.
+///
+/// The container runs as root, to read every file of the volume, but the agent may not: the new
+/// archive and any older one in the folder are handed to the owner of the folder, which the agent
+/// made. A rootless daemon shows that owner as root, so there is nothing to change. A file that
+/// cannot be handed over fails the script.
+const SCRIPT: &str = "umask 077; set -eu -o pipefail; tar -C /data -cf - . | age \"$@\"; \
+owner=$(stat -c %u:%g /out); \
+for file in \"$2\" /out/*.tar.age; do \
+[ -e \"$file\" ] || continue; \
+[ \"$(stat -c %u:%g \"$file\")\" = \"$owner\" ] || chown -h \"$owner\" \"$file\"; \
+done";
 
 /// The label of a container's place among those of its service.
 const NUMBER_LABEL: &str = "com.docker.compose.container-number";
@@ -91,8 +102,8 @@ impl<Run> DockerBackup<Run> {
         }
     }
 
-    /// The same backup that copies volumes in a container of `image`, which needs `sh`, `tar` and
-    /// `age`.
+    /// The same backup that copies volumes in a container of `image`, which needs `sh`, `tar`,
+    /// `age`, `stat` and `chown`.
     #[must_use]
     pub fn with_image<Name: Into<String>>(self, image: Name) -> Self {
         Self {

@@ -6,11 +6,13 @@
 //!
 //! The daemon reads the container states from the files `ids` (one per line) and `state-<id>`
 //! (`status exit-code [health]`), fails a script that contains the text of the file `fail-on`, and
-//! exits an exec with the number in the file `exec-exit`.
+//! exits an exec with the number in the file `exec-exit`. A program in the directory `bin` takes
+//! the place of the one of the same name, such as `stat` or `chown`.
 
 #![cfg(test)]
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -182,11 +184,23 @@ fn play(body: &Value, root: &Path) -> Ended {
             .fold((*word).to_owned(), |text, mount| on_the_host(&text, mount))
     });
     let replaced: Vec<String> = replaced.collect();
-    let output = Command::new("bash").args(&replaced).output().unwrap();
+    let mut shell = Command::new("bash");
+    shell
+        .args(&replaced)
+        .env("PATH", path_with(&root.join("bin")));
+    let output = shell.output().unwrap();
     Ended {
         code: output.status.code().unwrap_or(-1),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     }
+}
+
+/// The `PATH` of a script, with `first` searched before the rest.
+fn path_with(first: &Path) -> OsString {
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let rest = std::env::split_paths(&inherited);
+    let all = std::iter::once(first.to_path_buf()).chain(rest);
+    std::env::join_paths(all).unwrap()
 }
 
 /// What goes where the target of `mount` was, before `piece`.

@@ -52,13 +52,13 @@ Filesystem snapshots (LVM, btrfs, ZFS) are not supported.
 
 Every minute the agent reads the checkout and visits the stacks of its host that declare `[backup]`. A stack is due when a listed volume has no archive yet or its newest archive is at least `every` old, so the first backup runs within a minute of the stack appearing in the checkout. The archive is the state in `destination`: the agent keeps nothing else, and a restart forgets nothing but the memory of a failure.
 
-For each volume the agent starts a throw-away container with no network. It mounts the volume read-only and the stack's backup directory, and runs `tar` into `age`. The file is written as `<volume>-<unix seconds>.tar.age.partial` and renamed when the copy is complete, so a half-written file is never taken for an archive (the agent deletes leftover `.partial` files). The directory is created readable by its owner only, and so are the files. Retention runs only after every volume was copied: the oldest archives of each volume beyond `keep` are deleted.
+For each volume the agent starts a throw-away container with no network. It mounts the volume read-only and the stack's backup directory, and runs `tar` into `age`. The file is written as `<volume>-<unix seconds>.tar.age.partial` and renamed when the copy is complete, so a half-written file is never taken for an archive (the agent deletes leftover `.partial` files). The directory is created readable by its owner only, and so are the files (mode `0600`). The copy container runs as root, so that it can read every file of the volume, and then hands the archive to the user that owns the directory, which is the agent's. It does the same with any older `.tar.age` file there that another user owns, so archives that 0.4.0 or 0.5.0-rc.1 left owned by root can be restored after the stack's next backup. A file that cannot be handed over, for example on a network share that refuses `chown`, fails the backup. Retention runs only after every volume was copied: the oldest archives of each volume beyond `keep` are deleted.
 
 A failed backup is tried again after 15 minutes, not every minute. The agent copies one stack at a time and holds the same lock as a reconcile, so a reconcile that arrives during a long copy waits for it.
 
 ### The backup image
 
-The copy runs in an image you name in `AEGIS_BACKUP_IMAGE` (see [agent.md](agent.md)). It needs `sh` (with `set -o pipefail`), `tar` and `age`. Without the variable a stack that declares backups reports `AEGIS_BACKUP_IMAGE is not set`. For example, build and pin your own:
+The copy runs in an image you name in `AEGIS_BACKUP_IMAGE` (see [agent.md](agent.md)). It needs `sh` (with `set -o pipefail`), `tar`, `age`, `stat` and `chown`, and must run as root (its default user). Without the variable a stack that declares backups reports `AEGIS_BACKUP_IMAGE is not set`. For example, build and pin your own:
 
 ```dockerfile
 FROM alpine:3.22

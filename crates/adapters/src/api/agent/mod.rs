@@ -111,7 +111,7 @@ const ALLOW_DEVICES_VAR: &str = "AEGIS_ALLOW_DEVICES";
 const ALLOW_CAPS_VAR: &str = "AEGIS_ALLOW_CAPS";
 /// The container id Docker gives the agent as its hostname, so the agent never takes itself down.
 const CONTAINER_VAR: &str = "HOSTNAME";
-/// The image the volumes are copied in, which needs `sh`, `tar` and `age`.
+/// The image the volumes are copied in, which needs `sh`, `tar`, `age`, `stat` and `chown`.
 const BACKUP_IMAGE_VAR: &str = "AEGIS_BACKUP_IMAGE";
 /// How often the agent probes Docker for stacks changed outside Aegis: a whole number of seconds,
 /// and `0` turns the probe off.

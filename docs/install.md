@@ -270,7 +270,7 @@ so its checks cover the stacks of all hosts and name the host in a violation.
 
 | Stack | Setting | What it needs | `aegis validate` |
 |-------|---------|---------------|------------------|
-| agent | `AEGIS_BACKUP_IMAGE` | An image with `sh`, `tar` and `age` ([backups.md](backups.md)). | Set when any stack declares `[backup]`. |
+| agent | `AEGIS_BACKUP_IMAGE` | An image with `sh`, `tar`, `age`, `stat` and `chown` that runs as root ([backups.md](backups.md)). | Set when any stack declares `[backup]`. |
 | agent | `[backup] archive.destination` of a stack | A writable volume of the agent that mounts the path at the same path (`/srv/backup:/srv/backup`; a parent directory counts). | Every destination is mounted. |
 | agent | `AEGIS_HOST_UID`, `AEGIS_HOST_GID`, `AEGIS_HOST_HOME`, `AEGIS_HOST_DOCKER_SOCKET`, `AEGIS_HOST_RUNTIME_DIR` | The values of the user running Docker ([agent.md](agent.md#host-specific-paths-and-ids)). | Reads the literal values of the `environment:` and checks the stacks' `${AEGIS_HOST_*}` mounts against them; `--host-value` overrides. A value that interpolates (`${...}`) is unknown offline and keeps its stand-in. |
 | controller | `AEGIS_PUSH_URL`, `AEGIS_PUSH_WORKDIR`, `AEGIS_GITHUB_TOKEN_FILE` | Image bumps committed back to the repository ([updates.md](updates.md)), with a write-enabled deploy key. | All three or none. |
