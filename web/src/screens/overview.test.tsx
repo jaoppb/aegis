@@ -5,7 +5,6 @@ import { emptyFleet, fleetAnswers, problem, servedFleet, stubFetch, taggedFleet 
 import { renderAt } from "../testing/render.tsx";
 
 const hostsLabel = "Hosts";
-const checkedSubtitle = /^target a1b2c3d · checked/u;
 const forbidden = 403;
 const misdirected = 421;
 const everyTile = 4;
@@ -20,7 +19,7 @@ describe("the overview", () => {
     expect(screen.getAllByText("Connection timed out, retried every poll")).not.toHaveLength(0);
     expect(screen.getAllByText("Bind mount ./data is not read-only")).not.toHaveLength(0);
     expect(await screen.findAllByText("Image 1.32.7 → 1.33.2, pull request open")).not.toHaveLength(0);
-    expect(screen.getByText(checkedSubtitle)).toBeTruthy();
+    expect(screen.getByText("live").closest("p")?.textContent).toBe("target a1b2c3d ·live");
     expect(await violationsIn(container)).toStrictEqual([]);
   });
 
@@ -35,7 +34,7 @@ describe("the overview", () => {
 
 describe("the overview while it cannot show the fleet", () => {
   it("shows placeholders while the fleet loads", async () => {
-    stubFetch({ "GET /v1/fleet": "never", "GET /v1/updates": "never" });
+    stubFetch({ "GET /v1/fleet/changes": "never", "GET /v1/updates": "never" });
     const { container } = renderAt("/");
     expect(screen.getAllByText("—")).toHaveLength(everyTile);
     expect(screen.getByText(hostsLabel)).toBeTruthy();
@@ -43,7 +42,7 @@ describe("the overview while it cannot show the fleet", () => {
   });
 
   it("offers a retry when the controller cannot be reached", async () => {
-    stubFetch({ "GET /v1/fleet": "unreachable", "GET /v1/updates": "unreachable" });
+    stubFetch({ "GET /v1/fleet/changes": "unreachable", "GET /v1/updates": "unreachable" });
     const { container } = renderAt("/");
     const banner = await screen.findByRole("alert");
     expect(banner.textContent).toContain("Controller unreachable");
@@ -56,7 +55,7 @@ describe("the overview while it cannot show the fleet", () => {
     [misdirected, "misdirected", "Wrong address (421)"],
   ])("explains a %i refusal without a retry", async (status, kind, title) => {
     stubFetch({
-      "GET /v1/fleet": problem(status, kind, "refused"),
+      "GET /v1/fleet/changes": problem(status, kind, "refused"),
       "GET /v1/updates": problem(status, kind, "refused"),
     });
     const { container } = renderAt("/");

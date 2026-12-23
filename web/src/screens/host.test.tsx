@@ -38,7 +38,7 @@ describe("the host screen", () => {
   });
 
   it("shows placeholders while the fleet loads", async () => {
-    stubFetch({ "GET /v1/fleet": "never" });
+    stubFetch({ "GET /v1/fleet/changes": "never" });
     const { container } = renderAt("/hosts/jao-server");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("jao-server");
     expect(screen.getByText("Stacks")).toBeTruthy();

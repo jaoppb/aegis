@@ -125,10 +125,10 @@ Figma is the source of truth. This file mirrors it: when they disagree, Figma wi
 | Page | Page id | Frames (desktop 1440, narrow 390) |
 |------|---------|-----------------------------------|
 | Components | `1:47` | `Status badge` `1:80`, `Button` `1:87`, `Host row` `1:88`, `Stack row` `1:98`, `Event entry` `1:105`, `Error banner` `1:113`, `Skeleton row` `1:119`, `Diff view` `1:124`, `App header` `1:159`, `Sync result row` `1:166`, `Theme toggle` `18:32` (`State=Auto` `18:13`, `State=Dark` `18:18`, `State=Light` `18:21`), `Select` `21:17`, `Copy button` `24:24` (`State=Idle` `24:17`, `State=Copied` `24:21`), `Open control` `25:409` (`State=Link` `25:401`, `State=Collapsed` `25:403`, `State=Expanded` `25:406`), `Links panel` `25:410` |
-| Overview | `1:48` | Default `9:218` / `9:328`, Empty `9:402` / `9:420`, Loading `9:435` / `9:480`, Error `9:522` / `9:541`, Default light `9:557`, Error 403 `9:652`, Error 421 `9:671` |
+| Overview | `1:48` | Default `9:218` / `9:328`, Empty `9:402` / `9:420`, Loading `9:435` / `9:480`, Error `9:522` / `9:541`, Default light `9:557`, Error 403 `9:652`, Error 421 `9:671`, Default light narrow `31:602`, Reconnecting `31:670` / `31:731`, Reconnecting light `31:812` / `31:873` |
 | Host | `1:49` | Default `9:833` / `9:928`, Empty `9:995` / `9:1014`, Loading `9:1030` / `9:1066`, Error `9:1099` / `9:1119`, Open links `25:608` / `25:719` |
 | Stack diff | `1:50` | Default `9:1232` / `9:1295`, Empty `9:1390` / `9:1409`, Loading `9:1425` / `9:1456`, Error `9:1484` / `9:1504` |
-| Events | `1:51` | Default `9:1697` / `9:1806`, Empty `9:1878` / `9:1896`, Loading `9:1911` / `9:1955`, Error `9:1996` / `9:2015` |
+| Events | `1:51` | Default `9:1697` / `9:1806`, Empty `9:1878` / `9:1896`, Loading `9:1911` / `9:1955`, Error `9:1996` / `9:2015`, New events `31:1137` / `31:1371`, New events light `31:1254` / `31:1460` |
 | Sync | `1:52` | Default `9:2139` / `9:2194`, Empty `9:2244` / `9:2277`, Loading `9:2307` / `9:2365`, Error `9:2414` / `9:2450` |
 
 The Figma variable collections are `Color` (modes Dark and Light), `Spacing`, `Radius` and `Type size`.
@@ -153,6 +153,10 @@ The dashboard is an Operate-mode surface for one self-hosting operator on a tail
 | Sync | Three scopes (all hosts, one host picked in a select, one stack picked in a host and a stack select) and the per-host result of the last run: synced with a summary, or the failure reason. | `POST /v1/syncs`, `POST /v1/hosts/{host}/syncs` |
 
 Every screen has Default, Empty, Loading and Error frames at desktop and narrow widths.
+
+The dashboard follows the fleet as the controller pushes it. The Overview subtitle says which state that is, with an 8px dot before the word: `target a1b2c3d · ● live` (`status/ok`) while the stream is open, and `target a1b2c3d · ● reconnecting, last update 40 s ago` (`status/warn`) while it is broken and the fleet stays on screen, with the Error banner and its Retry above the tiles. On narrow the dot and its words wrap to a second line together.
+
+The Events screen reads its first page again when a newer event arrives. Once older pages are loaded it keeps the list still and shows a secondary `New events · show newest` button above it instead.
 
 `Served at` sits under the Stack diff's tiles: a section label, then one bordered row per route with its address (mono link, `accent/text`) and the service it reaches (`text/muted`), side by side on desktop and stacked on narrow. It is absent when the stack serves nothing or is not running. Links open in a new tab.
 

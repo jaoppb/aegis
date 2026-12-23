@@ -1,6 +1,7 @@
 import type { VNode } from "preact";
 import { useCallback } from "preact/hooks";
 import type { Fleet } from "../api.ts";
+import { useElapsed } from "../clock.ts";
 import { Button } from "../components/button.tsx";
 import { ErrorBanner } from "../components/error-banner.tsx";
 import { EventEntry } from "../components/event-entry.tsx";
@@ -74,7 +75,7 @@ const HostFailures = ({ name }: { readonly name: string }): VNode => {
 };
 
 const Events = ({ fleet, name }: { readonly fleet: Fleet; readonly name: string }): VNode | null => {
-  const events = hostEvents(fleet, name);
+  const events = hostEvents(fleet, name, useElapsed(useFleet().at));
   if (events.length === 0) {
     return null;
   }

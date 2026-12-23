@@ -10,6 +10,7 @@ The API is resource-oriented: resources are plural nouns, no path has a verb, an
 |-------|--------|
 | `GET /v1/health` | agent, operator |
 | `GET /v1/fleet` | agent (its own host), operator |
+| `GET /v1/fleet/changes` | operator |
 | `PUT /v1/hosts/{host}/status` | the agent of `{host}` |
 | `POST /v1/enrollments` | agent |
 | `DELETE /v1/nodes/{hostname}` | agent |
@@ -102,7 +103,7 @@ The restore routes of the controller pass on the `kind` and the `detail` the age
 A browser on an operator's device is an operator by its Tailscale identity alone, so a web page the operator visits could reach the controller through DNS rebinding or a cross-site request. For operator callers only (a tagged agent is never checked, whatever name it dials), the controller checks, in this order:
 
 1. **`Host`.** It must be the controller's own `MagicDNS` full name, its first label, or one of its tailnet addresses (IPv6 in brackets), compared without the port, in lower case and without one trailing dot. The controller reads them from the `status` of the `tailscaled` [local API](#the-tailscaled-socket) when first needed, reuses them for a minute and reads again after a failure. An absent, unparsable or other `Host` is answered `421` (`misdirected`); a failed reading is `503` (`own_name_unavailable`). A node without a `MagicDNS` name is known by its addresses alone.
-2. **`Origin`.** On `POST`, `PUT` and `DELETE`, an `Origin` header must be `http://` or `https://` followed by that `Host`; any other, `Origin: null` included, is `403` (`foreign_origin`). A request without `Origin` passes, as the CLI sends none.
+2. **`Origin`.** On `POST`, `PUT` and `DELETE`, and on `GET /v1/fleet/changes`, an `Origin` header must be `http://` or `https://` followed by that `Host`; any other, `Origin: null` included, is `403` (`foreign_origin`). A request without `Origin` passes, as the CLI sends none.
 
 The `detail` of the three refusals is a fixed text: it never repeats the `Host` received or the names accepted. There is no override: an operator who dials a custom DNS name for the controller gets `421` and must dial the full or short `MagicDNS` name, or a tailnet address.
 
@@ -263,6 +264,21 @@ The history is a `SQLite` database: `events.db` in `AEGIS_STATE_DIR`, or memory 
 Tags are the one drift the controller reads from the tailnet itself ([retagging](exposure.md#retagging)). After each look at git it sets the tags of the devices that differ, and lists a node it left as they were, with its `node` hostname, the `declared` tags of git and the `actual` tags of the device (the other reasons leave these three out): `tags_not_allowed` when the device or git has a tag outside `AEGIS_ENROLL_TAGS`, and `tags_not_applied` when Tailscale refused or could not be reached. `GET /v1/fleet` never writes. When the device list cannot be read, the entries of the last pass that could read it stay. The controller logs an `info` event when it sets a node's tags, a `warn` event when a node starts to be left with other tags, and a `warn` event when the device list cannot be read (again only when the cause changes) ([logging.md](logging.md#events)). An agent sees only its own host's entries.
 
 **Upgrading to 0.5.0.** The two tag reasons are new values of a closed enum: an `aegis` older than 0.5.0 cannot read a status that holds one. Upgrade `aegis` before, or together with, the controller. The agents do not read `GET /v1/fleet`, so their order does not matter for this, and the dashboard ships with the controller.
+
+## `GET /v1/fleet/changes`
+
+The stream the dashboard follows: `text/event-stream` (server-sent events), for an operator (an agent is refused with `403` `not_admitted`, and a foreign `Origin` with `403` `foreign_origin`, see [Browser requests](#browser-requests)). Each event's data is one JSON message with a `kind`. It takes `?events=<n>` like `GET /v1/fleet`.
+
+| `kind` | Holds | Sent |
+|--------|-------|------|
+| `snapshot` | `fleet`: the operator's answer of `GET /v1/fleet` | first, on every connection, and when the target or what is wrong with it changes |
+| `host` | `status` and `drift` of one host | its report, confirmation, failure or tag drift changes |
+| `events` | `host` and its newest `events` | an event of that host is stored |
+| `refusals` | `refusals` | a request is refused |
+| `approvals` | `pending_approvals`, `approvals_unread` | the reading of the tailnet's approvals changes |
+| `served` | `served` | the tailnet's name is learned |
+
+Every message after the snapshot replaces one part of the fleet with the controller's current value. At most one batch goes out a second: what changes in between folds together. A comment is sent every 15 s, so a reader can tell an idle stream from a broken one, and nothing else is sent while nothing changes: an age (`seconds_ago`) that grows is not a change. A reconnect starts with a new snapshot, so there are no sequence numbers. A change of approvals reaches the stream up to one poll interval plus a minute late, because the controller reads them after each look at the repository and reuses a reading for a minute. The controller serves HTTP/1.1, where a browser allows six connections to it, so the dashboard closes its stream while its tab is hidden.
 
 ## `GET /v1/updates`
 
