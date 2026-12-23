@@ -171,9 +171,9 @@ images-ssh-check:
 # Run every check: `check-offline` plus the audits that need network.
 check: check-offline actions-check deny-advisories images-check release-check publish-check api-types-check web-check web-nix-check
 
-# Audit the live GitHub repository settings, labels and milestones against tools.toml.
-repo-check:
-    tools repo check
+# Audit the live GitHub repository settings, labels and milestones against tools.toml. A token without push access cannot read the merge settings: leave them out with `--skip settings`.
+repo-check *args:
+    tools repo check {{ args }}
 
 # Reconcile only the live milestones with tools.toml: Tag Release runs it after a stable tag, to close the released version's milestone. Changes GitHub milestones.
 milestones-sync:

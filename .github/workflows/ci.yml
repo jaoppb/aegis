@@ -218,7 +218,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
-        run: nix develop --command just repo-check
+        run: nix develop --command just repo-check ${{ github.event_name != 'push' && '--skip settings' || '' }}
 
       # Runs after a failed repo-check too, so one run reports all the drift.
       - name: Run ruleset-check

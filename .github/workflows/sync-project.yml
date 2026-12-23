@@ -30,9 +30,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jaoppb/tools@5e62774c438a0379d37013fc8e4ae043160cad84 # v0.7.0
+      - uses: jaoppb/tools@1d6949179493dd72aa4311568a7f3f38dc40b557 # v0.7.1
         with:
-          version: v0.7.0
+          version: v0.7.1
           config-path: tools.toml
           sync-project-cards: "true"
           github-token: ${{ secrets.PROJECT_TOKEN }}
