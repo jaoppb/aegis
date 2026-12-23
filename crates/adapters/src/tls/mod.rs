@@ -1,8 +1,8 @@
 //! TLS for the controller and the agent: the `ts.net` certificate of the node, kept fresh, and a listener that
 //! serves the API over it and sends a plain `http` request to `https`.
 //!
-//! The certificate comes from `tailscale cert`, run through the [`Execute`](aegis_application::Execute)
-//! port. Its text, and the key in it, is never logged or put in an error.
+//! The certificate comes from the local API of `tailscaled`. Its text, and the key in it, is never
+//! logged or put in an error.
 
 mod certificates;
 mod error;

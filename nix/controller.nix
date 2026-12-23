@@ -4,6 +4,7 @@ let
   cfg = config.services.aegis-controller;
   helpers = import ./lib.nix { inherit lib; };
   inherit (helpers) mkSetting renderEnvironment;
+  tailscaleDirectory = helpers.tailscaleDirectory cfg.settings.tailscaleSocket;
 
   environment = renderEnvironment {
     AEGIS_LISTEN = cfg.settings.listen;
@@ -14,6 +15,7 @@ let
     AEGIS_OPERATORS = cfg.settings.operators;
     AEGIS_AGENTS = lib.mapAttrsToList (host: url: "${host}=${url}") cfg.settings.agents;
     AEGIS_TS_CLIENT_ID = cfg.settings.tailscaleClientId;
+    AEGIS_TAILSCALE_SOCKET = cfg.settings.tailscaleSocket;
   } // lib.optionalAttrs (!cfg.dashboard.enable) {
     AEGIS_DASHBOARD = "off";
   } // lib.optionalAttrs (cfg.mode == "container") (
@@ -30,7 +32,7 @@ let
     aegis-ts-client-secret = "AEGIS_TS_CLIENT_SECRET_FILE";
   }.${name};
 
-  cliPath = with pkgs; [ git openssh tailscale ];
+  cliPath = with pkgs; [ git openssh ];
   image = cfg.image;
 in
 {
@@ -43,7 +45,7 @@ in
     user = lib.mkOption {
       type = lib.types.str;
       default = "aegis-controller";
-      description = "The user the controller runs as (native mode). `aegis-controller` is created, and made the Tailscale operator when `services.tailscale` is enabled, since `tailscale cert` is allowed only to root and the operator; any other user must exist and be the operator.";
+      description = "The user the controller runs as (native mode). `aegis-controller` is created, and made the Tailscale operator when `services.tailscale` is enabled, since `tailscaled` gives the certificate only to root and the operator; any other user must exist and be the operator.";
     };
     group = lib.mkOption {
       type = lib.types.str;
@@ -80,6 +82,7 @@ in
         default = "/var/lib/aegis-controller/work";
         description = "`AEGIS_WORKDIR`: the disposable checkout, a directory of its own.";
       };
+      tailscaleSocket = mkSetting lib.types.str "`AEGIS_TAILSCALE_SOCKET`: the absolute path of the socket of `tailscaled` (default `/var/run/tailscale/tailscaled.sock`). Its directory is what the service reads and the container mounts.";
       repoBranch = mkSetting lib.types.str "`AEGIS_REPO_BRANCH`: the branch to follow (default `main`).";
       enrollTags = lib.mkOption {
         type = lib.types.listOf lib.types.str;
@@ -130,7 +133,7 @@ in
         };
       };
       users.groups = lib.mkIf (cfg.group == "aegis-controller") { aegis-controller = { }; };
-      # The controller runs `tailscale cert` for its TLS certificate, which only root and the operator may.
+      # The controller asks `tailscaled` for its TLS certificate, which only root and the operator may.
       services.tailscale.extraSetFlags = lib.mkIf config.services.tailscale.enable [ "--operator=${cfg.user}" ];
 
       systemd.services.aegis-controller = {
@@ -150,7 +153,7 @@ in
           User = cfg.user;
           Group = cfg.group;
           StateDirectory = cfg.stateDirectory;
-          ReadOnlyPaths = [ "-/var/run/tailscale" ];
+          ReadOnlyPaths = [ "-${tailscaleDirectory}" ];
           EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
           LoadCredential = helpers.loadCredential credentials;
           Environment = lib.mapAttrsToList (name: _: "${credentialVariable name}=%d/${name}") credentials;
@@ -168,7 +171,7 @@ in
         environmentFiles = lib.optional (cfg.environmentFile != null) cfg.environmentFile;
         extraOptions = helpers.containerOptions;
         volumes = [
-          "/var/run/tailscale:/var/run/tailscale:ro"
+          "${tailscaleDirectory}:${tailscaleDirectory}:ro"
           "/var/lib/${cfg.stateDirectory}:/var/lib/aegis-controller"
         ] ++ lib.optional (credentials != { })
           "/run/credentials/docker-aegis-controller.service:${helpers.containerCredentials}:ro";

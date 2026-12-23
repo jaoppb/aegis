@@ -677,10 +677,11 @@ async fn agent_of(settings: &Settings) -> Result<Arc<Agent<Recovering>>, ServeEr
 async fn run(settings: Settings) -> Result<(), ServeError> {
     let Secured { listener, tls } = secure(settings.listen).await?;
     let agent = agent_of(&settings).await?;
+    let whois = TailscaleWhois::new()?;
     start_duties(&agent, &settings);
     let routes = routes_of(agent, &settings);
     tokio::select! {
-        done = serve_agent_for(listener, TailscaleWhois::new(), routes) => done,
+        done = serve_agent_for(listener, whois, routes) => done,
         never = tls.keep_fresh() => match never {},
         lost = tailnet_lost() => Err(lost),
     }

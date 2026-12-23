@@ -1,21 +1,23 @@
-//! The controller's TLS: the node certificate from `tailscale cert`, served on the port, kept
+//! The controller's TLS: the node certificate from the local API of `tailscaled`, served on the port, kept
 //! fresh, with a redirect for a plain request. The certificates under `fixtures/tls` are throwaway
 //! test pairs (a test AUTHORITY, and two leaves for `ctl.tail1234.ts.net`).
+
+pub mod localapi;
+pub mod temp_root;
 
 use std::future::{Future, ready};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use aegis_adapters::api::serve_agent_for;
+use aegis_adapters::tailscale::LocalApi;
 use aegis_adapters::tls::{TailscaleCertificates, TlsError, TlsListener, TlsServing};
 use aegis_application::{
-    Execute, Exit, OwnName, OwnNameSource, OwnNames, OwnNamesError, PeerAddress, Printed,
-    ProcessOutput, ProcessRequest, Reason, WhoIs, WhoIsError,
+    OwnName, OwnNameSource, OwnNames, OwnNamesError, PeerAddress, WhoIs, WhoIsError,
 };
 use axum::Router;
 use axum::extract::ConnectInfo;
+use axum::http::StatusCode;
 use axum::routing::get;
 use rustls::RootCertStore;
 use rustls::pki_types::pem::PemObject;
@@ -23,6 +25,8 @@ use rustls::pki_types::{CertificateDer, ServerName};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsConnector;
+
+use localapi::{FakeTailscaled, Reply};
 
 #[cfg(test)]
 const AUTHORITY: &[u8] = include_bytes!("fixtures/tls/ca.pem");
@@ -32,56 +36,6 @@ const NODE: &[u8] = include_bytes!("fixtures/tls/node.pem");
 const RENEWED: &[u8] = include_bytes!("fixtures/tls/renewed.pem");
 #[cfg(test)]
 const NAME: &str = "ctl.tail1234.ts.net";
-
-/// Prints the pairs in turn, one per run, and the last one from then on.
-#[cfg(test)]
-#[derive(Debug, Clone)]
-struct Pairs {
-    printed: Vec<&'static [u8]>,
-    code: i32,
-    runs: Arc<AtomicUsize>,
-    arguments: Arc<std::sync::Mutex<Vec<Vec<String>>>>,
-    stderr: &'static str,
-}
-
-#[cfg(test)]
-impl Pairs {
-    fn new(printed: Vec<&'static [u8]>, code: i32) -> Self {
-        Self {
-            printed,
-            code,
-            runs: Arc::default(),
-            arguments: Arc::default(),
-            stderr: "never shown",
-        }
-    }
-
-    fn printing_on_stderr(self, stderr: &'static str) -> Self {
-        Self { stderr, ..self }
-    }
-}
-
-#[cfg(test)]
-impl Execute for Pairs {
-    fn execute(
-        &self,
-        request: &ProcessRequest,
-        _limit: Duration,
-    ) -> impl Future<Output = Result<ProcessOutput, Reason>> + Send {
-        let run = self.runs.fetch_add(1, Ordering::SeqCst);
-        let given = request.argument_list().as_slice().iter();
-        let given = given.map(|argument| argument.as_str().to_owned());
-        self.arguments.lock().unwrap().push(given.collect());
-        let last = self.printed.len().saturating_sub(1);
-        let stdout = self.printed.get(run.min(last)).copied().unwrap_or_default();
-        let stderr = Printed::new(self.stderr.as_bytes().to_vec());
-        ready(Ok(ProcessOutput::new(
-            Exit::code(self.code),
-            Printed::new(stdout.to_vec()),
-            stderr,
-        )))
-    }
-}
 
 #[cfg(test)]
 struct Names(Option<&'static str>);
@@ -93,15 +47,21 @@ impl OwnNameSource for Names {
     }
 }
 
+/// A daemon whose certificate requests get `pairs` in turn.
 #[cfg(test)]
-async fn serving(pairs: Pairs) -> Result<TlsServing<Pairs>, TlsError> {
-    let certificates = TailscaleCertificates::with_runner("tailscale", pairs);
+async fn printing(pairs: Vec<&'static [u8]>) -> FakeTailscaled {
+    FakeTailscaled::start(pairs.into_iter().map(Reply::answering).collect()).await
+}
+
+#[cfg(test)]
+async fn serving(daemon: &FakeTailscaled) -> Result<TlsServing, TlsError> {
+    let certificates = TailscaleCertificates::asking(daemon.client());
     TlsServing::start(&Names(Some("ctl.tail1234.ts.net.")), certificates).await
 }
 
 /// A controller-like server: `/who` answers the peer address the connection info carries.
 #[cfg(test)]
-async fn serve(tls: &TlsServing<Pairs>) -> SocketAddr {
+async fn serve(tls: &TlsServing) -> SocketAddr {
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = tcp.local_addr().unwrap();
     let listener = TlsListener::new(tcp, tls.config().unwrap(), tls.name()).unwrap();
@@ -157,7 +117,7 @@ async fn get_plain(address: SocketAddr, request: &str) -> String {
 #[test]
 fn a_tls_client_reaches_the_api_and_the_handler_sees_its_address() {
     block_on(async {
-        let tls = serving(Pairs::new(vec![NODE], 0)).await.unwrap();
+        let tls = serving(&printing(vec![NODE]).await).await.unwrap();
         let address = serve(&tls).await;
         let (_, answer) = get_over_tls(address, "/who").await;
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
@@ -168,7 +128,7 @@ fn a_tls_client_reaches_the_api_and_the_handler_sees_its_address() {
 #[test]
 fn a_plain_request_is_redirected_to_the_https_name_of_the_node() {
     block_on(async {
-        let tls = serving(Pairs::new(vec![NODE], 0)).await.unwrap();
+        let tls = serving(&printing(vec![NODE]).await).await.unwrap();
         let address = serve(&tls).await;
         let request = "GET /v1/fleet?x=1 HTTP/1.1\r\nHost: evil.example\r\n\r\n";
         let answer = get_plain(address, request).await;
@@ -185,7 +145,7 @@ fn a_plain_request_is_redirected_to_the_https_name_of_the_node() {
 #[test]
 fn a_plain_request_with_an_absolute_target_is_redirected_to_the_root() {
     block_on(async {
-        let tls = serving(Pairs::new(vec![NODE], 0)).await.unwrap();
+        let tls = serving(&printing(vec![NODE]).await).await.unwrap();
         let address = serve(&tls).await;
         let answer = get_plain(address, "GET http://evil.example/x HTTP/1.1\r\n\r\n").await;
         let location = format!("Location: https://{NAME}:{}/\r\n", address.port());
@@ -196,7 +156,8 @@ fn a_plain_request_with_an_absolute_target_is_redirected_to_the_root() {
 #[test]
 fn a_renewal_changes_the_certificate_without_a_restart() {
     block_on(async {
-        let tls = serving(Pairs::new(vec![NODE, RENEWED], 0)).await.unwrap();
+        let daemon = printing(vec![NODE, RENEWED]).await;
+        let tls = serving(&daemon).await.unwrap();
         let address = serve(&tls).await;
         let (before, _) = get_over_tls(address, "/who").await;
         tls.renew().await.unwrap();
@@ -208,8 +169,8 @@ fn a_renewal_changes_the_certificate_without_a_restart() {
 #[test]
 fn a_failed_renewal_keeps_the_certificate_being_served() {
     block_on(async {
-        let pairs = Pairs::new(vec![NODE, b"not a certificate"], 0);
-        let tls = serving(pairs).await.unwrap();
+        let daemon = printing(vec![NODE, b"not a certificate"]).await;
+        let tls = serving(&daemon).await.unwrap();
         let address = serve(&tls).await;
         let (before, _) = get_over_tls(address, "/who").await;
         assert_eq!(tls.renew().await, Err(TlsError::Unusable));
@@ -219,51 +180,63 @@ fn a_failed_renewal_keeps_the_certificate_being_served() {
 }
 
 #[test]
-fn the_certificate_is_asked_for_the_full_name_with_both_files_on_standard_output() {
+fn the_certificate_is_asked_for_the_full_name_as_a_pair() {
     block_on(async {
-        let pairs = Pairs::new(vec![NODE], 0);
-        let given = Arc::clone(&pairs.arguments);
-        serving(pairs).await.unwrap();
-        let runs = given.lock().unwrap().clone();
-        let expected = ["cert", "--cert-file", "-", "--key-file", "-", NAME];
-        assert_eq!(runs, vec![expected.map(str::to_owned).to_vec()]);
+        let daemon = printing(vec![NODE]).await;
+        serving(&daemon).await.unwrap();
+        let targets = daemon.asked().into_iter().map(|asked| asked.target);
+        let expected = format!("/localapi/v0/cert/{NAME}?type=pair");
+        assert_eq!(targets.collect::<Vec<_>>(), vec![expected]);
     });
 }
 
 #[test]
-fn no_certificate_at_start_is_a_fixed_refusal_that_never_shows_what_tailscale_printed() {
+fn no_certificate_at_start_is_a_fixed_refusal_that_never_shows_what_tailscaled_answered() {
     block_on(async {
-        let error = serving(Pairs::new(vec![b"secret"], 1)).await.err().unwrap();
+        let broken = Reply::refusing(StatusCode::INTERNAL_SERVER_ERROR, b"secret");
+        let daemon = FakeTailscaled::start(vec![broken]).await;
+        let error = serving(&daemon).await.err().unwrap();
         assert_eq!(error, TlsError::Refused);
         assert!(!error.to_string().contains("secret"));
     });
 }
 
 #[test]
-fn a_denied_certificate_names_the_operator_fix_and_never_shows_what_tailscale_printed() {
+fn a_denied_certificate_names_the_operator_fix_and_never_shows_what_tailscaled_answered() {
     block_on(async {
-        let pairs = Pairs::new(vec![b""], 1).printing_on_stderr("500: cert access denied: key");
-        let error = serving(pairs).await.err().unwrap();
+        let denied = Reply::refusing(StatusCode::FORBIDDEN, b"cert access denied: secret");
+        let daemon = FakeTailscaled::start(vec![denied]).await;
+        let error = serving(&daemon).await.err().unwrap();
         assert_eq!(error, TlsError::Denied);
         assert!(error.to_string().contains("--operator"));
-        assert!(!error.to_string().contains("key"));
+        assert!(!error.to_string().contains("secret"));
     });
 }
 
 #[test]
-fn output_without_a_certificate_and_key_is_unusable() {
+fn an_answer_without_a_certificate_and_key_is_unusable() {
     block_on(async {
-        let only_certificate = AUTHORITY;
-        let error = serving(Pairs::new(vec![only_certificate], 0)).await.err();
+        let daemon = printing(vec![AUTHORITY]).await;
+        let error = serving(&daemon).await.err();
         assert_eq!(error, Some(TlsError::Unusable));
+    });
+}
+
+#[test]
+fn a_socket_that_does_not_exist_is_unavailable() {
+    block_on(async {
+        let local = LocalApi::at_socket("/nonexistent/aegis-tailscaled.sock").unwrap();
+        let certificates = TailscaleCertificates::asking(local);
+        let error = TlsServing::start(&Names(Some(NAME)), certificates).await;
+        assert!(matches!(error.err(), Some(TlsError::Unavailable(_))));
     });
 }
 
 #[test]
 fn a_node_without_a_magic_dns_name_cannot_serve_tls() {
     block_on(async {
-        let certificates =
-            TailscaleCertificates::with_runner("tailscale", Pairs::new(vec![NODE], 0));
+        let daemon = printing(vec![NODE]).await;
+        let certificates = TailscaleCertificates::asking(daemon.client());
         let error = TlsServing::start(&Names(None), certificates).await.err();
         assert_eq!(error, Some(TlsError::Unnamed));
         assert_eq!(OwnName::new(NAME).unwrap().as_str(), NAME);
@@ -298,7 +271,7 @@ impl WhoIs for Controller {
 #[test]
 fn the_agent_api_is_served_over_tls_and_a_plain_request_is_redirected() {
     block_on(async {
-        let tls = serving(Pairs::new(vec![NODE], 0)).await.unwrap();
+        let tls = serving(&printing(vec![NODE]).await).await.unwrap();
         let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = tcp.local_addr().unwrap();
         let listener = TlsListener::new(tcp, tls.config().unwrap(), tls.name()).unwrap();

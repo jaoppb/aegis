@@ -1,54 +1,46 @@
-//! The adapter of the [`OwnNameSource`] port: `tailscale status --json --peers=false`, and the
+//! The adapter of the [`OwnNameSource`] port: `status` of the `tailscaled` local API, and the
 //! wrapper that keeps what it read for a minute.
 
 use std::time::Duration;
 
-use aegis_application::{
-    Execute, OwnNameSource, OwnNames, OwnNamesError, ProcessOutput, ProcessRequest, Program,
-    Reason, Surroundings,
-};
+use aegis_application::{OwnNameSource, OwnNames, OwnNamesError, Reason};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use crate::tokio_runtime::TokioRunner;
+use crate::tailscale::{Answer, LocalApi, LocalApiError};
 
-/// How long the CLI may take before the reading counts as failed.
+/// How long `tailscaled` may take before the reading counts as failed.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long a reading is reused.
 const LIFETIME: Duration = Duration::from_secs(60);
 
-/// Reads the own node of the tailnet by running the `tailscale` CLI, which asks the local daemon.
-/// Only the own node's name and addresses are parsed; no peer is listed.
+/// The status of the own node alone: no peer is listed.
+const STATUS_TARGET: &str = "/localapi/v0/status?peers=false";
+
+/// Reads the own node of the tailnet by asking the local `tailscaled`. Only the own node's name
+/// and addresses are parsed.
 #[derive(Debug, Clone)]
-pub struct TailscaleStatus<Run = TokioRunner> {
-    program: String,
-    runner: Run,
+pub struct TailscaleStatus {
+    local: LocalApi,
 }
 
 impl TailscaleStatus {
-    /// The adapter that runs `tailscale` from the `PATH`.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::with_runner("tailscale", TokioRunner::default())
+    /// The adapter that asks the `tailscaled` of the environment.
+    ///
+    /// # Errors
+    ///
+    /// The [`LocalApiError`] of [`LocalApi::from_environment`].
+    pub fn new() -> Result<Self, LocalApiError> {
+        LocalApi::from_environment().map(Self::asking)
     }
-}
 
-impl Default for TailscaleStatus {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<Run> TailscaleStatus<Run> {
-    /// The adapter that runs the `program` executable with `runner`.
+    /// The adapter that asks `local`.
     #[must_use]
-    pub fn with_runner(program: impl Into<String>, runner: Run) -> Self {
-        Self {
-            program: program.into(),
-            runner,
-        }
+    pub const fn asking(local: LocalApi) -> Self {
+        Self { local }
     }
 }
 
@@ -66,15 +58,15 @@ struct Node {
     addresses: Option<Vec<String>>,
 }
 
-/// The names the JSON of `tailscale status --json` gives its own node. The text of a failure is
-/// dropped: it can hold what `tailscale` printed.
-fn names_of(output: &ProcessOutput) -> Result<OwnNames, OwnNamesError> {
-    let unreadable = |what: &'static str| OwnNamesError::Unavailable(Reason::new(&what));
-    if !output.exit().succeeded() {
-        return Err(unreadable("tailscale status failed"));
-    }
-    let status: Status = serde_json::from_slice(output.stdout())
-        .map_err(|_| unreadable("tailscale status is not readable"))?;
+fn unreadable(what: &'static str) -> OwnNamesError {
+    OwnNamesError::Unavailable(Reason::new(&what))
+}
+
+/// The names the JSON of the status gives its own node. The text of a failure is dropped: it can
+/// hold what `tailscaled` answered.
+fn names_of(json: &[u8]) -> Result<OwnNames, OwnNamesError> {
+    let status: Status = serde_json::from_slice(json)
+        .map_err(|_| unreadable("the status of tailscaled is not readable"))?;
     let node = status.node.ok_or_else(|| unreadable("no own node"))?;
     let addresses = node.addresses.unwrap_or_default();
     let full = node.name.filter(|name| !name.is_empty());
@@ -84,13 +76,19 @@ fn names_of(output: &ProcessOutput) -> Result<OwnNames, OwnNamesError> {
     ))
 }
 
-impl<Run: Execute> OwnNameSource for TailscaleStatus<Run> {
+/// The names of the status `tailscaled` answered; the body of a refusal is dropped.
+fn names_in(answer: &Answer) -> Result<OwnNames, OwnNamesError> {
+    match answer.status() {
+        StatusCode::OK => names_of(answer.body()),
+        _ => Err(unreadable("tailscaled refused the status")),
+    }
+}
+
+impl OwnNameSource for TailscaleStatus {
     async fn read(&self) -> Result<OwnNames, OwnNamesError> {
-        let request = ProcessRequest::new(Program::new(&self.program), Surroundings::everything());
-        let request = request.arguments(["status", "--json", "--peers=false"]);
-        let finished = self.runner.execute(&request, STATUS_TIMEOUT).await;
-        let output = finished.map_err(OwnNamesError::Unavailable)?;
-        names_of(&output)
+        let answer = self.local.get(STATUS_TARGET, STATUS_TIMEOUT).await;
+        let answer = answer.map_err(|_| unreadable("tailscaled cannot be reached"))?;
+        names_in(&answer)
     }
 }
 

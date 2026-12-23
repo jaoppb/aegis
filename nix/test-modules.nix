@@ -95,11 +95,35 @@ let
   dashboardOff = (controllerWith { dashboard.enable = false; }).systemd.services.aegis-controller.environment;
   containerWeb = (controllerWith { mode = "container"; }).virtualisation.oci-containers.containers.aegis-controller.environment;
   containerOff = (controllerWith { mode = "container"; dashboard.enable = false; }).virtualisation.oci-containers.containers.aegis-controller.environment;
+  containerVolumes = (controllerWith { mode = "container"; }).virtualisation.oci-containers.containers.aegis-controller.volumes;
   removedPackage = controllerWith { dashboard.package = pkgs.hello; };
   refused = c: builtins.any (a: !a.assertion) c.assertions;
+  moved = { tailscaleSocket = "/run/ts/tailscaled.sock"; };
+  movedSettings = {
+    listen = "100.64.0.2:7480";
+    repoUrl = "https://github.com/me/infra.git";
+    enrollTags = [ "tag:app" ];
+  } // moved;
+  movedNative = (controllerWith { settings = movedSettings; }).systemd.services.aegis-controller;
+  movedContainer = (controllerWith { mode = "container"; settings = movedSettings; }).virtualisation.oci-containers.containers.aegis-controller;
+  movedAgent = mode: (system.extendModules {
+    modules = [{ services.aegis-agent = { mode = nixpkgs.lib.mkForce mode; settings = moved; }; }];
+  }).config;
+  movedAgentNative = (movedAgent "native").systemd.services.aegis-agent;
+  movedAgentContainer = (movedAgent "container").virtualisation.oci-containers.containers.aegis-agent;
   split = both { agentUser = "aegis"; controllerUser = "aegis-controller"; };
   shared = both { agentUser = "aegis"; controllerUser = "aegis"; };
 in
+assert movedNative.environment.AEGIS_TAILSCALE_SOCKET == "/run/ts/tailscaled.sock";
+assert movedNative.serviceConfig.ReadOnlyPaths == [ "-/run/ts" ];
+assert movedContainer.environment.AEGIS_TAILSCALE_SOCKET == "/run/ts/tailscaled.sock";
+assert builtins.elem "/run/ts:/run/ts:ro" movedContainer.volumes;
+assert movedAgentNative.environment.AEGIS_TAILSCALE_SOCKET == "/run/ts/tailscaled.sock";
+assert movedAgentNative.serviceConfig.ReadOnlyPaths == [ "-/run/ts" ];
+assert movedAgentContainer.environment.AEGIS_TAILSCALE_SOCKET == "/run/ts/tailscaled.sock";
+assert builtins.elem "/run/ts:/run/ts:ro" movedAgentContainer.volumes;
+assert !(nativeWeb ? AEGIS_TAILSCALE_SOCKET);
+assert builtins.elem "/var/run/tailscale:/var/run/tailscale:ro" containerVolumes;
 assert refused split;
 assert !(refused shared);
 assert builtins.elem "--operator=aegis" shared.services.tailscale.extraSetFlags;
