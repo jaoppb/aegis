@@ -108,7 +108,7 @@ mod tests {
     use aegis_domain::{HostName, HostPath};
 
     use super::*;
-    use crate::fake_engine::{FakeEngine, container, containers_reply};
+    use crate::fake_engine::{FakeEngine, Reply, container, containers_reply};
     use crate::temp_root::TempRoot;
     use crate::{DockerCensus, FingerprintFiles, FsRepo, HostValues, SerdeStackParser, SopsCheck};
 
@@ -119,6 +119,7 @@ mod tests {
     struct Kept {
         upkeep: Upkeep,
         scratch: Vec<TempRoot>,
+        _volumes: FakeEngine,
         daemon: Option<FakeEngine>,
     }
 
@@ -158,7 +159,13 @@ mod tests {
         let root = TempRoot::new(&format!("upkeep-{name}"));
         write_stack(&root).await;
         let repository = repository_of(&root);
-        let docker = DockerBackup::with_program("/nonexistent/aegis-docker").with_image("img");
+        // A daemon that is there and has no such volume: the whole depth of a backup round runs.
+        let volumes = FakeEngine::start(&format!("up-{name}"), |_| {
+            Reply::status(404, "no such volume")
+        });
+        let docker = DockerBackup::with_program("/nonexistent/aegis-compose")
+            .on_socket(volumes.socket())
+            .with_image("img");
         let backups = Backups::new(docker, FsVault, SystemCalendar);
         let checkout = HostPath::new(root.join("checkout").display().to_string()).unwrap();
         let duty = Duty::new(HostName::new("box").unwrap(), backups, repository);
@@ -169,6 +176,7 @@ mod tests {
         Kept {
             upkeep,
             scratch: vec![root],
+            _volumes: volumes,
             daemon: None,
         }
     }

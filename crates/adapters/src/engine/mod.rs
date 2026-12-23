@@ -117,7 +117,8 @@ impl<Time: Clock + Sync> Engine<Time> {
         Work: Future + Send,
         Work::Output: Send,
     {
-        let done = self.clock.timeout(limit, work).await;
+        // Boxed: engine calls nest, and unboxed their futures overflow a thread's stack.
+        let done = self.clock.timeout(limit, Box::pin(work)).await;
         done.map_err(|_| Fault::Elapsed(limit))
     }
 }
