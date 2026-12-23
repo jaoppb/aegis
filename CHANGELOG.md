@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- A fresh `aegis install` no longer fails with `no age key file` when it starts its stacks: it decrypts them with the age key it generated or found, not the one the invoking user's environment points at (#413, #422)
+
 ## [0.5.0-rc.1] - 2026-12-23
 
 ### Upgrading

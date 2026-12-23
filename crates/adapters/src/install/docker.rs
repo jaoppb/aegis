@@ -30,33 +30,41 @@ const ONE_OFF_LABEL: &str = "com.docker.compose.oneoff";
 /// How long listing the services or the containers of a stack may take.
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Brings the stacks below `directory` up with Compose, decrypting their secrets with the host's
-/// own age key exactly as the agent will, and looks at their containers through the Engine API.
+/// Brings the stacks below `directory` up with Compose and looks at their containers through the
+/// Engine API.
+///
+/// Their secrets are decrypted with the age key file install generated or found, never the one the
+/// invoking user's environment points at.
 #[derive(Debug, Clone)]
 pub struct ComposeStacks {
     directory: PathBuf,
     program: Result<String, ComposeMissing>,
     engine: Engine,
+    key: PathBuf,
 }
 
 impl ComposeStacks {
-    /// The stacks rendered below `directory`, run with the `docker-compose` of this host.
+    /// The stacks rendered below `directory`, run with the `docker-compose` of this host and
+    /// decrypted with the age key file at `key`.
     #[must_use]
-    pub fn new(directory: PathBuf) -> Self {
+    pub fn new(directory: PathBuf, key: PathBuf) -> Self {
         Self {
             directory,
             program: find_compose_program(),
             engine: Engine::from_environment(),
+            key,
         }
     }
 
-    /// The stacks rendered below `directory`, run with the `program` executable.
+    /// The stacks rendered below `directory`, run with the `program` executable and decrypted with
+    /// the age key file at `key`.
     #[must_use]
-    pub fn with_program(program: impl Into<String>, directory: PathBuf) -> Self {
+    pub fn with_program(program: impl Into<String>, directory: PathBuf, key: PathBuf) -> Self {
         Self {
             directory,
             program: Ok(program.into()),
             engine: Engine::from_environment(),
+            key,
         }
     }
 
@@ -219,7 +227,10 @@ impl StackRunner for ComposeStacks {
         let program = program.map_err(|missing| InstallError::Run(Reason::new(missing)))?;
         let deploy = request(&self.directory, stack, key).await;
         let deploy = deploy.map_err(InstallError::Run)?;
-        let secrets = SecretPorts::new(SopsDecrypt::default(), TmpfsStore::from_environment());
+        let secrets = SecretPorts::new(
+            SopsDecrypt::with_key_file(self.key.clone()),
+            TmpfsStore::from_environment(),
+        );
         let values = HostValues::of_this_user().await;
         let values = values.map_err(|failure| InstallError::Run(Reason::new(&failure)))?;
         let docker = DockerCompose::with_program(program, &self.directory).with_host_values(values);

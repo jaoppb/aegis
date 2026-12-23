@@ -228,7 +228,8 @@ pub async fn run(flags: &Flags) -> Result<InstallReport, InstallFailure> {
     let api = TailscaleApi::new(oauth.credentials().clone()).map_err(InstallFailure::Tailnet)?;
     let host = HostSide::new(LocalHost::new(layout), SopsEncrypt::new()).with_policy(policy(flags));
     let keys = AegisNodes::new(DockerStateProbe::default(), Enrollment::new(api));
-    let install = Install::new(host, keys, ComposeStacks::new(stacks.clone()))
+    let runner = ComposeStacks::new(stacks.clone(), Layout::default_key());
+    let install = Install::new(host, keys, runner)
         .with_progress(LineProgress::stderr())
         .with_events(Tracing);
     let report = Box::pin(installing(plan.host(), install.run(&plan))).await?;
