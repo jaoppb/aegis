@@ -6,6 +6,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+### Fixed
+
+- A post-quantum age key in a key file is refused as not supported yet instead of as a passphrase or plugin identity, and `docs/sops.md` creates the host key with `age-keygen -pq=false` (#417, #PR)
+
 ## [0.5.0-rc.1] - 2026-12-23
 
 ### Upgrading

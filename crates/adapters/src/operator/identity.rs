@@ -9,6 +9,9 @@ use zeroize::Zeroizing;
 /// The prefix of an age secret key line.
 const KEY_PREFIX: &str = "AGE-SECRET-KEY-";
 
+/// The prefix of a post-quantum secret key line, which `age-keygen -pq` writes.
+const POST_QUANTUM_PREFIX: &str = "AGE-SECRET-KEY-PQ-";
+
 /// An identity file cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IdentityError {
@@ -22,6 +25,11 @@ pub enum IdentityError {
     /// plugin identity.
     #[error("only plain `AGE-SECRET-KEY-` identities are supported: no passphrase or plugin ones")]
     Unsupported,
+    /// A line is a post-quantum secret key.
+    #[error(
+        "post-quantum age keys are not supported yet: generate a key with `age-keygen -pq=false`"
+    )]
+    PostQuantum,
 }
 
 /// The secret keys of an age identity file.
@@ -36,6 +44,9 @@ impl std::fmt::Debug for Identity {
 }
 
 fn key_of(line: &str) -> Result<x25519::Identity, IdentityError> {
+    if line.starts_with(POST_QUANTUM_PREFIX) {
+        return Err(IdentityError::PostQuantum);
+    }
     let supported = line.starts_with(KEY_PREFIX);
     let key = supported.then(|| line.parse::<x25519::Identity>().ok());
     key.flatten().ok_or(IdentityError::Unsupported)
@@ -92,7 +103,10 @@ mod tests {
 
     /// A fresh identity file, from the same `age-keygen` the backup tests use.
     fn generated() -> String {
-        let made = std::process::Command::new("age-keygen").output().unwrap();
+        let made = std::process::Command::new("age-keygen")
+            .arg("-pq=false")
+            .output()
+            .unwrap();
         String::from_utf8(made.stdout).unwrap()
     }
 
@@ -114,6 +128,22 @@ mod tests {
         assert_eq!(refused, IdentityError::Unsupported);
         let junk = Identity::parse("AGE-SECRET-KEY-NOTAKEY\n").unwrap_err();
         assert!(!junk.to_string().contains("NOTAKEY"));
+    }
+
+    #[test]
+    fn a_post_quantum_key_is_refused_as_not_supported_yet_without_echoing_it() {
+        let refused = Identity::parse("AGE-SECRET-KEY-PQ-1NOTSHOWN\n").unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "post-quantum age keys are not supported yet: generate a key with `age-keygen -pq=false`"
+        );
+    }
+
+    #[test]
+    fn a_post_quantum_key_beside_a_classic_key_refuses_the_whole_file() {
+        let text = format!("{}AGE-SECRET-KEY-PQ-1ABC\n", generated());
+        let refused = Identity::parse(&text).unwrap_err();
+        assert!(refused.to_string().starts_with("post-quantum"), "{refused}");
     }
 
     #[test]

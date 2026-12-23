@@ -42,10 +42,12 @@ The decrypted `.env` may not set `COMPOSE_*` or `DOCKER_*` variables, nor `PATH`
 `aegis install` generates the key for you and prints its recipient ([docs/install.md](install.md)). On a host you set up by hand, create it with:
 
 ```sh
-age-keygen -o /var/lib/aegis/age/keys.txt
+age-keygen -pq=false -o /var/lib/aegis/age/keys.txt
 ```
 
-and give the agent the path in `SOPS_AGE_KEY_FILE`; without it, the agent reads `$XDG_CONFIG_HOME/sops/age/keys.txt`, else `$HOME/.config/sops/age/keys.txt`. Only plain `AGE-SECRET-KEY-` lines are read (several are allowed and each is tried), with `#` comments and blank lines. `SOPS_AGE_KEY_CMD`, `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, plugin and passphrase-protected identities are not supported, and `SOPS_AGE_KEY` is never read, because a key held in a variable is easy to leak.
+`-pq=false` asks for a classic key: Aegis does not read post-quantum (`AGE-SECRET-KEY-PQ-`) keys yet, and newer `age-keygen` releases may generate one by default. age older than 1.3 has no such flag and only makes classic keys, so leave it out there.
+
+Then give the agent the path in `SOPS_AGE_KEY_FILE`; without it, the agent reads `$XDG_CONFIG_HOME/sops/age/keys.txt`, else `$HOME/.config/sops/age/keys.txt`. Only plain `AGE-SECRET-KEY-` lines are read (several are allowed and each is tried), with `#` comments and blank lines. `SOPS_AGE_KEY_CMD`, `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, plugin and passphrase-protected identities are not supported, and `SOPS_AGE_KEY` is never read, because a key held in a variable is easy to leak.
 
 ### What stays in memory
 
