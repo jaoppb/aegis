@@ -1,0 +1,30 @@
+[package]
+name = "aegis-gitops-sops"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Aegis SOPS: the age-only subset of the SOPS file format (dotenv, INI, YAML, JSON); not a supported API"
+readme.workspace = true
+keywords.workspace = true
+categories = ["development-tools"]
+publish.workspace = true
+
+[lib]
+name = "aegis_sops"
+
+[lints]
+workspace = true
+
+[dependencies]
+aes-gcm.workspace = true
+age.workspace = true
+base64.workspace = true
+bech32.workspace = true
+getrandom.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+serde_norway.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true

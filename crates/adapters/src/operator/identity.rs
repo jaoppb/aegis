@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use age::x25519;
+use zeroize::Zeroizing;
 
 /// The prefix of an age secret key line.
 const KEY_PREFIX: &str = "AGE-SECRET-KEY-";
@@ -67,13 +68,20 @@ impl Identity {
     ///
     /// The same as [`Identity::parse`], and an [`IdentityError::Unreadable`] file.
     pub fn read(path: &Path) -> Result<Self, IdentityError> {
-        let text = std::fs::read_to_string(path);
+        let text = std::fs::read_to_string(path).map(Zeroizing::new);
         let unreadable = || IdentityError::Unreadable(path.display().to_string());
         Self::parse(&text.map_err(|_| unreadable())?)
     }
 
+    /// The public key of each identity.
+    #[must_use]
+    pub fn recipients(&self) -> Vec<String> {
+        let keys = self.keys.iter();
+        keys.map(|key| key.to_public().to_string()).collect()
+    }
+
     /// The keys, to try in turn.
-    pub(super) fn references(&self) -> impl Iterator<Item = &dyn age::Identity> {
+    pub fn references(&self) -> impl Iterator<Item = &dyn age::Identity> {
         self.keys.iter().map(as_identity)
     }
 }

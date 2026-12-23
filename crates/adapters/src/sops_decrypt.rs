@@ -1,35 +1,18 @@
-//! The `sops` CLI adapter of the [`SecretDecryptor`] port.
+//! The native adapter of the [`SecretDecryptor`] port, which reads SOPS files with `aegis_sops`.
 //!
-//! The child gets a cleared environment with only the variables that find the host's own age key,
-//! and nothing it prints is ever kept: a failure names the file and the reason (an exit status, a
-//! launch error or the refusal of a foreign key group), never the output.
+//! The age key comes from the host's own key file, and a failure names the file and a fixed reason,
+//! never a key or a value.
 
-use std::time::Duration;
+use std::ffi::OsString;
+use std::path::PathBuf;
 
-use aegis_application::{
-    DecryptError, Execute, ProcessOutput, ProcessRequest, Program, Reason, SecretDecryptor,
-    Surroundings,
-};
+use aegis_application::{DecryptError, Reason, SecretDecryptor};
 use aegis_domain::{HostPath, Secret};
 use serde_norway::Value;
+use zeroize::Zeroizing;
 
+use crate::operator::Identity;
 use crate::sops::Layout;
-use crate::tokio_runtime::TokioRunner;
-
-/// How long one decryption may take; an `age-plugin` or a key command may be slow.
-const SOPS_TIMEOUT: Duration = Duration::from_mins(1);
-
-/// The environment `sops` inherits, and nothing else. `SOPS_AGE_KEY` is left out on purpose: a key
-/// held in a variable of the agent is easy to leak.
-const INHERITED: [&str; 7] = [
-    "PATH",
-    "HOME",
-    "XDG_CONFIG_HOME",
-    "XDG_RUNTIME_DIR",
-    "SOPS_AGE_KEY_FILE",
-    "SOPS_AGE_KEY_CMD",
-    "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
-];
 
 /// The key groups `sops` can use besides age, which older `sops` wrote as empty `null` entries.
 /// The file's author picks the groups, and `sops` would act on them (a request to a URL of the
@@ -236,63 +219,60 @@ fn is_age_only(layout: Layout, text: &str) -> bool {
     }
 }
 
-/// Runs `sops decrypt` with the age key of the agent's own host.
+/// The key file `sops` reads: `SOPS_AGE_KEY_FILE`, else `sops/age/keys.txt` below
+/// `XDG_CONFIG_HOME`, else below `HOME/.config`. `variable` reads the environment.
+fn key_file(variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let set = |name| variable(name).filter(|value| !value.is_empty());
+    let chosen = set("SOPS_AGE_KEY_FILE").map(PathBuf::from);
+    let base = set("XDG_CONFIG_HOME").map(PathBuf::from);
+    let base = base.or_else(|| set("HOME").map(|home| PathBuf::from(home).join(".config")));
+    let default = base.map(|base| base.join("sops").join("age").join("keys.txt"));
+    chosen.or(default)
+}
+
+/// Decrypts with the age key of the agent's own host.
 #[derive(Debug, Clone)]
-pub struct SopsDecrypt<Run = TokioRunner> {
-    program: String,
-    runner: Run,
+pub struct SopsDecrypt {
+    key_file: Option<PathBuf>,
 }
 
 impl Default for SopsDecrypt {
     fn default() -> Self {
-        Self::with_program("sops")
+        Self::from_environment()
     }
 }
 
 impl SopsDecrypt {
-    /// Decrypt with the `program` executable.
+    /// Decrypt with the key file the environment points at.
     #[must_use]
-    pub fn with_program<Name: Into<String>>(program: Name) -> Self {
-        Self::with_runner(program, TokioRunner::default())
-    }
-}
-
-impl<Run> SopsDecrypt<Run> {
-    /// Decrypt with the `program` executable, run by `runner`.
-    #[must_use]
-    pub fn with_runner<Name: Into<String>>(program: Name, runner: Run) -> Self {
+    pub fn from_environment() -> Self {
         Self {
-            program: program.into(),
-            runner,
+            key_file: key_file(|name| std::env::var_os(name)),
         }
     }
 
-    fn request(&self, file: &HostPath, layout: Layout) -> ProcessRequest {
-        let format = layout.sops_type();
-        let request =
-            ProcessRequest::new(Program::new(&self.program), Surroundings::only(&INHERITED));
-        let request = request.arguments(["decrypt", "--input-type", format]);
-        request
-            .arguments(["--output-type", format])
-            .argument(file.as_str())
+    /// Decrypt with the key file at `path`.
+    #[must_use]
+    pub const fn with_key_file(path: PathBuf) -> Self {
+        Self {
+            key_file: Some(path),
+        }
+    }
+
+    async fn identity(&self, file: &HostPath) -> Result<Identity, DecryptError> {
+        let missing = || failed(file, &"no age key file");
+        let path = self.key_file.as_ref().ok_or_else(missing)?;
+        let text = tokio::fs::read_to_string(path).await;
+        let text = Zeroizing::new(text.map_err(|_| missing())?);
+        Identity::parse(&text).map_err(|failure| failed(file, &failure))
     }
 }
 
 fn failed(file: &HostPath, cause: &impl std::fmt::Display) -> DecryptError {
-    DecryptError::Failed(Reason::new(&format!(
-        "sops could not decrypt {file}: {cause}"
-    )))
+    DecryptError::Failed(Reason::new(&format!("cannot decrypt {file}: {cause}")))
 }
 
-fn plaintext(file: &HostPath, output: &ProcessOutput) -> Result<Secret, DecryptError> {
-    if !output.exit().succeeded() {
-        return Err(failed(file, &output.exit()));
-    }
-    let text = std::str::from_utf8(output.stdout()).map_err(|_| failed(file, &"not UTF-8"))?;
-    Ok(Secret::new(text))
-}
-
-impl<Run: Execute> SecretDecryptor for SopsDecrypt<Run> {
+impl SecretDecryptor for SopsDecrypt {
     async fn decrypt(&self, file: &HostPath) -> Result<Secret, DecryptError> {
         let present = tokio::fs::try_exists(file.as_str()).await;
         let present = present.map_err(|cause| failed(file, &cause.kind()))?;
@@ -303,9 +283,51 @@ impl<Run: Execute> SecretDecryptor for SopsDecrypt<Run> {
         is_age_only(layout, &text)
             .then_some(())
             .ok_or_else(|| failed(file, &"only age recipients are accepted"))?;
-        let request = self.request(file, layout);
-        let output = self.runner.execute(&request, SOPS_TIMEOUT).await;
-        let output = output.map_err(|reason| failed(file, &reason))?;
-        plaintext(file, &output)
+        let identity = self.identity(file).await?;
+        let identities: Vec<_> = identity.references().collect();
+        let plain = aegis_sops::decrypt(&text, layout, &identities);
+        let plain = plain.map_err(|failure| failed(file, &failure))?;
+        Ok(Secret::new(plain.into_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    use super::key_file;
+
+    fn found(variables: &[[&str; 2]]) -> Option<PathBuf> {
+        key_file(|name| value_of(variables, name))
+    }
+
+    fn value_of(variables: &[[&str; 2]], name: &str) -> Option<OsString> {
+        let set = variables.iter().find(|[key, _]| *key == name);
+        set.map(|[_, value]| OsString::from(value))
+    }
+
+    #[test]
+    fn the_key_file_variable_wins_over_the_configuration_directories() {
+        let all = [
+            ["SOPS_AGE_KEY_FILE", "/k"],
+            ["XDG_CONFIG_HOME", "/x"],
+            ["HOME", "/h"],
+        ];
+        assert_eq!(found(&all), Some(PathBuf::from("/k")));
+    }
+
+    #[test]
+    fn the_xdg_directory_wins_over_home() {
+        let both = [["XDG_CONFIG_HOME", "/x"], ["HOME", "/h"]];
+        assert_eq!(found(&both), Some(PathBuf::from("/x/sops/age/keys.txt")));
+    }
+
+    #[test]
+    fn home_is_the_last_resort_and_an_empty_variable_is_unset() {
+        let empty = [["SOPS_AGE_KEY_FILE", ""], ["HOME", "/h"]];
+        let expected = PathBuf::from("/h/.config/sops/age/keys.txt");
+        assert_eq!(found(&empty), Some(expected));
+        assert_eq!(found(&[["SOPS_AGE_KEY", "secret"]]), None);
     }
 }
