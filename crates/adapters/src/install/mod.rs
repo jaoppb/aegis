@@ -10,6 +10,7 @@ mod fleet;
 mod host;
 mod progress;
 mod record;
+mod timestamp;
 
 pub use credentials::{CredentialsError, OAuthEnvironment};
 pub use docker::ComposeStacks;

@@ -1,5 +1,5 @@
-//! The host's own files for install: the age key made by `age-keygen`, the read-only git
-//! checkout and the stack files below the install directory.
+//! The host's own files for install: the age key, the read-only git checkout and the stack files
+//! below the install directory.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,21 +10,19 @@ use aegis_application::{
     Surroundings, Written,
 };
 use aegis_domain::{HostPath, ImagePins, RepoPath};
+use aegis_sops::NewIdentity;
 use tokio::io::AsyncWriteExt;
+use zeroize::Zeroizing;
 
+use super::timestamp;
 use crate::cli;
+use crate::operator::Identity;
 use crate::tokio_runtime::TokioRunner;
 
 mod account;
 
-/// How long `age-keygen` may take.
-const AGE_TIMEOUT: Duration = Duration::from_secs(30);
-
 /// How long a clone or a fetch may take.
 const GIT_TIMEOUT: Duration = Duration::from_mins(10);
-
-/// The environment `age-keygen` inherits, and nothing else.
-const AGE_INHERITED: [&str; 2] = ["PATH", "HOME"];
 
 /// Where the files of an install live on the host.
 #[derive(Debug, Clone)]
@@ -187,14 +185,6 @@ impl<Run> LocalHost<Run> {
     }
 }
 
-fn age_request(arguments: &[&str]) -> ProcessRequest {
-    let request = ProcessRequest::new(
-        Program::new("age-keygen"),
-        Surroundings::only(&AGE_INHERITED),
-    );
-    request.arguments(arguments.iter().copied())
-}
-
 async fn private_directory(path: &Path) -> Result<(), Reason> {
     let Some(parent) = path.parent() else {
         return Ok(());
@@ -212,24 +202,57 @@ async fn exists(path: &Path) -> Result<bool, Reason> {
     found.map_err(|failure| Reason::new(&failure.kind()))
 }
 
+/// The key file in the shape `age-keygen` writes, wiped on drop.
+fn key_file(identity: &NewIdentity, created: &str) -> Zeroizing<String> {
+    let pieces = [
+        "# created: ",
+        created,
+        "\n# public key: ",
+        identity.recipient(),
+        "\n",
+        identity.secret(),
+        "\n",
+    ];
+    let length = pieces.iter().map(|piece| piece.len()).sum();
+    let mut text = Zeroizing::new(String::with_capacity(length));
+    text.extend(pieces);
+    text
+}
+
+/// Write `text` to a new private file at `path`.
+async fn create_private(path: &Path, text: &str) -> Result<(), Reason> {
+    let kind = |failure: std::io::Error| Reason::new(&failure.kind());
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .await
+        .map_err(kind)?;
+    file.write_all(text.as_bytes()).await.map_err(kind)?;
+    file.flush().await.map_err(kind)
+}
+
 /// Generate the age key at `path` unless a key is already there.
-async fn generate<Run: Execute>(runner: &Run, path: &Path) -> Result<(), Reason> {
+async fn generate(path: &Path) -> Result<(), Reason> {
     if exists(path).await? {
         return Ok(());
     }
     private_directory(path).await?;
-    let request = age_request(&["-o", &path.to_string_lossy()]);
-    let output = runner.execute(&request, AGE_TIMEOUT).await?;
-    cli::succeeded(&output, "age-keygen")
+    let identity = aegis_sops::generate_identity().map_err(|failure| Reason::new(&failure))?;
+    create_private(path, &key_file(&identity, &timestamp::now())).await
 }
 
-/// The recipient of the key at `path`, printed by `age-keygen -y`.
-async fn recipient_of<Run: Execute>(runner: &Run, path: &Path) -> Result<AgeRecipient, Reason> {
-    let request = age_request(&["-y", &path.to_string_lossy()]);
-    let output = runner.execute(&request, AGE_TIMEOUT).await?;
-    cli::succeeded(&output, "age-keygen")?;
-    let printed = String::from_utf8_lossy(output.stdout());
-    AgeRecipient::new(printed.trim()).map_err(|failure| Reason::new(&failure))
+/// The recipient of the one key at `path`.
+async fn recipient_of(path: &Path) -> Result<AgeRecipient, Reason> {
+    let text = tokio::fs::read_to_string(path).await;
+    let text = Zeroizing::new(text.map_err(|failure| Reason::new(&failure.kind()))?);
+    let identity = Identity::parse(&text).map_err(|failure| Reason::new(&failure))?;
+    let recipients = identity.recipients();
+    let [recipient] = recipients.as_slice() else {
+        return Err(Reason::new(&"the age key file holds more than one key"));
+    };
+    AgeRecipient::new(recipient).map_err(|failure| Reason::new(&failure))
 }
 
 fn git_request() -> ProcessRequest {
@@ -311,12 +334,8 @@ async fn store(path: &Path, text: &FileText, existing: Existing) -> Result<Writt
 impl<Run: Execute> HostFiles for LocalHost<Run> {
     async fn ensure_age_key(&self) -> Result<HostKey, InstallError> {
         let path = &self.layout.key;
-        generate(&self.runner, path)
-            .await
-            .map_err(InstallError::AgeKey)?;
-        let recipient = recipient_of(&self.runner, path)
-            .await
-            .map_err(InstallError::AgeKey)?;
+        generate(path).await.map_err(InstallError::AgeKey)?;
+        let recipient = recipient_of(path).await.map_err(InstallError::AgeKey)?;
         let location = HostPath::new(path.to_string_lossy())?;
         Ok(HostKey::new(recipient, location))
     }
@@ -347,9 +366,7 @@ impl<Run: Execute> RenderHost for LocalHost<Run> {
         let present = exists(path).await.map_err(InstallError::AgeKey)?;
         let missing = Reason::new(&format!("no age key at {}", path.display()));
         present.then_some(()).ok_or(InstallError::AgeKey(missing))?;
-        let recipient = recipient_of(&self.runner, path)
-            .await
-            .map_err(InstallError::AgeKey)?;
+        let recipient = recipient_of(path).await.map_err(InstallError::AgeKey)?;
         Ok(HostKey::new(
             recipient,
             HostPath::new(path.to_string_lossy())?,

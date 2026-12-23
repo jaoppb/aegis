@@ -6,8 +6,8 @@ GHCR images. After that, upgrades are git commits. To render the base stacks aga
 
 ## Before you run it
 
-The host needs `docker` with the compose plugin, `git`, `age` (for `age-keygen`) and `sops` 3.9 or later on
-the `PATH`, and `systemd-tmpfiles` (systemd) for the agent's runtime directory. Run it as root (`sudo` is enough): it
+The host needs `docker` with the compose plugin and `git` on the `PATH` (no `sops` and no `age`: Aegis generates and reads
+its age key itself), and `systemd-tmpfiles` (systemd) for the agent's runtime directory. Run it as root (`sudo` is enough): it
 creates files and changes owners. Everything Aegis owns on the host belongs to a dedicated `aegis` system user, see
 [The `aegis` user](#the-aegis-user). The age key lands in that user's home, `/var/lib/aegis/home/.config/sops/age/keys.txt`
 (mode `0600`), whoever runs `aegis install` and whatever `HOME` is under `sudo`.
@@ -89,8 +89,8 @@ aegis install --repo https://github.com/me/infra.git --host jao-server \
 First it finds the `aegis` user (creating it with `--create-user`), reads its uid and gid and the group that owns
 `/var/run/docker.sock`, and checks that an earlier install belongs to the user. Then:
 
-1. Generates the age key at `/var/lib/aegis/home/.config/sops/age/keys.txt` (mode `0600`, owned by `aegis`) with
-   `age-keygen`, unless one exists, and prints its
+1. Generates the age key at `/var/lib/aegis/home/.config/sops/age/keys.txt` (mode `0600`, owned by `aegis`, in the
+   format `age-keygen` writes), unless one exists, and prints its
    recipient. Put that recipient in `.sops.yaml` for `hosts/<host>/**`. `aegis/controller/controller.env`
    is encrypted to this host's key alone: add a `creation_rules` entry for `aegis/**` (with a backup
    recipient, as `docs/sops.md` recommends) if you want it re-encrypted for more keys.
@@ -155,7 +155,7 @@ refuses a repository whose top belongs to another user. The Tailscale sidecar ke
 `/var/run/docker.sock` when `aegis install` runs; a socket owned by root's group is refused), so it can run `docker`. **Access to
 the Docker socket is root-equivalent on the host**: the agent can start a privileged container that mounts `/`. The user
 does not change that, and neither does anything `aegis install` renders. It buys least privilege for everything else:
-the key, the checkout and the stack files are not root-owned, the agent's own process, `git` and `sops`
+the key, the checkout and the stack files are not root-owned, the agent's own process and `git`
 do not run as root, and a bug that writes outside Docker does not write as root. A Docker socket proxy would filter API
 calls, but Compose needs the calls that make a container privileged or mount a host path, so it would not remove the
 root-equivalence and is not provided; rootless Docker would (the daemon runs as `aegis`), and is supported as described in
@@ -196,7 +196,7 @@ breaking itself when the rendered stack differs from the committed one: after `a
 ## Secrets
 
 The controller's long-lived OAuth credentials are written to `aegis/controller/controller.env`, encrypted
-with `sops` to the host's age key, and the controller reads them through an `env_file`, which the agent
+to the host's age key, as a SOPS dotenv file, and the controller reads them through an `env_file`, which the agent
 decrypts onto tmpfs exactly like any other stack (`docs/sops.md`). So the plaintext is never in git or in a
 file on disk. A running container's environment is another matter: Compose copies `env_file` values into
 the container's environment, which Docker stores in its container config and `docker inspect` prints, so
@@ -224,7 +224,7 @@ a re-pushed tag runs on the host.
 
 **The sidecar's privileges.** The `tailscale` sidecar of the agent and of the controller runs kernel networking, so it has the TUN device (`devices: [/dev/net/tun:/dev/net/tun]`) and `cap_add: [NET_ADMIN]`, the same two values the `expose` sidecar has and nothing else of the privileged kind; see [exposure.md](exposure.md#why-the-sidecar-has-the-tun-device-and-net_admin) for why userspace networking is not used and how they are checked.
 
-**Orphaned children.** The rendered `agent` and `controller` services set `init: true`, so Docker's init is PID 1 and reaps the processes `git`, `docker` or `sops` leave behind (a remote helper or `ssh` that outlives a timed-out `git`). Without it they piled up as defunct processes until `git` could not start and the controller reported `remote unreachable` (#252). An install made by an earlier version gets the init when you re-run `aegis install`, which re-renders the compose files.
+**Orphaned children.** The rendered `agent` and `controller` services set `init: true`, so Docker's init is PID 1 and reaps the processes `git` or `docker` leave behind (a remote helper or `ssh` that outlives a timed-out `git`). Without it they piled up as defunct processes until `git` could not start and the controller reported `remote unreachable` (#252). An install made by an earlier version gets the init when you re-run `aegis install`, which re-renders the compose files.
 
 **The sidecar restarting.** The agent and the controller share the namespace of their own tailscale sidecar
 (`network_mode: service:tailscale`). When that sidecar restarts outside Compose (a crash, `docker restart`),

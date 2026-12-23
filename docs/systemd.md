@@ -6,10 +6,10 @@
 |------|------|-------|
 | `aegis-agent.service` | the `ghcr.io/jaoppb/aegis-agent` image | Docker, `tailscaled` |
 | `aegis-controller.service` | the `ghcr.io/jaoppb/aegis-controller` image | Docker, `tailscaled` |
-| `aegis-agent-native.service` | `/usr/bin/aegis-agent` | Docker, `tailscaled`, `git`, `sops`, `docker compose` on the `PATH`, and a user `aegis` in the `docker` group |
+| `aegis-agent-native.service` | `/usr/bin/aegis-agent` | Docker, `tailscaled`, `git`, `docker compose` on the `PATH`, and a user `aegis` in the `docker` group |
 | `aegis-controller-native.service` | `/usr/bin/aegis-controller` | `tailscaled`, and `git` on the `PATH` |
 
-Prefer the container units: they ship the `docker` and `sops` versions pinned by `flake.lock`. Install either variant of a role, never both. Docker is the only supported container runtime (rootful daemon); Podman is not supported.
+Prefer the container units: they ship the `docker` version pinned by `flake.lock`. Install either variant of a role, never both. Docker is the only supported container runtime (rootful daemon); Podman is not supported.
 
 ## Install
 

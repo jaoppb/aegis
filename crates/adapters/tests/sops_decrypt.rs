@@ -1,6 +1,6 @@
-//! The `sops` CLI adapter against a fake `sops` executable that records how it was run.
+//! The native SOPS decryptor: which files it refuses, where it finds its key and what a failure
+//! says.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use aegis_adapters::SopsDecrypt;
@@ -11,57 +11,46 @@ pub mod temp_root;
 use temp_root::TempRoot;
 
 #[cfg(test)]
+const FIRST_KEY: &str = include_str!("../../../tests/fixtures/sops/first.key");
+
+#[cfg(test)]
+const SECOND_KEY: &str = include_str!("../../../tests/fixtures/sops/second.key");
+
+#[cfg(test)]
+const DOTENV: &str = include_str!("../../../tests/fixtures/sops/dotenv.enc.env");
+
+#[cfg(test)]
 struct Sandbox {
     root: TempRoot,
 }
 
 #[cfg(test)]
 impl Sandbox {
-    async fn new(name: &str, exit_code: i32) -> Self {
+    async fn new(name: &str) -> Self {
         let root = TempRoot::new(&format!("sops-{name}"));
         tokio::fs::create_dir_all(&root).await.unwrap();
-        let sandbox = Self { root };
-        let script = format!(
-            "#!/bin/sh\necho \"ARGS:$*\" >> {log}\nenv | cut -d= -f1 | sort | tr '\\n' ' ' >> {log}\n\
-             echo \"leaked-ciphertext-detail\" >&2\nif [ {exit_code} -eq 0 ]; then echo 'A=plain'; fi\nexit {exit_code}\n",
-            log = sandbox.log().display()
-        );
-        tokio::fs::write(sandbox.fake(), script).await.unwrap();
-        let executable = std::fs::Permissions::from_mode(0o755);
-        tokio::fs::set_permissions(sandbox.fake(), executable)
-            .await
-            .unwrap();
-        sandbox
+        Self { root }
     }
 
-    fn log(&self) -> PathBuf {
-        self.root.join("log")
+    fn key(&self) -> PathBuf {
+        self.root.join("keys.txt")
     }
 
-    fn fake(&self) -> PathBuf {
-        self.root.join("fake-sops")
-    }
-
+    /// A decryptor whose key file is not there: a refusal that does not mention it came first.
     fn decryptor(&self) -> SopsDecrypt {
-        SopsDecrypt::with_program(self.fake().display().to_string())
+        SopsDecrypt::with_key_file(self.key())
     }
 
-    async fn encrypted(&self, name: &str) -> HostPath {
+    async fn write(&self, name: &str, text: &str) -> HostPath {
         let path = self.root.join(name);
-        let text = sealed_text(&path);
         tokio::fs::write(&path, text).await.unwrap();
         HostPath::new(path.display().to_string()).unwrap()
     }
-}
 
-/// Metadata that passes the age-only check, in the format the file name asks for.
-#[cfg(test)]
-fn sealed_text(path: &std::path::Path) -> &'static str {
-    match path.extension().and_then(|extension| extension.to_str()) {
-        Some("yaml" | "yml") => "a: ENC[x]\nsops:\n  age: []\n  mac: m\n  version: 3.13.3\n",
-        Some("json") => r#"{"a": "ENC[x]", "sops": {"age": [], "mac": "m", "version": "3"}}"#,
-        Some("ini") => "[a]\nx = ENC[x]\n\n[sops]\nmac = m\nversion = 3\n",
-        _ => "A=ENC[x]\nsops_mac=m\n",
+    async fn failure(&self, file: &HostPath) -> String {
+        let error = self.decryptor().decrypt(file).await.unwrap_err();
+        assert!(matches!(error, DecryptError::Failed(_)), "{error}");
+        error.to_string()
     }
 }
 
@@ -74,103 +63,106 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 #[test]
-fn a_file_is_decrypted_with_its_own_format_and_nothing_is_kept_on_disk_by_the_adapter() {
+fn a_file_is_decrypted_to_the_plaintext_sops_prints() {
     runtime().block_on(async {
-        let sandbox = Sandbox::new("ok", 0).await;
-        let file = sandbox.encrypted("db.env").await;
+        let sandbox = Sandbox::new("ok").await;
+        tokio::fs::write(sandbox.key(), FIRST_KEY).await.unwrap();
+        let file = sandbox.write("db.env", DOTENV).await;
         let secret = sandbox.decryptor().decrypt(&file).await.unwrap();
-        assert_eq!(secret.expose(), "A=plain\n");
-        let log = tokio::fs::read_to_string(sandbox.log()).await.unwrap();
-        let expected = format!("ARGS:decrypt --input-type dotenv --output-type dotenv {file}");
-        assert!(log.contains(&expected), "{log}");
-        let yaml = sandbox.encrypted("s.yaml").await;
-        sandbox.decryptor().decrypt(&yaml).await.unwrap();
-        let log = tokio::fs::read_to_string(sandbox.log()).await.unwrap();
-        assert!(
-            log.contains("--input-type yaml --output-type yaml"),
-            "{log}"
-        );
+        let expected = include_str!("../../../tests/fixtures/sops/dotenv.enc.env.plain");
+        assert_eq!(secret.expose(), expected);
     });
 }
 
 #[cfg(test)]
-async fn names_seen_by_sops() -> String {
-    let sandbox = Sandbox::new("env", 0).await;
-    let file = sandbox.encrypted("db.env").await;
+async fn decrypts(sandbox: &Sandbox, name: &str, text: &str) {
+    let file = sandbox.write(name, text).await;
     sandbox.decryptor().decrypt(&file).await.unwrap();
-    let log = tokio::fs::read_to_string(sandbox.log()).await.unwrap();
-    log.lines().last().unwrap().to_owned()
 }
 
 #[test]
-fn sops_only_inherits_the_variables_that_find_the_age_key() {
+fn every_format_is_decrypted_by_its_extension() {
     runtime().block_on(async {
-        let names = names_seen_by_sops().await;
-        let allowed = [
-            "PATH",
-            "HOME",
-            "XDG_CONFIG_HOME",
-            "XDG_RUNTIME_DIR",
-            "SOPS_AGE_KEY_FILE",
-            "SOPS_AGE_KEY_CMD",
-            "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
-            "PWD",
-            "SHLVL",
-            "_",
-        ];
-        assert!(
-            names.split_whitespace().any(|name| name == "PATH"),
-            "{names}"
-        );
-        let stray: Vec<&str> = names
-            .split_whitespace()
-            .filter(|name| !allowed.contains(name))
-            .collect();
-        assert!(stray.is_empty(), "{stray:?} reached sops");
+        let sandbox = Sandbox::new("formats").await;
+        tokio::fs::write(sandbox.key(), FIRST_KEY).await.unwrap();
+        let ini = include_str!("../../../tests/fixtures/sops/ini.enc.ini");
+        decrypts(&sandbox, "a.ini", ini).await;
+        let yaml = include_str!("../../../tests/fixtures/sops/yaml.enc.yaml");
+        decrypts(&sandbox, "a.yml", yaml).await;
+        let json = include_str!("../../../tests/fixtures/sops/json.enc.json");
+        decrypts(&sandbox, "a.json", json).await;
     });
 }
 
 #[test]
-fn a_failure_names_the_file_and_never_the_tool_output() {
+fn every_key_of_the_file_is_tried() {
     runtime().block_on(async {
-        let sandbox = Sandbox::new("fail", 128).await;
-        let file = sandbox.encrypted("db.env").await;
-        let error = sandbox.decryptor().decrypt(&file).await.unwrap_err();
-        let message = error.to_string();
-        assert!(matches!(error, DecryptError::Failed(_)));
+        let sandbox = Sandbox::new("several").await;
+        let keys = format!("{SECOND_KEY}{FIRST_KEY}");
+        tokio::fs::write(sandbox.key(), keys).await.unwrap();
+        let file = sandbox.write("db.env", DOTENV).await;
+        sandbox.decryptor().decrypt(&file).await.unwrap();
+    });
+}
+
+#[test]
+fn a_failure_names_the_file_and_never_a_key_or_a_value() {
+    runtime().block_on(async {
+        let sandbox = Sandbox::new("fail").await;
+        let file = sandbox.write("db.env", DOTENV).await;
+        let message = sandbox.failure(&file).await;
         assert!(message.contains("db.env"), "{message}");
-        assert!(message.contains("128"), "{message}");
-        assert!(!message.contains("leaked-ciphertext-detail"), "{message}");
+        assert!(message.contains("no age key file"), "{message}");
+
+        tokio::fs::write(sandbox.key(), SECOND_KEY).await.unwrap();
+        let message = sandbox.failure(&file).await;
+        assert!(message.contains("not encrypted to this key"), "{message}");
+
+        tokio::fs::write(sandbox.key(), "AGE-PLUGIN-YUBIKEY-1SECRET\n")
+            .await
+            .unwrap();
+        let message = sandbox.failure(&file).await;
+        assert!(message.contains("only plain"), "{message}");
+        assert!(
+            !message.contains("SECRET1") && !message.contains("YUBIKEY"),
+            "{message}"
+        );
     });
 }
 
 #[test]
-fn a_missing_file_is_reported_without_running_sops() {
+fn a_mac_mismatch_quotes_nothing_from_the_file() {
     runtime().block_on(async {
-        let sandbox = Sandbox::new("missing", 0).await;
+        let sandbox = Sandbox::new("mismatch").await;
+        tokio::fs::write(sandbox.key(), FIRST_KEY).await.unwrap();
+        let changed = DOTENV.replace("NOTE_unencrypted=plain", "NOTE_unencrypted=tampered");
+        let file = sandbox.write("db.env", &changed).await;
+        let message = sandbox.failure(&file).await;
+        assert!(message.contains("MAC"), "{message}");
+        let quoted = ["hello", "tampered", "ENC["];
+        assert!(
+            !quoted.iter().any(|text| message.contains(text)),
+            "{message}"
+        );
+    });
+}
+
+#[test]
+fn a_missing_file_is_reported_before_the_key_is_read() {
+    runtime().block_on(async {
+        let sandbox = Sandbox::new("missing").await;
         let file = HostPath::new(sandbox.root.join("absent.env").display().to_string()).unwrap();
         let error = sandbox.decryptor().decrypt(&file).await.unwrap_err();
         assert_eq!(error, DecryptError::Missing);
-        assert!(!sandbox.log().exists());
     });
-}
-
-#[cfg(test)]
-async fn refused(name: &str, text: &str) -> (String, bool) {
-    let sandbox = Sandbox::new(name, 0).await;
-    let path = sandbox.root.join(name);
-    tokio::fs::write(&path, text).await.unwrap();
-    let file = HostPath::new(path.display().to_string()).unwrap();
-    let error = sandbox.decryptor().decrypt(&file).await.unwrap_err();
-    let ran = tokio::fs::try_exists(sandbox.log()).await.unwrap();
-    (error.to_string(), ran)
 }
 
 #[cfg(test)]
 async fn assert_refused(name: &str, text: &str) {
-    let (message, ran) = refused(name, text).await;
+    let sandbox = Sandbox::new(name).await;
+    let file = sandbox.write(name, text).await;
+    let message = sandbox.failure(&file).await;
     assert!(message.contains("only age recipients"), "{name}: {message}");
-    assert!(!ran, "{name} reached sops");
 }
 
 #[test]
@@ -405,36 +397,17 @@ fn a_metadata_that_is_not_a_mapping_of_names_is_refused() {
     });
 }
 
-#[cfg(test)]
-async fn assert_type(name: &str, kind: &str) {
-    let sandbox = Sandbox::new(&format!("type-{kind}"), 0).await;
-    let file = sandbox.encrypted(name).await;
-    sandbox.decryptor().decrypt(&file).await.unwrap();
-    let log = tokio::fs::read_to_string(sandbox.log()).await.unwrap();
-    let expected = format!("--input-type {kind} --output-type {kind}");
-    assert!(log.contains(&expected), "{name}: {log}");
-}
-
-#[test]
-fn every_format_is_decrypted_with_its_own_type() {
-    runtime().block_on(async {
-        assert_type("a.json", "json").await;
-        assert_type("a.ini", "ini").await;
-        assert_type("a.yml", "yaml").await;
-    });
-}
-
+/// The file passes the age-only check: whatever stops it then is not that refusal.
 #[cfg(test)]
 async fn accepted(name: &str, text: &str) {
-    let sandbox = Sandbox::new(name, 0).await;
-    let path = sandbox.root.join(name);
-    tokio::fs::write(&path, text).await.unwrap();
-    let file = HostPath::new(path.display().to_string()).unwrap();
-    sandbox.decryptor().decrypt(&file).await.unwrap();
+    let sandbox = Sandbox::new(name).await;
+    let file = sandbox.write(name, text).await;
+    let message = sandbox.failure(&file).await;
     assert!(
-        tokio::fs::try_exists(sandbox.log()).await.unwrap(),
-        "{name}: sops did not run"
+        !message.contains("only age recipients"),
+        "{name}: {message}"
     );
+    assert!(message.contains("no age key file"), "{name}: {message}");
 }
 
 #[test]
