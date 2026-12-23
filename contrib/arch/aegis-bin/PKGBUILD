@@ -32,7 +32,7 @@ package_aegis-agent-bin() {
   pkgdesc='Host agent that converges Docker Compose stacks to the repository'
   provides=(aegis-agent)
   conflicts=(aegis-agent)
-  depends=(git docker docker-compose sops tailscale)
+  depends=(git docker docker-compose tailscale)
   install -Dm755 "aegis-v$pkgver-$CARCH-unknown-linux-musl/aegis-agent" -t "$pkgdir/usr/bin"
   cd "aegis-$pkgver"
   install -Dm644 contrib/systemd/aegis-agent.service contrib/systemd/aegis-agent-native.service \

@@ -68,4 +68,4 @@ Two `debug` spans wrap every IO call, so `AEGIS_LOG=debug` shows where time goes
 
 ## No secrets
 
-An event carries only identifiers, counts and fixed kinds: the types of the `Events` port have no field that can hold text. A failed stack is logged by its directory; its error text stays in the report sent to the controller. A span never holds the arguments, environment, input or output of `docker`, `git`, `sops` or `tailscale`, and never the URL of a request beyond its path.
+An event carries only identifiers, counts and fixed kinds: the types of the `Events` port have no field that can hold text. A failed stack is logged by its directory; its error text stays in the report sent to the controller. A span never holds the arguments, environment, input or output of `docker`, `git` or `tailscale`, and never the URL of a request beyond its path.

@@ -1,5 +1,5 @@
-//! The install adapters: real `age-keygen`, `sops` and `git` where the machine has them, a fake
-//! `docker` that records how it was run, and the rendered stacks checked by the real validator.
+//! The install adapters: native age keys and encryption, real `git`, `sops` and `age-keygen` to
+//! check them, a fake `docker` that records how it was run, and the rendered stacks checked by the real validator.
 
 use std::future::{Future, ready};
 use std::os::unix::fs::PermissionsExt;
@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use aegis_adapters::install::{ComposeStacks, Layout, LocalHost, SopsEncrypt};
-use aegis_adapters::{FsRepo, SerdeStackParser, SopsCheck};
+use aegis_adapters::{FsRepo, SerdeStackParser, SopsCheck, SopsDecrypt};
 use aegis_application::{
     AgentAccount, AuthKey, ControllerChoice, ControllerSetup, ControllerUrl, CreateUser, Existing,
     FileText, Fixes, GroupId, HostAccount, HostFiles, HostKey, HostSide, ImageTag, Install,
-    InstallError, InstallPlan, NodeKeys, NodeSeat, OwnerId, RenderedFile, RepoUrl, SecretEncryptor,
-    Sources, StackRunner, Written, load_desired_state, validate_desired_state,
+    InstallError, InstallPlan, NodeKeys, NodeSeat, OwnerId, RenderedFile, RepoUrl, SecretDecryptor,
+    SecretEncryptor, Sources, StackRunner, Written, load_desired_state, validate_desired_state,
 };
 use aegis_domain::{
     HostName, HostPath, ImagePins, ImageRef, RepoPath, Secret, StackName, TailnetTag, TailnetTags,
@@ -195,6 +195,94 @@ mod encryption {
             &name,
             sealed.as_str()
         ));
+    }
+}
+
+#[cfg(test)]
+mod compatibility {
+    use super::*;
+
+    const PLAIN: &str = "# note\nA=hunter2\nMULTI=one\\ntwo\nK_unencrypted=x\n";
+
+    fn tool(program: &str, key: &Path, arguments: &[&str]) -> String {
+        let output = std::process::Command::new(program)
+            .env("SOPS_AGE_KEY_FILE", key)
+            .args(arguments)
+            .output()
+            .unwrap();
+        let failure = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{program}: {failure}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    #[test]
+    fn age_keygen_reads_the_generated_key() {
+        let root = scratch("keygen");
+        let generated = block_on(host_in(&root).ensure_age_key()).unwrap();
+        let key = root.join("config/sops/age/keys.txt");
+        let printed = tool("age-keygen", &key, &["-y", &key.to_string_lossy()]);
+        assert_eq!(printed.trim(), generated.recipient().as_str());
+        let lines: Vec<String> = read(&key).lines().map(str::to_owned).collect();
+        assert!(lines[0].starts_with("# created: "), "{lines:?}");
+        assert!(lines[1].ends_with(generated.recipient().as_str()));
+        assert!(lines[2].starts_with("AGE-SECRET-KEY-1"));
+    }
+
+    #[test]
+    fn sops_decrypts_and_updates_the_keys_of_what_aegis_encrypts() {
+        let root = scratch("sops-reads");
+        let key = block_on(host_in(&root).ensure_age_key()).unwrap();
+        let plain = Secret::new(PLAIN);
+        let sealed = block_on(SopsEncrypt::new().encrypt(&plain, key.recipient())).unwrap();
+        let file = root.join("sealed.env");
+        block_on(tokio::fs::write(&file, sealed.as_str())).unwrap();
+        let identity = root.join("config/sops/age/keys.txt");
+        let path = file.to_string_lossy();
+        assert_eq!(tool("sops", &identity, &["decrypt", &path]), PLAIN);
+        let recipient = key.recipient().as_str();
+        let rules = root.join(".sops.yaml");
+        let text = format!("creation_rules:\n  - age: {recipient}\n");
+        block_on(tokio::fs::write(&rules, text)).unwrap();
+        let rules = rules.to_string_lossy();
+        tool(
+            "sops",
+            &identity,
+            &["--config", &rules, "updatekeys", "--yes", &path],
+        );
+        assert_eq!(tool("sops", &identity, &["decrypt", &path]), PLAIN);
+    }
+
+    fn document(text: &str) -> serde_norway::Value {
+        serde_norway::from_str(text).unwrap()
+    }
+
+    /// Aegis reads what real `sops` has just encrypted, in each format.
+    fn assert_read_back(name: &str, text: &str) {
+        let root = scratch("sops-writes");
+        let key = block_on(host_in(&root).ensure_age_key()).unwrap();
+        let identity = root.join("config/sops/age/keys.txt");
+        let plain = root.join(name);
+        block_on(tokio::fs::write(&plain, text)).unwrap();
+        let recipient = key.recipient().as_str();
+        let path = plain.to_string_lossy();
+        let sealed = tool("sops", &identity, &["encrypt", "--age", recipient, &path]);
+        block_on(tokio::fs::write(&plain, sealed)).unwrap();
+        let printed = tool("sops", &identity, &["decrypt", &path]);
+        let decryptor = SopsDecrypt::with_key_file(identity);
+        let location = HostPath::new(path.into_owned()).unwrap();
+        let opened = block_on(decryptor.decrypt(&location)).unwrap();
+        match name.rsplit_once('.').unwrap().1 {
+            "yaml" | "json" => assert_eq!(document(opened.expose()), document(&printed)),
+            _ => assert_eq!(opened.expose(), printed),
+        }
+    }
+
+    #[test]
+    fn aegis_decrypts_what_sops_has_just_encrypted_in_each_format() {
+        assert_read_back("a.env", PLAIN);
+        assert_read_back("a.ini", "top = 1\n\n[s]\n; c\nk = v w\nlonger_key = 2\n");
+        assert_read_back("a.yaml", "a: 1\nb:\n  - x\n  - true\nc: 1.5\n");
+        assert_read_back("a.json", "{\"b\": \"two\", \"a\": [1, false, null]}");
     }
 }
 

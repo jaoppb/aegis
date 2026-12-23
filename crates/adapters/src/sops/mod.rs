@@ -8,44 +8,7 @@ mod policy;
 
 use policy::{Entry, Policy, is_sealed_text};
 
-/// A file whose extension says how its SOPS metadata is laid out, and which `--input-type` and
-/// `--output-type` `sops` gets for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Layout {
-    /// A JSON file.
-    Json,
-    /// A YAML file.
-    Yaml,
-    /// An INI file.
-    Ini,
-    /// Any other name: a dotenv file.
-    Dotenv,
-}
-
-impl Layout {
-    /// The layout of the file at `file`; every name that is not JSON, YAML or INI is dotenv.
-    #[must_use]
-    pub fn for_file(file: &str) -> Self {
-        let extension = file.rsplit_once('.').map(|(_, extension)| extension);
-        match extension {
-            Some("json") => Self::Json,
-            Some("yaml" | "yml") => Self::Yaml,
-            Some("ini") => Self::Ini,
-            _ => Self::Dotenv,
-        }
-    }
-
-    /// The format name `sops` takes.
-    #[must_use]
-    pub const fn sops_type(self) -> &'static str {
-        match self {
-            Self::Json => "json",
-            Self::Yaml => "yaml",
-            Self::Ini => "ini",
-            Self::Dotenv => "dotenv",
-        }
-    }
-}
+pub use aegis_sops::Format as Layout;
 
 fn has_key(mapping: &Value, key: &str) -> bool {
     mapping.get(key).is_some()
@@ -192,34 +155,5 @@ impl EncryptionCheck for SopsCheck {
             Layout::Ini => ini(text),
             Layout::Dotenv => dotenv(text) || structured(text),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Layout;
-
-    #[test]
-    fn structured_extensions_have_their_layout() {
-        assert_eq!(Layout::for_file("a.json"), Layout::Json);
-        assert_eq!(Layout::for_file("a.yaml"), Layout::Yaml);
-        assert_eq!(Layout::for_file("dir/a.yml"), Layout::Yaml);
-    }
-
-    #[test]
-    fn the_other_extensions_are_ini_or_dotenv() {
-        assert_eq!(Layout::for_file("a.ini"), Layout::Ini);
-        assert_eq!(Layout::for_file("a.env"), Layout::Dotenv);
-        assert_eq!(Layout::for_file(".env"), Layout::Dotenv);
-        assert_eq!(Layout::for_file("secrets"), Layout::Dotenv);
-        assert_eq!(Layout::for_file("a.pem"), Layout::Dotenv);
-    }
-
-    #[test]
-    fn each_layout_has_its_sops_type() {
-        assert_eq!(Layout::Json.sops_type(), "json");
-        assert_eq!(Layout::Yaml.sops_type(), "yaml");
-        assert_eq!(Layout::Ini.sops_type(), "ini");
-        assert_eq!(Layout::Dotenv.sops_type(), "dotenv");
     }
 }

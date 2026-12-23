@@ -1,0 +1,10 @@
+; top comment
+top = 1
+
+; section comment
+[database]
+; key comment
+host             = db.internal
+password         = with spaces inside
+a_longer_key     = 2
+note_unencrypted = plain

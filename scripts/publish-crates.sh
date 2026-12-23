@@ -21,7 +21,7 @@ fi
 version="${BASH_REMATCH[1]}"
 
 # Dependency order: api and domain first, the binaries last.
-crates=(aegis-gitops-api aegis-gitops-domain aegis-gitops-application aegis-gitops-adapters aegis-gitops aegis-gitops-agent aegis-gitops-controller)
+crates=(aegis-gitops-api aegis-gitops-domain aegis-gitops-application aegis-gitops-sops aegis-gitops-adapters aegis-gitops aegis-gitops-agent aegis-gitops-controller)
 
 # Copy the built dashboard into the controller crate and fail unless the package will carry it.
 stage_dashboard() {
