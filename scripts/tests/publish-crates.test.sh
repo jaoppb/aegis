@@ -65,13 +65,13 @@ done
 
 PUBLISHED="" run v0.1.0
 check "publishes every crate in dependency order" \
-    "aegis-gitops-api aegis-gitops-domain aegis-gitops-application aegis-gitops-adapters aegis-gitops aegis-gitops-agent aegis-gitops-controller" \
+    "aegis-gitops-api aegis-gitops-domain aegis-gitops-application aegis-gitops-sops aegis-gitops-adapters aegis-gitops aegis-gitops-agent aegis-gitops-controller" \
     "$(tr '\n' ' ' <"${work}/log" | sed 's/ $//')"
 
 export PUBLISHED="aegis-gitops-api aegis-gitops-domain"
 run v0.1.0
 check "skips a version already on crates.io" \
-    "aegis-gitops-application aegis-gitops-adapters aegis-gitops aegis-gitops-agent aegis-gitops-controller" \
+    "aegis-gitops-application aegis-gitops-sops aegis-gitops-adapters aegis-gitops aegis-gitops-agent aegis-gitops-controller" \
     "$(tr '\n' ' ' <"${work}/log" | sed 's/ $//')"
 
 source_dir="${work}/new"
@@ -79,7 +79,7 @@ export PUBLISHED=""
 export PACKAGED="src/main.rs dashboard/index.html dashboard/assets/app.js"
 run v0.1.0
 check "stages the dashboard and lets only the controller be dirty" \
-    "aegis-gitops-api aegis-gitops-domain aegis-gitops-application aegis-gitops-adapters aegis-gitops aegis-gitops-agent aegis-gitops-controller+dirty page" \
+    "aegis-gitops-api aegis-gitops-domain aegis-gitops-application aegis-gitops-sops aegis-gitops-adapters aegis-gitops aegis-gitops-agent aegis-gitops-controller+dirty page" \
     "$(tr '\n' ' ' <"${work}/log")$(cat "${source_dir}/crates/controller/dashboard/index.html")"
 
 export PACKAGED="src/main.rs"
