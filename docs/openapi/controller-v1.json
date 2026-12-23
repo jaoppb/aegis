@@ -254,6 +254,69 @@
         }
       }
     },
+    "/v1/fleet/changes": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "summary": "The changes of the fleet as they happen, for an operator. A request whose `Origin` is not the\ncontroller is refused before the stream opens.",
+        "operationId": "fleet_changes",
+        "parameters": [
+          {
+            "name": "events",
+            "in": "query",
+            "description": "How many events each host shows.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A stream of server-sent events: a snapshot of the fleet, then one message for each part that changes, at most one batch a second, and a comment every 15 seconds.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetChange"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an operator (`not_admitted`), or an unsafe request carries an `Origin` that is not the controller (`foreign_origin`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "421": {
+            "description": "The `Host` is not a name or address of the controller (`misdirected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The whois lookup failed, so the caller is unknown (`identity_unavailable`), or the controller could not read its own names to check the `Host` (`own_name_unavailable`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/health": {
       "get": {
         "tags": [
@@ -1988,6 +2051,163 @@
             "minimum": 0
           }
         }
+      },
+      "FleetChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The whole fleet: on connect, and when the target or what is wrong with it changes.",
+            "required": [
+              "fleet",
+              "kind"
+            ],
+            "properties": {
+              "fleet": {
+                "$ref": "#/components/schemas/ControllerStatus",
+                "description": "What `GET /v1/fleet` answers an operator."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "snapshot"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "One host.",
+            "required": [
+              "status",
+              "drift",
+              "kind"
+            ],
+            "properties": {
+              "drift": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Drifted"
+                },
+                "description": "All of its drift entries, tag drift included."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "host"
+                ]
+              },
+              "status": {
+                "$ref": "#/components/schemas/HostStatus",
+                "description": "Its status."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The recent events of one host.",
+            "required": [
+              "host",
+              "events",
+              "kind"
+            ],
+            "properties": {
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EventStatus"
+                },
+                "description": "Its newest events, the whole list."
+              },
+              "host": {
+                "type": "string",
+                "description": "The host."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "events"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The requests the controller refused.",
+            "required": [
+              "refusals",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "refusals"
+                ]
+              },
+              "refusals": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Refused"
+                },
+                "description": "All of them."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "What the tailnet has not approved.",
+            "required": [
+              "pending_approvals",
+              "kind"
+            ],
+            "properties": {
+              "approvals_unread": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why the tailnet could not be read, when it could not."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "approvals"
+                ]
+              },
+              "pending_approvals": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PendingApproval"
+                },
+                "description": "The nodes that wait."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The web pages the target's stacks serve.",
+            "required": [
+              "served",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "served"
+                ]
+              },
+              "served": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Served"
+                },
+                "description": "All of them."
+              }
+            }
+          }
+        ],
+        "description": "One message of the stream of changes."
       },
       "Heading": {
         "type": "object",

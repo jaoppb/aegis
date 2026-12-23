@@ -2,13 +2,14 @@
 //!
 //! A browser on an operator's device is an operator by `WhoIs` alone. Two checks, in this order:
 //! the `Host` must be a name of the controller (a page reaching it under another name through DNS
-//! rebinding fails), and an unsafe method must not carry a foreign `Origin` (a cross-site request
-//! fails). A tagged agent is never checked, and the CLI sends no `Origin`.
+//! rebinding fails), and an unsafe method, or the stream of the fleet, must not carry a foreign
+//! `Origin` (a cross-site request fails). A tagged agent is never checked, and the CLI sends no `Origin`.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use aegis_api::version_1::FLEET_CHANGES_PATH;
 use aegis_application::{OwnNameSource, OwnNames, OwnNamesError, Reason};
 use axum::extract::Request;
 use axum::http::Method;
@@ -93,6 +94,12 @@ fn is_unsafe(method: &Method) -> bool {
     [Method::POST, Method::PUT, Method::DELETE].contains(method)
 }
 
+/// Whether a foreign `Origin` is refused on the request: it changes state, or it opens the stream
+/// of the fleet, which a page of another origin must not hold open.
+fn guards_origin(request: &Request) -> bool {
+    is_unsafe(request.method()) || request.uri().path() == FLEET_CHANGES_PATH
+}
+
 /// The `Host` header as the client sent it.
 fn host_of(request: &Request) -> Option<&str> {
     request.headers().get(HOST)?.to_str().ok()
@@ -106,10 +113,10 @@ fn is_origin_of(origin: &str, host: &str) -> bool {
     named("http://") || named("https://")
 }
 
-/// Refuse an unsafe request whose `Origin` is not the controller under the `Host` it validated.
+/// Refuse a guarded request (see [`guards_origin`]) whose `Origin` is not the controller under the `Host` it validated.
 /// No `Origin` passes, and `Origin: null` is foreign.
 fn check_origin(request: &Request, host: &str) -> Result<(), Refusal> {
-    if !is_unsafe(request.method()) {
+    if !guards_origin(request) {
         return Ok(());
     }
     let Some(origin) = request.headers().get(ORIGIN) else {

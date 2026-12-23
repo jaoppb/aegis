@@ -3,7 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use aegis_adapters::tailscale::{ClientId, ClientSecret, OAuthCredentials, TailscaleApi};
-use aegis_application::Tagging;
+use aegis_application::{Enrolled, Tagging};
+use aegis_domain::TailnetName;
 use axum::extract::Path;
 use serde_json::{Value, json};
 
@@ -12,7 +13,32 @@ use super::*;
 #[cfg(test)]
 mod fleet_changes;
 #[cfg(test)]
+mod fleet_stream;
+#[cfg(test)]
 mod served;
+
+/// A desk that mints a key for anybody who is let through.
+#[cfg(test)]
+struct Desk;
+
+#[cfg(test)]
+impl SidecarEnroller for Desk {
+    fn enroll(
+        &self,
+        _request: &EnrollmentRequest,
+    ) -> impl Future<Output = Result<Grant, EnrollError>> + Send {
+        let tailnet = TailnetName::new("example.ts.net").unwrap();
+        let key = aegis_application::AuthKey::new("tskey-minted");
+        ready(Ok(Grant::new(tailnet, Enrolled::Minted(key))))
+    }
+}
+
+/// An enrolment desk of `hub` for the agent of `h`; where it listens.
+#[cfg(test)]
+async fn desk_of(hub: &Hub) -> String {
+    let desk = enroll_routes(Desk, hub.binding());
+    serve(desk.layer(Extension(agent_of("h")))).await
+}
 
 /// A tailnet whose devices are `list`, and the bodies of the retags it took.
 #[cfg(test)]
