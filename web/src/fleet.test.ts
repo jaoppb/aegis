@@ -59,7 +59,7 @@ describe("the figures, events and updates", () => {
 
   it("writes a host's events with their badges and durations", () => {
     expect(
-      hostEvents(fleet, "jao-server").map((event) => [event.age, event.result.label, event.duration]),
+      hostEvents(fleet, "jao-server", 0).map((event) => [event.age, event.result.label, event.duration]),
     ).toStrictEqual([
       ["2 min ago", "Running", "1.2 s"],
       ["2 min ago", "Failed", "3.4 s"],

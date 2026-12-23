@@ -1,4 +1,4 @@
-// The state the screens share: where the reader is, the fleet the dashboard polls, and the last
+// The state the screens share: where the reader is, the fleet the controller pushes, and the last
 // sync. Each is a Preact context, provided once by the App (providers.tsx).
 import { createContext } from "preact";
 import { useContext } from "preact/hooks";
@@ -12,12 +12,15 @@ interface Navigation {
   readonly moves: number;
 }
 
-/** The polled fleet: loading until the first answer, then the last good answer and whether it is stale. */
+/** The pushed fleet: loading until the first message, then the last good one and whether it is stale. */
 interface FleetView {
   readonly status: "failed" | "loading" | "ready";
   readonly fleet: Fleet | undefined;
   readonly failure: Failure | undefined;
-  readonly checkedAt: number | undefined;
+  /** When the ages in the fleet were last true. */
+  readonly at: number | undefined;
+  /** When the stream last sent anything: how far a stale fleet can be trusted. */
+  readonly updatedAt: number | undefined;
   readonly isStale: boolean;
   readonly retry: () => void;
 }
@@ -41,12 +44,13 @@ interface Syncing {
 const NavigationContext = createContext<Navigation>({ moves: 0, navigate: () => undefined, path: "/" });
 
 const FleetContext = createContext<FleetView>({
-  checkedAt: undefined,
+  at: undefined,
   failure: undefined,
   fleet: undefined,
   isStale: false,
   retry: () => undefined,
   status: "loading",
+  updatedAt: undefined,
 });
 
 const SyncContext = createContext<Syncing>({ run: undefined, start: async () => await Promise.resolve() });

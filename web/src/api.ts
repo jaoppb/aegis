@@ -79,10 +79,6 @@ const request = async <Answer>(path: string, init: RequestInit): Promise<Outcome
 
 const reading: RequestInit = { headers: { accept: "application/json" } };
 
-/** GET /v1/fleet with the newest `events` events of each host. */
-const getFleet = async (events: number): Promise<Outcome<Fleet>> =>
-  await request<Fleet>(`/v1/fleet?events=${events}`, reading);
-
 /** GET /v1/updates. */
 const getUpdates = async (): Promise<Outcome<Updates>> => await request<Updates>("/v1/updates", reading);
 
@@ -152,4 +148,4 @@ export type {
   SyncScope,
   Updates,
 };
-export { getDiff, getEvents, getFleet, getUpdates, postSyncs };
+export { failureOf, getDiff, getEvents, getUpdates, postSyncs };

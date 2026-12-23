@@ -91,7 +91,7 @@
       }
     },
     {
-      "includes": ["src/testing/**", "layout/**", "playwright.config.ts"],
+      "includes": ["src/testing/**", "src/merge.ts", "src/merge.test.ts", "layout/**", "playwright.config.ts"],
       "linter": {
         "rules": {
           "style": {

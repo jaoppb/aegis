@@ -1,6 +1,6 @@
 import type { VNode } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { type Failure, type Fleet, getDiff, type Schemas, type StackDiff } from "../api.ts";
+import { type Failure, type Fleet, getDiff, type Outcome, type Schemas, type StackDiff } from "../api.ts";
 import { Button } from "../components/button.tsx";
 import { DiffView } from "../components/diff-view.tsx";
 import { ErrorBanner } from "../components/error-banner.tsx";
@@ -13,6 +13,7 @@ import { hostPath } from "../route.ts";
 import { servedLinks } from "../served.ts";
 import { finishedKey, isSyncing, useFleet, useNavigation, useSyncing } from "../state.ts";
 import { CommitTile, EmptyCard, Page, Rows, SectionLabel, StatTile } from "./parts.tsx";
+import { useVersion } from "./version.ts";
 
 type Tone = "ok" | "plain" | "warn";
 
@@ -77,21 +78,55 @@ const useLastRun = ({ host, stack }: Place): string => {
   return durationOf(event?.took_ms);
 };
 
-/** Read the diff when the screen mounts; the screen remounts it after a sync or a retry. */
+/** What a reading of the diff makes of the screen: a re-read that found no answer keeps the diff. */
+const readOf = (last: Read, outcome: Outcome<StackDiff>): Read => {
+  if (outcome.ok) {
+    return { diff: outcome.answer, status: "ready" };
+  }
+  const isAnswer = outcome.failure.kind === "problem" && outcome.failure.status === notFound;
+  if (last.status === "ready" && !isAnswer) {
+    return last;
+  }
+  return { failure: outcome.failure, status: "failed" };
+};
+
+/** What makes the diff another one: the target commit, or what the stack's own host reports. */
+const changeKey = (fleet: Fleet | undefined, host: string): string | undefined => {
+  if (fleet === undefined) {
+    return undefined;
+  }
+  const own = fleet.hosts.find((each) => each.host === host);
+  return JSON.stringify([fleet.target?.commit, own?.report]);
+};
+
+/** What the screen shows and the version of the fleet it was asked for, so a late answer is dropped. */
+interface Answered {
+  readonly read: Read;
+  readonly version: number;
+}
+
+const answeredAfter = (last: Answered, version: number, outcome: Outcome<StackDiff>): Answered => {
+  if (version < last.version) {
+    return last;
+  }
+  return { read: readOf(last.read, outcome), version };
+};
+
+/**
+ * Read the diff when the screen mounts and each time the fleet says it changed, keeping what is on
+ * screen until the answer arrives; the screen remounts it after a sync or a retry.
+ */
 const useDiff = ({ host, stack }: Place): Read => {
-  const [read, setRead] = useState<Read>({ status: "loading" });
+  const [answered, setAnswered] = useState<Answered>({ read: { status: "loading" }, version: 0 });
+  const version = useVersion(changeKey(useFleet().fleet, host));
   useEffect(() => {
     const load = async (): Promise<void> => {
       const outcome = await getDiff(host, stack);
-      if (outcome.ok) {
-        setRead({ diff: outcome.answer, status: "ready" });
-      } else {
-        setRead({ failure: outcome.failure, status: "failed" });
-      }
+      setAnswered((last) => answeredAfter(last, version, outcome));
     };
     void load();
-  }, [host, stack]);
-  return read;
+  }, [host, stack, version]);
+  return answered.read;
 };
 
 const Trail = ({ host, stack }: Place): VNode => (

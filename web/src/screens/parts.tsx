@@ -14,7 +14,7 @@ const toneClasses: Readonly<Record<Tone, string>> = {
 
 interface PageProps {
   readonly title: string;
-  readonly subtitle?: string;
+  readonly subtitle?: ComponentChildren;
   readonly action?: ComponentChildren;
   readonly trail?: ComponentChildren;
   readonly children?: ComponentChildren;

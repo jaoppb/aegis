@@ -1,7 +1,7 @@
 import type { ComponentChildren, VNode } from "preact";
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import { type Failure, postSyncs, type SyncAnswer, type SyncScope } from "./api.ts";
-import { usePolledFleet } from "./polling.ts";
+import { useStreamedFleet } from "./live.ts";
 import { FleetContext, type Navigation, NavigationContext, SyncContext, type SyncRun } from "./state.ts";
 
 /** Where the reader is: the path, kept in step with the browser's history, and how often it moved. */
@@ -62,10 +62,10 @@ const useSyncRun = (refreshFleet: () => void): { readonly run: SyncRun | undefin
 
 type SyncStart = (scope: SyncScope, hosts: readonly string[]) => Promise<void>;
 
-/** The App's shared state: the route, the polled fleet and the last sync, for every screen below. */
+/** The App's shared state: the route, the pushed fleet and the last sync, for every screen below. */
 export const Providers = ({ children }: { readonly children: ComponentChildren }): VNode => {
   const history = useHistory();
-  const fleet = usePolledFleet();
+  const fleet = useStreamedFleet();
   const { run, start } = useSyncRun(fleet.retry);
   const syncing = useMemo(() => ({ run, start }), [run, start]);
   return (
