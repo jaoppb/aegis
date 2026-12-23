@@ -124,9 +124,9 @@ Figma is the source of truth. This file mirrors it: when they disagree, Figma wi
 
 | Page | Page id | Frames (desktop 1440, narrow 390) |
 |------|---------|-----------------------------------|
-| Components | `1:47` | `Status badge` `1:80`, `Button` `1:87`, `Host row` `1:88`, `Stack row` `1:98`, `Event entry` `1:105`, `Error banner` `1:113`, `Skeleton row` `1:119`, `Diff view` `1:124`, `App header` `1:159`, `Sync result row` `1:166`, `Theme toggle` `18:32` (`State=Auto` `18:13`, `State=Dark` `18:18`, `State=Light` `18:21`), `Select` `21:17`, `Copy button` `24:24` (`State=Idle` `24:17`, `State=Copied` `24:21`) |
+| Components | `1:47` | `Status badge` `1:80`, `Button` `1:87`, `Host row` `1:88`, `Stack row` `1:98`, `Event entry` `1:105`, `Error banner` `1:113`, `Skeleton row` `1:119`, `Diff view` `1:124`, `App header` `1:159`, `Sync result row` `1:166`, `Theme toggle` `18:32` (`State=Auto` `18:13`, `State=Dark` `18:18`, `State=Light` `18:21`), `Select` `21:17`, `Copy button` `24:24` (`State=Idle` `24:17`, `State=Copied` `24:21`), `Open control` `25:409` (`State=Link` `25:401`, `State=Collapsed` `25:403`, `State=Expanded` `25:406`), `Links panel` `25:410` |
 | Overview | `1:48` | Default `9:218` / `9:328`, Empty `9:402` / `9:420`, Loading `9:435` / `9:480`, Error `9:522` / `9:541`, Default light `9:557`, Error 403 `9:652`, Error 421 `9:671` |
-| Host | `1:49` | Default `9:833` / `9:928`, Empty `9:995` / `9:1014`, Loading `9:1030` / `9:1066`, Error `9:1099` / `9:1119` |
+| Host | `1:49` | Default `9:833` / `9:928`, Empty `9:995` / `9:1014`, Loading `9:1030` / `9:1066`, Error `9:1099` / `9:1119`, Open links `25:608` / `25:719` |
 | Stack diff | `1:50` | Default `9:1232` / `9:1295`, Empty `9:1390` / `9:1409`, Loading `9:1425` / `9:1456`, Error `9:1484` / `9:1504` |
 | Events | `1:51` | Default `9:1697` / `9:1806`, Empty `9:1878` / `9:1896`, Loading `9:1911` / `9:1955`, Error `9:1996` / `9:2015` |
 | Sync | `1:52` | Default `9:2139` / `9:2194`, Empty `9:2244` / `9:2277`, Loading `9:2307` / `9:2365`, Error `9:2414` / `9:2450` |
@@ -148,11 +148,13 @@ The dashboard is an Operate-mode surface for one self-hosting operator on a tail
 |--------|---------|-----------------------|
 | Overview | Fleet convergence: target commit, hosts with their state, stacks that need attention (failed, rejected), image updates as a secondary panel, and stat tiles (hosts converged, target commit, rejected stacks, refused requests). | `GET /v1/fleet`, `GET /v1/updates` |
 | Host | One host: reported commit, last run time, agent mapped, its stacks, recent events, and a `Sync host` action. | `GET /v1/fleet`, `POST /v1/hosts/{host}/syncs` |
-| Stack diff | One stack: state, target commit, last run, and desired (git) against running compose side by side plus the override Aegis renders (tailscale sidecar and Caddy). | `GET /v1/hosts/{host}/stacks/{stack}/diff`, `POST /v1/hosts/{host}/syncs` with the stack in the body |
+| Stack diff | One stack: state, target commit, last run, the pages it serves (`Served at`), and desired (git) against running compose side by side plus the override Aegis renders (tailscale sidecar and Caddy). | `GET /v1/hosts/{host}/stacks/{stack}/diff`, `GET /v1/fleet`, `POST /v1/hosts/{host}/syncs` with the stack in the body |
 | Events | History of reconcile events (time, host and stack, commit, duration, result), newest first across every host, with a host select and a result select and a Load older events button that pages back. At most 1000 events per host are kept. | `GET /v1/events` (`limit`, `cursor`, `host`, `result`) |
 | Sync | Three scopes (all hosts, one host picked in a select, one stack picked in a host and a stack select) and the per-host result of the last run: synced with a summary, or the failure reason. | `POST /v1/syncs`, `POST /v1/hosts/{host}/syncs` |
 
 Every screen has Default, Empty, Loading and Error frames at desktop and narrow widths.
+
+`Served at` sits under the Stack diff's tiles: a section label, then one bordered row per route with its address (mono link, `accent/text`) and the service it reaches (`text/muted`), side by side on desktop and stacked on narrow. It is absent when the stack serves nothing or is not running. Links open in a new tab.
 
 > **Diff route.** `GET /v1/hosts/{host}/stacks/{stack}/diff` (#332) answers the desired and running compose texts and the override Aegis renders for each node. Its `404` (`no_such_host`, `no_such_stack`) and `409` (`not_ready`) are this screen's errors.
 
@@ -224,7 +226,9 @@ All components live on the Components page of the Figma file. Variants are in Fi
 | Status badge | `Kind` = ok, warn, danger, neutral: a dot and a one-word label, tinted background |
 | Button | `Variant` = primary, secondary, ghost; 36px high, 14px medium label |
 | Host row | Aligned columns: hostname, status badge, reported commit (mono), stack count, run time, a flexible detail column (why it is behind, or unreachable), ghost `Sync` |
-| Stack row | Aligned columns: stack directory (mono), status badge, a flexible detail column (violation or failure text), ghost action (`View diff`, `Review`) |
+| Stack row | Aligned columns: stack directory (mono), status badge, a flexible detail column (violation or failure text), ghost action (`View diff`, `Review`). `Open` (off by default) adds the Open control before the action, for a running stack that serves a page. On narrow the card's second line holds the detail and, at its right, the Open control |
+| Open control | `State` = Link, Collapsed, Expanded: a 36px ghost `Open` in `accent/text`. Link is one route, a plain link. Several routes are a disclosure button with a chevron that shows the Links panel. A stack with no served route has no control |
+| Links panel | The routes of a stack with several, 4px below the Open control and aligned to its right edge: `bg/raised`, a 1px `border/strong` outline, `radius/md`, `space/2` padding, one 36px link per route (mono 13, `accent/text`, the address without its scheme). No shadow |
 | Event entry | Full-width columns: age, host, stack (mono), result badge, commit, duration |
 | Diff view | Desired and running panes side by side (stacked on narrow) and the rendered override pane below; lines carry the diff colours |
 | App header | Brand, navigation with the active item in `accent/text`, the full target commit with its copy button, theme toggle. The commit takes the leftover width and ends in an ellipsis |

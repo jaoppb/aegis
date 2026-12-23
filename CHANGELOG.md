@@ -12,6 +12,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - Upgrade `aegis` before, or together with, the controller: an older one cannot read a status with a tag drift entry (#367, #388)
 - Before upgrading to 0.5.0, run its `aegis validate` on your repository: a node hostname that two active stacks declare is now rejected (#387, #389)
 
+### Added
+
+- The dashboard opens what a running stack serves: an `Open` control on its row and a `Served at` list on its Stack screen link every route of its nodes in a new tab, from a new `served` list of `GET /v1/fleet` (#381, #PR)
+
 ### Changed
 
 - **Breaking:** the controller now sets the tags of a running node's device to the ones git declares, within `AEGIS_ENROLL_TAGS`, after each look at git, and lists a node it cannot retag in `aegis status`, the dashboard and the `drift` of `GET /v1/fleet`, with the new reasons `tags_not_allowed` and `tags_not_applied`, which an older client rejects (#367, #388)

@@ -133,7 +133,7 @@ const Failed = ({ view }: { readonly view: FleetView }): VNode => (
 /** The panels below the hosts: the stacks that need attention and the image updates. */
 const Panels = ({ fleet }: { readonly fleet: Fleet }): VNode => {
   const attention = attentionLines(fleet);
-  const bumps = updateLines(useUpdates());
+  const bumps = updateLines(fleet, useUpdates());
   return (
     <>
       {attention.length > 0 && <SectionLabel>Needs attention</SectionLabel>}

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/preact";
+import type { VNode } from "preact";
 import { describe, expect, it, vi } from "vitest";
 import { violationsIn } from "../test-axe.ts";
 import { EventEntry } from "./event-entry.tsx";
@@ -130,5 +131,78 @@ describe("the sync result row", () => {
     );
     expect(screen.getByText(label)).toBeTruthy();
     expect(await violationsIn(container)).toStrictEqual([]);
+  });
+});
+
+const link = (node: string, path: string): { address: string; service: string; url: string } => ({
+  address: `${node}.example.ts.net${path}`,
+  service: node,
+  url: `https://${node}.example.ts.net${path}`,
+});
+
+const servedRow = (links: readonly ReturnType<typeof link>[]): VNode => (
+  <StackRow
+    detail="Up since a1b2c3d"
+    directory="hosts/jao-server/monitoring"
+    links={links}
+    status={{ kind: "ok", label: "Running" }}
+  />
+);
+
+const twoRoutes = [link("monitoring", "/grafana"), link("monitoring", "/prometheus")];
+
+describe("the open control", () => {
+  it("is a link to the page in a new tab for one route", async () => {
+    const { container } = render(servedRow([link("vault", "/")]));
+    const open = screen.getByRole("link", {
+      name: "Open hosts/jao-server/monitoring at vault.example.ts.net/ in a new tab",
+    });
+    expect(open.textContent).toBe("Open");
+    expect(open.getAttribute("href")).toBe("https://vault.example.ts.net/");
+    expect(open.getAttribute("target")).toBe("_blank");
+    expect(open.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(await violationsIn(container)).toStrictEqual([]);
+  });
+
+  it("discloses a link for each of several routes", async () => {
+    const { container } = render(servedRow(twoRoutes));
+    const button = screen.getByRole("button", { name: "Open hosts/jao-server/monitoring" });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByRole("link").map((each) => [each.textContent, each.getAttribute("target")])).toStrictEqual([
+      ["monitoring.example.ts.net/grafana", "_blank"],
+      ["monitoring.example.ts.net/prometheus", "_blank"],
+    ]);
+    expect(container.querySelector(`[id="${button.getAttribute("aria-controls")}"] a`)).toBeTruthy();
+    expect(await violationsIn(container)).toStrictEqual([]);
+  });
+
+  it("closes on Escape and gives the focus back to its button", () => {
+    render(servedRow(twoRoutes));
+    const button = screen.getByRole("button", { name: "Open hosts/jao-server/monitoring" });
+    fireEvent.click(button);
+    const [first] = screen.getAllByRole("link");
+    first?.focus();
+    fireEvent.keyDown(first ?? button, { key: "Escape" });
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("closes on a press outside it, and on a second press of the button", () => {
+    render(servedRow(twoRoutes));
+    const button = screen.getByRole("button", { name: "Open hosts/jao-server/monitoring" });
+    fireEvent.click(button);
+    fireEvent.pointerDown(screen.getByText("Running"));
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("is absent for a stack with no route", () => {
+    render(servedRow([]));
+    expect(screen.queryByText("Open")).toBeNull();
   });
 });

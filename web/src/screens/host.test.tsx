@@ -2,7 +2,7 @@ import { fireEvent, screen } from "@testing-library/preact";
 import { describe, expect, it } from "vitest";
 import type { Fleet } from "../api.ts";
 import { violationsIn } from "../test-axe.ts";
-import { fleet, fleetAnswers, stubFetch } from "../testing/fixtures.ts";
+import { fleet, fleetAnswers, servedFleet, stubFetch } from "../testing/fixtures.ts";
 import { renderAt } from "../testing/render.tsx";
 
 const bareFleet: Fleet = {
@@ -65,5 +65,15 @@ describe("the host screen", () => {
     renderAt("/hosts/jao-server");
     fireEvent.click(await screen.findByRole("button", { name: "View diff of hosts/jao-server/vaultwarden" }));
     expect(globalThis.location.pathname).toBe("/hosts/jao-server/stacks/vaultwarden");
+  });
+
+  it("links the pages of its running stacks and no others", async () => {
+    stubFetch(fleetAnswers(servedFleet));
+    const { container } = renderAt("/hosts/jao-server");
+    const vault = "Open hosts/jao-server/vaultwarden at vault.example.ts.net/ in a new tab";
+    expect(await screen.findByRole("link", { name: vault })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open hosts/jao-server/monitoring" })).toBeTruthy();
+    expect(screen.getAllByText("Open")).toHaveLength(2);
+    expect(await violationsIn(container)).toStrictEqual([]);
   });
 });
