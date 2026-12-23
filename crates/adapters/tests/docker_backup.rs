@@ -128,10 +128,7 @@ async fn compose_commands() {
     docker.stop(&project()).await.unwrap();
     docker.start(&project()).await.unwrap();
     let log = world.log().await;
-    let calls = [
-        "compose -p aegis-vault stop",
-        "compose -p aegis-vault start",
-    ];
+    let calls = ["-p aegis-vault stop", "-p aegis-vault start"];
     assert!(mentions(&log, &calls), "{log}");
     let engine = world.daemon.log();
     let asked = [

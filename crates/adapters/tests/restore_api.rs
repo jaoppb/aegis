@@ -329,8 +329,8 @@ async fn round_trip() {
 
 #[cfg(test)]
 fn assert_stopped_and_started(log: &str) {
-    assert!(log.contains("compose -p aegis-vault stop"), "{log}");
-    assert!(log.contains("compose -p aegis-vault start"), "{log}");
+    assert!(log.contains("-p aegis-vault stop"), "{log}");
+    assert!(log.contains("-p aegis-vault start"), "{log}");
 }
 
 #[test]
@@ -372,7 +372,7 @@ async fn unhealthy() {
     assert!(shown.text().starts_with("rolled back"), "{}", shown.text());
     assert_eq!(world.read(LIVE, "secret").as_deref(), Some("original"));
     assert_eq!(world.read(LIVE, "db"), None);
-    assert!(world.log().matches("compose -p aegis-vault start").count() >= 2);
+    assert!(world.log().matches("-p aegis-vault start").count() >= 2);
 }
 
 #[test]

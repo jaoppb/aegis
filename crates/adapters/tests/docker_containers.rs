@@ -173,7 +173,7 @@ fn pinning_brings_the_stack_up_with_an_override_of_the_old_images() {
         let log = tokio::fs::read_to_string(world.root.join("log"))
             .await
             .unwrap();
-        assert!(log.contains("compose -p aegis-agent -f compose.yaml -f - up -d"));
+        assert!(log.contains("-p aegis-agent -f compose.yaml -f - up -d"));
         assert!(log.contains("services:\n  agent:\n    image: \"agent:1\""));
     });
 }

@@ -1,4 +1,4 @@
-//! The `docker compose` adapter against a fake `docker` executable that records how it was run.
+//! The `docker-compose` adapter against a fake executable that records how it was run.
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -99,7 +99,7 @@ fn a_stack_is_brought_up_under_its_project_with_only_its_own_compose_file() {
         let sandbox = Sandbox::new("pinned", 0).await;
         run(&sandbox.runner(), &request(&[])).await.unwrap();
         let recorded = sandbox.recorded().await;
-        assert!(recorded.contains("ARGS:compose -p aegis-web -f compose.yaml up -d --build\n"));
+        assert!(recorded.contains("ARGS:-p aegis-web -f compose.yaml up -d --build\n"));
         assert!(!recorded.contains("override"));
         assert!(recorded.contains(&format!("PWD:{}", sandbox.pwd().await)));
     });
@@ -224,7 +224,7 @@ fn a_decrypted_dotenv_is_passed_with_env_file_before_the_project() {
         let request = request(&[]).with_extras(extras);
         run(&sandbox.runner(), &request).await.unwrap();
         let recorded = sandbox.recorded().await;
-        let expected = "ARGS:compose --env-file /run/user/1000/aegis/aegis-web/dotenv -p aegis-web";
+        let expected = "ARGS:--env-file /run/user/1000/aegis/aegis-web/dotenv -p aegis-web";
         assert!(recorded.contains(expected), "{recorded}");
     });
 }

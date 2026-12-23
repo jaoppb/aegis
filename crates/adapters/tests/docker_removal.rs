@@ -139,7 +139,7 @@ fn taking_a_project_down_never_removes_volumes() {
         let project = ProjectName::parse("aegis-old").unwrap();
         compose.down(&project).await.unwrap();
         let calls = sandbox.calls().await;
-        assert_eq!(calls, ["ARGS:compose -p aegis-old down"]);
+        assert_eq!(calls, ["ARGS:-p aegis-old down"]);
     });
 }
 

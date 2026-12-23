@@ -13,6 +13,7 @@ use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
 use bollard::models::ContainerInspectResponse;
 
 use crate::cli;
+use crate::compose_program::{ComposeMissing, find_compose_program};
 use crate::engine::{self, Engine, Filter};
 use crate::tokio_runtime::TokioRunner;
 use crate::{
@@ -34,15 +35,19 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone)]
 pub struct ComposeStacks {
     directory: PathBuf,
-    program: String,
+    program: Result<String, ComposeMissing>,
     engine: Engine,
 }
 
 impl ComposeStacks {
-    /// The stacks rendered below `directory`, run with `docker` from the `PATH`.
+    /// The stacks rendered below `directory`, run with the `docker-compose` of this host.
     #[must_use]
     pub fn new(directory: PathBuf) -> Self {
-        Self::with_program("docker", directory)
+        Self {
+            directory,
+            program: find_compose_program(),
+            engine: Engine::from_environment(),
+        }
     }
 
     /// The stacks rendered below `directory`, run with the `program` executable.
@@ -50,7 +55,7 @@ impl ComposeStacks {
     pub fn with_program(program: impl Into<String>, directory: PathBuf) -> Self {
         Self {
             directory,
-            program: program.into(),
+            program: Ok(program.into()),
             engine: Engine::from_environment(),
         }
     }
@@ -101,9 +106,10 @@ impl ComposeStacks {
         let project = format!("aegis-{stack}");
         let directory = self.directory.join("aegis").join(stack.as_str());
         let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
-        let request = ProcessRequest::new(Program::new(&self.program), surroundings)
+        let program = self.program.as_ref().ok()?;
+        let request = ProcessRequest::new(Program::new(program), surroundings)
             .in_directory(directory)
-            .arguments(["compose", "-p", &project, "-f", "compose.yaml"])
+            .arguments(["-p", &project, "-f", "compose.yaml"])
             .arguments(["config", "--services"]);
         let output = TokioRunner::default()
             .execute(&request, LIST_TIMEOUT)
@@ -202,13 +208,14 @@ impl StackRunner for ComposeStacks {
     }
 
     async fn start(&self, stack: &StackName, key: Option<&AuthKey>) -> Result<(), InstallError> {
+        let program = self.program.as_ref();
+        let program = program.map_err(|missing| InstallError::Run(Reason::new(missing)))?;
         let deploy = request(&self.directory, stack, key).await;
         let deploy = deploy.map_err(InstallError::Run)?;
         let secrets = SecretPorts::new(SopsDecrypt::default(), TmpfsStore::from_environment());
         let values = HostValues::of_this_user().await;
         let values = values.map_err(|failure| InstallError::Run(Reason::new(&failure)))?;
-        let docker =
-            DockerCompose::with_program(&self.program, &self.directory).with_host_values(values);
+        let docker = DockerCompose::with_program(program, &self.directory).with_host_values(values);
         let compose = DecryptingCompose::new(docker, secrets, &self.directory);
         let done = compose.converge(&deploy).await;
         done.map_err(|failure| InstallError::Run(failure.reason().clone()))

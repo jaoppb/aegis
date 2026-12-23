@@ -14,6 +14,7 @@ use aegis_application::{
 use aegis_domain::{ArgWord, PreCommand, ProjectName, ServiceName};
 
 use crate::cli;
+use crate::compose_program::compose_program_or_name;
 use crate::engine::{self, Engine, Exec, Filter, Throwaway};
 use crate::tokio_runtime::{TokioClock, TokioRunner};
 
@@ -54,7 +55,7 @@ pub struct DockerBackup<Run = TokioRunner, Time = TokioClock> {
 
 impl Default for DockerBackup {
     fn default() -> Self {
-        Self::with_program("docker")
+        Self::with_program(compose_program_or_name())
     }
 }
 
@@ -110,13 +111,13 @@ impl<Run: Execute, Time: Clock + Sync> DockerBackup<Run, Time> {
     async fn compose(&self, project: &ProjectName, verb: &str) -> Result<(), Reason> {
         let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
         let request = ProcessRequest::new(Program::new(&self.compose.program), surroundings);
-        let request = request.arguments(["compose", "-p", project.as_str(), verb]);
+        let request = request.arguments(["-p", project.as_str(), verb]);
         let output = self
             .compose
             .runner
             .execute(&request, CONTROL_TIMEOUT)
             .await?;
-        cli::succeeded(&output, "docker")
+        cli::succeeded(&output, "docker-compose")
     }
 
     /// The container of `service` with the lowest number among the running ones.

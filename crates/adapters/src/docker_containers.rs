@@ -15,6 +15,7 @@ use bollard::models::ContainerInspectResponse;
 
 use crate::COMPOSE_FILE;
 use crate::cli;
+use crate::compose_program::compose_program_or_name;
 use crate::engine::{self, Engine, Filter};
 use crate::markers::Markers;
 use crate::tokio_runtime::{TokioClock, TokioRunner};
@@ -40,10 +41,11 @@ pub struct DockerContainers<Run = TokioRunner, Time = TokioClock> {
 }
 
 impl DockerContainers {
-    /// Containers of the stacks of the checkout at `checkout`, with `docker` from the `PATH`.
+    /// Containers of the stacks of the checkout at `checkout`, with the `docker-compose` of this
+    /// host.
     #[must_use]
     pub fn new<Directory: Into<PathBuf>>(checkout: Directory) -> Self {
-        Self::with_runner("docker", checkout, TokioRunner::default())
+        Self::with_runner(compose_program_or_name(), checkout, TokioRunner::default())
     }
 }
 
@@ -111,7 +113,7 @@ impl<Run: Execute, Time: Clock + Sync> Containers for DockerContainers<Run, Time
         let project = request.target().project().to_string();
         let surroundings = Surroundings::only(&cli::COMPOSE_INHERITED);
         let process = ProcessRequest::new(Program::new(&self.compose.program), surroundings);
-        let arguments = ["compose", "-p", &project, "-f", COMPOSE_FILE];
+        let arguments = ["-p", &project, "-f", COMPOSE_FILE];
         let process = process.in_directory(directory).arguments(arguments);
         let process = process.arguments(["-f", "-", "up", "-d"]);
         let process = process.input(pinned(images));
@@ -120,7 +122,7 @@ impl<Run: Execute, Time: Clock + Sync> Containers for DockerContainers<Run, Time
             .runner
             .execute(&process, DOCKER_TIMEOUT)
             .await?;
-        cli::succeeded(&output, "docker")
+        cli::succeeded(&output, "docker-compose")
     }
 }
 

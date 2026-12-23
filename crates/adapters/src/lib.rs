@@ -7,6 +7,7 @@ mod applying_compose;
 pub mod cli;
 pub mod compare;
 pub mod compose;
+mod compose_program;
 mod decrypting;
 mod docker_backup;
 mod docker_census;
@@ -57,6 +58,7 @@ mod tokio_runtime;
 mod whois;
 
 pub use applying_compose::ApplyingCompose;
+pub use compose_program::{ComposeMissing, find_compose_program};
 pub use decrypting::{DecryptingCompose, SecretPorts};
 pub use docker_backup::DockerBackup;
 pub use docker_census::DockerCensus;

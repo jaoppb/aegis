@@ -291,7 +291,7 @@ mod compose {
         block_on(runner.start(&agent(), Some(&key))).unwrap();
         let logged = fake.logged();
         assert!(logged.contains("KEY:tskey-auth-one"));
-        assert!(logged.contains("compose -p aegis-agent -f compose.yaml"));
+        assert!(logged.contains("-p aegis-agent -f compose.yaml"));
         assert!(
             !logged.contains("ARGS:")
                 || !logged
