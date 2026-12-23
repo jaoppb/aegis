@@ -2,7 +2,7 @@
   "name": "aegis-web",
   "private": true,
   "type": "module",
-  "description": "The Aegis dashboard (#32), which the controller serves from AEGIS_WEB_DIR.",
+  "description": "The Aegis dashboard (#32), which the controller embeds and serves.",
   "engines": {
     "node": ">=24"
   },

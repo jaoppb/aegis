@@ -16,11 +16,30 @@ for crate in ${PUBLISHED:-}; do
 done
 exit 22
 STUB
+# cargo logs the crate it publishes (and `+dirty` with --allow-dirty); `package --list` answers
+# with $PACKAGED.
 cat >"${work}/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
-echo "${@: -1}" >>"${CARGO_LOG}"
+if [[ "$1" == package ]]; then
+    printf '%s\n' ${PACKAGED:-}
+    exit 0
+fi
+case "$*" in *--allow-dirty*) echo "${@: -1}+dirty" ;; *) echo "${@: -1}" ;; esac >>"${CARGO_LOG}"
 STUB
-chmod +x "${work}/bin/curl" "${work}/bin/cargo"
+# nix builds a dashboard into the out-link.
+cat >"${work}/bin/nix" <<'STUB'
+#!/usr/bin/env bash
+out="${@: -1}/share/aegis/web"
+mkdir -p "${out}/assets"
+echo page >"${out}/index.html"
+echo script >"${out}/assets/app.js"
+STUB
+chmod +x "${work}/bin/curl" "${work}/bin/cargo" "${work}/bin/nix"
+
+# A source without an embedded dashboard (an older tag) and one with it.
+mkdir -p "${work}/old/crates/controller" "${work}/new/crates/controller"
+: >"${work}/new/crates/controller/build.rs"
+source_dir="${work}/old"
 
 failures=0
 check() {
@@ -35,7 +54,7 @@ check() {
 
 run() {
     : >"${work}/log"
-    PATH="${work}/bin:${PATH}" CARGO_LOG="${work}/log" "${SCRIPT}" "$@" >/dev/null 2>&1 || return 1
+    (cd "${source_dir}" && PATH="${work}/bin:${PATH}" CARGO_LOG="${work}/log" "${SCRIPT}" "$@") >/dev/null 2>&1 || return 1
 }
 
 for bad in v0.1.0-rc.1 0.1.0 v0.1; do
@@ -54,5 +73,18 @@ run v0.1.0
 check "skips a version already on crates.io" \
     "aegis-gitops-application aegis-gitops-adapters aegis-gitops aegis-gitops-agent aegis-gitops-controller" \
     "$(tr '\n' ' ' <"${work}/log" | sed 's/ $//')"
+
+source_dir="${work}/new"
+export PUBLISHED=""
+export PACKAGED="src/main.rs dashboard/index.html dashboard/assets/app.js"
+run v0.1.0
+check "stages the dashboard and lets only the controller be dirty" \
+    "aegis-gitops-api aegis-gitops-domain aegis-gitops-application aegis-gitops-adapters aegis-gitops aegis-gitops-agent aegis-gitops-controller+dirty page" \
+    "$(tr '\n' ' ' <"${work}/log")$(cat "${source_dir}/crates/controller/dashboard/index.html")"
+
+export PACKAGED="src/main.rs"
+status=0
+run v0.1.0 || status=1
+check "publishes nothing when the package lacks the dashboard" "1 " "${status} $(tr -d '\n' <"${work}/log")"
 
 [[ "${failures}" -eq 0 ]]

@@ -34,6 +34,7 @@
       # The static (musl) workspace binaries: one package per binary crate.
       binaries = system:
         let
+          dashboard = "${web system}/share/aegis/web";
           pkgs = pkgsFor system;
           static = pkgs.pkgsStatic;
           toolchain = (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml).override {
@@ -68,7 +69,7 @@
           # The crates.io package of a binary: `aegis` is `aegis-gitops`, `aegis-agent` is `aegis-gitops-agent`.
           cratePackage = crate:
             if crate == "aegis" then "aegis-gitops" else "aegis-gitops-${pkgs.lib.removePrefix "aegis-" crate}";
-          mkBinary = crate: rustPlatform.buildRustPackage {
+          mkBinary = crate: rustPlatform.buildRustPackage ({
             pname = crate;
             version = workspaceVersion;
             inherit src;
@@ -94,17 +95,19 @@
               license = pkgs.lib.licenses.asl20;
               mainProgram = crate;
             };
-          };
+          } // pkgs.lib.optionalAttrs (crate == "aegis-controller") {
+            # The files the controller embeds (crates/controller/build.rs): no node in this build.
+            AEGIS_DASHBOARD_DIST = dashboard;
+          });
         in
         {
           aegis = mkBinary "aegis";
           aegis-controller = mkBinary "aegis-controller";
           aegis-agent = mkBinary "aegis-agent";
         };
-      # The dashboard's files (`web/`, built by Vite), in `share/aegis/web`: the directory the
-      # controller serves from AEGIS_WEB_DIR. `pnpmDeps` pins the pnpm store of `web/pnpm-lock.yaml`;
-      # `just web-nix-check` fails when a lockfile change leaves its hash stale (the recipe says how to
-      # refresh it).
+      # The dashboard's files (`web/`, built by Vite), in `share/aegis/web`: what the controller
+      # embeds. `pnpmDeps` pins the pnpm store of `web/pnpm-lock.yaml`; `just web-nix-check` fails
+      # when a lockfile change leaves its hash stale (the recipe says how to refresh it).
       web = system:
         let
           pkgs = pkgsFor system;
@@ -142,23 +145,20 @@
             runHook postInstall
           '';
           meta = {
-            description = "Aegis: the dashboard the controller serves";
+            description = "Aegis: the dashboard the controller embeds";
             license = pkgs.lib.licenses.asl20;
           };
         });
-      # A container image for one daemon: the static binary plus the pinned CLIs, and for the
-      # controller the dashboard's files (`dashboard`, null for the agent), served from their store
-      # path so the image needs no link farm. Streamed
+      # A container image for one daemon: the static binary plus the pinned CLIs. Streamed
       # (`nix build .#aegis-controller-image && ./result | docker load`), no tarball in the store.
-      image = system: name: binary: dashboard:
+      image = system: name: binary:
         let
           pkgs = pkgsFor system;
-          served = pkgs.lib.optionals (dashboard != null) [ "AEGIS_WEB_DIR=${dashboard}/share/aegis/web" ];
         in
         pkgs.dockerTools.streamLayeredImage {
           inherit name;
           tag = workspaceVersion;
-          contents = [ binary pkgs.cacert ] ++ runtimeClis pkgs ++ pkgs.lib.optional (dashboard != null) dashboard;
+          contents = [ binary pkgs.cacert ] ++ runtimeClis pkgs;
           # sops and compose write temporary files. OpenSSH looks its own uid up before anything
           # else, so the image needs a user database: root, with the HOME the daemons run in.
           # `aegis install` mounts a passwd and group that name the host's `aegis` user over
@@ -177,7 +177,7 @@
             Env = [
               "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
               "HOME=/var/lib/aegis/home"
-            ] ++ served;
+            ];
             Labels = {
               "org.opencontainers.image.source" = "https://github.com/jaoppb/aegis";
               "org.opencontainers.image.licenses" = "Apache-2.0";
@@ -190,12 +190,11 @@
       packages = forAllSystems (system:
         let
           bins = binaries system;
-          aegis-web = web system;
         in
         bins // {
-          inherit aegis-web;
-          aegis-controller-image = image system "aegis-controller" bins.aegis-controller aegis-web;
-          aegis-agent-image = image system "aegis-agent" bins.aegis-agent null;
+          aegis-web = web system;
+          aegis-controller-image = image system "aegis-controller" bins.aegis-controller;
+          aegis-agent-image = image system "aegis-agent" bins.aegis-agent;
           default = bins.aegis;
         }
       );

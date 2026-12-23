@@ -20,7 +20,7 @@ use super::server::{
     LISTEN_VAR, ListenAddress, Operated, Routes, ServeError, listen_from, serve_controller_for,
     tailnet_lost, tls_for,
 };
-use super::shell::{Shell, ShellError};
+use super::shell::Shell;
 use crate::SecretVariable;
 use crate::git::{GitCheckout, Remote};
 use crate::http::BaseUrl;
@@ -39,8 +39,8 @@ const WORKDIR_VAR: &str = "AEGIS_WORKDIR";
 /// The file of the event history in `AEGIS_STATE_DIR`.
 const HISTORY_FILE: &str = "events.db";
 const STATE_DIR_VAR: &str = "AEGIS_STATE_DIR";
-/// The directory of the dashboard's files, which the controller serves at `/`.
-const WEB_DIR_VAR: &str = "AEGIS_WEB_DIR";
+/// Whether the controller serves its dashboard at `/`: `on` or `off`.
+const DASHBOARD_VAR: &str = "AEGIS_DASHBOARD";
 const POLL_VAR: &str = "AEGIS_POLL_SECS";
 const AGENTS_VAR: &str = "AEGIS_AGENTS";
 const OPERATORS_VAR: &str = "AEGIS_OPERATORS";
@@ -87,11 +87,11 @@ struct Settings {
 }
 
 /// The directories of the controller: the disposable checkout, the one place that keeps its
-/// event history when there is one, and the dashboard's files when it serves them.
+/// event history when there is one, and the dashboard it serves, if any.
 struct Folders {
     work: PathBuf,
     state: Option<PathBuf>,
-    web: Option<PathBuf>,
+    shell: Option<Shell>,
 }
 
 /// Where the controller listens and the Tailscale side of the `POST /v1/enrollments` and
@@ -303,35 +303,22 @@ fn serving_from_env(listen: ListenAddress, branch: &str) -> Result<Serving, Serv
     })
 }
 
-fn folders_from_env() -> Result<Folders, ServeError> {
+fn folders_from_env(shell: Option<Shell>) -> Result<Folders, ServeError> {
     Ok(Folders {
         work: workdir_from(&required(WORKDIR_VAR)?)?,
         state: state_from(std::env::var(STATE_DIR_VAR).ok().as_deref())?,
-        web: web_from(std::env::var(WEB_DIR_VAR).ok().as_deref()),
+        shell: switched(std::env::var(DASHBOARD_VAR).ok().as_deref(), shell)?,
     })
 }
 
-/// `AEGIS_WEB_DIR`, the dashboard's files: unset or empty serves no dashboard. Any other value is
-/// kept as it is, and one that cannot be served turns the dashboard off at start rather than
-/// stopping the controller (see [`shell_in`]).
-fn web_from(variable: Option<&str>) -> Option<PathBuf> {
-    variable
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-/// The dashboard shell in `web`, or none when it is off. A directory that cannot be served turns
-/// the dashboard off with one warning that names its closed kind, never the path or what it holds:
-/// a fault of the dashboard never stops the reconciles.
-async fn shell_in(web: Option<&Path>) -> Option<Shell> {
-    let loaded = Shell::load(web?).await;
-    let warn = |error: &ShellError| {
-        tracing::warn!(
-            kind = error.kind(),
-            "the dashboard is off: {WEB_DIR_VAR} is unusable"
-        );
-    };
-    loaded.inspect_err(warn).ok()
+/// The dashboard `shell` under `AEGIS_DASHBOARD`: unset, empty or `on` serves it, `off` does not,
+/// and any other value is refused, so a typo never leaves it served.
+fn switched(variable: Option<&str>, shell: Option<Shell>) -> Result<Option<Shell>, ServeError> {
+    match variable.unwrap_or_default() {
+        "" | "on" => Ok(shell),
+        "off" => Ok(None),
+        _ => Err(invalid(DASHBOARD_VAR, &"must be on or off")),
+    }
 }
 
 /// The `routes`, with the dashboard `shell` when there is one.
@@ -343,7 +330,7 @@ fn with_shell(routes: Routes, shell: Option<Shell>) -> Routes {
 }
 
 impl Settings {
-    fn from_env() -> Result<Self, ServeError> {
+    fn from_env(shell: Option<Shell>) -> Result<Self, ServeError> {
         let listen = listen_from(std::env::var(LISTEN_VAR))?;
         let branch = std::env::var(REPO_BRANCH_VAR).unwrap_or_else(|_| DEFAULT_BRANCH.to_owned());
         let remote = Remote::new(&required(REPO_URL_VAR)?, &branch)
@@ -357,7 +344,7 @@ impl Settings {
         Ok(Self {
             serving: serving_from_env(listen, &branch)?,
             remote,
-            folders: folders_from_env()?,
+            folders: folders_from_env(shell)?,
             watch,
         })
     }
@@ -548,7 +535,7 @@ async fn prepare(settings: &Settings) -> Result<Ready, ServeError> {
         secured: Secured {
             listener: listener.served(),
             tls,
-            shell: shell_in(settings.folders.web.as_deref()).await,
+            shell: settings.folders.shell.clone(),
         },
         heard,
         looking,
@@ -664,13 +651,14 @@ async fn serve(settings: Settings) -> Result<(), ServeError> {
 /// the Tailscale variables of `AEGIS_TS_CLIENT_ID`, `AEGIS_TS_CLIENT_SECRET` and
 /// `AEGIS_ENROLL_TAGS`. Git authenticates with what it inherits: a deploy
 /// key through the SSH agent or a credential helper; a URL that carries credentials is refused.
+/// The dashboard `shell`, if any, is served at `/` unless `AEGIS_DASHBOARD` is `off`.
 ///
 /// # Errors
 ///
 /// Returns a [`ServeError`] when a variable is missing or invalid, the runtime cannot start, the
 /// address cannot be bound or the server fails.
-pub fn serve_controller_from_env() -> Result<(), ServeError> {
-    let settings = Settings::from_env()?;
+pub fn serve_controller_from_env(shell: Option<Shell>) -> Result<(), ServeError> {
+    let settings = Settings::from_env(shell)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -681,32 +669,34 @@ pub fn serve_controller_from_env() -> Result<(), ServeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::EmbeddedFile;
 
-    fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(future)
+    fn page() -> Option<Shell> {
+        Shell::embedded(&[EmbeddedFile::new("index.html", b"<!doctype html>")])
+    }
+
+    fn serves(variable: Option<&str>) -> bool {
+        switched(variable, page()).unwrap().is_some()
     }
 
     #[test]
-    fn an_unset_or_empty_web_directory_serves_no_dashboard() {
-        assert_eq!(web_from(None), None);
-        assert_eq!(web_from(Some("")), None);
-        assert_eq!(
-            web_from(Some("/usr/share/aegis/web")),
-            Some(PathBuf::from("/usr/share/aegis/web"))
-        );
+    fn the_dashboard_is_served_unless_the_variable_says_off() {
+        assert!(serves(None));
+        assert!(serves(Some("")));
+        assert!(serves(Some("on")));
+        assert!(!serves(Some("off")));
     }
 
     #[test]
-    fn an_unusable_web_directory_turns_the_dashboard_off_instead_of_stopping() {
-        let relative = web_from(Some("web/dist"));
-        assert!(block_on(shell_in(relative.as_deref())).is_none());
-        let missing = Path::new("/nonexistent/aegis-web");
-        assert!(block_on(shell_in(Some(missing))).is_none());
-        assert!(block_on(shell_in(None)).is_none());
+    fn any_other_value_of_the_dashboard_variable_is_refused() {
+        let values = ["of", "OFF", "false", "/usr/share/aegis/web"];
+        let refused = |value: &&str| switched(Some(value), page()).is_err();
+        assert!(values.iter().all(refused));
+    }
+
+    #[test]
+    fn without_built_files_there_is_no_dashboard_to_serve() {
+        assert!(switched(Some("on"), None).unwrap().is_none());
     }
 
     #[test]

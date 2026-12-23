@@ -1,5 +1,5 @@
-//! The dashboard shell: the static files of the web app, which the controller serves at `/` beside
-//! the `/v1` API when `AEGIS_WEB_DIR` names them.
+//! The dashboard shell: the static files of the web app, which which the controller embeds in its
+//! binary and serves at `/` beside the `/v1` API.
 //!
 //! The shell holds no data: everything the app shows comes from `/v1`, which keeps its guard. So
 //! the shell is served to any tailnet peer that reaches the controller, before the role and `Host`
@@ -21,7 +21,7 @@ use axum::routing::get;
 use super::extract::Named;
 use super::refusal::{method_not_allowed, no_such_route};
 use files::{ASSETS, Asset, INDEX};
-pub use files::{Shell, ShellError};
+pub use files::{EmbeddedFile, Shell};
 
 /// The first path segment of each client route of the app. Each serves `index.html`, and so does
 /// any path below it, so a reload of a deep link reaches the app.

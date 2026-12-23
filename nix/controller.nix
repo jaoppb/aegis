@@ -14,6 +14,8 @@ let
     AEGIS_OPERATORS = cfg.settings.operators;
     AEGIS_AGENTS = lib.mapAttrsToList (host: url: "${host}=${url}") cfg.settings.agents;
     AEGIS_TS_CLIENT_ID = cfg.settings.tailscaleClientId;
+  } // lib.optionalAttrs (!cfg.dashboard.enable) {
+    AEGIS_DASHBOARD = "off";
   } // lib.optionalAttrs (cfg.mode == "container") (
     lib.mapAttrs' (name: _: lib.nameValuePair (credentialVariable name) "${helpers.containerCredentials}/${name}") credentials
   ) // cfg.extraEnvironment;
@@ -32,6 +34,11 @@ let
   image = cfg.image;
 in
 {
+  imports = [
+    (lib.mkRemovedOptionModule [ "services" "aegis-controller" "dashboard" "package" ]
+      "The controller embeds the dashboard in its binary; remove this option. `services.aegis-controller.dashboard.enable = false` turns the dashboard off.")
+  ];
+
   options.services.aegis-controller = helpers.commonOptions { role = "controller"; inherit pkgs; } // {
     user = lib.mkOption {
       type = lib.types.str;
@@ -48,18 +55,10 @@ in
       default = "aegis-controller";
       description = "The directory under `/var/lib` that holds the disposable checkout; `settings.workdir` lives in it.";
     };
-    dashboard = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Serve the dashboard at `/` (`AEGIS_WEB_DIR`, native mode). The image serves its own copy in container mode; set `extraEnvironment.AEGIS_WEB_DIR = \"\"` to turn that one off.";
-      };
-      package = lib.mkOption {
-        type = lib.types.package;
-        default = pkgs.aegis-web;
-        defaultText = lib.literalExpression "pkgs.aegis-web";
-        description = "The dashboard's files, served from its `share/aegis/web` (native mode).";
-      };
+    dashboard.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Serve the dashboard the controller embeds at `/`. `false` sets `AEGIS_DASHBOARD=off`, in both modes.";
     };
     tailscaleClientIdFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
@@ -141,11 +140,7 @@ in
         wants = [ "network-online.target" ];
         after = [ "network-online.target" "tailscaled.service" ];
         path = cliPath;
-        # The dashboard in native mode only: a host store path does not exist inside the container,
-        # whose image sets its own. `extraEnvironment` (in `environment`) may still override it.
-        environment = lib.optionalAttrs cfg.dashboard.enable {
-          AEGIS_WEB_DIR = "${cfg.dashboard.package}/share/aegis/web";
-        } // environment // {
+        environment = environment // {
           HOME = "/var/lib/${cfg.stateDirectory}";
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
         };

@@ -11,6 +11,8 @@ A stable release publishes seven crates (the `publish-crates` job of `release.ym
 
 The job runs after the GitHub release and the binaries, so the binstall archives exist, and never for a release candidate (a crates.io version cannot be removed). It publishes in dependency order and skips a version that is already there, so a rerun finishes a partial publish. `just publish-check` packages every crate without uploading.
 
+The controller crate carries the built dashboard, which is not in git: before the first upload the script builds `.#aegis-web`, copies it into `crates/controller/dashboard`, checks that `cargo package --list` holds it, and publishes that crate with `--allow-dirty`. `just package-check` (part of `just check`) builds the packaged controller with no node on `PATH`. When publishing by hand, copy a built `web/dist` to `crates/controller/dashboard` first and pass `--allow-dirty` for the controller.
+
 ## One-time setup (by the maintainer)
 
 The job uses [trusted publishing](https://crates.io/docs/trusted-publishing): no crates.io token is stored, the job swaps the OIDC identity of the run for a short-lived token. crates.io can only attach a trusted publisher to a crate that exists, so:

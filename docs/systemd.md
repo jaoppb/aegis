@@ -22,7 +22,7 @@ Prefer the container units: they ship the `docker`, `sops` and `tailscale` versi
 
 A unit does not start while its env file is missing.
 
-The controller serves the [dashboard](controller.md#dashboard) at `/` by default: the native unit sets `AEGIS_WEB_DIR=/usr/share/aegis/web`, where the packages install its files, and the image sets its own. Put `AEGIS_WEB_DIR=` (empty) in `controller.env` to turn it off: `EnvironmentFile=` overrides the unit's `Environment=`. Without the files the controller starts without the dashboard and logs a `warn`.
+The controller serves the [dashboard](controller.md#dashboard) its binary embeds at `/` by default. Put `AEGIS_DASHBOARD=off` in `controller.env` to turn it off.
 
 ## Secrets as systemd credentials
 

@@ -9,6 +9,13 @@ readme.workspace = true
 keywords.workspace = true
 categories = ["command-line-utilities"]
 publish.workspace = true
+# `dashboard/` holds the built web files the release copies in before publishing (git-ignored).
+include = ["src/**", "build.rs", "dashboard/**"]
+
+[features]
+default = ["dashboard"]
+# Embed the dashboard, served at `/`. The build needs its files (see build.rs) or node and pnpm.
+dashboard = []
 
 [[bin]]
 name = "aegis-controller"

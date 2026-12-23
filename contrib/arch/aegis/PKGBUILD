@@ -24,6 +24,9 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  # The dashboard's files, which the controller embeds.
+  pnpm --dir web build
+  export AEGIS_DASHBOARD_DIST="$PWD/web/dist"
   cargo build --frozen --release -p aegis-gitops -p aegis-gitops-agent -p aegis-gitops-controller
   # The CLI writes its own completions and man pages from its command line definition.
   mkdir -p gen/man1
@@ -31,8 +34,6 @@ build() {
   target/release/aegis completions zsh > gen/_aegis
   target/release/aegis completions fish > gen/aegis.fish
   target/release/aegis man --dir gen/man1
-  # The dashboard's files, which the controller serves from AEGIS_WEB_DIR (web/dist).
-  pnpm --dir web build
 }
 
 package_aegis() {
@@ -71,9 +72,6 @@ package_aegis-controller() {
   install -Dm644 contrib/systemd/aegis-controller.service contrib/systemd/aegis-controller-native.service \
     -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 contrib/systemd/controller.env.example -t "$pkgdir/usr/share/doc/$pkgname"
-  # The dashboard, at the AEGIS_WEB_DIR the native unit sets.
-  install -d "$pkgdir/usr/share/aegis"
-  cp -r web/dist "$pkgdir/usr/share/aegis/web"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
   # The native unit runs as the user aegis-controller (the Tailscale operator, for `tailscale cert`) with its own StateDirectory.
   printf 'u aegis-controller - "Aegis controller" /var/lib/aegis-controller\n' |

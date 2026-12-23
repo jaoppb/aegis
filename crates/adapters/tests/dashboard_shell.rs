@@ -1,9 +1,8 @@
 //! The dashboard shell a controller serves beside `/v1`, over a real socket.
 
 use std::future::{Future, ready};
-use std::path::PathBuf;
 
-use aegis_adapters::api::{Operated, Routes, Shell, serve_controller_for};
+use aegis_adapters::api::{EmbeddedFile, Operated, Routes, Shell, serve_controller_for};
 use aegis_api::version_1::{PROBLEM_JSON, Problem, ProblemKind};
 use aegis_application::{OwnNameSource, OwnNames, OwnNamesError, PeerAddress, WhoIs, WhoIsError};
 use aegis_domain::{Login, Logins, PeerIdentity, TailnetTag, TailnetTags};
@@ -71,9 +70,22 @@ fn block_on<Output>(future: impl Future<Output = Output>) -> Output {
 }
 
 #[cfg(test)]
-fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shell")
-}
+/// The fixture files, embedded as the controller embeds the built dashboard.
+const FIXTURE: &[EmbeddedFile] = &[
+    EmbeddedFile::new("index.html", include_bytes!("fixtures/shell/index.html")),
+    EmbeddedFile::new(
+        "placeholder.css",
+        include_bytes!("fixtures/shell/placeholder.css"),
+    ),
+    EmbeddedFile::new(
+        "assets/app.js",
+        include_bytes!("fixtures/shell/assets/app.js"),
+    ),
+    EmbeddedFile::new(
+        "assets/data.xyz",
+        include_bytes!("fixtures/shell/assets/data.xyz"),
+    ),
+];
 
 #[cfg(test)]
 /// A served controller: its address and a client.
@@ -128,7 +140,7 @@ async fn serve(identity: PeerIdentity, shell: Option<Shell>) -> Served {
 
 #[cfg(test)]
 async fn with_shell(identity: PeerIdentity) -> Served {
-    serve(identity, Some(Shell::load(&fixture()).await.unwrap())).await
+    serve(identity, Shell::embedded(FIXTURE)).await
 }
 
 #[cfg(test)]

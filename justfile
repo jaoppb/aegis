@@ -24,13 +24,13 @@ fmt-check:
     cargo fmt --all --check
     rumdl check .
 
-# Lint the workspace with Clippy; warnings are errors.
+# Lint the workspace with Clippy; warnings are errors. The controller's `dashboard` feature is off, so no web build is needed (`just dashboard-check` covers it).
 lint:
-    cargo clippy --workspace --all-targets --all-features -- -D warnings
+    cargo clippy --workspace --all-targets --no-default-features -- -D warnings
 
-# Run the test suite with TMPDIR on a fresh directory; the run fails when a test leaves an aegis-* entry in it (scripts/test-tmpdir.sh).
+# Run the test suite, without the controller's `dashboard` feature, with TMPDIR on a fresh directory; the run fails when a test leaves an aegis-* entry in it (scripts/test-tmpdir.sh).
 test:
-    scripts/test-tmpdir.sh cargo nextest run --workspace --all-features --no-tests=pass
+    scripts/test-tmpdir.sh cargo nextest run --workspace --no-default-features --no-tests=pass
 
 # Regenerate docs/openapi/controller-v1.json from the code (the drift test fails while it is stale).
 openapi:
@@ -54,6 +54,20 @@ web-check:
 web-layout-check:
     pnpm --dir web install --frozen-lockfile
     pnpm --dir web exec playwright test
+
+# Lint and test the controller with its `dashboard` feature, embedding a fresh build of web/ (needs network the first time, for `pnpm install`).
+dashboard-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pnpm --dir web install --frozen-lockfile
+    pnpm --dir web build
+    export AEGIS_DASHBOARD_DIST="$PWD/web/dist"
+    cargo clippy -p aegis-gitops-controller --all-targets -- -D warnings
+    scripts/test-tmpdir.sh cargo nextest run -p aegis-gitops-controller
+
+# Build the crates the controller needs from their `cargo package` files with no node or pnpm on PATH, as `cargo install` does from crates.io: web/dist is staged into the controller crate the way the release does it (needs network for `pnpm install` and the crates.io index).
+package-check:
+    scripts/package-check.sh
 
 # Build the dashboard's files the way the packages do (`nix build .#aegis-web`, needs network for the pnpm store), so a `web/pnpm-lock.yaml` change that left the Nix dependency hash stale fails here and not in the release. To refresh it, set `hash` of `pnpmDeps` in flake.nix to `lib.fakeHash`, run this recipe and copy the `got:` hash it prints.
 web-nix-check:
@@ -102,12 +116,8 @@ deny-advisories:
     cargo deny check advisories
 
 # Check the Arch PKGBUILDs declared in tools.toml offline (their lines, bash syntax and `makepkg --printsrcinfo`).
-pkgbuild-check: pkgbuild-web-check
+pkgbuild-check:
     tools release arch check
-
-# Fail when an Arch controller package does not install the dashboard at /usr/share/aegis/web, the AEGIS_WEB_DIR its native unit sets (reads the PKGBUILDs, no network).
-pkgbuild-web-check:
-    scripts/pkgbuild-web-check.sh contrib/arch
 
 # Point the Arch PKGBUILDs at a published release (X.Y.Z) and refresh their checksums (needs network): a step after the release is published.
 arch-update version:
@@ -122,7 +132,7 @@ arch-pr version:
     scripts/open-arch-pr.sh {{version}}
 
 # Run every check that needs no network: format, lint, workflow lint, dependency policy, architecture rules and tests.
-check-offline: fmt-check lint workflows-check units-check pkgbuild-web-check deny arch-check test
+check-offline: fmt-check lint workflows-check units-check deny arch-check test
 
 # Build every release artifact the way release.yml does: the static musl binaries and the controller and agent images (each image is also streamed once), for the host architecture (needs nix, and network for the Nix caches and crate sources).
 build-release:
@@ -143,7 +153,7 @@ build-release:
     # Archive the binaries as release.yml does, so a broken [release.package] fails here.
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
-    for package in aegis aegis-controller aegis-agent aegis-web; do
+    for package in aegis aegis-controller aegis-agent; do
         nix build ".#${package}" --out-link "$work/result-${package}"
     done
     cp LICENSE README.md tools.toml "$work/"
@@ -151,8 +161,7 @@ build-release:
     (cd "$work" && tools release package "v${version}" "$(uname -m)-unknown-linux-musl" dist)
     archive="$work/dist/aegis-v${version}-$(uname -m)-unknown-linux-musl.tar.gz"
     listing=$(tar -tzf "$archive")
-    # The archive carries the dashboard's files for the controller packages (contrib/arch/aegis-bin).
-    for file in aegis aegis-controller aegis-agent share/aegis/web/index.html share/man/man1/aegis.1.gz; do
+    for file in aegis aegis-controller aegis-agent share/man/man1/aegis.1.gz; do
         grep -qE "^[^/]+/${file}$" <<<"$listing" || { echo "the archive lacks $file" >&2; exit 1; }
     done
 
@@ -169,7 +178,7 @@ images-ssh-check:
     cargo nextest run -p aegis-gitops-adapters --test image_ssh --run-ignored only
 
 # Run every check: `check-offline` plus the audits that need network.
-check: check-offline actions-check deny-advisories images-check release-check publish-check api-types-check web-check web-nix-check
+check: check-offline actions-check deny-advisories images-check release-check publish-check api-types-check web-check web-nix-check dashboard-check package-check
 
 # Audit the live GitHub repository settings, labels and milestones against tools.toml. A token without push access cannot read the merge settings: leave them out with `--skip settings`.
 repo-check *args:

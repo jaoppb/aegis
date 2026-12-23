@@ -1,6 +1,6 @@
 # The Aegis dashboard
 
-The web app the controller serves at `/` from `AEGIS_WEB_DIR` ([docs/controller.md](../docs/controller.md#dashboard)). It is a Preact 11 app built by Vite 8, with no Babel and no Preact preset: JSX goes through Vite's oxc transform (#349). It is styled with Tailwind v4 on the tokens of the Figma design ([DESIGN.md](../DESIGN.md)) and checked by TypeScript 7, the strict Biome profile and Vitest. The decisions are in #32.
+The web app the controller embeds and serves at `/` ([docs/controller.md](../docs/controller.md#dashboard)). It is a Preact 11 app built by Vite 8, with no Babel and no Preact preset: JSX goes through Vite's oxc transform (#349). It is styled with Tailwind v4 on the tokens of the Figma design ([DESIGN.md](../DESIGN.md)) and checked by TypeScript 7, the strict Biome profile and Vitest. The decisions are in #32.
 
 ## Commands
 
@@ -10,9 +10,9 @@ From the repository root, in the devShell:
 |---------|--------------|
 | `just web-check` | `pnpm install`, `biome ci`, `tsc --noEmit`, the tokens check, `vitest run` and `vite build` (part of `just check`) |
 | `just web-layout-check` | Playwright on the built dashboard at 390, 768 and 1440 px (`layout/`): no screen scrolls sideways and the commit stays in its box. A required CI job, not part of `just check` |
-| `just web-nix-check` | Builds `.#aegis-web`, the files the packages ship (part of `just check`) |
+| `just web-nix-check` | Builds `.#aegis-web`, the files the packaged controller embeds (part of `just check`) |
 | `pnpm --dir web dev` | The Vite dev server; a change reloads the page (no component hot reload) |
-| `pnpm --dir web build` | Writes `web/dist`, the directory `AEGIS_WEB_DIR` names |
+| `pnpm --dir web build` | Writes `web/dist`, which `AEGIS_DASHBOARD_DIST` can name for a controller build |
 | `just api-types` | Writes `src/api/v1.d.ts` from `docs/openapi/controller-v1.json` |
 
 `just web-nix-check` fails after a change to `pnpm-lock.yaml` until the pnpm hash in `flake.nix` is refreshed; the recipe's comment in the `justfile` says how. pnpm refuses a package published less than a day ago (`minimumReleaseAge`), so pin a version older than that.
