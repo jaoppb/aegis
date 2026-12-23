@@ -9,12 +9,16 @@ use serde_json::{Value, json};
 
 use super::*;
 
+#[cfg(test)]
+mod served;
+
 /// A tailnet whose devices are `list`, and the bodies of the retags it took.
 #[cfg(test)]
 #[derive(Clone)]
 struct Tailnet {
     list: Arc<Mutex<Option<Value>>>,
     retags: Arc<Mutex<Vec<String>>>,
+    reads: Arc<Mutex<usize>>,
 }
 
 #[cfg(test)]
@@ -24,6 +28,9 @@ async fn token() -> Json<Value> {
 
 #[cfg(test)]
 async fn devices(State(tailnet): State<Tailnet>) -> Result<Json<Value>, StatusCode> {
+    let mut reads = tailnet.reads.lock().unwrap();
+    *reads = reads.saturating_add(1);
+    drop(reads);
     let list = tailnet.list.lock().unwrap().clone();
     list.map(Json).ok_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -42,12 +49,13 @@ async fn set_tags(
     Json(json!({}))
 }
 
-/// Make `hub` retag the devices of a fake tailnet that holds `list`, within `tag:app,tag:web`.
+/// A fake tailnet that holds `list`, or cannot be read when it holds none, and a client of it.
 #[cfg(test)]
-async fn retagging(hub: &Hub, list: Value) -> Tailnet {
+async fn fake_tailnet(list: Option<Value>) -> (Tailnet, TailscaleApi) {
     let tailnet = Tailnet {
-        list: Arc::new(Mutex::new(Some(list))),
+        list: Arc::new(Mutex::new(list)),
         retags: Arc::default(),
+        reads: Arc::default(),
     };
     let app = Router::new()
         .route("/api/v2/oauth/token", post(token))
@@ -57,6 +65,13 @@ async fn retagging(hub: &Hub, list: Value) -> Tailnet {
     let base = BaseUrl::new(serve(app).await);
     let credentials = OAuthCredentials::new(ClientId::new("c"), ClientSecret::new("s"));
     let api = TailscaleApi::with_base(base, credentials).unwrap();
+    (tailnet, api)
+}
+
+/// Make `hub` retag the devices of a fake tailnet that holds `list`, within `tag:app,tag:web`.
+#[cfg(test)]
+async fn retagging(hub: &Hub, list: Value) -> Tailnet {
+    let (tailnet, api) = fake_tailnet(Some(list)).await;
     let allowed = TailnetTags::parse_list("tag:app,tag:web").unwrap();
     hub.retag_with(Tagging::new(api, allowed));
     tailnet

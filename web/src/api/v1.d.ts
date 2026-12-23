@@ -320,12 +320,17 @@ export interface components {
          *     entries, kept in memory and forgotten when the controller restarts); a status without it
          *     (from an older controller) reads as having none.
          *
+         *     `served` lists the web pages the target's stacks serve, one entry per route, and is empty
+         *     while the controller does not know the tailnet's name; a status without it (from an older
+         *     controller) reads as having none.
+         *
          *     An operator gets the whole fleet. An agent gets only its own host: the target with the
          *     rejected stacks of its host, its own `HostStatus` and its own refusals, and never `invalid` or
-         *     `fetch_error`.
+         *     `fetch_error`, and no `served` route.
          */
         ControllerStatus: components["schemas"]["Trouble"] & {
             hosts: components["schemas"]["HostStatus"][];
+            served?: components["schemas"]["Served"][];
             target?: components["schemas"]["TargetStatus"] | null;
         };
         /** @description How many times a request was refused, and how long ago the last time was. */
@@ -592,6 +597,20 @@ export interface components {
          * @enum {string}
          */
         Role: "controller" | "agent";
+        /** @description One HTTPS route of a tailnet node, and the address a browser opens it at. */
+        Served: components["schemas"]["ServedNode"] & components["schemas"]["ServedRoute"];
+        /** @description The node a route is served on: shown flat in [`Served`]. */
+        ServedNode: {
+            host: string;
+            node: string;
+            stack: string;
+        };
+        /** @description The route of a node: shown flat in [`Served`]. */
+        ServedRoute: {
+            path: string;
+            service: string;
+            url: string;
+        };
         /**
          * @description A service whose live containers differ from what the commit declares, found by the agent's
          *     probe of Docker between reconciles.

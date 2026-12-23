@@ -15,6 +15,7 @@ mod history;
 mod markers;
 mod orchestration;
 mod restore;
+mod served;
 mod sync;
 mod tagging;
 mod updates;
@@ -232,10 +233,11 @@ impl Shared {
         let refused = self.vigil().refused(None);
         let book = self.book();
         let target = book.fleet.goal().map(target_status);
+        let served = self.served(book.fleet.goal());
         let everyone: Vec<&HostName> = book.reports.keys().collect();
         let mut drift = drift_among(&book, &everyone);
         drift.extend(self.tag_drift(None));
-        let status = ControllerStatus::new(target, self.host_statuses(&book));
+        let status = ControllerStatus::new(target, self.host_statuses(&book)).with_served(served);
         let status = status.with_refusals(refused).with_drift(drift);
         let status = approvals::shown(status.with_events(events), reading, None);
         match book.fleet.notice() {
@@ -701,10 +703,12 @@ impl Hub {
 
     /// Look at the repository once and tell the hosts that have not confirmed the newest good
     /// commit to converge to it. A failed fetch or an unreadable commit changes nothing that runs.
-    /// Then give the devices whose tags differ from that commit the tags it declares.
+    /// Then give the devices whose tags differ from that commit the tags it declares, and learn
+    /// the name of the tailnet while it is unknown.
     pub async fn tick<Obs: Observe + Sync>(&self, poller: &Obs) {
         self.syncer.poll(&Traced::new(poller)).await;
         self.shared.retag().await;
+        self.shared.learn_tailnet().await;
     }
 
     /// The routes that take webhooks, to be served on a listener of their own, outside the tailnet
