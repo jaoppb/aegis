@@ -170,7 +170,9 @@ fn reconciled(event: &ReconcileEvent) {
     match event {
         ReconcileEvent::Deployed { .. }
         | ReconcileEvent::DeployFailed { .. }
-        | ReconcileEvent::Rejected { .. } => deployed(event),
+        | ReconcileEvent::Rejected { .. }
+        | ReconcileEvent::Recovered { .. }
+        | ReconcileEvent::RecoveryFailed { .. } => deployed(event),
         _ => removed(event),
     }
 }
