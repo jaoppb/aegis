@@ -16,7 +16,7 @@ Prefer the container units: they ship the `docker-compose` version pinned by `fl
 1. Copy the units to `/etc/systemd/system/` (packages use `/usr/lib/systemd/system/`).
 2. Copy `agent.env.example` to `/etc/aegis/agent.env` and `controller.env.example` to `/etc/aegis/controller.env`, mode `0600`, owner root. Fill them in following [agent.md](agent.md) and [controller.md](controller.md). Write values without quotes: Docker's `--env-file` keeps them.
 3. Set `AEGIS_LISTEN` to the node's tailnet address. The units use `--network host` and the host's `tailscaled`, which answers on its socket in `/var/run/tailscale`; there is no sidecar unit.
-4. Agent: create `/var/lib/aegis` holding the `repo` checkout (see [agent.md](agent.md)) Controller: create `/var/lib/aegis-controller`.
+4. Agent: create `/var/lib/aegis` holding the `repo` checkout (see [agent.md](agent.md)). The container unit runs the agent as root without capabilities, so at start systemd hands `/var/lib/aegis` and everything in it to root when the directory has another owner, such as the `aegis` of the Arch packages or of the native unit (which takes it back the same way). Controller: create `/var/lib/aegis-controller`.
 5. Write the secrets as credential files in `/etc/aegis/credentials/` (mode `0600`, owner root; see below).
 6. `systemctl enable --now aegis-agent.service` (or `aegis-controller.service`).
 
@@ -53,13 +53,17 @@ LoadCredential=aegis-ts-client-id:/etc/aegis/credentials/aegis-ts-client-id
 
 Upgrading from an env file: move `AEGIS_TS_CLIENT_ID` and `AEGIS_TS_CLIENT_SECRET` (controller) or the age key at `SOPS_AGE_KEY_FILE` (agent) into credential files and delete them from the env file, because a variable and its `_FILE` twin together are refused.
 
+## Decrypted secrets
+
+The agent decrypts a stack's secrets to tmpfs, and the Docker daemon reads the source of a compose `file:` secret from the host, so both agent units keep them in the host directory `/run/aegis-agent` (`XDG_RUNTIME_DIR`). The container unit mounts it at the same path inside the container, as `aegis install` does, and has systemd create it, owned by root with mode `0700`. `RuntimeDirectoryPreserve=yes` keeps it when the unit stops, so containers with a file secret can restart while the agent is down.
+
 ## Pinning the image tag
 
 `AEGIS_IMAGE_TAG` in the env file names the image tag (a release such as `0.1.0`); there is no `latest`. To upgrade, change it and `systemctl restart`. A drop-in works too: `systemctl edit aegis-agent` with `[Service]` and `Environment=AEGIS_IMAGE_TAG=0.2.0` (the env file wins when both set it, so use one place).
 
 ## Hardening
 
-The container units drop every capability, set `no-new-privileges`, mount the root filesystem read-only (plus a small `/tmp` tmpfs) and mount only what the role needs: the Docker socket and the credentials directory for the agent, the Tailscale socket (read-only) and a state directory. `--rm` and a removal in `ExecStartPre` keep the name free after a crash.
+The container units drop every capability, set `no-new-privileges`, mount the root filesystem read-only (plus a small `/tmp` tmpfs) and mount only what the role needs: for the agent the Docker socket, the credentials directory, the Tailscale socket (read-only), its state directory and `/run/aegis-agent`; for the controller the Tailscale socket and a state directory. `--rm` and a removal in `ExecStartPre` keep the name free after a crash.
 
 The agent's Docker socket is the host's root: anyone who controls the agent controls the host. That is inherent to driving the Docker daemon, so the agent's isolation is only as strong as its access to the daemon.
 

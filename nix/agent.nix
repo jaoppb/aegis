@@ -141,17 +141,29 @@ in
     })
 
     (lib.mkIf (cfg.mode == "container") {
-      systemd.services.docker-aegis-agent.serviceConfig.LoadCredential = helpers.loadCredential credentials;
+      # The agent is root without capabilities: systemd hands the directories to `User=root` at
+      # start, also when native mode left them to another user (see contrib/systemd).
+      systemd.services.docker-aegis-agent.serviceConfig = {
+        LoadCredential = helpers.loadCredential credentials;
+        User = "root";
+        StateDirectory = lib.mkIf (cfg.stateDirectory == "/var/lib/aegis") "aegis";
+        StateDirectoryMode = lib.mkIf (cfg.stateDirectory == "/var/lib/aegis") "0750";
+        RuntimeDirectory = "aegis-agent";
+        RuntimeDirectoryMode = "0700";
+        RuntimeDirectoryPreserve = "yes";
+      };
       virtualisation.oci-containers.containers.aegis-agent = {
         image = "${image.imageName}:${image.imageTag}";
         imageStream = image;
-        inherit environment;
+        # A host tmpfs at the same path inside, so the Docker daemon sees the decrypted `file:` secrets.
+        environment = { XDG_RUNTIME_DIR = "/run/aegis-agent"; } // environment;
         environmentFiles = lib.optional (cfg.environmentFile != null) cfg.environmentFile;
         extraOptions = helpers.containerOptions;
         volumes = [
           "/var/run/docker.sock:/var/run/docker.sock"
           "${tailscaleDirectory}:${tailscaleDirectory}:ro"
           "${cfg.stateDirectory}:/var/lib/aegis"
+          "/run/aegis-agent:/run/aegis-agent"
         ] ++ lib.optional (cfg.ageKeyFile != null)
           "/run/credentials/docker-aegis-agent.service:${helpers.containerCredentials}:ro";
       };
