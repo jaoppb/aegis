@@ -59,7 +59,7 @@ A name without a tag is `latest`. The digest is the one of the manifest the tag 
 
 The controller reads Docker Hub (`docker.io` and bare names), GHCR (`ghcr.io`) and any other registry that speaks the OCI distribution API, **anonymously**: it follows the registry's bearer-token challenge without credentials, so a private image is reported as `failed` (denied) and Docker Hub's anonymous rate limit applies. A registry on `localhost` or `127.0.0.1` is reached over plain HTTP; every other registry over HTTPS.
 
-It looks at the newest good commit once at start and then every `AEGIS_UPDATE_CHECK_SECS` (default `21600`, six hours; `0` turns it off; otherwise at least `60`), and keeps the last result in memory only, so a restart looks again ([controller.md](controller.md)). Committing a bump back to git is described next.
+It looks at the newest good commit as soon as the first one has loaded after a start (until then the log says `update check waiting for the first commit`) and then every `AEGIS_UPDATE_CHECK_SECS` (default `21600`, six hours; `0` turns it off; otherwise at least `60`), and keeps the last result in memory only, so a restart looks again ([controller.md](controller.md)). Committing a bump back to git is described next.
 
 ## Committing a bump
 
