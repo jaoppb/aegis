@@ -256,6 +256,17 @@ collection!(
     SecretFiles,
     SecretFile
 );
+collection!(
+    /// The names of the top-level `secrets` that take an environment variable of Compose.
+    VariableSecrets,
+    SecretName
+);
+/// The top-level `secrets` of a compose file, by where Compose reads each from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Secrets {
+    files: SecretFiles,
+    variables: VariableSecrets,
+}
 /// Why a compose file points at another file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReferenceKind {
@@ -571,7 +582,7 @@ impl Networking {
 pub struct ComposeSummary {
     services: Services,
     volumes: Volumes,
-    secret_files: SecretFiles,
+    secrets: Secrets,
     referenced_files: ReferencedFiles,
 }
 
@@ -582,18 +593,23 @@ impl ComposeSummary {
         Self {
             services,
             volumes,
-            secret_files: SecretFiles::default(),
+            secrets: Secrets::default(),
             referenced_files: ReferencedFiles::default(),
         }
     }
 
     /// The same summary with `secret_files`.
     #[must_use]
-    pub fn with_secret_files(self, secret_files: SecretFiles) -> Self {
-        Self {
-            secret_files,
-            ..self
-        }
+    pub fn with_secret_files(mut self, secret_files: SecretFiles) -> Self {
+        self.secrets.files = secret_files;
+        self
+    }
+
+    /// The same summary with `secrets` that take an environment variable.
+    #[must_use]
+    pub fn with_variable_secrets(mut self, secrets: VariableSecrets) -> Self {
+        self.secrets.variables = secrets;
+        self
     }
 
     /// The same summary with `referenced_files`.
@@ -620,7 +636,13 @@ impl ComposeSummary {
     /// The files the top-level `secrets` read.
     #[must_use]
     pub const fn secret_files(&self) -> &SecretFiles {
-        &self.secret_files
+        &self.secrets.files
+    }
+
+    /// The top-level `secrets` that take an environment variable.
+    #[must_use]
+    pub const fn variable_secrets(&self) -> &VariableSecrets {
+        &self.secrets.variables
     }
 
     /// The files pulled in by `include`, `extends` and `configs`.

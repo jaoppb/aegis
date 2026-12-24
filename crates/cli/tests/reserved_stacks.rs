@@ -237,3 +237,13 @@ fn host_value_flags_override_the_agent_stack() {
     );
     assert_eq!(run(&words(&line)).exit(), Exit::Failed);
 }
+
+#[test]
+fn a_secret_from_a_variable_is_a_file_under_run_secrets_and_an_external_one_is_not() {
+    let body = "    environment:\n      AEGIS_WEBHOOK_LISTEN: 0.0.0.0:9000\n      AEGIS_WEBHOOK_SECRET_FILE: /run/secrets/hook\n    secrets:\n      - hook\nsecrets:\n  hook:\n";
+    let (exit, out) = controller_only("file-variable", &format!("{body}    environment: HOOK\n"));
+    assert_eq!(exit, Exit::Clean, "{out}");
+    let (exit, out) = controller_only("file-external", &format!("{body}    external: true\n"));
+    assert_eq!(exit, Exit::Found);
+    assert!(out.contains("/run/secrets/hook"), "{out}");
+}
