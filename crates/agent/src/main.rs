@@ -1,8 +1,10 @@
 //! The aegis-agent binary.
 
+use std::process::ExitCode;
+
 use aegis_adapters::api::{ServeError, serve_agent_from_env};
 use aegis_adapters::logging::{self, Defaults, LoggingError};
-use aegis_adapters::{HandoffError, handoff_from_arguments};
+use aegis_adapters::{HandoffError, exit_code_of, handoff_from_arguments};
 
 /// Why the agent stopped.
 #[derive(Debug, thiserror::Error)]
@@ -18,7 +20,11 @@ enum AgentError {
     Handoff(#[from] HandoffError),
 }
 
-fn main() -> Result<(), AgentError> {
+fn main() -> ExitCode {
+    exit_code_of(run())
+}
+
+fn run() -> Result<(), AgentError> {
     logging::install(Defaults::Service)?;
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.split_first() {

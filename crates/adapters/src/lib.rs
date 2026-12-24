@@ -51,6 +51,7 @@ pub mod sidecar_guard;
 pub mod sops;
 mod sops_decrypt;
 mod sqlite_history;
+mod startup;
 pub mod tailscale;
 #[cfg(test)]
 #[path = "../tests/temp_root/mod.rs"]
@@ -94,6 +95,7 @@ pub use sidecar_compose::{SidecarCompose, SidecarPorts};
 pub use sops::SopsCheck;
 pub use sops_decrypt::SopsDecrypt;
 pub use sqlite_history::SqliteChronicle;
+pub use startup::exit_code_of;
 pub use tmpfs_store::TmpfsStore;
 pub use tokio_runtime::{TokioClock, TokioProcess, TokioRunner};
 pub use whois::TailscaleWhois;

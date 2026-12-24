@@ -10,7 +10,7 @@ keywords.workspace = true
 categories = ["command-line-utilities"]
 publish.workspace = true
 # `dashboard/` holds the built web files the release copies in before publishing (git-ignored).
-include = ["src/**", "build.rs", "dashboard/**"]
+include = ["src/**", "tests/**", "build.rs", "dashboard/**"]
 
 [features]
 default = ["dashboard"]
