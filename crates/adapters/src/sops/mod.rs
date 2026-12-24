@@ -151,7 +151,7 @@ pub struct SopsCheck;
 impl EncryptionCheck for SopsCheck {
     fn is_encrypted(&self, file: &RepoPath, text: &str) -> bool {
         match Layout::for_file(file.as_str()) {
-            Layout::Json | Layout::Yaml => structured(text),
+            Layout::Json | Layout::Yaml | Layout::Binary => structured(text),
             Layout::Ini => ini(text),
             Layout::Dotenv => dotenv(text) || structured(text),
         }

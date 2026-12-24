@@ -222,7 +222,7 @@ fn ini_is_age_only(text: &str) -> bool {
 /// ASCII, because a non-ASCII key could fold into a name `sops` knows.
 fn is_age_only(layout: Layout, text: &str) -> bool {
     match layout {
-        Layout::Json | Layout::Yaml => structured_is_age_only(text),
+        Layout::Json | Layout::Yaml | Layout::Binary => structured_is_age_only(text),
         Layout::Ini => text.is_ascii() && ini_is_age_only(text),
         Layout::Dotenv => text.is_ascii() && dotenv_is_age_only(text),
     }
@@ -286,9 +286,9 @@ impl SecretDecryptor for SopsDecrypt {
         let present = tokio::fs::try_exists(file.as_str()).await;
         let present = present.map_err(|cause| failed(file, &cause.kind()))?;
         present.then_some(()).ok_or(DecryptError::Missing)?;
-        let layout = Layout::for_file(file.as_str());
         let text = tokio::fs::read_to_string(file.as_str()).await;
         let text = text.map_err(|cause| failed(file, &cause.kind()))?;
+        let layout = Layout::detect(file.as_str(), &text);
         is_age_only(layout, &text)
             .then_some(())
             .ok_or_else(|| failed(file, &"only age recipients are accepted"))?;

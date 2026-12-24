@@ -281,6 +281,27 @@ mod compatibility {
     }
 
     #[test]
+    fn sops_and_aegis_read_each_others_whole_files() {
+        let root = scratch("sops-binary");
+        let key = block_on(host_in(&root).ensure_age_key()).unwrap();
+        let identity = root.join("config/sops/age/keys.txt");
+        let file = root.join("github-token");
+        let path = file.to_string_lossy().into_owned();
+        let recipient = key.recipient().as_str();
+        let plain = "not-a-real-token\nsecond line";
+        let sealed = aegis_sops::encrypt_binary(plain, recipient, "2026-01-01T00:00:00Z");
+        block_on(tokio::fs::write(&file, sealed.unwrap())).unwrap();
+        assert_eq!(tool("sops", &identity, &["decrypt", &path]), plain);
+        block_on(tokio::fs::write(&file, plain)).unwrap();
+        let sealed = tool("sops", &identity, &["encrypt", "--age", recipient, &path]);
+        block_on(tokio::fs::write(&file, sealed)).unwrap();
+        let decryptor = SopsDecrypt::with_key_file(identity);
+        let location = HostPath::new(path).unwrap();
+        let opened = block_on(decryptor.decrypt(&location)).unwrap();
+        assert_eq!(opened.expose(), plain);
+    }
+
+    #[test]
     fn aegis_decrypts_what_sops_has_just_encrypted_in_each_format() {
         assert_read_back("a.env", PLAIN);
         assert_read_back("a.ini", "top = 1\n\n[s]\n; c\nk = v w\nlonger_key = 2\n");
