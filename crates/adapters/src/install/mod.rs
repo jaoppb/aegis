@@ -15,6 +15,6 @@ mod timestamp;
 pub use credentials::{CredentialsError, OAuthEnvironment};
 pub use docker::ComposeStacks;
 pub use encrypt::SopsEncrypt;
-pub use host::{Layout, LocalHost};
+pub use host::{DockerEnvironment, Layout, LocalHost};
 pub use progress::LineProgress;
 pub use record::{FileRecords, RECORD_FILE};

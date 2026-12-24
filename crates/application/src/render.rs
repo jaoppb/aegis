@@ -69,9 +69,7 @@ const AGENT: &str = r#"  agent:
     image: "@@IMAGE@@"
     restart: unless-stopped
     init: true
-    user: "@@USER@@"
-    group_add:
-      - "@@DOCKER_GROUP@@"
+    user: "@@USER@@"@@GROUP_ADD@@
     network_mode: "service:tailscale"
     depends_on:
       tailscale:
@@ -84,14 +82,9 @@ const AGENT: &str = r#"  agent:
       AEGIS_CONTROLLER: "@@CONTROLLER@@"
       AEGIS_RESERVED: "@@RESERVED@@"
       SOPS_AGE_KEY_FILE: "@@KEY_IN_CONTAINER@@"
-      XDG_RUNTIME_DIR: "@@RUNTIME@@"
-      AEGIS_HOST_UID: "${AEGIS_HOST_UID:-}"
-      AEGIS_HOST_GID: "${AEGIS_HOST_GID:-}"
-      AEGIS_HOST_HOME: "${AEGIS_HOST_HOME:-}"
-      AEGIS_HOST_DOCKER_SOCKET: "${AEGIS_HOST_DOCKER_SOCKET:-}"
-      AEGIS_HOST_RUNTIME_DIR: "${AEGIS_HOST_RUNTIME_DIR:-}"
+      XDG_RUNTIME_DIR: "@@RUNTIME@@"@@DOCKER_ENVIRONMENT@@
     volumes:
-      - "/var/run/docker.sock:/var/run/docker.sock"
+      - "@@DOCKER_MOUNT@@"
       - "@@CHECKOUT@@:@@CHECKOUT@@"
       - "@@STATE@@:@@STATE@@"
       - "@@KEY@@:@@KEY_IN_CONTAINER@@:ro"
@@ -129,6 +122,17 @@ const CONTROLLER: &str = r#"  controller:
       - source: group
         target: /etc/group
 "#;
+
+/// The environment of the agent on a rootful daemon: the host values come from Compose.
+const ROOTFUL_ENVIRONMENT: &str = r#"
+      AEGIS_HOST_UID: "${AEGIS_HOST_UID:-}"
+      AEGIS_HOST_GID: "${AEGIS_HOST_GID:-}"
+      AEGIS_HOST_HOME: "${AEGIS_HOST_HOME:-}"
+      AEGIS_HOST_DOCKER_SOCKET: "${AEGIS_HOST_DOCKER_SOCKET:-}"
+      AEGIS_HOST_RUNTIME_DIR: "${AEGIS_HOST_RUNTIME_DIR:-}""#;
+
+/// Where a rootful daemon's socket is mounted from, and to.
+const ROOTFUL_MOUNT: &str = "/var/run/docker.sock:/var/run/docker.sock";
 
 /// Where the containers that fetch the repository find the ssh keys: `HOME` is
 /// `/var/lib/aegis/home` in the images.
@@ -327,6 +331,40 @@ fn operators_line(setup: &ControllerSetup) -> String {
     )
 }
 
+fn environment_line(name: &str, value: &str) -> String {
+    format!("\n      {name}: \"{}\"", escaped(value))
+}
+
+/// The `group_add:` of the agent, which only a rootful daemon needs.
+fn group_add(account: &AgentAccount) -> String {
+    let group = account.docker_group();
+    group.map_or_else(String::new, |group| {
+        format!("\n    group_add:\n      - \"{}\"", escaped(&group))
+    })
+}
+
+/// The lines of the agent's `environment:` about the daemon: on a rootless one, its socket and
+/// the host values, literally.
+fn docker_environment(account: &AgentAccount) -> String {
+    let Some(daemon) = account.rootless_daemon() else {
+        return ROOTFUL_ENVIRONMENT.to_owned();
+    };
+    let socket = format!("unix://{}", daemon.socket());
+    let mut lines = environment_line("DOCKER_HOST", &socket);
+    let values = daemon.variables().into_iter();
+    lines.extend(values.map(|(name, value)| environment_line(name, value)));
+    lines
+}
+
+/// The mount that lets the agent reach the daemon.
+fn docker_mount(account: &AgentAccount) -> Result<String, ValueError> {
+    let Some(daemon) = account.rootless_daemon() else {
+        return Ok(ROOTFUL_MOUNT.to_owned());
+    };
+    let runtime = mountable(daemon.runtime())?;
+    Ok(format!("{runtime}:{runtime}"))
+}
+
 fn sidecar(node: &HostName, images: &SidecarImages) -> String {
     let template = Template::new(SIDECAR.to_owned());
     let filled = template
@@ -365,10 +403,13 @@ fn agent_text(plan: &InstallPlan, host: &HostIdentity) -> Result<String, ValueEr
         ControllerChoice::Skip => "agent",
         ControllerChoice::Install(_) => "agent,controller",
     };
+    let account = host.account();
     let filled = Template::new(AGENT.to_owned())
         .with("IMAGE", &image(AGENT_IMAGE, plan.image()))
-        .with("USER", &host.account().user())
-        .with("DOCKER_GROUP", &host.account().docker_group())
+        .with("USER", &account.service_user())
+        .with_fragment("GROUP_ADD", &group_add(account))
+        .with_fragment("DOCKER_ENVIRONMENT", &docker_environment(account))
+        .with("DOCKER_MOUNT", &docker_mount(account)?)
         .with("HOST", plan.host().as_str())
         .with("LISTEN", LISTEN)
         .with("CHECKOUT", mountable(sources.checkout())?)
@@ -415,7 +456,7 @@ fn controller_document(
     let account = rendering.host.account();
     let filled = Template::new(CONTROLLER.to_owned())
         .with("IMAGE", &image(CONTROLLER_IMAGE, plan.image()))
-        .with("USER", &account.user())
+        .with("USER", &account.service_user())
         .with("ENV_FILE", CONTROLLER_ENV)
         .with("TAGS", &setup.enroll_tags())
         .with("REPO", plan.sources().repo().as_str())

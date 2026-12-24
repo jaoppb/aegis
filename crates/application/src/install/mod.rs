@@ -11,6 +11,7 @@ use aegis_domain::{
 };
 
 mod account;
+mod daemon;
 mod report;
 mod run;
 
@@ -18,6 +19,7 @@ pub use account::{
     ACCOUNT_NAME, AccountPolicy, AgentAccount, CONTAINER_HOME, CREATE_COMMAND, CreateUser, Fix,
     Fixes, Handover, HostAccount, HostIdentity, STATE_ROOT,
 };
+pub use daemon::{HostVariables, RootlessDaemon};
 pub use report::{InstallReport, Joined, Outcomes, StackOutcome};
 pub use run::Install;
 

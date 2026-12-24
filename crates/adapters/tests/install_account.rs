@@ -137,7 +137,7 @@ mod lookup {
             .unwrap()
             .gid();
         assert_eq!(account.user(), "964:962");
-        assert_eq!(account.docker_group(), socket_gid.to_string());
+        assert_eq!(account.docker_group(), Some(socket_gid.to_string()));
     }
 
     #[test]
@@ -364,5 +364,144 @@ mod handover {
         assert!(block_on(tokio::fs::try_exists(&markers)).unwrap());
         let chown = format!("chown -R -h {uid}:964 {}", markers.display());
         assert!(local_runs(&local).contains(&chown));
+    }
+}
+
+#[cfg(test)]
+mod rootless {
+    use super::*;
+    use aegis_adapters::install::DockerEnvironment;
+
+    /// The uid running the test, which the fake `aegis` user has.
+    fn uid(root: &Path) -> u32 {
+        block_on(tokio::fs::metadata(root)).unwrap().uid()
+    }
+
+    /// A rootless socket of user `user` below the runtime directories in `root`.
+    fn socket(root: &Path, user: u32) -> PathBuf {
+        let runtime = root.join(format!("user/{user}"));
+        block_on(tokio::fs::create_dir_all(&runtime)).unwrap();
+        let socket = runtime.join("docker.sock");
+        block_on(tokio::fs::write(&socket, "")).unwrap();
+        socket
+    }
+
+    /// The account install finds when its environment holds `variables`.
+    fn account(root: &Path, variables: &[(&str, String)]) -> Result<AgentAccount, InstallError> {
+        let found = format!("aegis:x:{}:962::/var/lib/aegis:/bin/false\n", uid(root));
+        let runner = Recorder::knowing(vec![Some(&found)]);
+        let variables = variables
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.clone()));
+        let key = root.join("state/keys.txt");
+        let layout = Layout::new(root.join("repo"), root.join("stacks"), key)
+            .with_socket(root.join("no-rootful.sock"))
+            .with_user_runtime(root.join("user"))
+            .with_docker_environment(DockerEnvironment::new(variables.collect()));
+        block_on(LocalHost::with_runner(layout, runner).account(CreateUser::Refuse))
+    }
+
+    fn docker_host(socket: &Path) -> (&'static str, String) {
+        ("DOCKER_HOST", format!("unix://{}", socket.display()))
+    }
+
+    fn named(socket: &Path) -> (&'static str, String) {
+        ("AEGIS_HOST_DOCKER_SOCKET", socket.display().to_string())
+    }
+
+    fn variable<'found>(account: &'found AgentAccount, name: &str) -> Option<&'found str> {
+        let mut variables = account.rootless_daemon()?.variables().iter();
+        variables
+            .find(|(found, _)| *found == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    #[test]
+    fn a_docker_host_below_the_runtime_directories_is_a_rootless_daemon() {
+        let root = scratch("rootless");
+        let user = uid(&root);
+        let socket = socket(&root, user);
+        let account = account(&root, &[docker_host(&socket)]).unwrap();
+        let daemon = account.rootless_daemon().unwrap();
+        assert_eq!(daemon.socket().as_str(), socket.to_str().unwrap());
+        let runtime = socket.parent().unwrap().to_str().unwrap();
+        assert_eq!(daemon.runtime().as_str(), runtime);
+        assert_eq!(account.service_user(), "0:0");
+        assert_eq!(account.user(), format!("{user}:962"));
+    }
+
+    #[test]
+    fn unset_host_values_come_from_the_aegis_user_and_set_ones_win() {
+        let root = scratch("values");
+        let user = uid(&root);
+        let socket = socket(&root, user);
+        let set = ("AEGIS_HOST_HOME", "/home/elsewhere".to_owned());
+        let account = account(&root, &[docker_host(&socket), set]).unwrap();
+        let value = |name| variable(&account, name).map(str::to_owned);
+        assert_eq!(value("AEGIS_HOST_UID"), Some(user.to_string()));
+        assert_eq!(value("AEGIS_HOST_GID"), Some("962".to_owned()));
+        assert_eq!(value("AEGIS_HOST_HOME"), Some("/home/elsewhere".to_owned()));
+        assert_eq!(
+            value("AEGIS_HOST_DOCKER_SOCKET"),
+            socket.to_str().map(str::to_owned)
+        );
+        assert_eq!(
+            value("AEGIS_HOST_RUNTIME_DIR"),
+            socket.parent().and_then(Path::to_str).map(str::to_owned)
+        );
+    }
+
+    #[test]
+    fn an_unset_home_is_the_state_directory() {
+        let root = scratch("home");
+        let socket = socket(&root, uid(&root));
+        let account = account(&root, &[docker_host(&socket)]).unwrap();
+        let home = variable(&account, "AEGIS_HOST_HOME");
+        assert_eq!(home, Some("/var/lib/aegis"));
+    }
+
+    #[test]
+    fn a_named_rootless_socket_without_docker_host_is_refused_with_the_command() {
+        let root = scratch("named");
+        let socket = socket(&root, uid(&root));
+        let failure = account(&root, &[named(&socket)]).unwrap_err();
+        let message = failure.to_string();
+        let command = format!("sudo DOCKER_HOST=unix://{} aegis", socket.display());
+        assert!(message.contains(&command), "{message}");
+    }
+
+    #[test]
+    fn a_named_rootless_socket_other_than_docker_hosts_is_refused() {
+        let root = scratch("differ");
+        let user = uid(&root);
+        let other = socket(&root, user.saturating_add(1));
+        let own = socket(&root, user);
+        let failure = account(&root, &[docker_host(&own), named(&other)]).unwrap_err();
+        assert!(matches!(failure, InstallError::DockerSocket(_)));
+    }
+
+    #[test]
+    fn the_rootless_daemon_of_another_user_is_refused() {
+        let root = scratch("stranger");
+        let other = socket(&root, uid(&root).saturating_add(1));
+        let failure = account(&root, &[docker_host(&other)]).unwrap_err();
+        let message = failure.to_string();
+        assert!(message.contains("aegis"), "{message}");
+    }
+
+    #[test]
+    fn a_rootless_socket_that_is_missing_is_refused() {
+        let root = scratch("absent");
+        let socket = root.join(format!("user/{}/docker.sock", uid(&root)));
+        let failure = account(&root, &[docker_host(&socket)]).unwrap_err();
+        assert!(matches!(failure, InstallError::DockerSocket(_)));
+    }
+
+    #[test]
+    fn a_docker_host_elsewhere_is_rootful() {
+        let root = scratch("elsewhere");
+        let failure = account(&root, &[docker_host(&root.join("docker.sock"))]).unwrap_err();
+        let message = failure.to_string();
+        assert!(message.contains("Docker socket"), "{message}");
     }
 }

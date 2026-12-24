@@ -13,7 +13,8 @@ use aegis_application::{
 
 use aegis_domain::HostPath;
 
-use super::{Layout, LocalHost};
+use super::daemon::{self, Claim};
+use super::{Docker, Layout, LocalHost};
 use crate::cli;
 
 /// How long `getent`, `useradd`, `chown`, `install` and `systemd-tmpfiles` may take. A recursive
@@ -29,9 +30,19 @@ fn request(program: &str, arguments: &[&str]) -> ProcessRequest {
 }
 
 /// The ids `getent` printed for the user.
-struct Known {
+pub(super) struct Known {
     owner: OwnerId,
     group: GroupId,
+}
+
+impl Known {
+    pub(super) const fn owner(&self) -> OwnerId {
+        self.owner
+    }
+
+    pub(super) const fn group(&self) -> GroupId {
+        self.group
+    }
 }
 
 /// The uid and gid in the line `getent passwd` prints, or none when it is not one.
@@ -429,11 +440,26 @@ async fn give<Run: Execute>(host: &LocalHost<Run>, account: &AgentAccount) -> Re
     made.map_err(|failure| runtime_help(&failure))
 }
 
+/// The account of `known`, reaching the rootless daemon of `claim` or else the rootful one.
+async fn reached(
+    known: &Known,
+    claim: Option<Claim>,
+    docker: &Docker,
+) -> Result<AgentAccount, InstallError> {
+    let Some(claim) = claim else {
+        let group = socket_group(&docker.socket).await?;
+        return Ok(AgentAccount::new(known.owner, known.group, group));
+    };
+    let rootless = daemon::verified(&claim, known, &docker.environment).await?;
+    Ok(AgentAccount::rootless(known.owner, known.group, rootless))
+}
+
 impl<Run: Execute> HostAccount for LocalHost<Run> {
     async fn account(&self, policy: CreateUser) -> Result<AgentAccount, InstallError> {
+        let docker = &self.layout.extra.system.docker;
+        let claim = daemon::selected(&docker.environment, &docker.runtimes)?;
         let known = find(&self.runner, policy).await?;
-        let docker = socket_group(&self.layout.extra.system.socket).await?;
-        Ok(AgentAccount::new(known.owner, known.group, docker))
+        reached(&known, claim, docker).await
     }
 
     async fn fixes(&self, account: &AgentAccount) -> Result<Fixes, InstallError> {

@@ -50,7 +50,7 @@ The throw-away containers of the agent (the state check, backups, restores and p
 - Rootful: `DOCKER_HOST=unix:///var/run/docker.sock`.
 - Rootless: `DOCKER_HOST=unix:///run/user/<uid>/docker.sock`.
 
-In a container, mount that socket into the agent container. Under `aegis install` the agent is not root and reaches the socket through the socket's group (`group_add`), which is root-equivalent on the host ([install.md](install.md#the-aegis-user)); a rootless daemon owned by that user is the way to remove that.
+In a container, mount that socket into the agent container. Under `aegis install` the agent is not root and reaches the socket through the socket's group (`group_add`), which is root-equivalent on the host ([install.md](install.md#the-aegis-user)); a rootless daemon owned by that user is the way to remove that, and `aegis install` renders the agent for it ([install.md](install.md#rootless-docker)).
 
 ### Host-specific paths and ids
 

@@ -20,6 +20,9 @@ use crate::operator::Identity;
 use crate::tokio_runtime::TokioRunner;
 
 mod account;
+mod daemon;
+
+pub use daemon::DockerEnvironment;
 
 /// How long a clone or a fetch may take.
 const GIT_TIMEOUT: Duration = Duration::from_mins(10);
@@ -47,8 +50,17 @@ struct Extra {
 struct System {
     state: PathBuf,
     tmpfiles: PathBuf,
-    socket: PathBuf,
     runtime: PathBuf,
+    docker: Docker,
+}
+
+/// Where the Docker daemon is: the rootful socket, the directory that holds the runtime
+/// directories of the users, and what the environment of install says.
+#[derive(Debug, Clone)]
+struct Docker {
+    socket: PathBuf,
+    runtimes: PathBuf,
+    environment: DockerEnvironment,
 }
 
 impl System {
@@ -56,8 +68,12 @@ impl System {
         Self {
             state: PathBuf::from(STATE_ROOT),
             tmpfiles: PathBuf::from("/etc/tmpfiles.d/aegis.conf"),
-            socket: PathBuf::from("/var/run/docker.sock"),
             runtime: PathBuf::from(RUNTIME_DIRECTORY),
+            docker: Docker {
+                socket: PathBuf::from("/var/run/docker.sock"),
+                runtimes: PathBuf::from("/run/user"),
+                environment: DockerEnvironment::default(),
+            },
         }
     }
 }
@@ -121,7 +137,22 @@ impl Layout {
     /// The same layout whose Docker socket is `socket`, which tests use.
     #[must_use]
     pub fn with_socket(mut self, socket: PathBuf) -> Self {
-        self.extra.system.socket = socket;
+        self.extra.system.docker.socket = socket;
+        self
+    }
+
+    /// The same layout whose users' runtime directories (`/run/user`) are below `directory`,
+    /// which tests use.
+    #[must_use]
+    pub fn with_user_runtime(mut self, directory: PathBuf) -> Self {
+        self.extra.system.docker.runtimes = directory;
+        self
+    }
+
+    /// The same layout whose Docker daemon is the one `environment` names.
+    #[must_use]
+    pub fn with_docker_environment(mut self, environment: DockerEnvironment) -> Self {
+        self.extra.system.docker.environment = environment;
         self
     }
 

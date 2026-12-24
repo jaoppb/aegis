@@ -87,7 +87,7 @@ aegis install --repo https://github.com/me/infra.git --host jao-server \
 ## What it does
 
 First it finds the `aegis` user (creating it with `--create-user`), reads its uid and gid and the group that owns
-`/var/run/docker.sock`, and checks that an earlier install belongs to the user. Then:
+`/var/run/docker.sock` (or, with a [rootless daemon](#rootless-docker), checks that the daemon is the user's), and checks that an earlier install belongs to the user. Then:
 
 1. Generates the age key at `/var/lib/aegis/home/.config/sops/age/keys.txt` (mode `0600`, owned by `aegis`, in the
    format `age-keygen` writes), unless one exists, and prints its
@@ -101,7 +101,7 @@ First it finds the `aegis` user (creating it with `--create-user`), reads its ui
 4. Mints a single-use, pre-authorized, tagged key for each sidecar whose state volume is empty, and runs
    `docker compose up -d` for each stack. The controller starts first so the agent can report to it.
    It decrypts the secrets of those stacks with the key of step 1, whatever `SOPS_AGE_KEY_FILE`, `XDG_CONFIG_HOME` or `HOME` of the user running it say.
-   The rendered agent takes `AEGIS_HOST_UID`, `AEGIS_HOST_GID`, `AEGIS_HOST_HOME`, `AEGIS_HOST_DOCKER_SOCKET` and `AEGIS_HOST_RUNTIME_DIR` from the environment of Compose (`${AEGIS_HOST_HOME:-}` and the like), which is how stacks name host-specific paths ([agent.md](agent.md#host-specific-paths-and-ids)). `aegis install` sets them for its `docker compose up` from its own environment, defaulting the uid and gid to those of the user running `aegis install` and `AEGIS_HOST_HOME` to its `HOME`. Set `AEGIS_HOST_DOCKER_SOCKET` (and `AEGIS_HOST_RUNTIME_DIR`) when you run a rootless daemon. The agent then keeps passing them to every stack it deploys, so a later `aegis/agent` redeploy sees the same values.
+   The rendered agent takes `AEGIS_HOST_UID`, `AEGIS_HOST_GID`, `AEGIS_HOST_HOME`, `AEGIS_HOST_DOCKER_SOCKET` and `AEGIS_HOST_RUNTIME_DIR` from the environment of Compose (`${AEGIS_HOST_HOME:-}` and the like), which is how stacks name host-specific paths ([agent.md](agent.md#host-specific-paths-and-ids)). `aegis install` sets them for its `docker compose up` from its own environment, defaulting the uid and gid to those of the user running `aegis install` and `AEGIS_HOST_HOME` to its `HOME`. With a [rootless daemon](#rootless-docker) they are the `aegis` user's instead, written literally into the compose file. The agent then keeps passing them to every stack it deploys, so a later `aegis/agent` redeploy sees the same values.
 5. Sets `AEGIS_RESERVED` on the agent to the stacks it installed, so the agent keeps deploying them from
    the repository.
 
@@ -159,8 +159,7 @@ does not change that, and neither does anything `aegis install` renders. It buys
 the key, the checkout and the stack files are not root-owned, the agent's own process and `git`
 do not run as root, and a bug that writes outside Docker does not write as root. A Docker socket proxy would filter API
 calls, but Compose needs the calls that make a container privileged or mount a host path, so it would not remove the
-root-equivalence and is not provided; rootless Docker would (the daemon runs as `aegis`), and is supported as described in
-[agent.md](agent.md#docker): set `AEGIS_HOST_DOCKER_SOCKET` and the other `AEGIS_HOST_*` variables for `aegis install`.
+root-equivalence and is not provided; [rootless Docker](#rootless-docker) does (the daemon runs as `aegis`).
 The controller has no Docker socket. The helper container of
 [Upgrading through git](#upgrading-through-git) runs the agent image as the image's user (root), as before.
 
@@ -169,6 +168,31 @@ The controller has no Docker socket. The helper container of
 the same user. It never changes the owner of a host path a stack mounts: the Docker daemon creates a missing bind source as
 root, as today, and a stack whose container runs as another uid sets that owner itself (`user:` in its compose file, or an
 init step). A purge still removes such a path, because the delete runs in a throw-away container that mounts `/`.
+
+## Rootless Docker
+
+`aegis install` renders for a rootless daemon when `DOCKER_HOST` is `unix:///run/user/<uid>/...`. The daemon must be the
+`aegis` user's: a socket of another user is refused. Set it up first, following Docker's rootless guide: the user
+(`aegis` exists, see [above](#the-aegis-user)), its `/etc/subuid` and `/etc/subgid` ranges, `loginctl enable-linger aegis`
+so that `/run/user/<uid>` and the daemon outlive a login, and the daemon itself. `sudo` drops `DOCKER_HOST`, so pass it on
+the command line; without it `aegis install` renders for the rootful daemon:
+
+```sh
+sudo DOCKER_HOST="unix:///run/user/$(id -u aegis)/docker.sock" aegis install <flags>
+```
+
+The rendered agent differs from the rootful one:
+
+- `user: "0:0"`, which in the daemon's user namespace is `aegis` on the host, and no `group_add`. The controller runs as
+  `0:0` too, so that both can read the files and the ssh key `aegis` owns.
+- `/run/user/<uid>` is mounted at the same path, in place of `/var/run/docker.sock`, and `DOCKER_HOST` names the socket in it.
+- The `AEGIS_HOST_*` values are literal: the uid and gid of `aegis`, `/var/lib/aegis` as the home, the socket and
+  `/run/user/<uid>`. A variable set for `aegis install` wins.
+
+Setting `AEGIS_HOST_DOCKER_SOCKET` to a socket under `/run/user/` without the matching `DOCKER_HOST` is refused, since
+`aegis install` would start the stacks on another daemon. A rootless socket outside `/run/user/` is not supported, and an
+existing rootful install is not migrated to a rootless daemon. [`aegis render`](render.md) reads the same environment, so
+give it the same `DOCKER_HOST`.
 
 ## Upgrading a root-owned install
 

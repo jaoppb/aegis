@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use aegis_adapters::DockerStateProbe;
 use aegis_adapters::install::{
-    ComposeStacks, CredentialsError, FileRecords, Layout, LineProgress, LocalHost,
-    OAuthEnvironment, SopsEncrypt,
+    ComposeStacks, CredentialsError, DockerEnvironment, FileRecords, Layout, LineProgress,
+    LocalHost, OAuthEnvironment, SopsEncrypt,
 };
 use aegis_adapters::logging::{Tracing, installing};
 use aegis_adapters::tailscale::TailscaleApi;
@@ -199,7 +199,8 @@ fn policy(flags: &Flags) -> AccountPolicy {
 /// Where the files of this install live: the key of the `aegis` user, offering the key of the
 /// user who ran an earlier install, and the ssh key directory when there is one.
 pub(crate) fn layout(flags: &Flags, checkout: PathBuf, stacks: PathBuf) -> Layout {
-    let layout = Layout::new(checkout, stacks, Layout::default_key());
+    let layout = Layout::new(checkout, stacks, Layout::default_key())
+        .with_docker_environment(DockerEnvironment::from_environment());
     let layout = match flags.value("--state") {
         Some(directory) => layout.with_agent_state(PathBuf::from(directory)),
         None => layout,

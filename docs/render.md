@@ -16,7 +16,7 @@
 
 ## Rendering again
 
-`aegis render` writes `aegis/agent/compose.yaml` (and `aegis/controller/compose.yaml` when the controller is installed) below `--stacks` again for the release of this `aegis`, without root, the Tailscale OAuth credentials or any change to the host: it creates no user, age key or checkout, mints no key, runs no `docker compose up`, changes no owner and never rewrites `controller.env`. Use it after an upgrade of `aegis` or a pin bump, then commit the rendered `aegis/` and let the agent apply it.
+`aegis render` writes `aegis/agent/compose.yaml` (and `aegis/controller/compose.yaml` when the controller is installed) below `--stacks` again for the release of this `aegis`, without root, the Tailscale OAuth credentials or any change to the host: it creates no user, age key or checkout, mints no key, runs no `docker compose up`, changes no owner and never rewrites `controller.env`. Use it after an upgrade of `aegis` or a pin bump, then commit the rendered `aegis/` and let the agent apply it. On a [rootless host](install.md#rootless-docker), run it as root or as `aegis` with the same `DOCKER_HOST`, or it renders for the rootful daemon.
 
 `aegis install` keeps what it was given in `install.toml` directly in the `--stacks` directory (beside `aegis/`, so copying `aegis/` into the repository never carries it) once it succeeded. The file is TOML, `version = 1`, with an `[install]` table (`host`, `image_tag`, `state`; a record from before `state` existed reads as the default), a `[source]` table (`repo`, `controller`, `checkout`, `ssh_key_dir`) and a `[controller]` table (present only with the controller: `agents`, `enroll_tags`, `operators`); it rejects unknown fields and never holds the OAuth credentials. `aegis render` reads it:
 

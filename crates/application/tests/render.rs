@@ -5,10 +5,11 @@ use std::sync::Mutex;
 
 use aegis_application::{
     AgeRecipient, AgentAccount, ControllerChoice, ControllerSetup, ControllerUrl, CreateUser,
-    Event, Events, Existing, Fixes, GroupId, HostAccount, HostFiles, HostKey, ImageTag,
-    InstallError, InstallPlan, InstallRecord, InstallRecords, OwnerId, Reason, RecordError,
-    RecordKind, RecordState, Render, RenderError, RenderEvent, RenderHost, RenderReport,
-    RenderedFile, RepoUrl, Sources, Written, no_credentials,
+    Event, Events, Existing, Fixes, GroupId, HostAccount, HostFiles, HostKey, HostVariables,
+    ImageTag, InstallError, InstallPlan, InstallRecord, InstallRecords, OwnerId, Reason,
+    RecordError, RecordKind, RecordState, Render, RenderError, RenderEvent, RenderHost,
+    RenderReport, RenderedFile, RepoUrl, RootlessDaemon, Sources, TAILSCALE_IMAGE, Written,
+    no_credentials,
 };
 use aegis_domain::{HostName, HostPath, ImagePins, RepoPath, TailnetTags};
 
@@ -20,10 +21,22 @@ const RECIPIENT: &str = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9a
 struct Host {
     missing: Vec<&'static str>,
     no_account: Option<InstallError>,
+    rootless: Option<RootlessDaemon>,
     written: Mutex<Vec<(String, Existing)>>,
     texts: Mutex<Vec<String>>,
     outcome: Option<Written>,
     saved: Mutex<Vec<InstallRecord>>,
+}
+
+#[cfg(test)]
+fn rootless_daemon() -> RootlessDaemon {
+    let variables = [("AEGIS_HOST_UID", "964"), ("AEGIS_HOST_HOME", "/srv/a$b")]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+    RootlessDaemon::new(
+        HostPath::new("/run/user/964/docker.sock").unwrap(),
+        HostPath::new("/run/user/964").unwrap(),
+        HostVariables::new(variables.into()),
+    )
 }
 
 #[cfg(test)]
@@ -72,7 +85,11 @@ impl HostAccount for &Host {
         create: CreateUser,
     ) -> impl Future<Output = Result<AgentAccount, InstallError>> + Send {
         assert_eq!(create, CreateUser::Refuse, "render never creates the user");
-        let account = AgentAccount::new(OwnerId::new(964), GroupId::new(964), GroupId::new(963));
+        let (owner, group) = (OwnerId::new(964), GroupId::new(964));
+        let rootful = AgentAccount::new(owner, group, GroupId::new(963));
+        let daemon = self.rootless.clone();
+        let rootless = |daemon| AgentAccount::rootless(owner, group, daemon);
+        let account = daemon.map_or(rootful, rootless);
         ready(self.no_account.clone().map_or(Ok(account), Err))
     }
 
@@ -298,5 +315,94 @@ mod cases {
         let error = rendered(&host, &plan, None).unwrap_err();
         assert!(matches!(error, RenderError::NotInstalled(_)), "{error}");
         assert!(host.written.lock().unwrap().is_empty());
+    }
+}
+
+/// The rootful compose files, byte for byte, with every optional fragment present.
+#[cfg(test)]
+mod rootful_output {
+    use super::*;
+    use aegis_domain::Logins;
+
+    const CONTROLLER: &str = include_str!("fixtures/rootful-controller.yaml");
+    const AGENT: &str = include_str!("fixtures/rootful-agent.yaml");
+
+    fn full_plan() -> InstallPlan {
+        let sources = Sources::new(
+            RepoUrl::new("git@github.com:me/infra.git").unwrap(),
+            ControllerUrl::new("https://jao-server-aegis-controller.tailnet.ts.net:7480").unwrap(),
+            HostPath::new("/var/lib/aegis/repo").unwrap(),
+        )
+        .with_ssh_key_dir(HostPath::new("/var/lib/aegis/ssh").unwrap());
+        let tags = TailnetTags::parse_list("tag:app").unwrap();
+        let setup = ControllerSetup::new(no_credentials(), tags)
+            .with_operators(Logins::parse_list("ada@example.com").unwrap());
+        InstallPlan::new(
+            HostName::new("jao-server").unwrap(),
+            sources,
+            ImageTag::new("0.3.0").unwrap(),
+        )
+        .with_controller(ControllerChoice::Install(setup))
+    }
+
+    #[test]
+    fn a_rootful_host_renders_the_same_files_byte_for_byte() {
+        let host = Host::default();
+        rendered(&host, &full_plan(), None).unwrap();
+        let texts = host.texts.lock().unwrap().clone();
+        let pinned = |text: &str| text.replace("@@TAILSCALE@@", TAILSCALE_IMAGE);
+        assert_eq!(texts, [pinned(CONTROLLER), pinned(AGENT)]);
+    }
+}
+
+#[cfg(test)]
+mod rootless_output {
+    use super::*;
+
+    /// The compose files of a host whose `aegis` user runs a rootless daemon: controller, agent.
+    fn texts() -> Vec<String> {
+        let host = Host {
+            rootless: Some(rootless_daemon()),
+            ..Host::default()
+        };
+        rendered(&host, &plan(with_controller()), None).unwrap();
+        host.texts.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_rootless_agent_runs_as_root_of_the_namespace_without_a_group() {
+        let agent = texts().pop().unwrap();
+        assert!(agent.contains("user: \"0:0\""), "{agent}");
+        assert!(!agent.contains("group_add"), "{agent}");
+    }
+
+    #[test]
+    fn a_rootless_agent_mounts_the_runtime_directory_and_points_docker_at_its_socket() {
+        let agent = texts().pop().unwrap();
+        assert!(
+            agent.contains("DOCKER_HOST: \"unix:///run/user/964/docker.sock\""),
+            "{agent}"
+        );
+        assert!(
+            agent.contains("      - \"/run/user/964:/run/user/964\"\n"),
+            "{agent}"
+        );
+        assert!(!agent.contains("/var/run/docker.sock"), "{agent}");
+    }
+
+    #[test]
+    fn a_rootless_agent_is_told_the_host_values_literally() {
+        let agent = texts().pop().unwrap();
+        assert!(agent.contains("AEGIS_HOST_UID: \"964\""), "{agent}");
+        assert!(agent.contains("AEGIS_HOST_HOME: \"/srv/a$$b\""), "{agent}");
+        assert!(!agent.contains("${AEGIS_HOST_"), "{agent}");
+    }
+
+    #[test]
+    fn a_rootless_controller_runs_as_root_of_the_namespace_and_gets_no_docker() {
+        let controller = texts().remove(0);
+        assert!(controller.contains("user: \"0:0\""), "{controller}");
+        assert!(!controller.contains("DOCKER_HOST"), "{controller}");
+        assert!(!controller.contains("/run/user"), "{controller}");
     }
 }
