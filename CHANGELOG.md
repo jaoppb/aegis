@@ -6,6 +6,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
+## [0.5.0-rc.2] - 2026-12-24
+
 ### Fixed
 
 - The `aegis-agent.service` container unit and the NixOS module's container mode give the Docker daemon the agent's decrypted `file:` secrets (the host tmpfs `/run/aegis-agent`, mounted at the same path), and take over an `aegis`-owned `/var/lib/aegis`, as the Arch packages create it, instead of failing with `Permission denied`; the packages now set that owner only when they create the directory (#439, #440)
@@ -260,7 +262,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
 - `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.5.0-rc.1...HEAD
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.5.0-rc.2...HEAD
+[0.5.0-rc.2]: https://github.com/jaoppb/aegis/compare/v0.5.0-rc.1...v0.5.0-rc.2
 [0.5.0-rc.1]: https://github.com/jaoppb/aegis/compare/v0.4.0...v0.5.0-rc.1
 [0.4.0]: https://github.com/jaoppb/aegis/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jaoppb/aegis/compare/v0.2.4...v0.3.0
