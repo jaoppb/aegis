@@ -69,7 +69,7 @@ package_aegis-agent-git() {
   # The native unit runs as the user aegis, which needs the docker group to drive Compose and is the Tailscale operator (`tailscale set --operator=aegis`, for the TLS certificate).
   printf 'u aegis - "Aegis agent" /var/lib/aegis\nm aegis docker\n' |
     install -Dm644 /dev/stdin "$pkgdir/usr/lib/sysusers.d/aegis-agent.conf"
-  printf 'd /etc/aegis 0755 root root -\nd /etc/aegis/credentials 0700 root root -\nd /var/lib/aegis 0750 aegis aegis -\n' |
+  printf 'd /etc/aegis 0755 root root -\nd /etc/aegis/credentials 0700 root root -\nd /var/lib/aegis 0750 :aegis :aegis -\n' |
     install -Dm644 /dev/stdin "$pkgdir/usr/lib/tmpfiles.d/aegis-agent.conf"
 }
 

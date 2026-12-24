@@ -12,6 +12,16 @@ EnvironmentFile=/etc/aegis/agent.env
 ExecStartPre=-/usr/bin/docker rm --force aegis-agent
 # The age key comes from a systemd credential: the credentials directory is mounted read-only.
 LoadCredential=age-key:/etc/aegis/credentials/age-key
+# The agent is root without capabilities, so it needs to own its directories: systemd hands them to
+# `User=root` at start, also when the native unit or a package left them to `aegis`.
+User=root
+StateDirectory=aegis
+StateDirectoryMode=0750
+# Decrypted files stay on this host tmpfs, at the same path in the container, so that the Docker
+# daemon sees the `file:` secrets it mounts. They outlive a restart of the agent.
+RuntimeDirectory=aegis-agent
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 ExecStart=/usr/bin/docker run --rm --name aegis-agent \
     --network host \
     --read-only \
@@ -22,6 +32,8 @@ ExecStart=/usr/bin/docker run --rm --name aegis-agent \
     --volume /var/run/docker.sock:/var/run/docker.sock \
     --volume /var/run/tailscale:/var/run/tailscale:ro \
     --volume /var/lib/aegis:/var/lib/aegis \
+    --volume /run/aegis-agent:/run/aegis-agent \
+    --env XDG_RUNTIME_DIR=/run/aegis-agent \
     --env SOPS_AGE_KEY_FILE=/run/credentials/age-key \
     --volume %d:/run/credentials:ro \
     ghcr.io/jaoppb/aegis-agent:${AEGIS_IMAGE_TAG}
