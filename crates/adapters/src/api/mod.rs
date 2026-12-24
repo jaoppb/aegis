@@ -21,7 +21,7 @@ mod watching;
 mod wire;
 
 pub use agent::{
-    marker_routes, reconcile_at_start, reconcile_routes, restore_routes, serve_agent,
+    StartUp, marker_routes, reconcile_at_start, reconcile_routes, restore_routes, serve_agent,
     serve_agent_for, serve_agent_from_env,
 };
 pub use client::{ApiClient, ClientError, Upload};

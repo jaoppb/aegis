@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use aegis_application::{
     AuthKey, BuiltServices, ComposeRunner, DeployRequest, Environment, Execute, ExtraFiles, Extras,
-    InstallError, KEY_VARIABLE, ProcessRequest, Program, Reason, StackParser, StackRunner,
-    Surroundings, Target,
+    InstallError, KEY_VARIABLE, ProcessRequest, Program, Reason, SecretStore, StackParser,
+    StackRunner, Surroundings, Target,
 };
 use aegis_domain::{CommitSha, ProjectName, RepoPath, StackName};
 use bollard::models::ContainerInspectResponse;
@@ -236,6 +236,12 @@ impl StackRunner for ComposeStacks {
         let docker = DockerCompose::with_program(program, &self.directory).with_host_values(values);
         let compose = DecryptingCompose::new(docker, secrets, &self.directory);
         let done = compose.converge(&deploy).await;
-        done.map_err(|failure| InstallError::Run(failure.reason().clone()))
+        // Nothing keeps files behind after `aegis install`: the agent's start-up reconcile writes
+        // its own.
+        let removed = TmpfsStore::from_environment()
+            .discard(deploy.target().project())
+            .await;
+        done.map_err(|failure| InstallError::Run(failure.reason().clone()))?;
+        removed.map_err(|failure| InstallError::Run(Reason::new(&failure)))
     }
 }

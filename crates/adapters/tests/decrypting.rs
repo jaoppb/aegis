@@ -11,9 +11,9 @@ use aegis_application::{
     SecretDecryptor, Target,
 };
 use aegis_domain::{
-    CommitSha, ComposeSummary, EnvFile, EnvFiles, HostPath, Presence, ProjectName, RepoPath,
-    Secret, SecretFile, SecretFiles, SecretName, Service, ServiceName, ServiceSource, Services,
-    StackName, Volumes,
+    CommitSha, ComposeSummary, EnvFile, EnvFiles, HostPath, MountedSecrets, Presence, ProjectName,
+    RepoPath, Secret, SecretFile, SecretFiles, SecretName, Service, ServiceName, ServiceSource,
+    Services, StackName, Volumes,
 };
 
 #[cfg(test)]
@@ -264,7 +264,9 @@ fn a_stack_is_pointed_at_decrypted_copies_that_only_exist_while_compose_runs() {
             ("token.txt", Ok("s3cr3t-token")),
             (".env", Ok("TAG=1.2\n")),
         ];
-        let compose = decorated(&TmpfsStore::rooted_at(&root), &files, None);
+        let checkout = sealed_checkout(&root, "token.txt").await;
+        let store = root.join("store");
+        let compose = decorated_in(checkout, &TmpfsStore::rooted_at(&store), &files);
         let envs = vec![
             env_file("db.env", Presence::Required),
             env_file("absent.env", Presence::Optional),
@@ -276,7 +278,7 @@ fn a_stack_is_pointed_at_decrypted_copies_that_only_exist_while_compose_runs() {
         assert_override(&seen[0].override_text);
         assert_eq!(seen[0].dotenv_text.as_deref(), Some("TAG=1.2\n"));
         assert_placed(&seen[0].workspace);
-        assert!(!root.join("aegis-web").exists());
+        assert_eq!(files_of(&store).await, ["secret-token"]);
         clean_up(&root).await;
     });
 }
@@ -574,5 +576,148 @@ fn a_path_that_cannot_be_resolved_is_refused_not_passed_on() {
         assert!(message.contains("cannot resolve"), "{message}");
         assert!(compose.seen().is_empty());
         clean_up(&root).await;
+    });
+}
+
+/// A checkout under `root` whose stack `web` holds an encrypted stand-in called `file`.
+#[cfg(test)]
+async fn sealed_checkout(root: &std::path::Path, file: &str) -> PathBuf {
+    let checkout = root.join("checkout");
+    let stack = checkout.join("hosts/host/web");
+    tokio::fs::create_dir_all(&stack).await.unwrap();
+    tokio::fs::write(stack.join(file), "sealed v1")
+        .await
+        .unwrap();
+    checkout
+}
+
+/// The names of the files the store at `store` keeps for the stack `web`, in order.
+#[cfg(test)]
+async fn files_of(store: &std::path::Path) -> Vec<String> {
+    let mut names = Vec::new();
+    let Ok(mut entries) = tokio::fs::read_dir(store.join("aegis-web")).await else {
+        return names;
+    };
+    while let Some(entry) = entries.next_entry().await.unwrap() {
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    names
+}
+
+/// A service `app` that mounts the file secret `token`.
+#[cfg(test)]
+fn mounting_app() -> Service {
+    let name = SecretName::new("token").unwrap();
+    app(vec![]).with_secrets(MountedSecrets::new(vec![name]))
+}
+
+#[cfg(test)]
+fn with_token() -> DeployRequest {
+    let secrets = vec![secret_file("token", "token.txt")];
+    request("web", vec![mounting_app()], secrets)
+}
+
+/// The stack `web` with its secret kept, deployed from a checkout under a scratch root.
+#[cfg(test)]
+struct Deployed {
+    root: PathBuf,
+    checkout: PathBuf,
+}
+
+#[cfg(test)]
+impl Deployed {
+    async fn new(name: &str) -> Self {
+        let root = root(name);
+        let checkout = sealed_checkout(&root, "token.txt").await;
+        Self { root, checkout }
+    }
+
+    fn store(&self) -> PathBuf {
+        self.root.join("store")
+    }
+
+    fn compose(&self, failure: Option<&'static str>) -> Harness {
+        let decryptor = fake_decryptor(&[("token.txt", Ok("s3cr3t-token"))]);
+        let ports = SecretPorts::new(decryptor, TmpfsStore::rooted_at(self.store()));
+        harness(&self.checkout, ports, failure)
+    }
+
+    /// The label of `app` in the override of one deploy of `request`.
+    async fn label(&self, request: &DeployRequest) -> String {
+        let compose = self.compose(None);
+        compose.converge(request).await.unwrap();
+        let text = compose.seen()[0].override_text.clone();
+        let line = text.lines().find(|line| line.contains("aegis.secrets"));
+        line.unwrap_or_default().trim().to_owned()
+    }
+
+    async fn reseal(&self, text: &str) {
+        let file = self.checkout.join("hosts/host/web/token.txt");
+        tokio::fs::write(file, text).await.unwrap();
+    }
+}
+
+#[test]
+fn the_decrypted_copy_of_a_file_secret_stays_on_tmpfs_after_compose_returns() {
+    runtime().block_on(async {
+        let stack = Deployed::new("kept").await;
+        stack.compose(None).converge(&with_token()).await.unwrap();
+        let kept = stack.store().join("aegis-web/secret-token");
+        let text = tokio::fs::read_to_string(&kept).await;
+        assert_eq!(text.ok().as_deref(), Some("s3cr3t-token"));
+        assert_eq!(files_of(&stack.store()).await, ["secret-token"]);
+        clean_up(&stack.root).await;
+    });
+}
+
+#[test]
+fn a_secret_the_stack_no_longer_declares_is_removed_by_a_successful_deploy() {
+    runtime().block_on(async {
+        let stack = Deployed::new("undeclared").await;
+        stack.compose(None).converge(&with_token()).await.unwrap();
+        let without = request("web", vec![app(vec![])], vec![]);
+        stack.compose(None).converge(&without).await.unwrap();
+        assert!(!stack.store().join("aegis-web").exists());
+        clean_up(&stack.root).await;
+    });
+}
+
+#[test]
+fn a_failed_deploy_removes_no_file_secret() {
+    runtime().block_on(async {
+        let stack = Deployed::new("failed-keeps").await;
+        stack.compose(None).converge(&with_token()).await.unwrap();
+        let without = request("web", vec![app(vec![])], vec![]);
+        let failing = stack.compose(Some("boom"));
+        assert!(failing.converge(&without).await.is_err());
+        assert_eq!(files_of(&stack.store()).await, ["secret-token"]);
+        clean_up(&stack.root).await;
+    });
+}
+
+#[test]
+fn a_service_is_recreated_when_the_encrypted_secret_it_mounts_changes_and_only_then() {
+    runtime().block_on(async {
+        let stack = Deployed::new("label").await;
+        let first = stack.label(&with_token()).await;
+        assert!(first.starts_with("aegis.secrets: \""), "{first}");
+        assert_eq!(stack.label(&with_token()).await, first);
+        tokio::fs::remove_dir_all(stack.store()).await.unwrap();
+        assert_eq!(stack.label(&with_token()).await, first, "after a reboot");
+        stack.reseal("sealed v2").await;
+        assert_ne!(stack.label(&with_token()).await, first);
+        clean_up(&stack.root).await;
+    });
+}
+
+#[test]
+fn a_service_that_mounts_no_file_secret_gets_no_label() {
+    runtime().block_on(async {
+        let stack = Deployed::new("unlabelled").await;
+        let secrets = vec![secret_file("token", "token.txt")];
+        let request = request("web", vec![app(vec![])], secrets);
+        assert_eq!(stack.label(&request).await, "");
+        clean_up(&stack.root).await;
     });
 }

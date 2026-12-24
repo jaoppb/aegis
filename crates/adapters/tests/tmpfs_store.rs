@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use aegis_adapters::TmpfsStore;
 use aegis_application::{SecretStore, Slot};
-use aegis_domain::{ProjectName, Secret, SlotName, StackName};
+use aegis_domain::{ProjectName, Secret, SecretName, SlotName, StackName};
 
 #[cfg(test)]
 fn runtime() -> tokio::runtime::Runtime {
@@ -247,6 +247,39 @@ fn a_placed_secret_is_readable_at_once() {
     runtime().block_on(async {
         let root = root("flush");
         place_and_read_back(&TmpfsStore::rooted_at(&root), 200).await;
+        tokio::fs::remove_dir_all(&root).await.ok();
+    });
+}
+
+#[cfg(test)]
+fn dotenv() -> SlotName {
+    SlotName::new("dotenv").unwrap()
+}
+
+#[cfg(test)]
+async fn place_all(store: &TmpfsStore, names: [SlotName; 3]) {
+    for name in names {
+        let slot = Slot::new(project(), name);
+        store.place(&slot, &Secret::new("A=1")).await.unwrap();
+    }
+}
+
+#[test]
+fn the_sweep_and_a_scrub_keep_file_secrets_and_retain_drops_the_undeclared_ones() {
+    runtime().block_on(async {
+        let root = root("kept");
+        let store = TmpfsStore::rooted_at(&root);
+        let kept = |name: &str| SlotName::kept(&SecretName::new(name).unwrap());
+        place_all(&store, [kept("token"), kept("key"), dotenv()]).await;
+        assert!(store.sweep().await.unwrap().is_empty());
+        assert!(!root.join("aegis-web/dotenv").exists());
+        store.scrub(&project()).await.unwrap();
+        assert!(root.join("aegis-web/secret-key").exists());
+        store.retain(&project(), &[kept("token")]).await.unwrap();
+        assert!(root.join("aegis-web/secret-token").exists());
+        assert!(!root.join("aegis-web/secret-key").exists());
+        store.retain(&project(), &[]).await.unwrap();
+        assert!(!root.join("aegis-web").exists());
         tokio::fs::remove_dir_all(&root).await.ok();
     });
 }

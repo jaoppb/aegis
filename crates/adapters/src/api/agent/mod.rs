@@ -30,7 +30,7 @@ use tracing::Instrument;
 mod marking;
 mod startup;
 
-pub use startup::reconcile_at_start;
+pub use startup::{StartUp, reconcile_at_start};
 
 use super::extract::Sent;
 use super::refusal::{Refusal, internal, malformed};
@@ -47,11 +47,12 @@ use crate::http::BaseUrl;
 use crate::logging::Tracing;
 use crate::tls::{Served, TlsListener, TlsServing};
 use crate::{
-    ApplyingCompose, DecryptingCompose, DockerBackup, DockerCensus, DockerCompose,
-    DockerContainers, DockerHosting, DockerProjects, DockerPurger, DockerRejoin, DockerStateProbe,
-    FingerprintFiles, FsRepo, FsVault, GitCheckout, Guarded, HandingOffCompose, HostValues,
-    Markers, RejoiningCompose, RollingBackCompose, SecretPorts, SerdeStackParser, SidecarCompose,
-    SidecarPorts, SopsCheck, SopsDecrypt, SystemCalendar, TailscaleWhois, TmpfsStore,
+    ApplyingCompose, DecryptingCompose, DiscardingTeardown, DockerBackup, DockerCensus,
+    DockerCompose, DockerContainers, DockerHosting, DockerProjects, DockerPurger, DockerRejoin,
+    DockerStateProbe, FingerprintFiles, FsRepo, FsVault, GitCheckout, Guarded, HandingOffCompose,
+    HostValues, Markers, RejoiningCompose, RollingBackCompose, SecretPorts, SerdeStackParser,
+    SidecarCompose, SidecarPorts, SopsCheck, SopsDecrypt, SystemCalendar, TailscaleWhois,
+    TmpfsStore,
 };
 
 /// The reserved stack whose deploys are rolled back when they leave it unhealthy.
@@ -94,11 +95,12 @@ type Compose = HandingOffCompose<
 type Recovering =
     Recovery<Reconciler<GitCheckout, Compose, Removal, Tracing>, DockerContainers, Tracing>;
 
+/// Takes a stack down and removes its decrypted files.
+type Down = DiscardingTeardown<DockerCompose, TmpfsStore>;
+
 /// What the agent removes with: it takes removed stacks down and carries out tombstones.
-type Removal = Remover<
-    OrphanSweep<DockerProjects, DockerCompose>,
-    Purge<DockerCompose, ControllerDesk, DockerPurger>,
->;
+type Removal =
+    Remover<OrphanSweep<DockerProjects, Down>, Purge<Down, ControllerDesk, DockerPurger>>;
 
 const HOST_VAR: &str = "AEGIS_HOST";
 const CHECKOUT_VAR: &str = "AEGIS_CHECKOUT";
@@ -446,11 +448,12 @@ impl Settings {
         let desk = ControllerDesk::new(ApiClient::new(self.reporting.controller.clone())?);
         let docker =
             DockerCompose::new(self.checkout()).with_host_values(self.hosting.values.clone());
-        let sweep = OrphanSweep::new(host, projects, docker.clone());
+        let down = DiscardingTeardown::new(docker, TmpfsStore::from_environment());
+        let sweep = OrphanSweep::new(host, projects, down.clone());
         let checkout = HostPath::new(self.checkout().to_string_lossy())
             .map_err(|error| invalid(CHECKOUT_VAR, &error))?;
         let protected = HostPaths::new(vec![checkout]);
-        let purge = Purge::new(docker, desk, DockerPurger::default()).protecting(protected);
+        let purge = Purge::new(down, desk, DockerPurger::default()).protecting(protected);
         Ok(Remover::new(sweep, purge))
     }
 
@@ -609,15 +612,12 @@ fn warn_of_leftovers(leftovers: &aegis_application::Leftovers) {
     }
 }
 
-/// Reconcile once at the commit the checkout is at: that applies again the reserved stacks a crash
-/// cut off, and every stack an earlier agent left behind, such as one the agent before a handoff
-/// rejected. It waits for its turn, so it never overlaps a reconcile.
+/// Reconcile at the commit the checkout is at: that applies again the reserved stacks a crash cut
+/// off, every stack an earlier agent left behind, such as one the agent before a handoff rejected,
+/// and after a reboot writes the file secrets again. It waits for its turn, so it never overlaps a
+/// reconcile.
 async fn reconcile_when_started(agent: Arc<Agent<Recovering>>, checkout: PathBuf) {
-    let Ok(commit) = GitCheckout::new(checkout).head().await else {
-        tracing::warn!("the checkout has no commit to reconcile at start-up");
-        return;
-    };
-    startup::announce(agent, commit).await;
+    startup::announce(agent, StartUp::following(GitCheckout::new(checkout))).await;
 }
 
 /// Start the background duties: the reconcile at start-up, the backups and the drift probe.

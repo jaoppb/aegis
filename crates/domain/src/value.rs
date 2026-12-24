@@ -345,6 +345,25 @@ string_newtype!(
     SlotName,
     validate_name
 );
+/// The prefix of the slot that keeps a file secret for as long as its stack exists.
+const KEPT_PREFIX: &str = "secret-";
+
+impl SlotName {
+    /// The slot of the decrypted copy of the file secret `secret`, which outlives the deploy that
+    /// places it, so Docker can restart the containers that mount it.
+    #[must_use]
+    pub fn kept(secret: &SecretName) -> Self {
+        Self(format!("{KEPT_PREFIX}{secret}"))
+    }
+
+    /// Whether `name` is the slot of a file secret, which stays until its stack no longer
+    /// declares it.
+    #[must_use]
+    pub fn is_kept(name: &str) -> bool {
+        name.starts_with(KEPT_PREFIX)
+    }
+}
+
 string_newtype!(
     /// The name of a compose named volume.
     VolumeName,

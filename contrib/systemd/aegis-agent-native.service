@@ -26,6 +26,8 @@ Group=aegis
 SupplementaryGroups=docker
 StateDirectory=aegis
 RuntimeDirectory=aegis-agent
+# The decrypted file secrets the containers mount outlive a restart of the agent.
+RuntimeDirectoryPreserve=yes
 Environment=HOME=/var/lib/aegis XDG_RUNTIME_DIR=/run/aegis-agent
 ReadWritePaths=/var/lib/aegis /run/aegis-agent
 ReadOnlyPaths=/var/run/tailscale

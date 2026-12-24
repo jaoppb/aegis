@@ -1,5 +1,7 @@
-//! The ports that decrypt a stack's secrets and keep the plaintext on a volatile store for the
-//! length of a deploy. The plaintext never reaches a log, an error or persistent disk.
+//! The ports that decrypt a stack's secrets and keep the plaintext on a volatile store.
+//!
+//! File secrets stay for as long as their stack exists, everything else for the length of a
+//! deploy. The plaintext never reaches a log, an error or persistent disk.
 
 use std::future::Future;
 
@@ -130,6 +132,25 @@ pub trait SecretStore {
         content: &Secret,
     ) -> impl Future<Output = Result<HostPath, StoreError>> + Send;
 
+    /// Remove the files placed for `project` that only its deploy needed, keeping the file
+    /// secrets (see [`SlotName::kept`]) its containers mount.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`StoreError`] when plaintext that should be gone may remain.
+    fn scrub(&self, project: &ProjectName) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Remove the kept file secrets of `project` that are not among `declared`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`StoreError`] when plaintext that should be gone may remain.
+    fn retain(
+        &self,
+        project: &ProjectName,
+        declared: &[SlotName],
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
     /// Remove everything placed for `project`. Removing nothing is not an error.
     ///
     /// # Errors
@@ -138,8 +159,8 @@ pub trait SecretStore {
     fn discard(&self, project: &ProjectName)
     -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Remove everything left by a previous run, such as after a crash, and give back what it was
-    /// not allowed to remove.
+    /// Remove what a previous run left that only a deploy needed, such as after a crash, keeping
+    /// the file secrets, and give back what it was not allowed to remove.
     ///
     /// # Errors
     ///

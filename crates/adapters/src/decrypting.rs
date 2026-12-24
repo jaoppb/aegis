@@ -1,10 +1,16 @@
 //! A [`ComposeRunner`] that decrypts a stack's secrets first.
 //!
 //! Every `env_file`, top-level secret file and the `.env` of the stack is decrypted onto the
-//! volatile [`SecretStore`], a generated compose override points the stack at those copies, and
-//! the workspace is removed once Compose returns, whether it succeeded or not. A stack that
+//! volatile [`SecretStore`], and a generated compose override points the stack at those copies.
+//! Once Compose returns, everything but the file secrets is removed, whether it succeeded or not:
+//! Docker bind-mounts those into the containers and needs them again to restart one. A successful
+//! deploy also removes the file secrets the stack no longer declares. A service that mounts file
+//! secrets carries a label with a digest of their encrypted files, so Compose recreates it when one
+//! changes. A stack that
 //! cannot be decrypted fails alone, and its error never holds plaintext or `sops` output.
 
+use std::collections::BTreeMap;
+use std::fmt::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -13,15 +19,19 @@ use aegis_application::{
     SecretDecryptor, SecretStore, Slot,
 };
 use aegis_domain::{
-    ComposeSummary, HostPath, Presence, ProjectName, RepoPath, Secret, SecretFile, Service,
-    SlotName,
+    ComposeSummary, HostPath, Presence, ProjectName, RepoPath, Secret, SecretFile, SecretName,
+    Service, SlotName,
 };
+use sha2::{Digest, Sha256};
 
 use crate::cli::COMPOSE_INHERITED;
 
 /// The file type bits of a mode, and the one of a regular file.
 const KIND_MASK: u32 = 0o17_0000;
 const REGULAR_FILE: u32 = 0o10_0000;
+
+/// The label of a service that changes when a file secret it mounts does.
+const SECRETS_LABEL: &str = "aegis.secrets";
 
 /// The decryptor and the store a deploy works through.
 #[derive(Debug)]
@@ -82,8 +92,16 @@ impl StackDirectory {
 #[derive(Default)]
 struct Placed {
     plaintexts: Vec<Secret>,
-    env_blocks: Vec<String>,
-    secret_blocks: Vec<String>,
+    env_blocks: BTreeMap<String, String>,
+    secrets: FileSecrets,
+}
+
+/// The file secrets placed: their override entries and the digest of each encrypted file.
+#[derive(Default)]
+struct FileSecrets {
+    blocks: Vec<String>,
+    digests: BTreeMap<SecretName, String>,
+    slots: Vec<SlotName>,
 }
 
 struct Session<'run, Decryptor, Store> {
@@ -104,6 +122,29 @@ impl<Decryptor: SecretDecryptor + Sync, Store: SecretStore + Sync> Session<'_, D
             Err(DecryptError::Missing) if presence == Presence::Optional => Ok(None),
             Err(error) => Err(Reason::new(&format!("{file}: {error}"))),
         }
+    }
+
+    /// The digest of the encrypted `file`, which is as public as the repository that holds it and
+    /// changes whenever its plaintext does.
+    async fn digest(&self, file: &RepoPath) -> Result<String, Reason> {
+        let source = self.stack.source_of(file)?;
+        let sealed = tokio::fs::read(source.as_str()).await;
+        let sealed = sealed.map_err(|_| Reason::new(&format!("{file}: cannot read the file")))?;
+        Ok(hex(&Sha256::digest(sealed)))
+    }
+
+    /// Decrypt the file secret `file` into the slot that outlives the deploy.
+    async fn keep_file_secret(&mut self, file: &SecretFile) -> Result<(), Reason> {
+        let found = self.decrypt(file.path(), Presence::Required).await?;
+        let secret = found.ok_or_else(|| Reason::new(&format!("{}: missing", file.path())))?;
+        let digest = self.digest(file.path()).await?;
+        let slot = SlotName::kept(file.name());
+        let path = self.keep(slot.as_str(), secret).await?;
+        let secrets = &mut self.placed.secrets;
+        secrets.blocks.push(secret_block(file, &path));
+        secrets.digests.insert(file.name().clone(), digest);
+        secrets.slots.push(slot);
+        Ok(())
     }
 
     /// Put `secret` in the file `name` of the workspace.
@@ -139,6 +180,7 @@ impl<Decryptor: SecretDecryptor + Sync, Store: SecretStore + Sync> Session<'_, D
         let compose = extras.sources();
         place_env_files(self, compose).await?;
         place_secret_files(self, compose).await?;
+        label_services(&mut self.placed, compose);
         let dotenv = self.place_dotenv().await?;
         let text = document(&self.placed).map(Secret::new);
         let mut files = extras.files().as_slice().to_vec();
@@ -188,10 +230,10 @@ fn quoted(path: &HostPath) -> String {
     format!("\"{escaped}\"")
 }
 
-/// The override entry that replaces the `env_file` list of `service` by the decrypted copies, or
+/// The override lines that replace the `env_file` list of `service` by the decrypted copies, or
 /// nothing for a service without env files.
 fn env_block(service: &Service, paths: &[HostPath]) -> Option<String> {
-    let header = format!("  {}:\n    env_file: !override", service.name());
+    let header = "    env_file: !override";
     let entries = paths
         .iter()
         .map(|path| format!("      - {}\n", quoted(path)));
@@ -199,6 +241,44 @@ fn env_block(service: &Service, paths: &[HostPath]) -> Option<String> {
     let empty = format!("{header} []\n");
     let block = if paths.is_empty() { empty } else { listed };
     (!service.env_files().is_empty()).then_some(block)
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().fold(String::new(), |mut text, byte| {
+        // Writing to a `String` cannot fail.
+        write!(text, "{byte:02x}").ok();
+        text
+    })
+}
+
+/// The label lines of `service`, or nothing when it mounts no file secret.
+fn label_block(service: &Service, digests: &BTreeMap<SecretName, String>) -> Option<String> {
+    let mounted = service.secrets().iter();
+    let found: BTreeMap<_, _> = mounted
+        .filter_map(|name| Some((name, digests.get(name)?)))
+        .collect();
+    let mut hasher = Sha256::new();
+    for (name, digest) in &found {
+        hasher.update(format!("{name}={digest}\n"));
+    }
+    let value = hex(&hasher.finalize());
+    (!found.is_empty()).then(|| format!("    labels:\n      {SECRETS_LABEL}: \"{value}\"\n"))
+}
+
+fn append(blocks: &mut BTreeMap<String, String>, service: &Service, lines: Option<String>) {
+    let Some(lines) = lines else {
+        return;
+    };
+    let block = blocks.entry(service.name().to_string());
+    block.or_default().push_str(&lines);
+}
+
+/// Add to the override entry of every service that mounts a file secret its label.
+fn label_services(placed: &mut Placed, compose: &ComposeSummary) {
+    for service in compose.services() {
+        let label = label_block(service, &placed.secrets.digests);
+        append(&mut placed.env_blocks, service, label);
+    }
 }
 
 /// The override entry that points the secret `file` at its decrypted copy.
@@ -233,7 +313,9 @@ where
 {
     for service in compose.services() {
         let paths = place_service_env(session, service).await?;
-        session.placed.env_blocks.extend(env_block(service, &paths));
+        let block = env_block(service, &paths);
+        let named = block.map(|block| (service.name().to_string(), block));
+        session.placed.env_blocks.extend(named);
     }
     Ok(())
 }
@@ -247,21 +329,21 @@ where
     Store: SecretStore + Sync,
 {
     for file in compose.secret_files() {
-        let secret = session.decrypt(file.path(), Presence::Required).await?;
-        let name = format!("secret-{}", file.name());
-        let path = session.keep_if(&name, secret).await?;
-        let block = path.map(|path| secret_block(file, &path));
-        session.placed.secret_blocks.extend(block);
+        session.keep_file_secret(file).await?;
     }
     Ok(())
 }
 
 /// The compose override that re-points env files and secret files, if there is any to re-point.
 fn document(placed: &Placed) -> Option<String> {
+    let entries = placed
+        .env_blocks
+        .iter()
+        .map(|(name, block)| format!("  {name}:\n{block}"));
     let services = (!placed.env_blocks.is_empty())
-        .then(|| format!("services:\n{}", placed.env_blocks.concat()));
-    let secrets = (!placed.secret_blocks.is_empty())
-        .then(|| format!("secrets:\n{}", placed.secret_blocks.concat()));
+        .then(|| format!("services:\n{}", entries.collect::<String>()));
+    let blocks = &placed.secrets.blocks;
+    let secrets = (!blocks.is_empty()).then(|| format!("secrets:\n{}", blocks.concat()));
     let parts: Vec<String> = services.into_iter().chain(secrets).collect();
     (!parts.is_empty()).then(|| parts.concat())
 }
@@ -317,7 +399,8 @@ where
     Decryptor: SecretDecryptor + Sync,
     Store: SecretStore + Sync,
 {
-    async fn deploy(&self, request: &DeployRequest) -> Result<(), ComposeError> {
+    /// Deploy the stack of `request` and give back the slots of its file secrets.
+    async fn deploy(&self, request: &DeployRequest) -> Result<Vec<SlotName>, ComposeError> {
         let path = self.checkout.join(request.target().directory().as_str());
         let real = tokio::fs::canonicalize(&path).await;
         let mut session = Session {
@@ -335,7 +418,8 @@ where
             .map_err(ComposeError::new)?;
         let prepared = request.clone().with_extras(extras);
         let done = self.runner.converge(&prepared).await;
-        done.map_err(|error| session.redacted(&error))
+        done.map_err(|error| session.redacted(&error))?;
+        Ok(session.placed.secrets.slots)
     }
 }
 
@@ -346,9 +430,16 @@ where
     Store: SecretStore + Sync,
 {
     async fn converge(&self, request: &DeployRequest) -> Result<(), ComposeError> {
+        let project = request.target().project();
         let outcome = self.deploy(request).await;
-        let removed = self.ports.store.discard(request.target().project()).await;
+        let pruned = match &outcome {
+            Ok(declared) => self.ports.store.retain(project, declared).await,
+            Err(_) => Ok(()),
+        };
+        let removed = self.ports.store.scrub(project).await;
         outcome?;
-        removed.map_err(|error| ComposeError::new(Reason::new(&error)))
+        pruned
+            .and(removed)
+            .map_err(|error| ComposeError::new(Reason::new(&error)))
     }
 }

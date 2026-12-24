@@ -252,6 +252,11 @@ impl SecretFile {
 }
 
 collection!(
+    /// The names of the secrets a service mounts.
+    MountedSecrets,
+    SecretName
+);
+collection!(
     /// The top-level `secrets` of a compose file that read a file.
     SecretFiles,
     SecretFile
@@ -378,6 +383,7 @@ struct Settings {
     env_files: EnvFiles,
     environment: Environment,
     asks: Asks,
+    secrets: MountedSecrets,
 }
 
 /// What a service asks for beyond the plain allowlist: devices, capabilities and `privileged`.
@@ -411,6 +417,7 @@ impl Service {
                 env_files: EnvFiles::default(),
                 environment: Environment::default(),
                 asks: Asks::default(),
+                secrets: MountedSecrets::default(),
             },
             mounts: Mounts::default(),
         }
@@ -474,6 +481,16 @@ impl Service {
         Self { settings, ..self }
     }
 
+    /// The same service that mounts `secrets`.
+    #[must_use]
+    pub fn with_secrets(self, secrets: MountedSecrets) -> Self {
+        let settings = Settings {
+            secrets,
+            ..self.settings
+        };
+        Self { settings, ..self }
+    }
+
     /// The same service with `environment`.
     #[must_use]
     pub fn with_environment(self, environment: Environment) -> Self {
@@ -506,6 +523,12 @@ impl Service {
     #[must_use]
     pub const fn env_files(&self) -> &EnvFiles {
         &self.settings.env_files
+    }
+
+    /// The names of the secrets the service mounts.
+    #[must_use]
+    pub const fn secrets(&self) -> &MountedSecrets {
+        &self.settings.secrets
     }
 
     /// The `environment` entries.

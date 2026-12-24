@@ -369,11 +369,9 @@ Host github.com
 Only the controller has `/run/secrets/write-key`; in the agent ssh skips the missing file and uses `deploy-key`. The decrypted
 files are mode `0600` and owned by the `aegis` user the controller runs as, which OpenSSH accepts.
 
-**A `file:` secret does not survive a container restart.** The agent removes the decrypted files once `docker compose up`
-returns, so Docker cannot start the container again by itself (after a host reboot, a crash or a
-[sidecar restart](#limits)): `docker start` fails with `no such file or directory`. The next reconcile of `aegis/controller`
-places the files again, but the agent is told to reconcile by the controller; if the controller is down, run
-`aegis install` again on the host, then `aegis sync`.
+**The controller's file secrets survive a restart.** The agent keeps their decrypted copies on tmpfs, so Docker can start
+the controller again after a crash or a [sidecar restart](#limits). After a host reboot the agent writes them again when it
+starts ([sops.md](sops.md#file-secrets)).
 
 **A controller edit that breaks at run time is rolled back.** A controller that does not start would stop the
 reconciles (the agent waits for the controller's push), so the agent guards `aegis/controller` like its own stack. It
