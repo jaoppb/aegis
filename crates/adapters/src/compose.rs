@@ -7,10 +7,10 @@ use aegis_application::{ParseError, SIDECAR_CAPABILITY};
 use aegis_domain::{
     Access, AdditionalContexts, Build, Capabilities, Capability, ComposeSummary, ContainerPath,
     DeclaredPath, Device, Devices, Elevation, EnvFile, EnvFiles, Environment, FileReference, Grant,
-    HostPath, ImageRef, Line, Mount, Mounts, Networking, Presence, Privileges, ReferenceKind,
-    ReferencedFiles, RepoPath, SecretFile, SecretFiles, SecretName, Service, ServiceName,
-    ServiceSource, Services, Setting, ValueError, VariableName, VariableSecrets, VariableValue,
-    VolumeName, Volumes,
+    HostPath, ImageRef, Line, Mount, MountedSecrets, Mounts, Networking, Presence, Privileges,
+    ReferenceKind, ReferencedFiles, RepoPath, SecretFile, SecretFiles, SecretName, Service,
+    ServiceName, ServiceSource, Services, Setting, ValueError, VariableName, VariableSecrets,
+    VariableValue, VolumeName, Volumes,
 };
 use serde::Deserialize;
 
@@ -129,6 +129,28 @@ struct RawServiceFiles {
     env_file: Option<RawEnvFile>,
     environment: Option<RawEnvironment>,
     volumes: Option<Vec<RawMount>>,
+    secrets: Option<Vec<RawServiceSecret>>,
+}
+
+/// An entry of a service's `secrets`: the name alone, or the long form that names its `source`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawServiceSecret {
+    Name(String),
+    Detailed { source: Option<String> },
+}
+
+/// The secrets a service mounts. A name Aegis cannot read is left out: Compose refuses it.
+fn mounted_secrets(raw: Option<Vec<RawServiceSecret>>) -> MountedSecrets {
+    let names = raw.into_iter().flatten().filter_map(|entry| match entry {
+        RawServiceSecret::Name(name) => Some(name),
+        RawServiceSecret::Detailed { source } => source,
+    });
+    MountedSecrets::new(
+        names
+            .filter_map(|name| SecretName::new(name).ok())
+            .collect(),
+    )
 }
 
 #[derive(Deserialize)]
@@ -462,7 +484,6 @@ fn in_scope(scope: &str, error: &impl Display) -> ParseError {
 fn service(name: &str, raw: RawService, values: &HostValues) -> Result<Service, ParseError> {
     let scope = format!("service `{name}`");
     let scoped = |error: &dyn Display| in_scope(&scope, &error);
-    let networking = raw.network.networking();
     let mounts = raw.files.volumes.unwrap_or_default().into_iter();
     let image = raw.source.image.map(ImageRef::new).transpose();
     let build = raw.source.build.map(build).transpose();
@@ -473,12 +494,13 @@ fn service(name: &str, raw: RawService, values: &HostValues) -> Result<Service, 
     let name = ServiceName::new(name).map_err(|error| scoped(&error))?;
     let requested = raw.privileges.requested().map_err(|error| scoped(&error))?;
     Ok(Service::new(name, source)
-        .with_networking(networking)
+        .with_networking(raw.network.networking())
         .with_requested(requested)
         .with_elevation(raw.privileges.elevation())
         .with_privileges(raw.privileges.privileges())
         .with_env_files(env_files(raw.files.env_file).map_err(|error| scoped(&error))?)
         .with_environment(environment(raw.files.environment).map_err(|error| scoped(&error))?)
+        .with_secrets(mounted_secrets(raw.files.secrets))
         .with_mounts(
             mounts
                 .map(|raw| mount(raw, values))

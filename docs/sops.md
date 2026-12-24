@@ -12,7 +12,7 @@ For each stack it deploys, the agent decrypts:
 
 Validation already rejects a stack when any of these files is not SOPS-encrypted (a format check, no decryption). The check requires the `sops` metadata and an `ENC[...]` value for every entry: each dotenv line that is not a comment or `sops_*` metadata, each YAML or JSON scalar outside `sops` (numbers and booleans included), and each INI value outside `[sops]`. A plaintext value fails the stack, since it would otherwise reach git before the MAC check at decrypt time. The file's own metadata frees keys: `unencrypted_suffix` and `unencrypted_regex` leave a key (and its subtree) plaintext, and `encrypted_suffix` and `encrypted_regex` restrict the check to the keys they match (`sops_unencrypted_suffix=` and the like in dotenv, keys of `[sops]` in INI). An invalid regex there refuses the file. Empty values and comments stay allowed. At deploy time the agent decrypts each file, writes the plaintext to a private directory on **tmpfs**, and runs Compose with a generated override file that points `env_file` and `secrets` at those copies (the decrypted `.env` is passed with `--env-file`). Compose and Docker never see the encrypted files, and nothing is written to the repository or to persistent disk.
 
-The plaintext is removed as soon as `docker compose up` returns, whether it succeeded or failed. The agent also removes anything a crashed run left behind when it starts. A stack without any such file creates no directory and decrypts nothing.
+The plaintext of an `env_file` and of the `.env` is removed as soon as `docker compose up` returns, whether it succeeded or failed. A `file:` secret stays on tmpfs while its stack exists, because Docker bind-mounts it and needs it again to restart the container (see [File secrets](#file-secrets)). The agent also removes anything else a crashed run left behind when it starts. A stack without any such file creates no directory and decrypts nothing.
 
 ### File formats
 
@@ -64,9 +64,21 @@ Then give the agent the path in `SOPS_AGE_KEY_FILE`; without it, the agent reads
 
 Aegis wipes on drop the key file text, the Shamir shares, the data key, each decoded ciphertext and decrypted buffer, the MAC hasher state, the assembled dotenv or INI plaintext, the data key and plaintext working copies of an encryption, and the text of a new secret key until it is written. These are not wiped: the YAML or JSON value tree and the serializer's output buffer, the decrypted text while its deploy lasts (the domain `Secret`), the copies made to redact it from a Compose error, the plaintext files on tmpfs, and what `docker compose` and the kernel hold.
 
+## File secrets
+
+A container that mounts a `file:` secret can be restarted by `docker restart`, its restart policy or a Docker daemon restart, because the decrypted copy stays at `<store>/<project>/secret-<name>` (see [tmpfs](#tmpfs)):
+
+- A successful deploy removes the copies the stack no longer declares. A failed deploy removes none, so the old containers can still restart, but the copies may already hold the new values.
+- A removed stack (a tombstone, or a directory deleted from git) loses its copies once `docker compose down` succeeds. A stack that is only invalid or disabled keeps them.
+- Every service that mounts a file secret carries the label `aegis.secrets`, a digest of the encrypted files it mounts, so a commit that changes one recreates that service. Re-encrypting a file, as `sops updatekeys` does, recreates it too. The first deploy of a version that keeps these files recreates such services once.
+- A reboot empties tmpfs, and Docker does not retry a container it could not start. The agent reconciles when it starts, writes the copies again and starts those containers. While a stack fails (Docker, the network or the controller that enrols a sidecar may not be up yet) it tries again, after pauses that add up to five minutes.
+- `aegis install` removes every decrypted file after its own `up`; the agent's first reconcile writes the copies.
+
+A container that runs as a user other than the agent's cannot read a `0600` copy.
+
 ## tmpfs
 
-The agent keeps plaintext under `$XDG_RUNTIME_DIR/aegis`, or `/dev/shm/aegis` when `XDG_RUNTIME_DIR` is unset. Before writing, it checks that the directory is on `tmpfs` or `ramfs` and refuses otherwise, failing the stack instead of writing plaintext to disk. The directory and every project directory must be real directories owned by the agent with mode `0700` (it creates them so); anything else, such as a link or a directory prepared by another user in the shared `/dev/shm`, is refused. Files are `0600` and created fresh. Prefer a private `XDG_RUNTIME_DIR` over the `/dev/shm` fallback.
+The agent keeps plaintext under `$XDG_RUNTIME_DIR/aegis`, or `/dev/shm/aegis` when `XDG_RUNTIME_DIR` is unset. Before writing, it checks that the directory is on `tmpfs` or `ramfs` and refuses otherwise, failing the stack instead of writing plaintext to disk. The directory and every project directory must be real directories owned by the agent with mode `0700` (it creates them so); anything else, such as a link or a directory prepared by another user in the shared `/dev/shm`, is refused. Files are `0600`, written beside their name and renamed over it. Prefer a private `XDG_RUNTIME_DIR` over the `/dev/shm` fallback.
 
 Docker bind-mounts `secrets` files from the host path, so the Docker daemon must see the same path. When the agent runs in a container, bind-mount a host tmpfs directory at the same path inside it, for example `-v /run/user/1000:/run/user/1000` with `XDG_RUNTIME_DIR=/run/user/1000`.
 

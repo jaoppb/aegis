@@ -11,11 +11,13 @@ use aegis_adapters::{DecryptingCompose, SecretPorts, SidecarCompose, SidecarPort
 use aegis_application::{
     AuthKey, BuiltServices, ComposeError, ComposeRunner, DecryptError, DeployRequest, EnrollError,
     Enrolled, EnrollmentRequest, Environment, Exposure, ExtraFiles, Extras, Grant, Reason,
-    SecretDecryptor, SidecarEnroller, StateLocation, StateProbe, StateVolume, Target,
+    SecretDecryptor, SecretStore, SidecarEnroller, Slot, StateLocation, StateProbe, StateVolume,
+    Target,
 };
 use aegis_domain::{
     CommitSha, HostPath, NodeLabel, Port, ProjectName, RepoPath, Route, RoutePath, Routes, Secret,
-    ServiceName, StackName, TailnetName, TailnetNode, TailnetNodes, TailnetTag, TailnetTags,
+    SecretName, ServiceName, SlotName, StackName, TailnetName, TailnetNode, TailnetNodes,
+    TailnetTag, TailnetTags,
 };
 use serde_norway::Value;
 
@@ -548,5 +550,23 @@ fn the_sidecar_runs_over_the_decrypting_runner_and_both_clean_up() {
         assert_eq!(seen[0].key_variable.as_deref(), Some(KEY));
         assert!(seen[0].override_text.contains("TS_HOSTNAME: vaultwarden"));
         assert!(workspace_is_gone(&seen[0].files).await);
+    });
+}
+
+#[test]
+fn the_sidecar_cleanup_keeps_the_file_secrets_of_the_stack() {
+    runtime().block_on(async {
+        let rig = harness("keeps", Ok(StateVolume::Empty), Ok(minted()));
+        let stack = request(Some(exposure())).target().project().clone();
+        let name = SlotName::kept(&SecretName::new("token").unwrap());
+        let slot = Slot::new(stack, name);
+        let kept = rig.store.place(&slot, &Secret::new("A=1")).await.unwrap();
+        rig.compose
+            .converge(&request(Some(exposure())))
+            .await
+            .unwrap();
+        let survived = tokio::fs::try_exists(kept.as_str()).await.unwrap();
+        rig.store.discard(slot.project()).await.unwrap();
+        assert!(survived);
     });
 }

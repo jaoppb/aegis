@@ -5,11 +5,13 @@
 pub mod refused;
 
 use std::future::{Future, ready};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use aegis_adapters::BaseUrl;
 use aegis_adapters::api::{
-    ApiClient, ClientError, reconcile_at_start, reconcile_routes, serve_agent,
+    ApiClient, ClientError, StartUp, reconcile_at_start, reconcile_routes, serve_agent,
 };
 use aegis_api::version_1::{
     HOST_STATUS_PATH, ProblemKind, ReconcileRequest, StackState, StatusReport,
@@ -18,7 +20,7 @@ use aegis_application::{
     GitError, PeerAddress, Reason, Reconcile, ReconcileError, WhoIs, WhoIsError,
 };
 use aegis_domain::{
-    CommitSha, Deployment, HostName, Origin, PeerIdentity, RepoPath, Report, StackName,
+    CommitSha, Deployment, Detail, HostName, Origin, PeerIdentity, RepoPath, Report, StackName,
     StackReport, TailnetTag, TailnetTags,
 };
 use axum::extract::State;
@@ -166,7 +168,12 @@ fn a_started_agent_reconciles_the_checkout_commit_and_reports_it() {
             failure: None,
         };
         let commit = CommitSha::new("abc1234").unwrap();
-        reconcile_at_start(fixed, ApiClient::new(base).unwrap(), commit).await;
+        reconcile_at_start(
+            fixed,
+            ApiClient::new(base).unwrap(),
+            StartUp::pinned(commit),
+        )
+        .await;
         assert_eq!(*runs.lock().unwrap(), ["abc1234"]);
         assert_eq!(reports.lock().unwrap()[0].commit(), "abc1234");
     });
@@ -280,5 +287,68 @@ fn the_verb_path_of_the_old_reconcile_is_gone() {
         let answer = reqwest::Client::new().post(url).json(&body).send().await;
         assert_eq!(answer.unwrap().status(), StatusCode::NOT_FOUND);
         assert!(running.runs.lock().unwrap().is_empty());
+    });
+}
+
+/// A reconciler whose stack fails the first `failures` times.
+#[cfg(test)]
+struct Flaky {
+    failures: usize,
+    runs: Arc<AtomicUsize>,
+}
+
+#[cfg(test)]
+impl Reconcile for Flaky {
+    fn reconcile(
+        &self,
+        commit: CommitSha,
+    ) -> impl Future<Output = Result<Report, ReconcileError>> + Send {
+        let run = self.runs.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+        let failed = || Deployment::Failed(Detail::new("controller unreachable"));
+        let running = (run > self.failures).then_some(Deployment::Running);
+        let deployment = running.unwrap_or_else(failed);
+        let stack = StackReport::new(RepoPath::new("hosts/h/web").unwrap(), deployment);
+        let origin = Origin::new(HostName::new("h").unwrap(), commit);
+        ready(Ok(Report::new(origin, std::iter::once(stack).collect())))
+    }
+
+    fn reconcile_only(
+        &self,
+        commit: CommitSha,
+        _stack: StackName,
+    ) -> impl Future<Output = Result<Report, ReconcileError>> + Send {
+        self.reconcile(commit)
+    }
+}
+
+/// Start an agent whose stack fails `failures` times and may try `pauses` more times; how often
+/// it reconciled and the state it reported last.
+#[cfg(test)]
+async fn started_flaky(failures: usize, pauses: usize) -> (usize, StackState) {
+    let (base, reports) = controller().await;
+    let runs = Arc::new(AtomicUsize::new(0));
+    let flaky = Flaky {
+        failures,
+        runs: runs.clone(),
+    };
+    let commit = CommitSha::new("abc1234").unwrap();
+    let start = StartUp::pinned(commit).with_pauses(vec![Duration::ZERO; pauses]);
+    reconcile_at_start(flaky, ApiClient::new(base).unwrap(), start).await;
+    let count = runs.load(Ordering::SeqCst);
+    let state = reports.lock().unwrap().last().unwrap().stacks()[0].state();
+    (count, state)
+}
+
+#[test]
+fn a_started_agent_reconciles_again_until_no_stack_fails() {
+    runtime().block_on(async {
+        assert_eq!(started_flaky(2, 5).await, (3, StackState::Running));
+    });
+}
+
+#[test]
+fn a_started_agent_gives_up_when_the_pauses_are_spent() {
+    runtime().block_on(async {
+        assert_eq!(started_flaky(9, 2).await, (3, StackState::Failed));
     });
 }

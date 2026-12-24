@@ -4,7 +4,7 @@
 //! For each node it looks into the sidecar's state volume, asks the controller to enrol the node (a
 //! key is minted only while the volume is empty), renders the override onto the volatile
 //! [`SecretStore`] and merges it as one more compose file. The key reaches Compose in an environment variable, never
-//! in a file or an argument, and the workspace is removed once Compose returns.
+//! in a file or an argument, and the override is removed once Compose returns.
 
 use crate::sidecar_guard;
 use aegis_application::{
@@ -176,7 +176,7 @@ where
             Ok(ready) => self.runner.converge(ready).await,
             Err(error) => Err(error.clone()),
         };
-        let removed = self.ports.store.discard(request.target().project()).await;
+        let removed = self.ports.store.scrub(request.target().project()).await;
         outcome?;
         removed.map_err(|error| failure("cannot remove the sidecar override", &error))
     }
