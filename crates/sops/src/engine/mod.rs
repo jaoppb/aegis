@@ -1,5 +1,6 @@
 //! Everything behind the crate's public functions.
 
+mod binary;
 mod buffer;
 mod data_key;
 mod dotenv;
@@ -40,6 +41,7 @@ pub fn decrypt(
         Format::Ini => ini::decrypt(text, identities),
         Format::Yaml => tree::decrypt_yaml(text, identities),
         Format::Json => tree::decrypt_json(text, identities),
+        Format::Binary => binary::decrypt(text, identities),
     }
 }
 
@@ -57,4 +59,19 @@ pub fn encrypt_dotenv(
 ) -> Result<String, Error> {
     let recipient = identity::recipient_like(recipient, age::x25519::Identity::to_public)?;
     seal::encrypt(plaintext, &recipient, lastmodified)
+}
+
+/// Encrypt the whole of `plaintext` to `recipient` as one value, the binary format of `sops`,
+/// recording `lastmodified` (RFC 3339) in the metadata.
+///
+/// # Errors
+///
+/// Returns an [`Error`] for a recipient that is not an age public key or a failing random source.
+pub fn encrypt_binary(
+    plaintext: &str,
+    recipient: &str,
+    lastmodified: &str,
+) -> Result<String, Error> {
+    let recipient = identity::recipient_like(recipient, age::x25519::Identity::to_public)?;
+    binary::encrypt(plaintext, &recipient, lastmodified)
 }

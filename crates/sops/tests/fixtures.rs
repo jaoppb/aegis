@@ -1,6 +1,6 @@
 //! Decrypts files written by real `sops`, compared with what `sops decrypt` printed for them.
 
-use aegis_sops::{Error, Format, decrypt, encrypt_dotenv, generate_identity};
+use aegis_sops::{Error, Format, decrypt, encrypt_binary, encrypt_dotenv, generate_identity};
 use serde_norway::Value;
 
 #[cfg(test)]
@@ -176,4 +176,43 @@ fn an_encrypted_dotenv_file_decrypts_to_what_was_encrypted() {
 fn a_recipient_that_is_no_public_key_is_refused() {
     let refused = encrypt_dotenv("A=1\n", "not-a-key", "2026-01-01T00:00:00Z");
     assert_eq!(refused, Err(Error::Recipient));
+}
+
+#[test]
+fn binary_files_decrypt_to_the_exact_bytes_sops_prints() {
+    let token = fixture!("token.enc.bin");
+    assert_eq!(Format::detect("token", token), Format::Binary);
+    assert_lines(token, Format::Binary, fixture!("token.enc.bin.plain"));
+    assert_lines(
+        fixture!("private-key.enc.bin"),
+        Format::Binary,
+        fixture!("private-key.enc.bin.plain"),
+    );
+}
+
+#[test]
+fn a_binary_file_that_is_not_text_or_was_changed_is_refused() {
+    let raw = fixture!("raw-bytes.enc.bin");
+    assert_eq!(open(raw, Format::Binary, &[&first()]), Err(Error::NotText));
+    let token = fixture!("token.enc.bin");
+    for marker in [
+        "\"data\": \"ENC[AES256_GCM,data:",
+        "\"mac\": \"ENC[AES256_GCM,data:",
+    ] {
+        let changed = tampered(token, marker);
+        let refused = open(&changed, Format::Binary, &[&first()]);
+        assert_eq!(refused, Err(Error::MacMismatch), "{marker}");
+    }
+}
+
+#[test]
+fn an_encrypted_binary_file_decrypts_to_what_was_encrypted() {
+    let made = generate_identity().unwrap();
+    let key = made.secret().parse().unwrap();
+    for plain in ["hunter2\n", "two\nlines, no end", ""] {
+        let sealed = encrypt_binary(plain, made.recipient(), "2026-01-01T00:00:00Z").unwrap();
+        assert!(!sealed.contains("hunter2"));
+        assert_eq!(Format::detect("secret", &sealed), Format::Binary);
+        assert_eq!(open(&sealed, Format::Binary, &[&key]).unwrap(), plain);
+    }
 }

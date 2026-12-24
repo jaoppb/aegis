@@ -104,7 +104,7 @@ impl Walker {
 }
 
 /// The document of `text` with every value opened and the metadata removed.
-fn opened(text: &str, identities: &[&dyn age::Identity]) -> Result<Value, Error> {
+pub(super) fn opened(text: &str, identities: &[&dyn age::Identity]) -> Result<Value, Error> {
     let document: Value = serde_norway::from_str(text).map_err(|_| Error::Malformed)?;
     let Value::Mapping(mapping) = document else {
         return Err(Error::Malformed);

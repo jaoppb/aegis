@@ -15,6 +15,9 @@ pub enum Error {
     /// The content does not match the MAC.
     #[error("the MAC of the file does not match its content")]
     MacMismatch,
+    /// A value is not UTF-8 text.
+    #[error("the content is not UTF-8 text")]
+    NotText,
     /// The recipient is not an age public key.
     #[error("the recipient is not an age public key")]
     Recipient,
