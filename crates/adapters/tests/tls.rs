@@ -214,6 +214,20 @@ fn a_denied_certificate_names_the_operator_fix_and_never_shows_what_tailscaled_a
 }
 
 #[test]
+fn a_tailnet_without_https_certificates_names_the_setting_to_turn_on() {
+    block_on(async {
+        let body = b"your Tailscale account does not support getting TLS certs\n";
+        let disabled = Reply::refusing(StatusCode::INTERNAL_SERVER_ERROR, body);
+        let daemon = FakeTailscaled::start(vec![disabled]).await;
+        let error = serving(&daemon).await.err().unwrap();
+        assert_eq!(error, TlsError::Disabled);
+        assert!(error.to_string().contains("turn on HTTPS Certificates"));
+        assert!(error.to_string().contains("DNS page"));
+        assert!(!error.to_string().contains("account"));
+    });
+}
+
+#[test]
 fn an_answer_without_a_certificate_and_key_is_unusable() {
     block_on(async {
         let daemon = printing(vec![AUTHORITY]).await;

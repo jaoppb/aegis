@@ -1,6 +1,9 @@
 //! The aegis-controller binary.
 
+use std::process::ExitCode;
+
 use aegis_adapters::api::{EmbeddedFile, ServeError, Shell, serve_controller_from_env};
+use aegis_adapters::exit_code_of;
 use aegis_adapters::logging::{self, Defaults, LoggingError};
 
 /// The files of the dashboard, which `build.rs` lists.
@@ -22,7 +25,11 @@ enum ControllerError {
     Serve(#[from] ServeError),
 }
 
-fn main() -> Result<(), ControllerError> {
+fn main() -> ExitCode {
+    exit_code_of(run())
+}
+
+fn run() -> Result<(), ControllerError> {
     logging::install(Defaults::Service)?;
     Ok(serve_controller_from_env(Shell::embedded(DASHBOARD))?)
 }

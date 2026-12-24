@@ -20,7 +20,12 @@ pub enum TlsError {
         "tailscaled denied the certificate: the user the controller or agent runs as must be root or the Tailscale operator (tailscale set --operator=<user>), see docs/controller.md and docs/agent.md"
     )]
     Denied,
-    /// `tailscaled` could not get the certificate, usually because HTTPS certificates are not enabled for the tailnet.
+    /// HTTPS certificates are not enabled for the tailnet.
+    #[error(
+        "tailscaled cannot get the certificate: HTTPS certificates are not enabled for the tailnet: turn on HTTPS Certificates on the DNS page of the Tailscale admin console, see docs/tailscale-acl.md"
+    )]
+    Disabled,
+    /// `tailscaled` could not get the certificate for another reason.
     #[error(
         "tailscaled could not get the certificate: enable HTTPS certificates for the tailnet and check its logs"
     )]

@@ -42,6 +42,14 @@ Add this to the tailnet policy file (Access controls in the admin console). The 
 
 Nodes get their tag from the auth key they join with. `aegis install` ([docs/install.md](install.md)) mints those keys, so create its OAuth client with the `auth_keys` (write) scope and select both `tag:aegis-controller` and `tag:aegis-agent` as its tags (with `--with-controller`, also the `devices:core` scope). For a node you join by hand, use `tailscale up --advertise-tags=tag:aegis-agent`. In the containers bootstrap installs, each daemon shares its Tailscale sidecar's network and listens on `0.0.0.0:7480`. With kernel networking that port is also reachable on the Docker network of the stack, so what refuses a caller that is not a tagged tailnet node is the whois check above, not the listen address.
 
+## HTTPS certificates
+
+The controller and the agents serve their API over TLS with the node's `ts.net` certificate ([controller.md](controller.md#https)), so **HTTPS Certificates** must be turned on for the tailnet: the DNS page of the Tailscale admin console. With it off, a node that holds no certificate yet does not start, and its service restarts until it is turned on. The last line it writes to stderr is:
+
+```text
+Error: cannot serve over TLS: tailscaled cannot get the certificate: HTTPS certificates are not enabled for the tailnet: turn on HTTPS Certificates on the DNS page of the Tailscale admin console, see docs/tailscale-acl.md
+```
+
 ## Who owns the tags
 
 Tailscale lets an OAuth client mint a key for the tags selected on it and for every tag whose `tagOwners` lists a tag the client holds (see [OAuth clients](https://tailscale.com/docs/features/oauth-clients), "tag ownership"). `autogroup:admin` lets a person own a tag; it does not let the OAuth client mint it. That is why the snippet lists `tag:aegis-controller` as an owner of both role tags. On a live tailnet, with only `autogroup:admin` as owner, minting the role tags failed with `400` `requested tags [tag:aegis-controller] are invalid or not permitted`, and it worked once `tag:aegis-controller` owned both. Keep `autogroup:admin` beside it so an admin can still tag a node by hand.
