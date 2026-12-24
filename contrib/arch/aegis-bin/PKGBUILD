@@ -2,7 +2,7 @@
 # Installs the static musl binaries of an Aegis release. `just arch-update <version>` bumps pkgver and the checksums.
 pkgbase=aegis-bin
 pkgname=(aegis-bin aegis-agent-bin aegis-controller-bin)
-pkgver=0.4.0
+pkgver=0.5.0
 pkgrel=1
 pkgdesc='GitOps for Docker Compose stacks: the CLI, the host agent and the controller (release binaries)'
 arch=(x86_64 aarch64)

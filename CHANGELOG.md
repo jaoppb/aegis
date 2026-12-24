@@ -6,22 +6,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ## [Unreleased]
 
-## [0.5.0-rc.2] - 2026-12-24
-
-### Fixed
-
-- The `aegis-agent.service` container unit and the NixOS module's container mode give the Docker daemon the agent's decrypted `file:` secrets (the host tmpfs `/run/aegis-agent`, mounted at the same path), and take over an `aegis`-owned `/var/lib/aegis`, as the Arch packages create it, instead of failing with `Permission denied`; the packages now set that owner only when they create the directory (#439, #440)
-- A container with a compose `file:` secret can be restarted again, and comes back after a reboot: the agent keeps those decrypted files on tmpfs while the stack exists, recreates a service when a file secret it mounts changes, and retries its start-up reconcile for five minutes while a stack fails (#432, #438)
-- A whole-file SOPS secret (the `binary` format), such as a bare token or a private key, is decrypted instead of failing as dotenv, and `aegis validate` accepts a `*_FILE` path of a compose secret sourced from `environment:` (#430, #435)
-- The controller's first image update check runs as soon as the first commit has loaded, instead of one whole `AEGIS_UPDATE_CHECK_SECS` after the start (#431, #433)
-- The controller and the agent report why they did not start as a readable `Error:` line instead of the internal error name, and a tailnet with HTTPS Certificates turned off is named with the setting to turn on (#419, #426)
-- `aegis restore` can open backups when the agent is not root, as `aegis install` runs it: the copy container hands each archive to the owner of the backup folder, older root-owned ones included, after the stack's next backup; the backup image now also needs `stat` and `chown` (#416, #425)
-- A post-quantum age key in a key file is refused as not supported yet instead of as a passphrase or plugin identity, and `docs/sops.md` creates the host key with `age-keygen -pq=false` (#417, #424)
-- `aegis install` with `DOCKER_HOST` naming the `aegis` user's rootless socket under `/run/user/<uid>/` renders a working rootless agent: that directory mounted, `DOCKER_HOST`, `user: 0:0` for the agent and the controller, no `group_add` and literal `AEGIS_HOST_*` values; rootful output is unchanged (#418, #428)
-- A YAML or JSON secret with several `key_groups`, as `sops` 3.13 writes it (with an empty `hc_vault` list in each group), is decrypted instead of refused as not age-only. A group without an `age` entry is now refused (#414, #423).
-- A fresh `aegis install` no longer fails with `no age key file` when it starts its stacks: it decrypts them with the age key it generated or found, not the one the invoking user's environment points at (#413, #422)
-
-## [0.5.0-rc.1] - 2026-12-23
+## [0.5.0] - 2026-12-24
 
 ### Upgrading
 
@@ -56,6 +41,16 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The dashboard's target commit no longer overflows its tiles and header: the full id is cut with an ellipsis, with a button that copies it, and rows switch to columns from 1024px so tablets no longer scroll sideways; a `Web Layout Check` job tests the layout in a browser (#380, #386)
 - A release no longer fails when ghcr.io answers an image push or a manifest creation with a transient error such as `unknown blob`: each is retried, five attempts with a backoff (#376, #384)
 - A stable release bump pull request passes the repository audit while its milestone, closed in `tools.toml`, is still open on GitHub until the tag: the release flow and the flake use jaoppb/tools `v0.7.1`, whose `repo check` also stops passing on merge settings its token cannot read, so pull requests run `just repo-check --skip settings` (#378, #390)
+- The `aegis-agent.service` container unit and the NixOS module's container mode give the Docker daemon the agent's decrypted `file:` secrets (the host tmpfs `/run/aegis-agent`, mounted at the same path), and take over an `aegis`-owned `/var/lib/aegis`, as the Arch packages create it, instead of failing with `Permission denied`; the packages now set that owner only when they create the directory (#439, #440)
+- A container with a compose `file:` secret can be restarted again, and comes back after a reboot: the agent keeps those decrypted files on tmpfs while the stack exists, recreates a service when a file secret it mounts changes, and retries its start-up reconcile for five minutes while a stack fails (#432, #438)
+- A whole-file SOPS secret (the `binary` format), such as a bare token or a private key, is decrypted instead of failing as dotenv, and `aegis validate` accepts a `*_FILE` path of a compose secret sourced from `environment:` (#430, #435)
+- The controller's first image update check runs as soon as the first commit has loaded, instead of one whole `AEGIS_UPDATE_CHECK_SECS` after the start (#431, #433)
+- The controller and the agent report why they did not start as a readable `Error:` line instead of the internal error name, and a tailnet with HTTPS Certificates turned off is named with the setting to turn on (#419, #426)
+- `aegis restore` can open backups when the agent is not root, as `aegis install` runs it: the copy container hands each archive to the owner of the backup folder, older root-owned ones included, after the stack's next backup; the backup image now also needs `stat` and `chown` (#416, #425)
+- A post-quantum age key in a key file is refused as not supported yet instead of as a passphrase or plugin identity, and `docs/sops.md` creates the host key with `age-keygen -pq=false` (#417, #424)
+- `aegis install` with `DOCKER_HOST` naming the `aegis` user's rootless socket under `/run/user/<uid>/` renders a working rootless agent: that directory mounted, `DOCKER_HOST`, `user: 0:0` for the agent and the controller, no `group_add` and literal `AEGIS_HOST_*` values; rootful output is unchanged (#418, #428)
+- A YAML or JSON secret with several `key_groups`, as `sops` 3.13 writes it (with an empty `hc_vault` list in each group), is decrypted instead of refused as not age-only. A group without an `age` entry is now refused (#414, #423).
+- A fresh `aegis install` no longer fails with `no age key file` when it starts its stacks: it decrypts them with the age key it generated or found, not the one the invoking user's environment points at (#413, #422)
 
 ## [0.4.0] - 2026-12-22
 
@@ -262,9 +257,8 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 - The bootstrap agent and controller recover when their own tailscale sidecar restarts outside Compose: each watches the namespace it shares for the `tailscale0` interface (every 5 seconds, once it has seen it) and exits when it is gone, so `restart: unless-stopped` starts it again on the sidecar's new namespace, with no manual `docker restart`. (#147, #154)
 - `just bump-version X.Y.Z` cuts a final release after its release candidates: the new section merges the `X.Y.Z-rc.N` sections (oldest first) and `Unreleased` by Keep a Changelog heading, the candidate sections are removed, an empty `Unreleased` is allowed in that case only, and `--dry-run` prints the release notes it would publish. (#160, #161)
 
-[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.5.0-rc.2...HEAD
-[0.5.0-rc.2]: https://github.com/jaoppb/aegis/compare/v0.5.0-rc.1...v0.5.0-rc.2
-[0.5.0-rc.1]: https://github.com/jaoppb/aegis/compare/v0.4.0...v0.5.0-rc.1
+[Unreleased]: https://github.com/jaoppb/aegis/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/jaoppb/aegis/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jaoppb/aegis/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jaoppb/aegis/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/jaoppb/aegis/compare/v0.2.3...v0.2.4
