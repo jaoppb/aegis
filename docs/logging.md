@@ -15,7 +15,7 @@ The CLI keeps `warn` by default so a command prints only what it was asked for. 
 
 ## Events
 
-Decisions are reported through the `Events` port of the `application` layer, by the use cases and by the controller adapter for what it asks of Tailscale, and one adapter logs each of them under the target `aegis::events` at a level fixed per event. The `Event` column is the message of the log line. A test (`crates/adapters/tests/logging.rs`) fails when this table and the adapter differ.
+Decisions are reported through the `Events` port of the `application` layer, by the use cases and by the controller adapter for what it asks of Tailscale and for its watch for newer images, and one adapter logs each of them under the target `aegis::events` at a level fixed per event. The `Event` column is the message of the log line. A test (`crates/adapters/tests/logging.rs`) fails when this table and the adapter differ.
 
 | Event | Level | Fields |
 |-------|-------|--------|
@@ -49,6 +49,7 @@ Decisions are reported through the `Events` port of the `application` layer, by 
 | tailscale did not set the tags | warn | `host`, `stack`, `node`, `cause` |
 | tailscale did not answer the device read | warn | `cause` |
 | tailscale did not answer the approval read | warn | `cause` |
+| update check waiting for the first commit | info | none |
 
 ## Spans
 

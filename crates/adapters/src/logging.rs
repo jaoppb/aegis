@@ -8,7 +8,7 @@ use std::future::Future;
 
 use aegis_application::{
     ApprovalEvent, Event, Events, InstallEvent, LookEvent, ReconcileEvent, RenderEvent, SyncEvent,
-    TailnetEvent,
+    TailnetEvent, UpdateEvent,
 };
 use aegis_domain::HostName;
 use tracing::Instrument;
@@ -162,6 +162,7 @@ impl Events for Tracing {
             Event::Render(each) => rendered(each),
             Event::Approval(each) => approval(each),
             Event::Tailnet(each) => tailnet(each),
+            Event::Updates(each) => updates(*each),
         }
     }
 }
@@ -236,6 +237,14 @@ fn swept(event: &ReconcileEvent) {
             tracing::info!(target: EVENT_TARGET, count, "orphan sweep done");
         }
         _ => {}
+    }
+}
+
+fn updates(event: UpdateEvent) {
+    match event {
+        UpdateEvent::AwaitingCommit => {
+            tracing::info!(target: EVENT_TARGET, "update check waiting for the first commit");
+        }
     }
 }
 

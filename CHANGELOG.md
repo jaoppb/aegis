@@ -8,6 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
+- The controller's first image update check runs as soon as the first commit has loaded, instead of one whole `AEGIS_UPDATE_CHECK_SECS` after the start (#431, #433)
 - The controller and the agent report why they did not start as a readable `Error:` line instead of the internal error name, and a tailnet with HTTPS Certificates turned off is named with the setting to turn on (#419, #426)
 - `aegis restore` can open backups when the agent is not root, as `aegis install` runs it: the copy container hands each archive to the owner of the backup folder, older root-owned ones included, after the stack's next backup; the backup image now also needs `stat` and `chown` (#416, #425)
 - A post-quantum age key in a key file is refused as not supported yet instead of as a passphrase or plugin identity, and `docs/sops.md` creates the host key with `age-keygen -pq=false` (#417, #424)

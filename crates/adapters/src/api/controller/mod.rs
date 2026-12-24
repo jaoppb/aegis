@@ -190,6 +190,11 @@ impl Shared {
         self.book.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether no commit has loaded yet.
+    fn awaits_commit(&self) -> bool {
+        self.book().fleet.goal().is_none()
+    }
+
     fn looked(&self) -> MutexGuard<'_, Option<Looked>> {
         self.memory
             .observed
@@ -715,7 +720,7 @@ impl Hub {
         updates::check(&self.shared, scan).await;
     }
 
-    /// [`Hub::check_updates`] every `interval`, forever.
+    /// [`Hub::check_updates`] once a commit has loaded and then every `interval`, forever.
     pub async fn watch_updates<Reg: Registry + Sync>(
         &self,
         scan: &UpdateScan<Reg>,
@@ -735,7 +740,7 @@ impl Hub {
         updates::check_bumping(&self.shared, upkeep).await;
     }
 
-    /// [`Hub::bump_updates`] every `interval`, forever.
+    /// [`Hub::bump_updates`] once a commit has loaded and then every `interval`, forever.
     pub async fn watch_bumping<Reg, Publish, Frg>(
         &self,
         upkeep: &Upkeep<Reg, Publish, Frg>,

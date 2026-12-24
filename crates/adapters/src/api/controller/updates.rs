@@ -10,8 +10,9 @@ use aegis_api::version_1::{
     UpdateKind, UpdateOutcome, UpdateSite, UpdatesStatus,
 };
 use aegis_application::{
-    BumpOutcome, Bumper, Bumps, Finding, Findings, Forge, Goal, PinFinding, PinFindings,
-    PinHome as FoundHome, Publisher, Registry, StackBump, UpdateScan, Verdict,
+    BumpOutcome, Bumper, Bumps, Event, Events, Finding, Findings, Forge, Goal, PinFinding,
+    PinFindings, PinHome as FoundHome, Publisher, Registry, StackBump, UpdateEvent, UpdateScan,
+    Verdict,
 };
 use aegis_domain::Sidecar;
 use axum::extract::State;
@@ -19,6 +20,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 
 use super::Shared;
+use crate::logging::Tracing;
 
 /// The findings of one look and when it was.
 #[derive(Debug)]
@@ -165,6 +167,17 @@ async fn look<Reg: Registry + Sync>(shared: &Shared, scan: &UpdateScan<Reg>) -> 
     })
 }
 
+/// Return once a commit has loaded, saying so when there is none yet.
+async fn first_commit(shared: &Shared) {
+    // Subscribed before the first read, so a commit that loads in between is not missed.
+    let mut changes = shared.changes.subscribe();
+    if !shared.awaits_commit() {
+        return;
+    }
+    Tracing.record(&Event::Updates(UpdateEvent::AwaitingCommit));
+    while shared.awaits_commit() && changes.changed().await.is_some() {}
+}
+
 /// [`look`] and keep what was found.
 pub(super) async fn check<Reg: Registry + Sync>(shared: &Shared, scan: &UpdateScan<Reg>) {
     drop(look(shared, scan).await);
@@ -205,7 +218,7 @@ pub(super) async fn check_bumping<Reg, Publish, Frg>(
     *looked = looked.take().map(|kept| kept.with_bumps(bumps));
 }
 
-/// [`check_bumping`] every `interval`, forever.
+/// [`check_bumping`] once a commit has loaded and then every `interval`, forever.
 pub(super) async fn watch_bumping<Reg, Publish, Frg>(
     shared: &Shared,
     upkeep: &Upkeep<Reg, Publish, Frg>,
@@ -216,18 +229,20 @@ where
     Publish: Publisher + Sync,
     Frg: Forge + Sync,
 {
+    first_commit(shared).await;
     loop {
         check_bumping(shared, upkeep).await;
         tokio::time::sleep(interval).await;
     }
 }
 
-/// [`check`] every `interval`, forever.
+/// [`check`] once a commit has loaded and then every `interval`, forever.
 pub(super) async fn watch<Reg: Registry + Sync>(
     shared: &Shared,
     scan: &UpdateScan<Reg>,
     interval: Duration,
 ) -> Infallible {
+    first_commit(shared).await;
     loop {
         check(shared, scan).await;
         tokio::time::sleep(interval).await;

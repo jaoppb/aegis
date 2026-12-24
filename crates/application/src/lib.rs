@@ -84,6 +84,7 @@ pub use enroll::{
 pub use events::{
     ApprovalEvent, Count, Event, Events, FailureKind, InstallEvent, LookEvent, PurgeKind, Quiet,
     ReconcileEvent, RecordKind, RenderEvent, SkipKind, SweepSkip, SyncEvent, TailnetEvent,
+    UpdateEvent,
 };
 pub use execute::{Execute, Executor};
 pub use fleet::{Fleet, Goal, Invalid, Notice, Observation, Order, Unsyncable};

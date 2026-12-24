@@ -7,7 +7,7 @@ use aegis_adapters::logging::{Defaults, Format, LoggingError, Tracing, settings}
 use aegis_application::{
     Approval, ApprovalEvent, Count, Event, Events, FailureKind, InstallEvent, Joined, LookEvent,
     PurgeKind, ReconcileEvent, RecordKind, RenderEvent, SkipKind, SweepSkip, SyncEvent,
-    TailnetCause, TailnetEvent, Written,
+    TailnetCause, TailnetEvent, UpdateEvent, Written,
 };
 use aegis_domain::{CommitSha, HostName, NodeLabel, RepoPath, StackName, TombstoneError};
 use tracing::field::{Field, Visit};
@@ -449,6 +449,8 @@ every!(
     }
 );
 
+every!(every_update, UpdateEvent, Updates, AwaitingCommit {});
+
 #[cfg(test)]
 fn every_event() -> Vec<Event> {
     // A new kind of event does not compile until it is matched here; give it an `every!` list.
@@ -459,7 +461,8 @@ fn every_event() -> Vec<Event> {
         | Event::Install(_)
         | Event::Render(_)
         | Event::Approval(_)
-        | Event::Tailnet(_) => {}
+        | Event::Tailnet(_)
+        | Event::Updates(_) => {}
     };
     let lists = [
         every_reconcile,
@@ -469,6 +472,7 @@ fn every_event() -> Vec<Event> {
         every_render,
         every_approval,
         every_tailnet,
+        every_update,
     ];
     let events: Vec<Event> = lists.iter().flat_map(|list| list()).collect();
     events.iter().for_each(listed);

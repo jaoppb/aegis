@@ -1,8 +1,11 @@
 //! `GET /v1/updates` on a real socket: the controller looks at the registries for the services of
 //! the loaded commit and answers what it found.
 
+use std::convert::Infallible;
 use std::fs::{create_dir_all, write};
 use std::future::{Future, ready};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use aegis_adapters::api::{ApiClient, Hub, Upkeep};
 use aegis_adapters::{BaseUrl, FsRepo, SerdeStackParser, SopsCheck};
@@ -14,6 +17,10 @@ use aegis_application::{
 };
 use aegis_domain::{CommitSha, Digest, ImageAddress, TagName, TagNames};
 use tokio::net::TcpListener;
+use tracing::field::{Field, Visit};
+use tracing::{Event, Subscriber};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::{Context, SubscriberExt};
 
 pub mod temp_root;
 use temp_root::TempRoot;
@@ -210,4 +217,134 @@ fn a_detect_only_look_lists_the_pins_their_candidate_and_the_built_in_image() {
         assert_eq!(pins[1].outcome().kind(), UpdateKind::BuiltIn);
         assert_eq!(pins[1].outcome().detail(), None);
     });
+}
+
+const AN_HOUR: Duration = Duration::from_secs(3600);
+
+/// Look at the repository once, which loads the commit of the checkout.
+#[cfg(test)]
+async fn load(hub: &Hub, root: &TempRoot) {
+    let repository = Repository::new(
+        FsRepo::new(root.to_path_buf()),
+        SerdeStackParser::offline(),
+        SopsCheck,
+    );
+    hub.tick(&Poller::new(Pinned, repository)).await;
+}
+
+/// What `url` lists once a look has happened.
+#[cfg(test)]
+async fn first_listing(url: &str) -> UpdatesStatus {
+    let mut status = read(url).await;
+    while status == UpdatesStatus::not_yet() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        status = read(url).await;
+    }
+    status
+}
+
+/// Load the checkout once `watch` is already running, and wait for what its first look lists.
+#[cfg(test)]
+async fn listed_after_loading(
+    hub: &Hub,
+    root: &TempRoot,
+    watch: impl Future<Output = Infallible>,
+) -> UpdatesStatus {
+    let url = serve(hub).await;
+    let loading = async {
+        load(hub, root).await;
+        first_listing(&url).await
+    };
+    let listed = async {
+        tokio::select! {
+            biased;
+            never = watch => match never {},
+            status = loading => status,
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), listed)
+        .await
+        .expect("the first look waited for the next interval")
+}
+
+#[test]
+fn a_watch_started_before_the_first_commit_looks_as_soon_as_it_loads() {
+    block_on(async {
+        let root = checkout("watch");
+        let hub = Hub::new(&[]).unwrap();
+        let scan = UpdateScan::new(Library);
+        let watch = hub.watch_updates(&scan, AN_HOUR);
+        let status = listed_after_loading(&hub, &root, watch).await;
+        assert_eq!(status.services().len(), 2);
+    });
+}
+
+#[test]
+fn a_bumping_watch_started_before_the_first_commit_looks_as_soon_as_it_loads() {
+    block_on(async {
+        let root = checkout("watch-bump");
+        let hub = Hub::new(&[]).unwrap();
+        let ports = BumpPorts::new(Library, Pushed, Opened);
+        let bumper = Bumper::new(ports, BranchName::new("main"));
+        let upkeep = Upkeep::new(UpdateScan::new(Library), bumper);
+        let watch = hub.watch_bumping(&upkeep, AN_HOUR);
+        let status = listed_after_loading(&hub, &root, watch).await;
+        assert_eq!(status.services().len(), 2);
+    });
+}
+
+/// The message of every event, in the order they were logged.
+#[cfg(test)]
+#[derive(Clone, Default)]
+struct Messages(Arc<Mutex<Vec<String>>>);
+
+#[cfg(test)]
+impl Visit for Messages {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        let message = (field.name() == "message").then(|| format!("{value:?}"));
+        self.0.lock().unwrap().extend(message);
+    }
+}
+
+#[cfg(test)]
+impl<Sub: Subscriber> Layer<Sub> for Messages {
+    fn on_event(&self, event: &Event<'_>, _context: Context<'_, Sub>) {
+        event.record(&mut self.clone());
+    }
+}
+
+/// How often `work` logged that the update check waits for a commit.
+#[cfg(test)]
+fn waits_logged(work: impl Future<Output = ()>) -> usize {
+    let messages = Messages::default();
+    let subscriber = tracing_subscriber::registry().with(messages.clone());
+    tracing::subscriber::with_default(subscriber, || block_on(work));
+    let logged = messages.0.lock().unwrap();
+    let waiting = "update check waiting for the first commit";
+    logged.iter().filter(|each| *each == waiting).count()
+}
+
+#[test]
+fn a_watch_that_has_to_wait_for_the_first_commit_says_so_once() {
+    let waits = waits_logged(async {
+        let root = checkout("waits");
+        let hub = Hub::new(&[]).unwrap();
+        let scan = UpdateScan::new(Library);
+        let watch = hub.watch_updates(&scan, AN_HOUR);
+        listed_after_loading(&hub, &root, watch).await;
+    });
+    assert_eq!(waits, 1);
+}
+
+#[test]
+fn a_watch_started_after_the_first_commit_looks_at_once_and_does_not_say_it_waits() {
+    let waits = waits_logged(async {
+        let root = checkout("loaded");
+        let hub = Hub::new(&[]).unwrap();
+        load(&hub, &root).await;
+        let scan = UpdateScan::new(Library);
+        let watch = hub.watch_updates(&scan, AN_HOUR);
+        listed_after_loading(&hub, &root, watch).await;
+    });
+    assert_eq!(waits, 0);
 }

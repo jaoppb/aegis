@@ -324,6 +324,13 @@ pub enum TailnetEvent {
     },
 }
 
+/// A decision of the controller's watch for newer images.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateEvent {
+    /// The first look waits: no commit has loaded yet.
+    AwaitingCommit,
+}
+
 /// Everything a use case reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -341,6 +348,8 @@ pub enum Event {
     Approval(ApprovalEvent),
     /// From the controller's calls to Tailscale.
     Tailnet(TailnetEvent),
+    /// From the controller's watch for newer images.
+    Updates(UpdateEvent),
 }
 
 /// Hears what a use case decides.
