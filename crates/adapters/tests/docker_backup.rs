@@ -3,6 +3,7 @@
 //! archive it writes can be decrypted and restored.
 
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -96,6 +97,7 @@ fn runtime() -> tokio::runtime::Runtime {
 fn keygen(root: &Path) -> (PathBuf, String) {
     let identity = root.join("identity.txt");
     let output = Command::new("age-keygen")
+        .arg("-pq=false")
         .arg("-o")
         .arg(&identity)
         .stderr(Stdio::piped())
@@ -343,4 +345,75 @@ fn an_archive_does_not_hold_the_volume_in_plain_text() {
 #[test]
 fn an_archive_decrypts_with_the_offline_key_and_restores_the_volume() {
     runtime().block_on(round_trip());
+}
+
+/// A program of the copy container that runs `script` instead of the real one.
+#[cfg(test)]
+async fn stand_in(world: &Setup, name: &str, script: &str) {
+    let folder = world.root.join("bin");
+    tokio::fs::create_dir_all(&folder).await.unwrap();
+    let program = folder.join(name);
+    tokio::fs::write(&program, format!("#!/bin/sh\n{script}\n"))
+        .await
+        .unwrap();
+    let executable = std::fs::Permissions::from_mode(0o755);
+    tokio::fs::set_permissions(&program, executable)
+        .await
+        .unwrap();
+}
+
+/// A backup folder owned by 4242:4343 that holds an archive of that owner and one of root, with a
+/// `chown` that runs `chown` and a volume to copy.
+#[cfg(test)]
+async fn foreign_folder(name: &str, chown: &str) -> (Setup, PathBuf, String) {
+    let world = setup(name).await;
+    fill_volume(&world).await;
+    let (_, public) = keygen(&world.root);
+    let folder = world.root.join("out");
+    tokio::fs::create_dir_all(&folder).await.unwrap();
+    for each in ["data-3.tar.age", "data-5.tar.age"] {
+        tokio::fs::write(folder.join(each), b"sealed")
+            .await
+            .unwrap();
+    }
+    let owners = "case \"$3\" in */out|*/data-5.tar.age) echo 4242:4343 ;; *) echo 0:0 ;; esac";
+    stand_in(&world, "stat", owners).await;
+    stand_in(&world, "chown", chown).await;
+    (world, folder, public)
+}
+
+#[cfg(test)]
+async fn handed_over() {
+    let asked = "handover";
+    let record = "echo \"$*\" >> \"$(dirname \"$0\")/../chowned\"";
+    let (world, folder, public) = foreign_folder(asked, record).await;
+    backup(&world)
+        .archive(&job(&folder, &[&public]))
+        .await
+        .unwrap();
+    let chowned = tokio::fs::read_to_string(world.root.join("chowned"))
+        .await
+        .unwrap_or_default();
+    let folder = folder.display();
+    let expected = format!(
+        "-h 4242:4343 {folder}/data-7.tar.age.partial\n-h 4242:4343 {folder}/data-3.tar.age\n"
+    );
+    assert_eq!(chowned, expected);
+}
+
+#[test]
+fn the_new_and_the_old_archives_are_handed_to_the_owner_of_the_backup_folder() {
+    runtime().block_on(handed_over());
+}
+
+#[cfg(test)]
+async fn refused_handover() {
+    let (world, folder, public) = foreign_folder("nochown", "exit 1").await;
+    let copied = backup(&world).archive(&job(&folder, &[&public])).await;
+    assert!(copied.is_err(), "{copied:?}");
+}
+
+#[test]
+fn an_archive_that_cannot_be_handed_over_fails_the_backup() {
+    runtime().block_on(refused_handover());
 }

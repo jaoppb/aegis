@@ -9,6 +9,10 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 ### Fixed
 
 - The controller and the agent report why they did not start as a readable `Error:` line instead of the internal error name, and a tailnet with HTTPS Certificates turned off is named with the setting to turn on (#419, #426)
+- `aegis restore` can open backups when the agent is not root, as `aegis install` runs it: the copy container hands each archive to the owner of the backup folder, older root-owned ones included, after the stack's next backup; the backup image now also needs `stat` and `chown` (#416, #425)
+- A post-quantum age key in a key file is refused as not supported yet instead of as a passphrase or plugin identity, and `docs/sops.md` creates the host key with `age-keygen -pq=false` (#417, #424)
+- A YAML or JSON secret with several `key_groups`, as `sops` 3.13 writes it (with an empty `hc_vault` list in each group), is decrypted instead of refused as not age-only. A group without an `age` entry is now refused (#414, #423).
+- A fresh `aegis install` no longer fails with `no age key file` when it starts its stacks: it decrypts them with the age key it generated or found, not the one the invoking user's environment points at (#413, #422)
 
 ## [0.5.0-rc.1] - 2026-12-23
 

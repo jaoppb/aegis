@@ -1,0 +1,19 @@
+{
+	"b": "two",
+	"a": 1,
+	"big": 1234567890123,
+	"ratio": 0.5,
+	"flag": true,
+	"none": null,
+	"text": "a\u003cb\u003e\u0026c \"quoted\"",
+	"list": [
+		1,
+		[
+			"x",
+			{
+				"z": false
+			}
+		]
+	],
+	"kept_unencrypted": "plain"
+}
