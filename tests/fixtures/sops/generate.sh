@@ -74,6 +74,21 @@ JSON
 
 encrypt() { sops encrypt --age "${first}" "${work}/$1" >"$2"; }
 
+# Whole files, which sops stores in its `binary` format: a token, a fake private key and bytes
+# that are not text.
+printf 'not-a-real-token\n' >"${work}/token"
+cat >"${work}/private-key" <<'KEY'
+-----BEGIN TEST PRIVATE KEY-----
+bm90IGEgcmVhbCBrZXksIGp1c3QgbGluZXMgb2YgdGV4dA==
+dGhlIHRyYWlsaW5nIG5ld2xpbmUgaXMga2VwdA==
+-----END TEST PRIVATE KEY-----
+KEY
+printf '\377\376\000' >"${work}/raw-bytes"
+for name in token private-key raw-bytes; do
+    sops encrypt --input-type binary --output-type binary --age "${first}" "${work}/${name}" \
+        >"${name}.enc.bin"
+done
+
 encrypt a.env dotenv.enc.env
 encrypt a.ini ini.enc.ini
 encrypt a.yaml yaml.enc.yaml

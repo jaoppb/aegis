@@ -12,7 +12,7 @@ use crate::engine::sealed::{Clear, DataKey, Kind};
 use crate::engine::unsealer::additional_data;
 
 /// The version of the format written.
-const VERSION: &str = "3.13.3";
+pub(super) const VERSION: &str = "3.13.3";
 
 /// The suffix of the keys left in plaintext.
 const UNENCRYPTED: &str = "_unencrypted";
@@ -85,7 +85,7 @@ struct Stamp<'text, Key> {
 }
 
 /// The data key, age-encrypted to `recipient` and ASCII armored.
-fn wrap(key: &DataKey, recipient: &dyn age::Recipient) -> Result<String, Error> {
+pub(super) fn wrap(key: &DataKey, recipient: &dyn age::Recipient) -> Result<String, Error> {
     let recipients = std::iter::once(recipient);
     let encryptor = age::Encryptor::with_recipients(recipients).map_err(|_| Error::Recipient)?;
     let failed = |_: std::io::Error| Error::Random;

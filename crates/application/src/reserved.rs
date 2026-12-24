@@ -4,8 +4,8 @@
 //! settings fit together.
 
 use aegis_domain::{
-    Access, DesiredState, HostName, HostPath, Line, Location, Mount, Problem, RepoPath, Service,
-    Setting, Stack, StackName, VariableName, VariableValue, Violation,
+    Access, DesiredState, HostName, HostPath, Line, Location, Mount, Problem, RepoPath, SecretFile,
+    Service, Setting, Stack, StackName, VariableName, VariableValue, Violation,
 };
 
 const COMPOSE_FILE: &str = "compose.yaml";
@@ -206,8 +206,10 @@ fn is_declared_secret(context: &Reserved<'_>, path: &str) -> bool {
     let Some(name) = path.strip_prefix(SECRETS_DIRECTORY) else {
         return false;
     };
-    let mut declared = context.stack.compose().secret_files().iter();
-    declared.any(|secret| secret.name().as_str() == name)
+    let compose = context.stack.compose();
+    let files = compose.secret_files().iter().map(SecretFile::name);
+    let mut declared = files.chain(compose.variable_secrets().iter());
+    declared.any(|secret| secret.as_str() == name)
 }
 
 fn is_below_mount(context: &Reserved<'_>, path: &str) -> bool {

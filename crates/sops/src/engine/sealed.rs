@@ -180,7 +180,7 @@ impl DataKey {
         };
         let opened = self.cipher()?.decrypt(nonce, payload);
         let opened = Zeroizing::new(opened.map_err(|_| Error::MacMismatch)?);
-        let text = std::str::from_utf8(&opened).map_err(|_| Error::Malformed)?;
+        let text = std::str::from_utf8(&opened).map_err(|_| Error::NotText)?;
         let text = Zeroizing::new(text.to_owned());
         Ok(Clear::new(Kind::named(parts.kind)?, text))
     }

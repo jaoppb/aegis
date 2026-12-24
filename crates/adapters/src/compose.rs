@@ -9,7 +9,8 @@ use aegis_domain::{
     DeclaredPath, Device, Devices, Elevation, EnvFile, EnvFiles, Environment, FileReference, Grant,
     HostPath, ImageRef, Line, Mount, Mounts, Networking, Presence, Privileges, ReferenceKind,
     ReferencedFiles, RepoPath, SecretFile, SecretFiles, SecretName, Service, ServiceName,
-    ServiceSource, Services, Setting, ValueError, VariableName, VariableValue, VolumeName, Volumes,
+    ServiceSource, Services, Setting, ValueError, VariableName, VariableSecrets, VariableValue,
+    VolumeName, Volumes,
 };
 use serde::Deserialize;
 
@@ -39,6 +40,7 @@ struct RawVolume {
 #[derive(Deserialize)]
 struct RawFileSource {
     file: Option<String>,
+    environment: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -279,6 +281,7 @@ pub fn parse_with(text: &str, values: &HostValues) -> Result<ComposeSummary, Par
         return Ok(ComposeSummary::default());
     };
     let secrets = secret_files(&raw)?;
+    let variables = variable_secrets(&raw);
     let referenced = referenced_files(&raw)?;
     let services = raw.services.unwrap_or_default().into_iter();
     let summary = ComposeSummary::new(
@@ -289,6 +292,7 @@ pub fn parse_with(text: &str, values: &HostValues) -> Result<ComposeSummary, Par
     );
     Ok(summary
         .with_secret_files(secrets)
+        .with_variable_secrets(variables)
         .with_referenced_files(referenced))
 }
 
@@ -311,6 +315,15 @@ fn secret_files(raw: &RawCompose) -> Result<SecretFiles, ParseError> {
         })
         .collect::<Result<Vec<_>, _>>()
         .map(SecretFiles::new)
+}
+
+/// The secrets Compose fills from a variable. A name Aegis cannot read is left out, so no
+/// `_FILE` path can name it.
+fn variable_secrets(raw: &RawCompose) -> VariableSecrets {
+    let entries = raw.files.secrets.iter().flat_map(BTreeMap::iter);
+    let filled = entries.filter(|(_, source)| source.environment.is_some());
+    let names = filled.filter_map(|(name, _)| SecretName::new(name).ok());
+    VariableSecrets::new(names.collect())
 }
 
 fn reference_paths(

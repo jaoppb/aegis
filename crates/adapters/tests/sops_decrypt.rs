@@ -74,6 +74,49 @@ fn a_file_is_decrypted_to_the_plaintext_sops_prints() {
     });
 }
 
+/// The file `name` holding `sealed` decrypts to `plain`.
+#[cfg(test)]
+async fn decrypts_to(sandbox: &Sandbox, [name, sealed, plain]: [&str; 3]) {
+    let file = sandbox.write(name, sealed).await;
+    let secret = sandbox.decryptor().decrypt(&file).await.unwrap();
+    assert_eq!(secret.expose(), plain, "{name}");
+}
+
+#[test]
+fn a_whole_file_without_an_extension_is_decrypted_to_its_exact_bytes() {
+    runtime().block_on(async {
+        let sandbox = Sandbox::new("binary").await;
+        tokio::fs::write(sandbox.key(), FIRST_KEY).await.unwrap();
+        let token = include_str!("../../../tests/fixtures/sops/token.enc.bin");
+        let key = include_str!("../../../tests/fixtures/sops/private-key.enc.bin");
+        let plain_token = include_str!("../../../tests/fixtures/sops/token.enc.bin.plain");
+        let plain_key = include_str!("../../../tests/fixtures/sops/private-key.enc.bin.plain");
+        decrypts_to(&sandbox, ["github-token", token, plain_token]).await;
+        decrypts_to(&sandbox, ["id.pem", key, plain_key]).await;
+        decrypts_to(&sandbox, ["token.env", token, plain_token]).await;
+    });
+}
+
+#[test]
+fn a_whole_file_that_is_not_text_is_refused_with_that_reason() {
+    runtime().block_on(async {
+        let sandbox = Sandbox::new("raw").await;
+        tokio::fs::write(sandbox.key(), FIRST_KEY).await.unwrap();
+        let sealed = include_str!("../../../tests/fixtures/sops/raw-bytes.enc.bin");
+        let file = sandbox.write("keystore", sealed).await;
+        let message = sandbox.failure(&file).await;
+        assert!(message.contains("not UTF-8 text"), "{message}");
+    });
+}
+
+#[test]
+fn a_whole_file_with_a_foreign_key_group_is_refused_before_the_key_is_read() {
+    runtime().block_on(async {
+        let text = r#"{"data": "ENC[x]", "sops": {"kms": [{"arn": "x"}], "age": []}}"#;
+        assert_refused("github-token", text).await;
+    });
+}
+
 #[cfg(test)]
 async fn decrypts(sandbox: &Sandbox, name: &str, text: &str) {
     let file = sandbox.write(name, text).await;

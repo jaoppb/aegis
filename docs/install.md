@@ -300,17 +300,80 @@ so its checks cover the stacks of all hosts and name the host in a violation.
 | controller | `AEGIS_PUSH_URL`, `AEGIS_PUSH_WORKDIR`, `AEGIS_GITHUB_TOKEN_FILE` | Image bumps committed back to the repository ([updates.md](updates.md)), with a write-enabled deploy key. | All three or none. |
 | controller | `AEGIS_UPDATE_CHECK_SECS` | Seconds between looks at the registries ([updates.md](updates.md)). | Not checked. |
 | controller | `AEGIS_WEBHOOK_LISTEN` and `AEGIS_WEBHOOK_SECRET` or `AEGIS_WEBHOOK_SECRET_FILE` | A push webhook ([webhooks.md](webhooks.md)). | A listener needs its secret in the `environment:`, a `_FILE` variable or an `env_file` (whose encrypted contents are not read). |
-| controller | any `_FILE` variable (`AEGIS_GITHUB_TOKEN_FILE`, `AEGIS_WEBHOOK_SECRET_FILE`) | A path inside the container. | Below a mount target, or `/run/secrets/<name>` of a declared top-level secret; a path that interpolates passes. |
+| controller | any `_FILE` variable (`AEGIS_GITHUB_TOKEN_FILE`, `AEGIS_WEBHOOK_SECRET_FILE`) | A path inside the container. | Below a mount target, or `/run/secrets/<name>` of a declared top-level secret with `file:` or `environment:` (not `external:`); a path that interpolates passes. |
 
 **Secrets are SOPS in git.** The GitHub token, the webhook secret and the controller's write key are SOPS-encrypted files
-referenced as compose `secrets:` of `aegis/controller`. The agent decrypts them onto tmpfs like any stack's, and rotation is a
-commit. Keep other secrets out of `aegis/agent`, whose files are read as they are (see [Upgrading through git](#upgrading-through-git)).
+referenced as compose `secrets:` of `aegis/controller`. Each is a whole file in the `binary` format of `sops`
+([sops.md](sops.md#file-formats)). The agent decrypts them onto tmpfs like any stack's, and rotation is a commit. Keep other
+secrets out of `aegis/agent`, whose files are read as they are (see [Upgrading through git](#upgrading-through-git)).
 
-**Split deploy keys.** The agent keeps the read-only deploy key (`/var/lib/aegis/ssh`, mounted by `--ssh-key-dir`). The
-controller gets its own write-enabled deploy key, the SOPS secret above, used for fetch and push: with a `github.com`-only
-`AEGIS_PUSH_URL`, git cannot choose between two keys for the same host. Mounting the decrypted key as the controller's
-`.ssh` needs the compose secret `target` and an owner and mode OpenSSH accepts (`aegis`, `0600`); check it on a live host.
+**Split deploy keys.** The agent keeps the read-only deploy key (the `--ssh-key-dir`, such as `/var/lib/aegis/ssh`). The
+controller gets its own write-enabled deploy key, a SOPS secret, used for fetch and push: with a `github.com`-only
+`AEGIS_PUSH_URL`, git cannot choose between two keys for the same host by URL, so the ssh `config` offers the write key first.
 Anyone holding the host's SOPS key can then push branches, so protect the followed branch so that this stays to pull requests.
+
+### The write key and the token
+
+The example below needs `aegis install --with-controller --ssh-key-dir /var/lib/aegis/ssh`, a directory that holds the
+read-only key (here `deploy-key`), `known_hosts` and `config`. Add to `.sops.yaml` a rule for the controller's files, with the
+host's age key and a backup recipient:
+
+```yaml
+creation_rules:
+  - path_regex: ^aegis/controller/
+    age: age1hostjaoserver...,age1backupoffline...
+```
+
+Encrypt each file from outside the repository, so no plaintext lands in it. Run these from the repository root:
+
+```sh
+read -rs TOKEN   # paste the fine-grained token, then Enter
+printf %s "$TOKEN" | sops encrypt --input-type binary --output-type binary \
+  --filename-override aegis/controller/github-token /dev/stdin > aegis/controller/github-token
+unset TOKEN
+ssh-keygen -t ed25519 -N '' -f ~/aegis-write-key   # add ~/aegis-write-key.pub as a deploy key with write access
+sops encrypt --input-type binary --output-type binary \
+  --filename-override aegis/controller/write-key ~/aegis-write-key > aegis/controller/write-key
+rm ~/aegis-write-key ~/aegis-write-key.pub
+```
+
+Then edit the committed `aegis/controller/compose.yaml` ([Customising the reserved stacks](#customising-the-reserved-stacks)),
+adding to what `aegis install` rendered:
+
+```yaml
+services:
+  controller:
+    environment:
+      AEGIS_PUSH_URL: git@github.com:me/infra.git
+      AEGIS_PUSH_WORKDIR: /var/lib/aegis/work/push
+      AEGIS_GITHUB_TOKEN_FILE: /run/secrets/github-token
+    secrets:
+      - github-token
+      - write-key
+secrets:
+  github-token:
+    file: ./github-token
+  write-key:
+    file: ./write-key
+```
+
+The `config` of the `--ssh-key-dir`, which the agent and the controller share, names the write key first:
+
+```sshconfig
+Host github.com
+  IdentitiesOnly yes
+  IdentityFile /run/secrets/write-key
+  IdentityFile /var/lib/aegis/home/.ssh/deploy-key
+```
+
+Only the controller has `/run/secrets/write-key`; in the agent ssh skips the missing file and uses `deploy-key`. The decrypted
+files are mode `0600` and owned by the `aegis` user the controller runs as, which OpenSSH accepts.
+
+**A `file:` secret does not survive a container restart.** The agent removes the decrypted files once `docker compose up`
+returns, so Docker cannot start the container again by itself (after a host reboot, a crash or a
+[sidecar restart](#limits)): `docker start` fails with `no such file or directory`. The next reconcile of `aegis/controller`
+places the files again, but the agent is told to reconcile by the controller; if the controller is down, run
+`aegis install` again on the host, then `aegis sync`.
 
 **A controller edit that breaks at run time is rolled back.** A controller that does not start would stop the
 reconciles (the agent waits for the controller's push), so the agent guards `aegis/controller` like its own stack. It
