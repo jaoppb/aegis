@@ -8,7 +8,7 @@ Every pull request that changes consumer-visible behaviour, the release flow or 
 
 ### Fixed
 
-- A container with a compose `file:` secret can be restarted again, and comes back after a reboot: the agent keeps those decrypted files on tmpfs while the stack exists, recreates a service when a file secret it mounts changes, and retries its start-up reconcile for five minutes while a stack fails (#432, #PR)
+- A container with a compose `file:` secret can be restarted again, and comes back after a reboot: the agent keeps those decrypted files on tmpfs while the stack exists, recreates a service when a file secret it mounts changes, and retries its start-up reconcile for five minutes while a stack fails (#432, #438)
 - A whole-file SOPS secret (the `binary` format), such as a bare token or a private key, is decrypted instead of failing as dotenv, and `aegis validate` accepts a `*_FILE` path of a compose secret sourced from `environment:` (#430, #435)
 - The controller's first image update check runs as soon as the first commit has loaded, instead of one whole `AEGIS_UPDATE_CHECK_SECS` after the start (#431, #433)
 - The controller and the agent report why they did not start as a readable `Error:` line instead of the internal error name, and a tailnet with HTTPS Certificates turned off is named with the setting to turn on (#419, #426)
