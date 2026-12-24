@@ -7,18 +7,29 @@ Secrets live in the repository as [SOPS](https://github.com/getsops/sops) files 
 For each stack it deploys, the agent decrypts:
 
 - every `env_file` entry of every service,
-- every top-level `secrets` entry that reads a `file:`,
+- every top-level `secrets` entry that reads a `file:` (an `environment:` one takes its value from the decrypted `.env`),
 - the `.env` next to `compose.yaml`, which Compose itself reads for interpolation.
 
 Validation already rejects a stack when any of these files is not SOPS-encrypted (a format check, no decryption). The check requires the `sops` metadata and an `ENC[...]` value for every entry: each dotenv line that is not a comment or `sops_*` metadata, each YAML or JSON scalar outside `sops` (numbers and booleans included), and each INI value outside `[sops]`. A plaintext value fails the stack, since it would otherwise reach git before the MAC check at decrypt time. The file's own metadata frees keys: `unencrypted_suffix` and `unencrypted_regex` leave a key (and its subtree) plaintext, and `encrypted_suffix` and `encrypted_regex` restrict the check to the keys they match (`sops_unencrypted_suffix=` and the like in dotenv, keys of `[sops]` in INI). An invalid regex there refuses the file. Empty values and comments stay allowed. At deploy time the agent decrypts each file, writes the plaintext to a private directory on **tmpfs**, and runs Compose with a generated override file that points `env_file` and `secrets` at those copies (the decrypted `.env` is passed with `--env-file`). Compose and Docker never see the encrypted files, and nothing is written to the repository or to persistent disk.
 
 The plaintext is removed as soon as `docker compose up` returns, whether it succeeded or failed. The agent also removes anything a crashed run left behind when it starts. A stack without any such file creates no directory and decrypts nothing.
 
-The file format is taken from the extension: `.json`, `.yaml`/`.yml` and `.ini` use that format, and every other name, such as `.env` or `db.env`, is a dotenv file. So **every secret must be dotenv, JSON, YAML or INI content encrypted in that format**: a file `sops` encrypted as `binary` (its default for an unknown name, such as `cert.pem`) passes the format check but fails when the agent decrypts it as dotenv. To ship a PEM or another raw value, put it in a YAML or JSON file and encrypt that.
+### File formats
+
+`.json`, `.yaml`/`.yml` and `.ini` files are read in that format. Every other name, with or without an extension, is read by its
+content: a file that is a JSON object of exactly `data` and `sops` is `binary`, `sops`' format for a whole file sealed as one
+value (its default for an unknown name, such as `cert.pem`), and anything else, such as `.env` or `db.env`, is a dotenv file.
+
+A `binary` secret is delivered byte for byte, so it suits a token or a private key. It must be UTF-8 text: a file that is not,
+such as a DER certificate, fails its stack with "the content is not UTF-8 text". To encrypt one:
+
+```sh
+sops encrypt --input-type binary --output-type binary --in-place hosts/jao-server/proxy/cert.pem
+```
 
 Only **age** recipients are accepted, and the check is strict because the file's author controls it: any key group other than age (`kms`, `gcp_kms`, `azure_kv`, `hc_vault`, `hckms`, `pgp`, and any a newer `sops` adds) would make the real `sops` call out to addresses or programs the author chose, with the host's credentials. So the agent refuses everything it does not recognise as age metadata, before reading any key:
 
-- **YAML and JSON:** one document whose top-level `sops` key holds only the metadata keys `sops` writes for age (`age`, `mac`, `version`, `lastmodified`, the `*_suffix`, `*_regex` and `mac_only_encrypted` options, `shamir_threshold`, and `key_groups` made of `age` groups). Empty foreign lists (`kms: null`, `pgp: []`) are tolerated at the top level, as older `sops` wrote them, and inside a key group, where `sops` writes `hc_vault: []`; every group needs an `age` entry. Refused: an unknown metadata key (a differently cased name, or an escaped one that decodes to an unknown key or a non-empty group), several documents, duplicate keys, an unparseable file, any `!` character (YAML tags such as `!!binary`) or a line starting with `%` (YAML directives) anywhere in the file, and a top-level key that is a case variant of `sops`, a merge key (`<<`) or not ASCII.
+- **YAML, JSON and binary:** one document whose top-level `sops` key holds only the metadata keys `sops` writes for age (`age`, `mac`, `version`, `lastmodified`, the `*_suffix`, `*_regex` and `mac_only_encrypted` options, `shamir_threshold`, and `key_groups` made of `age` groups). Empty foreign lists (`kms: null`, `pgp: []`) are tolerated at the top level, as older `sops` wrote them, and inside a key group, where `sops` writes `hc_vault: []`; every group needs an `age` entry. Refused: an unknown metadata key (a differently cased name, or an escaped one that decodes to an unknown key or a non-empty group), several documents, duplicate keys, an unparseable file, any `!` character (YAML tags such as `!!binary`) or a line starting with `%` (YAML directives) anywhere in the file, and a top-level key that is a case variant of `sops`, a merge key (`<<`) or not ASCII.
 - **Dotenv and INI:** every entry whose key starts with `sops_` (dotenv) or key of a `[sops]` section (INI, header in any case) must be age metadata, as above, with `key_groups__list_<n>__map_age__...` for groups, and written in lowercase as `sops` writes it (`key_groups__list_0__MAP_AGE` is refused, not lowercased). The `sops_` prefix is matched in any case, which is stricter than `sops`: a data variable must not start with `sops_` in any case (`SOPS_TOKEN` refuses the file). Any non-ASCII character anywhere in the file refuses it.
 
 `sops` writes encrypted values and comments as `ENC[...]`, so its output passes. The parts it leaves in plaintext are the limit: for YAML and JSON, key names and values left unencrypted by an `unencrypted_*` option must avoid `!` and a line starting with `%`, and top-level keys must be ASCII; for dotenv and INI, the whole file must be ASCII. An INI file is also refused when a header is not exactly `[name]` (`[sops] ; c`), or when a line ends with `\` or holds `"""`, `'''` or a backtick, since the INI reader in `sops` joins such lines and could read a group the check did not see. A refused file fails its stack with "only age recipients are accepted".
@@ -29,7 +40,7 @@ The files must live inside the stack's own directory: the agent resolves every l
 
 Aegis implements the age-only subset of the SOPS format itself (`crates/sops`): no `sops` binary runs on a host, and there is no fallback to one. Operators keep writing secrets with their own `sops`. The MAC of every file is checked, `mac_only_encrypted` included, and a file with several `key_groups` needs `shamir_threshold` of them (all of them by default) to be opened by the host's keys. Values of the types `str`, `int`, `float`, `bool`, `bytes`, `time` and comments are read; any other `type:` refuses the file. The `unencrypted_comment_regex` and `encrypted_comment_regex` options are not supported and refuse the file.
 
-Dotenv and INI files are decrypted value by value and keep their shape, byte for byte what `sops decrypt` prints. YAML and JSON carry the same keys, key order, values and types, written in Aegis's own layout: indentation and quoting may differ from `sops`, and YAML comments are dropped.
+A `binary` file is written back as the exact bytes that were encrypted. Dotenv and INI files are decrypted value by value and keep their shape, byte for byte what `sops decrypt` prints. YAML and JSON carry the same keys, key order, values and types, written in Aegis's own layout: indentation and quoting may differ from `sops`, and YAML comments are dropped.
 
 ## Failures
 
@@ -84,4 +95,4 @@ sops encrypt --in-place hosts/jao-server/vaultwarden/.env
 sops encrypt --in-place --input-type dotenv --output-type dotenv hosts/jao-server/vaultwarden/db.secrets
 ```
 
-The second form is for a name that is not `.env` or `*.env`, which `sops` would otherwise treat as binary. After adding or removing a recipient, re-encrypt the existing files with `sops updatekeys <file>`. To read a file yourself, use the backup key: `SOPS_AGE_KEY_FILE=backup.txt sops decrypt hosts/jao-server/vaultwarden/.env`.
+The second form is for a name that is not `.env` or `*.env`, which `sops` would otherwise treat as `binary` (right for a whole-file secret, wrong for a list of variables). After adding or removing a recipient, re-encrypt the existing files with `sops updatekeys <file>`. To read a file yourself, use the backup key: `SOPS_AGE_KEY_FILE=backup.txt sops decrypt hosts/jao-server/vaultwarden/.env`.
